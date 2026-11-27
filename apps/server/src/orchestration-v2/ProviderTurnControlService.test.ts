@@ -134,6 +134,7 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
       listAssistantThreads: () => Effect.succeed([]),
+      hasActiveAssistantPreset: () => Effect.succeed(false),
       getCodexQuotaPoolBlocks: () => Effect.die("unused getCodexQuotaPoolBlocks"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

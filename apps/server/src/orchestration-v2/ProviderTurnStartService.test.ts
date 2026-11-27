@@ -480,6 +480,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly memory?: MemoryState;
   readonly assistantProfile?: OrchestrationV2ThreadProjection["thread"]["assistantProfile"];
+  readonly assistantConversationOf?: ThreadId;
   readonly respondingAssistant?: OrchestrationV2ThreadProjection["runs"][number]["respondingAssistant"];
   readonly assistantThreads?: ReadonlyArray<OrchestrationV2ThreadProjection["thread"]>;
   readonly text: string;
@@ -616,6 +617,9 @@ function makeLocalCommandHarness(input: {
       id: threadId,
       title: "Research desk",
       ...(input.assistantProfile === undefined ? {} : { assistantProfile: input.assistantProfile }),
+      ...(input.assistantConversationOf === undefined
+        ? {}
+        : { assistantConversationOf: input.assistantConversationOf }),
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
       runtimeMode: "full-access",
@@ -1425,6 +1429,14 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
           listAssistantThreads: () => Effect.succeed(input.assistantThreads ?? []),
+          getThread: (id) => {
+            const assistant = input.assistantThreads?.find((thread) => thread.id === id);
+            return assistant === undefined
+              ? Effect.fail(
+                  new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: id }),
+                )
+              : Effect.succeed(assistant);
+          },
           getThreadRecords,
           getTurnStartContext,
           getRuntimeRecoveryProjection,
@@ -2404,6 +2416,8 @@ effectIt.effect(
         kind: "assistant",
         role: "Research",
         instructions: "Cite each source.",
+        references: "docs/papers.md",
+        rules: "Quote the primary study.",
       } as const;
       const direct = makeLocalCommandHarness({
         text: "Find the report",
@@ -2426,8 +2440,27 @@ effectIt.effect(
       const text = mentioned.startTurn.mock.calls[0]?.[0].message.text;
       expect(text).toContain("Research desk");
       expect(text).toContain("Cite each source.");
+      expect(text).toContain("docs/papers.md");
+      expect(text).toContain("Quote the primary study.");
       expect(text).toContain("Find the report");
       expect(text).not.toContain("@bot:research");
+      const assistantId = ThreadId.make("research");
+      const fresh = makeLocalCommandHarness({
+        text: "Find the latest paper",
+        assistantConversationOf: assistantId,
+        assistantThreads: [
+          {
+            ...direct.projection().thread,
+            id: assistantId,
+            title: "Literature desk",
+            assistantProfile: profile,
+          },
+        ],
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* fresh.start;
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("Literature desk");
+      expect(fresh.startTurn.mock.calls[0]?.[0].message.text).toContain("Quote the primary study.");
       const butler = makeLocalCommandHarness({
         text: "Ask the research desk to find the report",
         assistantProfile: { kind: "butler", role: "Coordinator", instructions: "" },

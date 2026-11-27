@@ -1,21 +1,32 @@
-import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  type AssistantPreset,
+  type AssistantProfile,
   type ModelSelection,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeftIcon, BotIcon, PlusIcon, SearchIcon, HeadsetIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { Atom } from "effect/reactivity";
+import {
+  ArrowLeftIcon,
+  BotIcon,
+  CheckIcon,
+  ListTodoIcon,
+  PlusIcon,
+  SearchIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { ThreadRouteView } from "../components/ThreadRouteView";
+import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
@@ -27,83 +38,145 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
-import { Textarea } from "../components/ui/textarea";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { cn, newThreadId } from "../lib/utils";
-import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
 import { useQuietThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironment,
-  useEnvironmentProviders,
+  useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
-import { environmentServerConfigsAtom } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
-import { threadEnvironment } from "../state/threads";
+import { useEnvironmentShellStatus } from "../state/shell";
+import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
-import { classifyPersonalActiveThread } from "./activeThreadStatus";
-import { isAvailableAssistant, matchesAssistant } from "./assistantHub.logic";
-import { useAssistantText } from "./i18n/assistantText";
-import { useCustomText } from "./i18n/customText";
+import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantConversation } from "./AssistantConversation";
+import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
+import {
+  ASSISTANT_FILTERS,
+  SPECIALIST_PRESETS,
+  assistantThreadKey,
+  buildAssistantGroups,
+  createAssistantPreset,
+  filterAssistantHub,
+  hasUnreadAssistantReply,
+  type AssistantFilter,
+} from "./assistantHub.logic";
+import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
+import { useOverviewText } from "./i18n/overviewText";
+import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
+
+const taskFamilyStatusAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const roots = JSON.parse(key) as ScopedThreadRef[];
+    const statuses = roots.map(({ environmentId, threadId }) =>
+      threadFamilyRead(get(threadFamilies.familyAtom(environmentId, threadId))),
+    );
+    return statuses.includes("pending")
+      ? "pending"
+      : statuses.includes("failed")
+        ? "failed"
+        : "settled";
+  }),
+);
+
+function MountedTaskFamily({ root }: { root: ScopedThreadRef }) {
+  useOpenThreadFamily(root, true);
+  return null;
+}
+
+function TaskFamilyState({ roots, empty }: { roots: ScopedThreadRef[]; empty: boolean }) {
+  const t = useAssistantText();
+  const status = useAtomValue(taskFamilyStatusAtom(JSON.stringify(roots)));
+  const label =
+    status === "failed"
+      ? t("Could not load all delegated tasks")
+      : status === "pending"
+        ? empty
+          ? t("Loading delegated tasks…")
+          : null
+        : empty
+          ? t("No delegated tasks yet")
+          : null;
+  return (
+    <>
+      {roots.map((root) => (
+        <MountedTaskFamily key={root.threadId} root={root} />
+      ))}
+      {label && (
+        <p className="px-3 py-3 text-sm text-muted-foreground" role="status">
+          {label}
+        </p>
+      )}
+    </>
+  );
+}
+
+type AssistantGroup = ReturnType<typeof buildAssistantGroups<EnvironmentThreadShell>>[number];
 
 function AssistantRow({
-  thread,
+  group,
   selected,
   onOpen,
 }: {
-  thread: EnvironmentThreadShell;
+  group: AssistantGroup;
   selected: boolean;
   onOpen: () => void;
 }) {
   const t = useAssistantText();
-  const custom = useCustomText();
-  const status = classifyPersonalActiveThread(thread);
-  const updatedAt = thread.assistantReply?.updatedAt ?? thread.updatedAt;
-  const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-  const localVisit = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
-  const unread =
-    thread.assistantReply !== undefined &&
-    updatedAt > (thread.lastVisitedAt ?? "") &&
-    updatedAt > (localVisit ?? "");
-  const Icon = thread.assistantProfile?.kind === "butler" ? HeadsetIcon : BotIcon;
+  const { assistant, history, latestActivityAt } = group;
+  const timestampFormat = useEnvironmentSettings(
+    assistant.environmentId,
+    (settings) => settings.timestampFormat,
+  );
+  const unread = useUiStateStore((state) =>
+    history.some((thread) =>
+      hasUnreadAssistantReply(thread, state.threadLastVisitedAtById[assistantThreadKey(thread)]),
+    ),
+  );
+  const butler = assistant.assistantProfile?.kind === "butler";
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "flex w-full items-start gap-3 rounded-lg border border-transparent px-3 py-3 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected && "border-primary/30 bg-primary/8",
+        "flex w-full items-center gap-2.5 rounded-xl border border-transparent px-3 py-2.5 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected && "border-primary/40 bg-primary/10",
       )}
     >
-      <span
-        className={cn(
-          "grid size-9 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground",
-          thread.assistantProfile?.kind === "butler" && "bg-primary/15 text-primary",
-        )}
-      >
-        <Icon className="size-4" aria-hidden />
-      </span>
+      <AssistantAvatar preset={butler ? "butler" : assistant.assistantProfile?.preset} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold">{thread.title}</span>
-        <span className="block truncate text-xs text-muted-foreground">
-          {thread.assistantProfile?.role} · {thread.modelSelection.model}
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-sm font-semibold">{assistant.title}</span>
+          {butler && (
+            <Badge variant="info" size="sm">
+              {t("Ask me")}
+            </Badge>
+          )}
         </span>
-        <span className="mt-1 block truncate text-xs text-muted-foreground">
-          {thread.assistantReply?.text ?? t("No messages yet")}
+        <span
+          className="block truncate text-xs text-muted-foreground"
+          title={assistant.assistantProfile?.role}
+        >
+          {assistant.assistantProfile?.role}
         </span>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-1 text-2xs text-muted-foreground">
-        <time dateTime={updatedAt}>
-          {new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
-            new Date(updatedAt),
-          )}
+        <time dateTime={latestActivityAt}>
+          {formatDayAwareTimestamp(latestActivityAt, timestampFormat)}
         </time>
-        {status && <span>{custom(status.labelKey)}</span>}
         {unread && (
           <span
             className="size-2 rounded-full bg-primary"
@@ -116,240 +189,308 @@ function AssistantRow({
   );
 }
 
-function CreateAssistantDialog({
-  environmentId,
-  canCreateButler,
-  onClose,
-  onCreated,
+function DelegatedTaskRow({
+  thread,
+  assistant,
 }: {
-  environmentId: EnvironmentId;
-  canCreateButler: boolean;
-  onClose: () => void;
-  onCreated: (ref: ScopedThreadRef) => void;
+  thread: EnvironmentThreadShell;
+  assistant: EnvironmentThreadShell;
+}) {
+  const { t } = useOverviewText();
+  const status = classifyPanoramicThreadStatus(thread);
+  if (status === null) return null;
+  const variant = {
+    running: "info",
+    needs_you: "warning",
+    error: "error",
+    done: "secondary",
+  } as const;
+  return (
+    <Link
+      to="/$environmentId/$threadId"
+      params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{thread.title}</span>
+        <span className="block truncate text-xs text-muted-foreground">{assistant.title}</span>
+      </span>
+      <Badge size="sm" variant={variant[status.column]}>
+        {t(status.labelKey)}
+      </Badge>
+    </Link>
+  );
+}
+
+function QuickAddAssistants({
+  installed,
+  enabled,
+  creating,
+  onAdd,
+}: {
+  installed: ReadonlySet<AssistantPreset | undefined>;
+  enabled: boolean;
+  creating: boolean;
+  onAdd: (preset: (typeof SPECIALIST_PRESETS)[number]) => void;
 }) {
   const t = useAssistantText();
-  const config = useAtomValue(environmentServerConfigsAtom).get(environmentId);
-  const providers = useEnvironmentProviders().get(environmentId) ?? [];
-  const { openScratchProject } = useScratchProject();
-  const createThread = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
-  const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const [kind, setKind] = useState<"assistant" | "butler">("assistant");
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("");
-  const [instructions, setInstructions] = useState("");
-  const [modelKey, setModelKey] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const models = providerInstanceEntriesFor(
-    providers,
-    config?.settings ?? DEFAULT_SERVER_SETTINGS,
-    null,
-  )
-    .filter(isProviderInstancePickerReady)
-    .flatMap((entry) =>
-      entry.models.map((model) => ({
-        key: JSON.stringify([entry.instanceId, model.slug]),
-        label: `${entry.displayName} · ${model.name}`,
-        selection: { instanceId: entry.instanceId, model: model.slug } satisfies ModelSelection,
-      })),
-    );
-  const model = models.find(({ key }) => key === modelKey) ?? models[0];
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!permitted || saving || !model || !name.trim() || !role.trim()) return;
-    setSaving(true);
-    const project = await openScratchProject(environmentId, t("Could not create assistant"));
-    if (project === null) {
-      setSaving(false);
-      return;
-    }
-    const threadId = newThreadId();
-    const result = await createThread({
-      environmentId,
-      input: {
-        threadId,
-        projectId: project.id,
-        title: name.trim(),
-        assistantProfile: { kind, role: role.trim(), instructions: instructions.trim() },
-        modelSelection: model.selection,
-        runtimeMode: config?.settings.defaultRuntimeMode ?? "approval-required",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdAt: new Date().toISOString(),
-      },
-    });
-    setSaving(false);
-    if (result._tag === "Failure") {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: t("Could not create assistant"),
-        description: String(error),
-      });
-      return;
-    }
-    onCreated(scopeThreadRef(environmentId, threadId));
-  };
-
+  const locale = useAssistantLocale();
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !saving) onClose();
-      }}
-    >
-      <DialogPopup>
-        <DialogTitle>{t("New assistant")}</DialogTitle>
-        <form onSubmit={(event) => void submit(event)} className="mt-4 grid gap-3">
-          {canCreateButler && (
-            <div>
-              <Select
-                value={kind}
-                onValueChange={(value) => {
-                  if (value === null) return;
-                  setKind(value);
-                  if (value === "butler") {
-                    setName(t("Butler"));
-                    setRole(t("Coordinate tasks and summarize results"));
-                  }
-                }}
-              >
-                <SelectTrigger aria-label={t("Assistant type")}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="assistant">{t("Specialist")}</SelectItem>
-                  <SelectItem value="butler">{t("Butler")}</SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-          )}
-          <label className="grid gap-1.5 text-sm">
-            {t("Name")}
-            <Input
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              maxLength={80}
-              required
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            {t("Role")}
-            <Input
-              value={role}
-              onChange={(event) => setRole(event.target.value)}
-              maxLength={100}
-              required
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            {t("Instructions")}
-            <Textarea
-              value={instructions}
-              onChange={(event) => setInstructions(event.target.value)}
-              maxLength={4000}
-              rows={3}
-            />
-          </label>
-          <Select value={model?.key ?? null} onValueChange={setModelKey}>
-            <SelectTrigger aria-label={t("Model")}>
-              <SelectValue>{model?.label ?? t("No available model")}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {models.map((item) => (
-                <SelectItem key={item.key} value={item.key}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-          <div className="mt-2 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-              {t("Cancel")}
-            </Button>
+    <section className="rounded-xl border bg-card p-3">
+      <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
+        <BotIcon className="size-4 text-primary" aria-hidden />
+        {t("Quick-add specialist assistants")}
+      </h2>
+      <div className="flex flex-wrap gap-1.5">
+        {SPECIALIST_PRESETS.map((preset) => {
+          const { name, profile } = createAssistantPreset(preset, locale);
+          const added = installed.has(preset);
+          return (
             <Button
-              type="submit"
-              disabled={saving || !permitted || !model || !name.trim() || !role.trim()}
+              key={preset}
+              variant="secondary"
+              size="sm-pill"
+              disabled={added || !enabled || creating}
+              onClick={() => onAdd(preset)}
+              title={profile.role}
             >
-              {t("Create assistant")}
+              <AssistantAvatar preset={preset} small />
+              {name}
+              {added ? (
+                <>
+                  <CheckIcon />
+                  <span className="sr-only">{t("Added")}</span>
+                </>
+              ) : (
+                <PlusIcon />
+              )}
             </Button>
-          </div>
-        </form>
-      </DialogPopup>
-    </Dialog>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
 export function AssistantHubPage() {
   const t = useAssistantText();
+  const locale = useAssistantLocale();
+  const singlePane = useMediaQuery("max-lg");
   const navigate = useNavigate();
+  const router = useRouter();
   const search = useSearch({ from: "/_chat/bots" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
-  const environments = useEnvironmentProviders();
-  const environmentId = search.host
-    ? EnvironmentId.make(search.host)
-    : (primaryEnvironmentId ?? connected[0] ?? null);
+  const { environments } = useEnvironments();
+  const initialEnvironmentId = primaryEnvironmentId ?? connected[0] ?? null;
+  const environmentId = search.host ? EnvironmentId.make(search.host) : initialEnvironmentId;
   const environment = useEnvironment(environmentId);
+  const shellStatus = useEnvironmentShellStatus(environmentId);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const supported =
+    environment?.serverConfig?.environment.capabilities.assistantConversations === true;
+  const { openScratchProject, scratchWorkspaceRootFor } = useScratchProject();
   const canCreate =
-    canOperate && environment?.serverConfig?.environment.capabilities.assistants === true;
+    canOperate &&
+    environment?.serverConfig?.environment.capabilities.assistants === true &&
+    scratchWorkspaceRootFor(environmentId) !== null;
+  const canEdit = canOperate && environment?.connection.phase === "connected";
+  const { defaultModel, runtimeMode } = useAssistantModels(environmentId);
+  const hasDefaultModel = defaultModel !== undefined;
+  const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const [filter, setFilter] = useState<AssistantFilter>("All");
   const [query, setQuery] = useState("");
-  const assistants = useQuietThreadShells().filter(
-    (thread) => canRead && isAvailableAssistant(thread, environmentId),
+  const [searching, setSearching] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const quickAdding = useRef(false);
+  const attemptedButlers = useRef(new Set<EnvironmentId>());
+  const threads = useQuietThreadShells();
+  const groups = buildAssistantGroups(threads, canRead ? environmentId : null);
+  const butler = groups.find(({ assistant }) => assistant.assistantProfile?.kind === "butler");
+  const selected = search.assistant
+    ? groups.find(({ assistant }) => assistant.id === search.assistant)
+    : singlePane
+      ? undefined
+      : (butler ?? groups[0]);
+  const selectedAssistant = selected?.assistant;
+  const selectedRef = selectedAssistant
+    ? scopeThreadRef(selectedAssistant.environmentId, selectedAssistant.id)
+    : null;
+  useOpenThreadFamily(selectedRef, true);
+  const results = filterAssistantHub({ threads, groups, filter, query });
+  const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
+  const taskRoots = groups.map(({ assistant }) =>
+    scopeThreadRef(assistant.environmentId, assistant.id),
   );
-  const results = assistants
-    .filter((thread) => matchesAssistant(thread, query))
-    .toSorted((left, right) =>
-      (right.assistantReply?.updatedAt ?? right.updatedAt).localeCompare(
-        left.assistantReply?.updatedAt ?? left.updatedAt,
-      ),
+  const showPresets = filter !== "Delegated tasks" && !query.trim() && supported;
+
+  const createAssistant = async (
+    target: EnvironmentId,
+    draft: { name: string; profile: AssistantProfile; model: ModelSelection },
+    reportFailure = true,
+  ) => {
+    const failureTitle = t("Could not create assistant");
+    const project = await openScratchProject(target, failureTitle);
+    if (!project) return null;
+    const threadId = newThreadId();
+    const result = await create({
+      environmentId: target,
+      input: {
+        threadId,
+        projectId: project.id,
+        title: draft.name,
+        assistantProfile: draft.profile,
+        modelSelection: draft.model,
+        runtimeMode,
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      },
+    });
+    if (result._tag === "Success") return scopeThreadRef(target, threadId);
+    if (reportFailure)
+      toastManager.add({
+        type: "error",
+        title: failureTitle,
+        description: String(squashAtomCommandFailure(result)),
+      });
+    return null;
+  };
+
+  const ensureButler = useStableCallback((target: EnvironmentId) => {
+    if (attemptedButlers.current.has(target) || !defaultModel) return;
+    attemptedButlers.current.add(target);
+    void createAssistant(
+      target,
+      { ...createAssistantPreset("butler", locale), model: defaultModel.selection },
+      false,
     );
-  const selected = assistants.find((thread) => thread.id === search.assistant);
-  const threadRef = selected ? scopeThreadRef(selected.environmentId, selected.id) : null;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- provisions the default assistant only after the server shell confirms there is no existing butler
+  useEffect(() => {
+    if (
+      environmentId &&
+      canRead &&
+      canCreate &&
+      supported &&
+      shellStatus === "live" &&
+      hasDefaultModel &&
+      !butler
+    ) {
+      ensureButler(environmentId);
+    }
+  }, [
+    environmentId,
+    canRead,
+    canCreate,
+    supported,
+    shellStatus,
+    hasDefaultModel,
+    butler,
+    ensureButler,
+  ]);
+
+  const goToAssistant = (ref: ScopedThreadRef) => {
+    const location = router.state.location;
+    if (
+      location.pathname !== "/bots" ||
+      (location.search.host ?? initialEnvironmentId) !== ref.environmentId
+    )
+      return;
+    void navigate({
+      to: "/bots",
+      search: { host: ref.environmentId, assistant: ref.threadId },
+      replace: search.create === true,
+    });
+  };
+  const quickAdd = async (preset: (typeof SPECIALIST_PRESETS)[number]) => {
+    if (
+      !environmentId ||
+      !defaultModel ||
+      !canCreate ||
+      !supported ||
+      quickAdding.current ||
+      installed.has(preset)
+    )
+      return;
+    quickAdding.current = true;
+    setCreating(true);
+    const ref = await createAssistant(environmentId, {
+      ...createAssistantPreset(preset, locale),
+      model: defaultModel.selection,
+    });
+    quickAdding.current = false;
+    setCreating(false);
+    if (ref) goToAssistant(ref);
+  };
+  const closeCreate = () => {
+    void navigate({
+      to: "/bots",
+      search: (previous) => ({ ...previous, create: undefined }),
+      replace: true,
+    });
+  };
+  const firstAssistant = results.assistants[0];
+  const pinned =
+    firstAssistant?.assistant.assistantProfile?.kind === "butler" ? firstAssistant : undefined;
+  const rows = pinned ? results.assistants.slice(1) : results.assistants;
+  const renderAssistantRow = (group: AssistantGroup) => (
+    <AssistantRow
+      key={group.assistant.id}
+      group={group}
+      selected={group.assistant.id === selectedAssistant?.id}
+      onOpen={() =>
+        void navigate({
+          to: "/bots",
+          search: { host: group.assistant.environmentId, assistant: group.assistant.id },
+        })
+      }
+    />
+  );
 
   return (
-    <SidebarInset className="h-dvh min-w-0 overflow-hidden">
-      <WorkspacePageHeader electron={isElectron}>
-        {threadRef && (
-          <div className="md:hidden">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t("Back to assistants")}
-              onClick={() =>
-                void navigate({ to: "/bots", search: { host: environmentId ?? undefined } })
-              }
-            >
-              <ArrowLeftIcon />
-            </Button>
-          </div>
+    <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
+      <WorkspacePageHeader electron={isElectron} className="max-sm:gap-1.5">
+        {singlePane && selectedRef && (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={t("Back to assistants")}
+            onClick={() =>
+              void navigate({ to: "/bots", search: { host: environmentId ?? undefined } })
+            }
+          >
+            <ArrowLeftIcon />
+          </Button>
         )}
-        <h1 className="truncate text-sm font-semibold">{t("Assistant messages")}</h1>
-        {environments.size > 1 && (
-          <div className="max-w-40">
+        <h1 className="min-w-0 truncate text-sm font-semibold">{t("Assistant messages")}</h1>
+        {environments.length > 1 && (
+          <div className="min-w-0 max-w-24 sm:max-w-40 [&_[data-slot=select-trigger]]:max-w-full">
             <Select
               value={environmentId}
               onValueChange={(host) =>
                 void navigate({ to: "/bots", search: { host: host ?? undefined } })
               }
             >
-              <SelectTrigger size="compact" aria-label={t("Environment")}>
+              <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
                 <SelectValue>{environment?.label}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
-                {[...environments.keys()].map((id) => (
-                  <EnvironmentOption key={id} environmentId={id} />
+                {environments.map(({ environmentId: id, label }) => (
+                  <SelectItem key={id} value={id}>
+                    {label}
+                  </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
           </div>
         )}
-        <div className="ml-auto">
+        <div className="ml-auto shrink-0">
           <Button
             size="sm"
-            disabled={!canCreate || environment?.connection.phase !== "connected"}
+            disabled={!canCreate}
             onClick={() => void navigate({ to: "/bots", search: { ...search, create: true } })}
           >
             <PlusIcon />
@@ -360,80 +501,146 @@ export function AssistantHubPage() {
       <div className="flex min-h-0 flex-1 border-t">
         <div
           className={cn(
-            "min-h-0 w-full shrink-0 overflow-auto p-3 md:block md:w-80 md:border-r",
-            threadRef !== null && "hidden",
+            "min-h-0 w-full shrink-0 overflow-auto p-3 lg:block lg:w-72 lg:border-r xl:w-[21rem]",
+            selectedRef !== null && "hidden",
           )}
         >
-          <div className="relative mb-2">
-            <Input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("Search assistants")}
-              aria-label={t("Search assistants")}
-            />
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+            <ToggleGroup
+              value={[filter]}
+              onValueChange={([value]) => {
+                const next = ASSISTANT_FILTERS.find((item) => item === value);
+                if (next) setFilter(next);
+              }}
+              aria-label={t("Assistant messages")}
+            >
+              {ASSISTANT_FILTERS.map((item) => (
+                <Toggle key={item} value={item}>
+                  {t(item)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={t("Search assistants and tasks")}
+              aria-expanded={searching}
+              onClick={() => {
+                setSearching(!searching);
+                if (searching) setQuery("");
+              }}
+            >
+              <SearchIcon />
+            </Button>
           </div>
-          {results.map((item) => (
-            <AssistantRow
-              key={scopedThreadKey(scopeThreadRef(item.environmentId, item.id))}
-              thread={item}
-              selected={item.id === selected?.id}
-              onOpen={() =>
-                void navigate({
-                  to: "/bots",
-                  search: { host: item.environmentId, assistant: item.id },
-                })
-              }
-            />
-          ))}
-          {results.length === 0 && (
-            <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-              {query.trim() ? t("No matching assistants") : t("No assistants yet")}
-            </p>
+          {searching && (
+            <div className="mb-2">
+              <Input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("Search assistants and tasks")}
+                aria-label={t("Search assistants and tasks")}
+              />
+            </div>
           )}
+          <div className="space-y-2">
+            {pinned && renderAssistantRow(pinned)}
+            {showPresets && (
+              <QuickAddAssistants
+                installed={installed}
+                enabled={canCreate && !!defaultModel}
+                creating={creating}
+                onAdd={(preset) => void quickAdd(preset)}
+              />
+            )}
+            {rows.map(renderAssistantRow)}
+            {results.tasks.map(({ thread, assistant }) => (
+              <DelegatedTaskRow
+                key={assistantThreadKey(thread)}
+                thread={thread}
+                assistant={assistant}
+              />
+            ))}
+          </div>
+          {filter !== "Assistant" && (
+            <TaskFamilyState
+              roots={taskRoots}
+              empty={filter === "Delegated tasks" && !query.trim() && results.tasks.length === 0}
+            />
+          )}
+          {query.trim() && results.assistants.length === 0 && results.tasks.length === 0 ? (
+            <p className="px-3 py-5 text-sm text-muted-foreground">
+              {t("No matching assistants or tasks")}
+            </p>
+          ) : !showPresets && filter !== "Delegated tasks" && results.assistants.length === 0 ? (
+            <p className="px-3 py-5 text-sm text-muted-foreground">{t("No assistants yet")}</p>
+          ) : null}
         </div>
         <div
-          className={cn(
-            "relative min-h-0 min-w-0 flex-1",
-            threadRef === null ? "hidden md:grid md:place-items-center" : "flex",
-          )}
+          className={cn("min-h-0 min-w-0 flex-1 flex-col", selected ? "flex" : "hidden lg:flex")}
         >
-          {threadRef ? (
-            <ThreadRouteView
-              key={scopedThreadKey(threadRef)}
-              target={{ kind: "server", threadRef }}
-              embeddedInPage
+          {selected && selectedAssistant ? (
+            <AssistantConversation
+              key={assistantThreadKey(selectedAssistant)}
+              assistant={selectedAssistant}
+              history={selected.history}
+              selectedId={search.conversation}
+              isDefault={selectedAssistant.id === butler?.assistant.id}
+              supported={supported}
+              canOperate={canEdit}
+              onSelect={(id) => {
+                const location = router.state.location;
+                if (
+                  location.pathname !== "/bots" ||
+                  (location.search.host ?? initialEnvironmentId) !== selectedAssistant.environmentId
+                )
+                  return;
+                if (
+                  location.search.assistant !== search.assistant ||
+                  location.search.conversation !== search.conversation
+                )
+                  return;
+                void navigate({
+                  to: "/bots",
+                  search: {
+                    host: selectedAssistant.environmentId,
+                    assistant: selectedAssistant.id,
+                    conversation: id,
+                  },
+                });
+              }}
             />
           ) : (
-            <div className="grid justify-items-center gap-2 px-6 text-center text-muted-foreground">
-              <SearchIcon className="size-5" aria-hidden />
-              <p className="text-sm">{t("Choose an assistant to open its conversation")}</p>
-            </div>
+            <p className="m-auto px-6 text-center text-sm text-muted-foreground">
+              {t("Choose an assistant to open its conversation")}
+            </p>
           )}
         </div>
       </div>
       {search.create && environmentId && canCreate && (
-        <CreateAssistantDialog
-          key={environmentId}
-          environmentId={environmentId}
-          canCreateButler={!assistants.some((item) => item.assistantProfile?.kind === "butler")}
-          onClose={() =>
-            void navigate({ to: "/bots", search: { ...search, create: undefined }, replace: true })
-          }
-          onCreated={(ref) =>
-            void navigate({
-              to: "/bots",
-              search: { host: ref.environmentId, assistant: ref.threadId },
-              replace: true,
-            })
-          }
-        />
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeCreate();
+          }}
+        >
+          <DialogPopup>
+            <DialogTitle>{t("New assistant")}</DialogTitle>
+            <AssistantProfileForm
+              key={environmentId}
+              environmentId={environmentId}
+              canCreateButler={!butler}
+              canSave={canCreate}
+              onClose={closeCreate}
+              onSave={async (draft) => {
+                const ref = await createAssistant(environmentId, draft);
+                if (ref) goToAssistant(ref);
+              }}
+            />
+          </DialogPopup>
+        </Dialog>
       )}
     </SidebarInset>
   );
-}
-
-function EnvironmentOption({ environmentId }: { environmentId: EnvironmentId }) {
-  const environment = useEnvironment(environmentId);
-  return <SelectItem value={environmentId}>{environment?.label ?? environmentId}</SelectItem>;
 }

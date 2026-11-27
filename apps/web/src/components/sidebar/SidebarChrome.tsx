@@ -411,7 +411,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           {!compactSidebar ? (
             <SidebarUtilityItem
               icon={<LayoutGridIcon />}
-              label={overviewT("Panoramic overview")}
+              label={overviewT("Panoramic board")}
               onClick={handleOverviewClick}
             />
           ) : null}
@@ -512,7 +512,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   }}
                 >
                   <LayoutGridIcon />
-                  <span>{overviewT("Panoramic overview")}</span>
+                  <span>{overviewT("Panoramic board")}</span>
                 </Button>
               ) : null}
               {legacySidebarEnabled ? (

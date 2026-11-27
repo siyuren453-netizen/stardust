@@ -5,9 +5,8 @@ import { isChineseLocale } from "~/i18n/customLocale";
 
 const OVERVIEW_ZH_CN = {
   // Entry points & page title
-  Overview: "总览",
-  "Panoramic overview": "全景总览",
-  "Threads board": "线程全景",
+  "Panoramic board": "全景看板",
+  Threads: "会话",
   "Swarm collaboration": "Swarm 协作看板",
 
   // 4-column status headers & badges

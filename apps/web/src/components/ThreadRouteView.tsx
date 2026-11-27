@@ -6,7 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 
 import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
@@ -58,11 +58,11 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 export function ThreadRouteView({
   target,
   background = false,
-  embeddedInPage = false,
+  assistantConversation,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
-  embeddedInPage?: boolean;
+  assistantConversation?: ComponentProps<typeof ChatView>["assistantConversation"];
 }) {
   const navigate = useNavigate();
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -232,12 +232,13 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
-        reserveTitleBarControlInset={!embeddedInPage}
+        reserveTitleBarControlInset={assistantConversation === undefined}
+        assistantConversation={assistantConversation}
       />
     );
   }
 
-  if (embeddedInPage) return view;
+  if (assistantConversation !== undefined) return view;
 
   return (
     <SidebarInset

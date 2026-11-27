@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { msg } from "gt-react";
 
+import { overviewText } from "../../custom/i18n/overviewText";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutLabel,
@@ -546,6 +547,7 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
 };
 
 export function commandLabel(command: KeybindingCommand, resolve: MessageResolver = m): string {
+  if (command === "panoramicBoard.open") return overviewText("Panoramic board");
   const label = COMMAND_LABELS[command];
   if (label) return resolve(label);
   const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];

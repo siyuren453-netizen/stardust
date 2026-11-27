@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildProjectActionItems } from "./CommandPalette.logic";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
+import { useOverviewText } from "../custom/i18n/overviewText";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -459,6 +460,7 @@ function OpenCommandPaletteDialog(props: {
   readonly initialContext: CommandPaletteReturnContext | undefined;
 }) {
   const gt = useGT();
+  const { t: overviewText } = useOverviewText();
   const messages = useMessages();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -1923,6 +1925,18 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:panoramic-board",
+    searchTerms: ["panoramic", "board", "overview", overviewText("Panoramic board")],
+    title: overviewText("Panoramic board"),
+    icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "panoramicBoard.open",
+    run: async () => {
+      await navigate({ to: "/overview" });
     },
   });
 

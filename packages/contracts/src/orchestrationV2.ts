@@ -498,10 +498,24 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+const AssistantPreset = Schema.Literals([
+  "butler",
+  "intelligence",
+  "development",
+  "design",
+  "writing",
+  "slides",
+  "research",
+]);
+export type AssistantPreset = typeof AssistantPreset.Type;
+
 export const AssistantProfile = Schema.Struct({
   kind: Schema.Literals(["assistant", "butler"]),
   role: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   instructions: Schema.String.check(Schema.isMaxLength(4000)),
+  preset: Schema.optionalKey(AssistantPreset),
+  references: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
+  rules: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000))),
 });
 export type AssistantProfile = typeof AssistantProfile.Type;
 
@@ -516,6 +530,7 @@ export function assistantMentionAtStart(
 
 export const OrchestrationV2AppThread = Schema.Struct({
   assistantProfile: Schema.optionalKey(AssistantProfile),
+  assistantConversationOf: Schema.optionalKey(ThreadId),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -2462,8 +2477,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     Schema.Struct({
       kind: AssistantProfile.fields.kind,
       role: AssistantProfile.fields.role,
+      preset: AssistantProfile.fields.preset,
     }),
   ),
+  assistantConversationOf: OrchestrationV2AppThread.fields.assistantConversationOf,
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -3377,6 +3394,7 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.create"),
     assistantProfile: OrchestrationV2AppThread.fields.assistantProfile,
+    assistantConversationOf: OrchestrationV2AppThread.fields.assistantConversationOf,
     continuationOfThreadId: Schema.optional(ThreadId),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
@@ -3542,6 +3560,15 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.metadata.update"),
     commandId: CommandId,
     threadId: ThreadId,
+    assistantSettings: Schema.optionalKey(
+      Schema.Struct({
+        role: Schema.optionalKey(AssistantProfile.fields.role),
+        instructions: Schema.optionalKey(AssistantProfile.fields.instructions),
+        references: AssistantProfile.fields.references,
+        rules: AssistantProfile.fields.rules,
+        modelSelection: Schema.optionalKey(ModelSelection),
+      }),
+    ),
     title: Schema.optional(TrimmedNonEmptyString),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(GitRefName)),

@@ -132,6 +132,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1752,6 +1753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const assistantPresetLock = yield* Semaphore.make(1);
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -4336,6 +4338,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    const assistantId = command.assistantConversationOf;
+    const assistant = assistantId === undefined ? null : yield* findThread(assistantId);
+    if (
+      assistantId !== undefined &&
+      (assistant?.assistantProfile === undefined ||
+        assistant.deletedAt !== null ||
+        assistant.archivedAt !== null ||
+        assistant.projectId !== command.projectId ||
+        command.assistantProfile !== undefined ||
+        command.continuationOfThreadId !== undefined ||
+        command.linkOrigin !== undefined)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A new assistant conversation requires an available assistant in the same project.",
+      });
+    }
+    const profile = command.assistantProfile;
+    if (
+      profile?.preset !== undefined &&
+      (profile.preset === "butler") !== (profile.kind === "butler")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The assistant preset must match the assistant kind.",
+      });
+    }
+    const preset = profile?.kind === "butler" ? "butler" : profile?.preset;
+    if (
+      preset !== undefined &&
+      (yield* projectionStore.hasActiveAssistantPreset(preset).pipe(mapDispatchError(command)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This assistant preset is already installed.",
+      });
+    }
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const continuationSource =
@@ -4363,6 +4406,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const thread: OrchestrationV2AppThread = {
+      ...(assistantId === undefined ? {} : { assistantConversationOf: assistantId }),
       ...(continuationSource === null ? {} : { continuedFromThreadId: continuationSource.id }),
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -4376,8 +4420,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             assistantProfile: command.assistantProfile,
             autoSettleDisabledAt: now,
           }),
-      providerInstanceId: command.modelSelection.instanceId,
-      modelSelection: command.modelSelection,
+      providerInstanceId: assistant?.modelSelection.instanceId ?? command.modelSelection.instanceId,
+      modelSelection: assistant?.modelSelection ?? command.modelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       branch: command.branch,
@@ -4393,7 +4437,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
-        rootThreadId: command.threadId,
+        rootThreadId: assistant?.id ?? command.threadId,
         ...(command.workflowRun === undefined ? {} : { workflowStep: true }),
       },
       forkedFrom: null,
@@ -4765,6 +4809,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
+    const assistantSettings =
+      command.type === "thread.metadata.update" ? command.assistantSettings : undefined;
+    if (
+      assistantSettings !== undefined &&
+      (thread.assistantProfile === undefined || thread.archivedAt !== null)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Settings can only be changed on an available assistant.",
+      });
+    }
     if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
@@ -5073,10 +5129,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    const requestedModel =
+      command.type === "thread.model-selection.set" || command.type === "provider.switch"
+        ? command.modelSelection
+        : assistantSettings?.modelSelection;
     const needsProviderState =
       command.type === "thread.runtime-mode.set" ||
-      command.type === "thread.model-selection.set" ||
-      command.type === "provider.switch" ||
+      requestedModel !== undefined ||
       command.type === "thread.archive" ||
       command.type === "thread.settle" ||
       (command.type === "thread.metadata.update" &&
@@ -5084,23 +5143,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.worktreePath !== thread.worktreePath);
     const providerContext = needsProviderState
       ? yield* projectionStore
-          .getThreadProviderContext(
-            command.threadId,
-            command.type === "thread.model-selection.set" || command.type === "provider.switch"
-              ? command.modelSelection.instanceId
-              : undefined,
-          )
+          .getThreadProviderContext(command.threadId, requestedModel?.instanceId)
           .pipe(mapDispatchError(command))
       : null;
     const providerSwitchPlan =
-      command.type === "thread.model-selection.set" || command.type === "provider.switch"
+      requestedModel !== undefined &&
+      (command.type === "thread.model-selection.set" ||
+        command.type === "provider.switch" ||
+        command.type === "thread.metadata.update")
         ? yield* Effect.gen(function* () {
-            yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
+            yield* providerAdapters.get(requestedModel.instanceId).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestratorProviderAdapterError({
                     commandId: command.commandId,
-                    providerInstanceId: command.modelSelection.instanceId,
+                    providerInstanceId: requestedModel.instanceId,
                     cause,
                   }),
               ),
@@ -5108,7 +5165,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const plan = yield* providerSwitchService
               .plan({
                 projection: providerContext!,
-                targetModelSelection: command.modelSelection,
+                targetModelSelection: requestedModel,
               })
               .pipe(mapDispatchError(command));
             if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
@@ -5461,6 +5518,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.metadata.update": {
+          const { modelSelection, ...profileChanges } = command.assistantSettings ?? {};
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
@@ -5480,6 +5538,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   };
           return {
             ...thread,
+            ...(command.assistantSettings !== undefined && thread.assistantProfile !== undefined
+              ? { assistantProfile: { ...thread.assistantProfile, ...profileChanges } }
+              : {}),
+            ...(modelSelection === undefined
+              ? {}
+              : { modelSelection, providerInstanceId: modelSelection.instanceId }),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
@@ -5918,6 +5982,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.metadata.update":
+          if (requestedModel !== undefined) {
+            return thread.providerInstanceId === requestedModel.instanceId
+              ? ("thread.model-selection-updated" as const)
+              : ("thread.provider-switched" as const);
+          }
+          return "thread.metadata-updated" as const;
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
         case "thread.pull-request.link":
@@ -5954,7 +6024,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
     if (
-      command.type === "thread.model-selection.set" &&
+      command.type !== "provider.switch" &&
+      requestedModel !== undefined &&
       providerSwitchPlan !== null &&
       !providerSwitchPlan.instanceChanged &&
       providerSwitchPlan.releaseProviderSessionIds.length === 0
@@ -5985,7 +6056,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 type: "provider-session.apply-model-selection",
                 providerSessionId,
                 providerThreadId: providerThread.id,
-                modelSelection: command.modelSelection,
+                modelSelection: requestedModel,
               },
             } satisfies PendingOrchestrationEffectV2,
           ]);
@@ -6141,7 +6212,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? "Thread archived."
                     : command.type === "thread.settle"
                       ? "Thread settled."
-                      : command.type === "thread.metadata.update"
+                      : command.type === "thread.metadata.update" && requestedModel === undefined
                         ? "Workspace changed."
                         : command.type === "thread.runtime-mode.set"
                           ? "Runtime mode changed."
@@ -6160,7 +6231,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? "Thread archived."
                     : command.type === "thread.settle"
                       ? "Thread settled."
-                      : command.type === "thread.metadata.update"
+                      : command.type === "thread.metadata.update" && requestedModel === undefined
                         ? "Workspace changed."
                         : command.type === "thread.runtime-mode.set"
                           ? "Runtime mode changed."
@@ -17377,6 +17448,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const dispatchCommand = dispatchWithReceiptEffect(command);
     const dispatch = threadDispatch.withLock(commandThreadId(command), dispatchCommand);
+    if (
+      command.type === "thread.create" &&
+      command.assistantConversationOf !== undefined &&
+      command.assistantConversationOf !== command.threadId &&
+      (yield* findThread(command.assistantConversationOf))?.assistantProfile !== undefined &&
+      (yield* findThread(command.threadId)) === null
+    ) {
+      return yield* threadDispatch.withLock(command.assistantConversationOf, dispatch);
+    }
+    if (
+      command.type === "thread.create" &&
+      (command.assistantProfile?.preset !== undefined ||
+        command.assistantProfile?.kind === "butler")
+    ) {
+      return yield* assistantPresetLock.withPermits(1)(dispatch);
+    }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.

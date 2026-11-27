@@ -93,7 +93,6 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Show orchestrator shortcut in top quick bar": "在左侧顶部快捷栏显示总控管家入口",
   "Open orchestrator": "打开总控管家",
   "Open group rooms": "打开群聊房间",
-  "Panoramic overview": "全景总览",
 
   // Master Orchestrator page
   "Master orchestrator subtitle": "绑定常驻总控主线程，一眼掌握跨项目态势并一键派发指令",
@@ -141,7 +140,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Status idle": "空闲",
   "Quote into command": "引用到指令",
   "Quoted into command": "已插入到下方指令框",
-  "More threads count": "还有 {count} 条活跃线程，可前往全景总览查看",
+  "More threads count": "还有 {count} 条活跃会话，可前往全景看板查看",
 
   // Quick dispatch composer & templates
   "Quick command dispatch": "直接给总控发指令",
@@ -337,7 +336,7 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "Status running": "Running",
   "Status error": "Error",
   "Status idle": "Idle",
-  "More threads count": "{count} more active threads. Open Panoramic overview to inspect all.",
+  "More threads count": "{count} more active threads. Open Panoramic board to inspect all.",
   "Quick command placeholder":
     "Write an instruction for the master thread, or click a template below…",
   "Sending to master": "Sending…",

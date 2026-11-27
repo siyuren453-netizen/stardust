@@ -94,6 +94,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 
 export interface CreateThreadInput extends CommandMetadata {
   readonly assistantProfile?: OrchestrationV2AppThread["assistantProfile"];
+  readonly assistantConversationOf?: ThreadId;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -154,6 +155,10 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly assistantSettings?: Extract<
+    OrchestrationV2Command,
+    { readonly type: "thread.metadata.update" }
+  >["assistantSettings"];
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
@@ -516,6 +521,9 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     title: input.title,
     ...(input.assistantProfile === undefined ? {} : { assistantProfile: input.assistantProfile }),
     ...(input.assistantProfile === undefined ? {} : { titleRenamed: true }),
+    ...(input.assistantConversationOf === undefined
+      ? {}
+      : { assistantConversationOf: input.assistantConversationOf }),
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
@@ -735,6 +743,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
     let result = null;
     if (
       input.title !== undefined ||
+      input.assistantSettings !== undefined ||
       input.branch !== undefined ||
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
@@ -747,6 +756,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId,
         threadId: input.threadId,
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.assistantSettings === undefined
+          ? {}
+          : { assistantSettings: input.assistantSettings }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),

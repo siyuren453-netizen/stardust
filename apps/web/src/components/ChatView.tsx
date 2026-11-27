@@ -158,6 +158,7 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy"
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
+  type ReactNode,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
   use,
@@ -478,6 +479,7 @@ type ChatViewProps =
       threadId: ThreadId;
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
+      assistantConversation?: { header: ReactNode; name: string; greeting: ReactNode } | undefined;
       forceExpandedMobileComposer?: boolean;
       /** A side chat borrows its parent's inspector. A split chat has its own. */
       embedded?: SideChatParentPanel | "split";
@@ -489,6 +491,7 @@ type ChatViewProps =
       threadId: ThreadId;
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
+      assistantConversation?: never;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
       routeKind: "draft";
@@ -508,6 +511,7 @@ export default function ChatView(props: ChatViewProps) {
     routeKind,
     onDiffPanelOpen,
     reserveTitleBarControlInset = true,
+    assistantConversation,
     forceExpandedMobileComposer = false,
     embedded: embedding,
   } = props;
@@ -3786,13 +3790,15 @@ export default function ChatView(props: ChatViewProps) {
         data-chat-column
         style={
           {
-            "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
+            "--chat-header-height":
+              embedded || assistantConversation ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {embedded ? null : (
+        {assistantConversation?.header}
+        {embedded || assistantConversation ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -3882,7 +3888,8 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
-              {embedded ? null : <StardustParticles busy={isWorking} />}
+              {embedded || assistantConversation ? null : <StardustParticles busy={isWorking} />}
+              {timelineEmpty && !threadDetailLoading ? assistantConversation?.greeting : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   approvalsInTaskTrail={taskTrail !== null}
@@ -3949,9 +3956,10 @@ export default function ChatView(props: ChatViewProps) {
                   runs={serverProjection?.runs ?? EMPTY_RUNS}
                   providers={providerStatuses}
                   assistantName={
-                    serverProjection?.thread.assistantProfile
+                    assistantConversation?.name ??
+                    (serverProjection?.thread.assistantProfile
                       ? serverProjection.thread.title
-                      : undefined
+                      : undefined)
                   }
                   latestRun={activeActivityRun}
                   usageLimitRunId={usageLimitRunId}
@@ -3997,7 +4005,9 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  hideEmptyPlaceholder={
+                    isDraftHeroState || threadDetailLoading || assistantConversation !== undefined
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined

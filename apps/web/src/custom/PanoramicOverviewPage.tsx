@@ -495,15 +495,18 @@ export function PanoramicOverviewPage() {
         {/* Top bar */}
         <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <h1 className="hidden items-center gap-1.5 text-sm font-semibold text-foreground sm:inline-flex">
-              <LayoutGridIcon className="size-4 shrink-0 text-primary" />
-              <span className="truncate">{t("Panoramic overview")}</span>
+            <h1
+              className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
+              title={t("Panoramic board")}
+            >
+              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary sm:block" />
+              <span className="truncate">{t("Panoramic board")}</span>
             </h1>
 
             {/* Dual view switch */}
             <div
               role="tablist"
-              aria-label={t("Panoramic overview")}
+              aria-label={t("Panoramic board")}
               className="[-webkit-app-region:no-drag] inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-card/65 p-0.5"
             >
               <button
@@ -522,7 +525,7 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <LayersIcon className="size-3.5 shrink-0" />
-                <span>{t("Threads board")}</span>
+                <span>{t("Threads")}</span>
                 <Badge size="sm" variant={activeThreadCount > 0 ? "info" : "secondary"}>
                   {dashboard.totalVisibleThreads}
                 </Badge>
@@ -544,7 +547,7 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <UsersIcon className="size-3.5 shrink-0" />
-                <span>{t("Swarm collaboration")}</span>
+                <span className="sr-only sm:not-sr-only">{t("Swarm collaboration")}</span>
                 <Badge size="sm" variant={swarmCount > 0 ? "success" : "secondary"}>
                   {swarmCount}
                 </Badge>
@@ -606,7 +609,7 @@ export function PanoramicOverviewPage() {
 
               <div
                 role="group"
-                aria-label={t("Threads board")}
+                aria-label={t("Threads")}
                 className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-background/80 p-0.5"
               >
                 <button
