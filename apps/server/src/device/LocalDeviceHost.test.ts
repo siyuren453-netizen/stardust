@@ -44,6 +44,7 @@ const agentFixture = Effect.fn("agentFixture")(function* (
   avdOutput: ProcessRunner.ProcessRunOutput = processOutput(0),
   previousDaemon?: typeof LocalDeviceHost.__testing.AgentDeviceDaemonFile.Type,
   environment?: NodeJS.ProcessEnv,
+  previousWindowsHub?: { readonly pid: number; readonly port: number; readonly entryPath: string },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -75,11 +76,15 @@ const agentFixture = Effect.fn("agentFixture")(function* (
     yield* fs.makeDirectory(stateDir, { recursive: true });
     yield* fs.writeFileString(path.join(stateDir, "daemon.json"), JSON.stringify(previousDaemon));
   }
+  if (previousWindowsHub) {
+    yield* fs.makeDirectory(stateDir, { recursive: true });
+    yield* fs.writeFileString(path.join(stateDir, "hub.json"), JSON.stringify(previousWindowsHub));
+  }
   const host = yield* LocalDeviceHost.make().pipe(
     Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
     Effect.provideService(HostProcess.Environment, environment ?? { HOME: baseDir, PATH: "" }),
     Effect.provideService(HostProcess.IsExecutable, false),
-    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Platform, previousWindowsHub ? "win32" : "darwin"),
     Effect.provideService(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) =>
@@ -162,6 +167,19 @@ const agentFixture = Effect.fn("agentFixture")(function* (
 });
 
 describe("AgentDevice startup", () => {
+  it.effect("skips ps when starting a Windows hub with a previous PID on record", () =>
+    Effect.gen(function* () {
+      const { runs } = yield* agentFixture(
+        () => Effect.succeed(processOutput(0)),
+        undefined,
+        undefined,
+        undefined,
+        { pid: process.pid, port: 12345, entryPath: "previous-hub.mjs" },
+      );
+      expect(runs.some(({ command }) => command === "ps")).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("restarts a cached daemon that no longer answers its health check", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

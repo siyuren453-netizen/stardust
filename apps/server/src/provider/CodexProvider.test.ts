@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -14,6 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexSettings, type ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import {
   applyConfiguredCodexServiceTier,
@@ -81,6 +83,9 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+              if (frame.method === "account/read") {
+                return respond(frame.id, { account: null, requiresOpenaiAuth: true });
+              }
               helper.requests.push(frame.params);
               return respond(frame.id, {
                 data: (frame.params?.cwds ?? []).map((cwd) => ({
@@ -111,6 +116,38 @@ function makeFakeCodexAppServers() {
   );
   return { helpers, spawner };
 }
+
+it.effect("closes the Windows Codex status probe without spawning pgrep", () =>
+  Effect.gen(function* () {
+    const { spawner } = makeFakeCodexAppServers();
+    const closed = yield* Deferred.make<void>();
+    let pgrepSpawned = false;
+    const observedSpawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag === "StandardCommand" && command.command === "pgrep") {
+          pgrepSpawned = true;
+          return yield* PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+          });
+        }
+        yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined));
+        return yield* spawner.spawn(command);
+      }),
+    );
+    const provider = yield* checkCodexProviderStatus(decodeCodexSettings({}), undefined, {}).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
+    );
+    assert.strictEqual(provider.auth.status, "unauthenticated");
+    yield* Deferred.await(closed);
+    assert.isFalse(pgrepSpawned);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "win32"),
+    Effect.provideService(SpawnExecutableResolution, async (command) => command),
+    Effect.provide(NodeServices.layer),
+  ),
+);
 
 it.effect("reuses one Codex skills helper per launch until it idles out", () =>
   Effect.gen(function* () {

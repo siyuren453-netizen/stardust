@@ -4,14 +4,24 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { DEFAULT_SERVER_SETTINGS, SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  SecretProviderKind,
+  VcsProcessExitError,
+} from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
+import * as GitHubRest from "./GitHubRest.ts";
+import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
 
 const TOKEN_VARIABLES = [
   "GH_TOKEN",
@@ -31,22 +41,40 @@ const hostSettings = (
 
 function harness(
   hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }> = {},
-  signedOut: ReadonlyArray<string> = [],
+  signedOut: ReadonlyArray<string | undefined> = [],
   tokens: Record<string, string> = {},
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      if (input.args[0] === "--version")
+        return TestSourceControlHost.processOutput("gh version 2.81.0");
+      if (input.args[1] === "status") {
+        const host = "github.com";
+        const accounts = signedOut.includes(undefined)
+          ? []
+          : [{ host, login: "octocat", state: "success", active: true }];
+        return TestSourceControlHost.processOutput(JSON.stringify({ hosts: { [host]: accounts } }));
+      }
       calls.push(input.args);
-      const user = input.args[input.args.indexOf("--user") + 1];
-      if (input.args.includes("--user") && user !== undefined && signedOut.includes(user)) {
-        return {
-          exitCode: ChildProcessSpawner.ExitCode(0),
-          stdout: "",
-          stderr: "",
-          stdoutTruncated: false,
-          stderrTruncated: false,
-        };
+      const user = input.args.includes("--user")
+        ? input.args[input.args.indexOf("--user") + 1]
+        : undefined;
+      if (signedOut.includes(user)) {
+        return yield* VcsProcessExitError.fromProcessExit(
+          {
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            argumentCount: input.args.length,
+          },
+          {
+            exitCode: ChildProcessSpawner.ExitCode(1),
+            stderr: "no oauth token",
+            stderrTruncated: false,
+          },
+          "command-failed",
+        );
       }
       // gh hands the enterprise variables to every host but github.com.
       const fromEnterpriseEnv = input.args.includes("github.com")
@@ -82,7 +110,7 @@ function harness(
       }),
     ),
     Layer.provide(NodeCrypto.layer),
-    Layer.provide(FileSystem.layerNoop({})),
+    Layer.provideMerge(FileSystem.layerNoop({})),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -150,6 +178,42 @@ describe("GitHubCredentials", () => {
         ["auth", "token", "--hostname", "github.com"],
       ]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("caches a signed-out gh result until it expires or CLI sign-in is detected", () => {
+    const signedOut = [undefined];
+    const { layer, calls } = harness({}, signedOut);
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const get = credentials.get("github.com");
+      expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
+      yield* TestClock.adjust("48 seconds");
+      expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
+      expect(calls).toEqual([["auth", "token", "--hostname", "github.com"]]);
+
+      yield* TestClock.adjust("132 seconds");
+      expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
+      expect(calls).toHaveLength(2);
+
+      signedOut.pop();
+      expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
+      const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          ),
+        ),
+      );
+      expect((yield* discovery.probe("/repo")).auth.status).toBe("authenticated");
+      expect(Redacted.value((yield* get).token)).toBe("active-token");
+      yield* discovery.probe("/repo");
+      expect(Redacted.value((yield* get).token)).toBe("active-token");
+      expect(calls).toHaveLength(3);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(SpawnExecutableResolution, async (command) => command),
+    );
   });
 
   it.effect("uses a token saved in Settings before GH_TOKEN and gh", () => {
