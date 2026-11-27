@@ -63,6 +63,27 @@ function present(providers: readonly ServerProvider[], phase = "connected", envi
   ]);
 }
 describe("quota topbar data", () => {
+  it.each([true, false])(
+    "keeps a blocked account visible without advertising quota (windows: %s)",
+    (hasWindows) => {
+      const original = provider();
+      const limits = original.usageLimits!;
+      const [account] = quotaAccounts(
+        present([
+          provider({
+            usageLimits: {
+              ...limits,
+              windows: hasWindows ? limits.windows : [],
+              access: { status: "creditsDepleted", checkedAt: limits.checkedAt },
+            },
+          }),
+        ]),
+      );
+      expect(account?.limits?.access?.status).toBe("creditsDepleted");
+      expect(quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES)).toBeNull();
+      expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, [account!])).toEqual([account!.id]);
+    },
+  );
   it("ignores provider probes/catalogs but refreshes quota, account and connection changes", () => {
     const select = createQuotaAccountsSelector();
     const original = provider();

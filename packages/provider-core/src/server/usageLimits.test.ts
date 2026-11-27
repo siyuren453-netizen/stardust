@@ -21,6 +21,29 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it("publishes access changes without windows and keeps their observation time across window updates", () => {
+    const denied = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt,
+      update: { windows: [], access: "creditsDepleted", canUseCredits: false },
+    });
+    expect(denied?.access).toEqual({ status: "creditsDepleted", checkedAt });
+    const nextCheck = "2026-09-03T12:00:05.000Z";
+    const windowsOnly = applyUsageLimitsUpdate({
+      previous: denied,
+      checkedAt: nextCheck,
+      update: { windows: [{ ...session, usedPercent: 5 }] },
+    });
+    expect(windowsOnly?.access).toEqual(denied?.access);
+    const recovered = applyUsageLimitsUpdate({
+      previous: windowsOnly,
+      checkedAt: nextCheck,
+      update: { windows: [], access: "allowed", canUseCredits: true },
+    });
+    expect(recovered?.access).toEqual({ status: "allowed", checkedAt: nextCheck });
+    expect(recovered?.canUseCredits).toBe(true);
+    expect(recovered?.windows).toEqual(windowsOnly?.windows);
+  });
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,
@@ -107,6 +130,14 @@ describe("applyUsageLimitsUpdate", () => {
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {
+  it("keeps the last explicit access signal when a newer probe only reports windows", () => {
+    const denied = { status: "creditsDepleted", checkedAt } as const;
+    const later = "2026-09-03T12:00:05.000Z";
+    const next = { checkedAt: later, windows: [{ ...session, usedPercent: 5 }] };
+    expect(
+      resolveUsageLimitsAfterProbe({ published: { ...published, access: denied }, probed: next }),
+    ).toEqual({ ...next, access: denied });
+  });
   it("uses read order for windows while taking metadata from the successful probe", () => {
     const live = {
       checkedAt: "2026-09-03T12:00:05.000Z",

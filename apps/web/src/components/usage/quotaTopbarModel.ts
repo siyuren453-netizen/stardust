@@ -43,7 +43,7 @@ export function quotaPins(
     )
     .filter((a) => {
       if (
-        !a.limits?.windows.length ||
+        !(a.limits?.windows.length || (a.limits?.access && a.limits.access.status !== "allowed")) ||
         a.limits.unavailable?.reason === "unsupported" ||
         drivers.has(a.driver)
       )
@@ -63,8 +63,9 @@ export function followedQuotaAccount(
   return (
     accounts.find(
       (account) =>
-        account.limits?.windows.length &&
-        account.limits.unavailable?.reason !== "unsupported" &&
+        (account.limits?.windows.length ||
+          (account.limits?.access && account.limits.access.status !== "allowed")) &&
+        account.limits?.unavailable?.reason !== "unsupported" &&
         account.instances.some(
           (instance) =>
             instance.environmentId === current.environmentId &&
@@ -96,7 +97,12 @@ export function quotaWindow(
   account: QuotaAccount,
   preferences: QuotaPreferences,
 ): ServerProviderUsageWindow | null {
-  if (account.limits?.unavailable?.reason === "unsupported") return null;
+  const access = account.limits?.access;
+  if (
+    (access && access.status !== "allowed") ||
+    account.limits?.unavailable?.reason === "unsupported"
+  )
+    return null;
   const wanted = preferences.windows[account.id];
   if (wanted) return account.limits?.windows.find((w) => `${w.kind}:${w.id}` === wanted) ?? null;
   return (

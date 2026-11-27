@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 import {
   attemptedFallbackInstanceIds,
+  codexQuotaPoolMembers,
+  codexQuotaPoolStartCandidates,
   providerFallbackCandidates,
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
@@ -82,6 +84,10 @@ function makeCodexProvider(input: {
   readonly installed?: boolean;
   readonly authenticated?: boolean;
   readonly windows?: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly zeroSpendCap?: true;
+  readonly access?: NonNullable<ServerProvider["usageLimits"]>["access"];
+  readonly canUseCredits?: boolean;
+  readonly continuationGroup?: string;
   readonly unavailable?: { readonly reason: "unsupported" | "probeFailed" };
   readonly driver?: "codex" | "claudeAgent";
 }): ServerProvider {
@@ -100,12 +106,21 @@ function makeCodexProvider(input: {
     models: [],
     slashCommands: [],
     skills: [],
-    ...(input.windows !== undefined || input.unavailable !== undefined
+    ...(input.continuationGroup === undefined
+      ? {}
+      : { continuation: { groupKey: input.continuationGroup } }),
+    ...(input.windows !== undefined ||
+    input.unavailable !== undefined ||
+    input.zeroSpendCap ||
+    input.access
       ? {
           usageLimits: {
             checkedAt: "2026-11-27T12:00:00.000Z",
             windows: [...(input.windows ?? [])],
             ...(input.unavailable ? { unavailable: input.unavailable } : {}),
+            ...(input.zeroSpendCap ? { zeroSpendCap: true } : {}),
+            ...(input.access ? { access: input.access } : {}),
+            ...(input.canUseCredits === undefined ? {} : { canUseCredits: input.canUseCredits }),
           },
         }
       : {}),
@@ -394,5 +409,170 @@ describe("rankCodexFallbackCandidates", () => {
         now,
       }),
     ).toEqual(["other-provider", "codex-no-quota-reading"]);
+  });
+});
+
+describe("Codex quota pool", () => {
+  const now = Date.parse("2026-11-27T12:00:00.000Z");
+  const nextReset = "2026-11-27T13:00:00.000Z";
+
+  const session = (usedPercent: number, resetsAt = nextReset): ServerProviderUsageWindow => ({
+    id: "primary",
+    kind: "session",
+    label: "Session",
+    usedPercent,
+    resetsAt,
+  });
+
+  it("only includes enabled, available, authenticated Codex accounts in the same continuation group", () => {
+    const group = "codex-shared";
+    const member = makeCodexProvider({ instanceId: "member", continuationGroup: group });
+    const noGroup = makeCodexProvider({ instanceId: "no-group" });
+    const providers: ReadonlyArray<ServerProvider> = [
+      { ...member, instanceId: id("source") },
+      member,
+      noGroup,
+      { ...member, instanceId: id("foreign-group"), continuation: { groupKey: "codex-isolated" } },
+      makeCodexProvider({
+        instanceId: "other-driver",
+        continuationGroup: group,
+        driver: "claudeAgent",
+      }),
+      { ...member, instanceId: id("disabled"), enabled: false },
+      { ...member, instanceId: id("not-installed"), installed: false },
+      { ...member, instanceId: id("signed-out"), auth: { status: "unauthenticated" } },
+      { ...member, instanceId: id("unknown-auth"), auth: { status: "unknown" } },
+      {
+        ...member,
+        instanceId: id("unavailable"),
+        availability: "unavailable",
+        enabled: false,
+        installed: false,
+      },
+    ];
+
+    expect(codexQuotaPoolMembers(id("source"), providers)).toEqual([member.instanceId]);
+    expect(codexQuotaPoolMembers(noGroup.instanceId, providers)).toEqual([]);
+    expect(codexQuotaPoolMembers(id("other-driver"), providers)).toEqual([]);
+  });
+
+  it("switches at the threshold only to accounts with better known quota", () => {
+    const providers = [
+      makeCodexProvider({ instanceId: "source", windows: [session(90)] }),
+      makeCodexProvider({ instanceId: "equal", windows: [session(90)] }),
+      makeCodexProvider({ instanceId: "worse", windows: [session(95)] }),
+      makeCodexProvider({ instanceId: "unknown-quota" }),
+      makeCodexProvider({ instanceId: "better", windows: [session(50)] }),
+      makeCodexProvider({ instanceId: "blocked-better", windows: [session(5)] }),
+    ];
+    const input = {
+      sourceInstanceId: id("source"),
+      candidates: providers.slice(1).map((provider) => provider.instanceId),
+      providers,
+      blockedInstanceIds: new Set([id("blocked-better")]),
+      now,
+    };
+
+    expect(codexQuotaPoolStartCandidates({ ...input, threshold: 90 })).toEqual([id("better")]);
+    expect(codexQuotaPoolStartCandidates({ ...input, threshold: 95 })).toEqual([]);
+    expect(codexQuotaPoolStartCandidates({ ...input, threshold: 100 })).toEqual([]);
+  });
+
+  it.each([
+    {
+      cause: "a full quota window",
+      source: makeCodexProvider({ instanceId: "source", windows: [session(100)] }),
+      blocked: false,
+    },
+    {
+      cause: "a zero spend cap",
+      source: makeCodexProvider({ instanceId: "source", zeroSpendCap: true }),
+      blocked: false,
+    },
+    {
+      cause: "a recent quota failure",
+      source: makeCodexProvider({ instanceId: "source", windows: [session(5)] }),
+      blocked: true,
+    },
+  ])("switches before starting when the source is blocked by $cause", ({ source, blocked }) => {
+    const alternatives = [
+      makeCodexProvider({ instanceId: "available", windows: [session(50)] }),
+      makeCodexProvider({ instanceId: "blocked-alternative", windows: [session(0)] }),
+      makeCodexProvider({ instanceId: "exhausted-alternative", windows: [session(100)] }),
+      makeCodexProvider({
+        instanceId: "reset-alternative",
+        windows: [session(100, "2026-11-27T12:00:00.000Z")],
+      }),
+    ];
+    expect(
+      codexQuotaPoolStartCandidates({
+        sourceInstanceId: source.instanceId,
+        candidates: alternatives.map((provider) => provider.instanceId),
+        providers: [source, ...alternatives],
+        blockedInstanceIds: new Set([
+          id("blocked-alternative"),
+          ...(blocked ? [source.instanceId] : []),
+        ]),
+        threshold: 100,
+        now,
+      }),
+    ).toEqual([id("reset-alternative"), id("available")]);
+  });
+
+  it("keeps the source account after its exhausted window resets", () => {
+    const source = makeCodexProvider({ instanceId: "source", windows: [session(100)] });
+    const other = makeCodexProvider({ instanceId: "other", windows: [session(10)] });
+
+    expect(
+      codexQuotaPoolStartCandidates({
+        sourceInstanceId: source.instanceId,
+        candidates: [other.instanceId],
+        providers: [source, other],
+        blockedInstanceIds: new Set(),
+        threshold: 90,
+        now: Date.parse(nextReset),
+      }),
+    ).toEqual([]);
+  });
+
+  it("excludes explicit account blocks and puts balance-funded accounts behind plan quota", () => {
+    const checkedAt = "2026-11-27T12:00:00.000Z";
+    const source = makeCodexProvider({
+      instanceId: "source",
+      windows: [session(5)],
+      access: { checkedAt, status: "creditsDepleted" },
+    });
+    const balance = makeCodexProvider({
+      instanceId: "balance",
+      windows: [session(100, "2026-11-27T13:00:00.000Z")],
+      access: { checkedAt, status: "allowed" },
+      canUseCredits: true,
+    });
+    const restricted = makeCodexProvider({
+      instanceId: "restricted",
+      windows: [session(5)],
+      access: { checkedAt, status: "spendLimitReached" },
+      canUseCredits: true,
+    });
+    const plan = makeCodexProvider({ instanceId: "plan", windows: [session(98)] });
+    const candidates = [balance, restricted, plan];
+    const input = {
+      sourceInstanceId: source.instanceId,
+      providers: [source, ...candidates],
+      candidates: candidates.map((provider) => provider.instanceId),
+      now,
+    };
+    expect(rankCodexFallbackCandidates(input)).toEqual([plan.instanceId, balance.instanceId]);
+    expect(
+      codexQuotaPoolStartCandidates({ ...input, blockedInstanceIds: new Set(), threshold: 100 }),
+    ).toEqual([plan.instanceId, balance.instanceId]);
+    expect(
+      codexQuotaPoolStartCandidates({
+        ...input,
+        sourceInstanceId: balance.instanceId,
+        blockedInstanceIds: new Set(),
+        threshold: 100,
+      }),
+    ).toEqual([]);
   });
 });

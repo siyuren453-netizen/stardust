@@ -117,7 +117,10 @@ function evaluateCodexFallbackHealth(
       soonestResetMs: null,
     };
   }
-  if (limits?.zeroSpendCap === true) {
+  if (
+    limits?.zeroSpendCap === true ||
+    (limits?.access !== undefined && limits.access.status !== "allowed")
+  ) {
     return {
       instanceId: provider.instanceId,
       explicitIndex,
@@ -187,7 +190,7 @@ function evaluateCodexFallbackHealth(
     explicitIndex,
     providerOrder,
     available: true,
-    exhausted,
+    exhausted: exhausted && limits.canUseCredits !== true,
     quotaKnown: true,
     healthy: !exhausted && 100 - minRemaining < CODEX_SAFETY_THRESHOLD_PERCENT,
     bottleneckRemainingPercent: minRemaining,
@@ -270,15 +273,18 @@ export function rankCodexFallbackCandidates(
   const ranked: ProviderInstanceId[] = [];
   const knownHealthy: CodexFallbackHealth[] = [];
   const knownTight: CodexFallbackHealth[] = [];
+  const creditOverage: CodexFallbackHealth[] = [];
   const unknownQuota: ProviderInstanceId[] = [];
   const flushCodexSegment = () => {
     ranked.push(
       ...orderKnownCodexCandidates(knownHealthy).map((entry) => entry.instanceId),
       ...orderKnownCodexCandidates(knownTight).map((entry) => entry.instanceId),
+      ...orderKnownCodexCandidates(creditOverage).map((entry) => entry.instanceId),
       ...unknownQuota,
     );
     knownHealthy.length = 0;
     knownTight.length = 0;
+    creditOverage.length = 0;
     unknownQuota.length = 0;
   };
 
@@ -296,11 +302,58 @@ export function rankCodexFallbackCandidates(
     const health = evaluateCodexFallbackHealth(match.provider, index, match.order, now);
     if (!health.available || health.exhausted) continue;
     if (!health.quotaKnown) unknownQuota.push(instanceId);
+    else if (health.bottleneckRemainingPercent === 0) creditOverage.push(health);
     else if (health.healthy) knownHealthy.push(health);
     else knownTight.push(health);
   }
   flushCodexSegment();
   return ranked;
+}
+
+export function codexQuotaPoolMembers(
+  sourceInstanceId: ProviderInstanceId,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ProviderInstanceId> {
+  const source = providers.find((provider) => provider.instanceId === sourceInstanceId);
+  const groupKey = source?.continuation?.groupKey;
+  if (source?.driver !== "codex" || groupKey === undefined) return [];
+  return providers
+    .filter(
+      (provider) =>
+        provider.instanceId !== sourceInstanceId &&
+        provider.driver === "codex" &&
+        provider.continuation?.groupKey === groupKey &&
+        provider.auth.status === "authenticated" &&
+        isFallbackProviderAvailable(provider),
+    )
+    .map((provider) => provider.instanceId);
+}
+
+export function codexQuotaPoolStartCandidates(
+  input: RankCodexFallbackCandidatesInput & {
+    readonly blockedInstanceIds: ReadonlySet<ProviderInstanceId>;
+    readonly threshold: number;
+  },
+): ReadonlyArray<ProviderInstanceId> {
+  const source = input.providers.find((provider) => provider.instanceId === input.sourceInstanceId);
+  if (source === undefined) return [];
+  const current = evaluateCodexFallbackHealth(source, 0, 0, input.now);
+  const exhausted = current.exhausted || input.blockedInstanceIds.has(input.sourceInstanceId);
+  const remaining = current.bottleneckRemainingPercent;
+  if (
+    !exhausted &&
+    (remaining === null || input.threshold === 100 || 100 - remaining < input.threshold)
+  )
+    return [];
+  const candidates = input.candidates.filter((instanceId) => {
+    if (input.blockedInstanceIds.has(instanceId)) return false;
+    if (exhausted || remaining === null) return true;
+    const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
+    if (provider === undefined) return false;
+    const alternative = evaluateCodexFallbackHealth(provider, 0, 0, input.now);
+    return (alternative.bottleneckRemainingPercent ?? -1) > remaining;
+  });
+  return rankCodexFallbackCandidates({ ...input, candidates });
 }
 
 export function providerFallbackModelSelection(

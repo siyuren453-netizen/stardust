@@ -1,21 +1,101 @@
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as CodexErrors from "effect-codex-app-server/errors";
+import { SERVER_NOTIFICATION_PARAMS } from "effect-codex-app-server/rpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   codexMessageResetAt,
+  codexAccountRateLimitSnapshot,
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
   codexRateLimitsToUpdate,
   codexTimeZone,
+  codexUsageLimitResetAt,
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it.each([
+    {
+      ordinaryUsageAllowed: false,
+      reached: "workspace_owner_credits_depleted",
+      credits: false,
+      primary: 100,
+      secondary: 16,
+      status: "creditsDepleted",
+    },
+    {
+      ordinaryUsageAllowed: false,
+      reached: "workspace_owner_credits_depleted",
+      credits: false,
+      primary: 62,
+      secondary: 100,
+      status: "creditsDepleted",
+    },
+    {
+      ordinaryUsageAllowed: true,
+      reached: null,
+      credits: true,
+      primary: 21,
+      secondary: 97,
+      status: "allowed",
+    },
+    {
+      ordinaryUsageAllowed: true,
+      reached: null,
+      credits: false,
+      primary: 68,
+      secondary: 61,
+      status: "allowed",
+    },
+  ])(
+    "uses Codex account permissions and credits with windows at $primary% and $secondary%",
+    ({ ordinaryUsageAllowed, reached, credits, primary, secondary, status }) => {
+      const snapshot = {
+        limitId: "codex",
+        rateLimitReachedType: reached,
+        credits: { hasCredits: credits, unlimited: false },
+        primary: { usedPercent: primary, resetsAt: 1_784_500_000 },
+        secondary: { usedPercent: secondary, resetsAt: 1_784_500_000 },
+      };
+      const limits = codexRateLimitsToLimits({
+        checkedAt,
+        ordinaryUsageAllowed,
+        snapshot: { credits: snapshot.credits, rateLimitReachedType: reached },
+        rateLimitsByLimitId: {
+          codex: { primary: snapshot.primary, secondary: snapshot.secondary },
+        },
+      });
+      expect(limits.access).toEqual({ checkedAt, status });
+      expect(limits.canUseCredits).toBe(credits);
+      expect(limits.windows.map(({ usedPercent }) => usedPercent)).toEqual([primary, secondary]);
+      const notification = Schema.decodeUnknownSync(
+        SERVER_NOTIFICATION_PARAMS["account/rateLimits/updated"],
+      )({ ordinaryUsageAllowed, rateLimits: snapshot });
+      const update = codexRateLimitsToUpdate(codexAccountRateLimitSnapshot(notification), snapshot);
+      expect(update).toEqual({ windows: [], access: status, canUseCredits: credits });
+      if (!ordinaryUsageAllowed) expect(codexUsageLimitResetAt(snapshot)).toBeNull();
+    },
+  );
+
+  it("keeps spending limits and rate limits distinct in account notifications", () => {
+    expect(
+      codexRateLimitsToUpdate({ rateLimitReachedType: "workspace_member_usage_limit_reached" }),
+    ).toEqual({ windows: [], access: "spendLimitReached" });
+    expect(codexRateLimitsToUpdate({ rateLimitReachedType: "rate_limit_reached" })).toEqual({
+      windows: [],
+      access: "rateLimitReached",
+    });
+    expect(
+      codexRateLimitsToUpdate({ limitId: "spark", rateLimitReachedType: "rate_limit_reached" }),
+    ).toBeUndefined();
+  });
+
   it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
     const snapshot = {
       limitId: "codex",
@@ -299,8 +379,6 @@ describe("mergeCodexRateLimits", () => {
     ).toBe(main);
   });
 });
-
-import { codexUsageLimitResetAt } from "./codexUsageLimits.ts";
 
 describe("codexUsageLimitResetAt", () => {
   it("waits for every exhausted window and never invents an unknown reset", () => {

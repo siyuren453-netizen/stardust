@@ -331,10 +331,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const [expanded, setExpanded] = useState(
     () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
   );
+  const notice = workEntry.structuredPayload;
+  const localizedSwitchNotice =
+    notice?.type === "system_notice" &&
+    notice.runId !== null &&
+    notice.id === `turn-item:provider-fallback:${notice.runId}`
+      ? ctx.codexQuotaSwitchNotices.get(notice.runId)
+      : undefined;
   const noticeMessage =
-    workEntry.structuredPayload?.type === "system_notice"
-      ? workEntry.structuredPayload.message
-      : null;
+    notice?.type === "system_notice" ? (localizedSwitchNotice ?? notice.message) : null;
   const labelRef = useRef<HTMLSpanElement>(null);
   const [noticeCutOff, setNoticeCutOff] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether a notice fits its row
@@ -484,7 +489,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? uiText("Thinking")
         : uiText("Thought")
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot));
+      : questionHeading ||
+        (localizedSwitchNotice ?? displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot));
   // App-generated labels ("Tasks 4/6 · …", "Running pnpm") are localized; the agent's own thought text
   // and question headings are not ours to translate.
   const previewText =

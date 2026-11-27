@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { uiText } from "../../i18n";
 import {
   resolveProviderInstanceEnabled,
@@ -12,7 +11,6 @@ import { ArrowDownIcon, ArrowUpIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { CodexAutoSwitchSettingsCard } from "../../custom/CodexAutoSwitchControls";
-import { environmentServerConfigsAtom, primaryServerProvidersAtom } from "../../state/server";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -22,6 +20,7 @@ import { SettingsRow } from "./settingsLayout";
 
 export function ProviderFallbackSettings({
   settings,
+  providers,
   instances,
   selectedInstanceId,
   canWriteSettings,
@@ -29,7 +28,14 @@ export function ProviderFallbackSettings({
   onUpdate,
   onUpdateInstance,
 }: {
-  readonly settings: Pick<ServerSettings, "providerFallbackEnabled" | "providerFallbackChains">;
+  readonly settings: Pick<
+    ServerSettings,
+    | "providerFallbackEnabled"
+    | "providerFallbackChains"
+    | "codexQuotaPoolEnabled"
+    | "codexQuotaPoolThreshold"
+  >;
+  readonly providers: ReadonlyArray<ServerProvider>;
   readonly instances: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly label: string;
@@ -42,23 +48,6 @@ export function ProviderFallbackSettings({
   readonly onUpdateInstance: (id: ProviderInstanceId, instance: ProviderInstanceConfig) => void;
 }) {
   const [selected, setSelected] = useState<ProviderInstanceId | null>(null);
-  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
-  const primaryProviders = useAtomValue(primaryServerProvidersAtom);
-  const instanceIds = new Set(instances.map((entry) => entry.instanceId));
-  let matchedProviders: ReadonlyArray<ServerProvider> = primaryProviders;
-  let bestMatchCount = -1;
-  for (const config of serverConfigs.values()) {
-    const providers = config?.providers;
-    if (!providers) continue;
-    let matches = 0;
-    for (const provider of providers) {
-      if (instanceIds.has(provider.instanceId)) matches++;
-    }
-    if (matches > bestMatchCount) {
-      bestMatchCount = matches;
-      matchedProviders = providers;
-    }
-  }
   const source =
     instances.find((instance) => instance.instanceId === selected) ??
     instances.find((instance) => instance.instanceId === selectedInstanceId) ??
@@ -232,7 +221,12 @@ export function ProviderFallbackSettings({
           </>
         ) : null}
       </FoldedSettingsSection>
-      <CodexAutoSwitchSettingsCard providers={matchedProviders} configuredInstances={instances} />
+      <CodexAutoSwitchSettingsCard
+        settings={settings}
+        providers={providers}
+        canWriteSettings={canWriteSettings}
+        onUpdate={onUpdate}
+      />
     </>
   );
 }

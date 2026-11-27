@@ -19,6 +19,7 @@ import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models
 import { useQuietThreadShell } from "../../state/entities";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
+import { codexQuotaBlockCopy, useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -214,6 +215,7 @@ export function QuotaTopbarView({
   /** The open thread's provider instance, whose login is shown first while following is on. */
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
 }) {
+  const codexText = useCodexSwitchText();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
   // Which top-bar chip opened the panel (for aria-expanded); rows no longer collapse.
@@ -337,6 +339,7 @@ export function QuotaTopbarView({
         {selected.map((account) => {
           const window = quotaWindow(account, preferences),
             status = quotaState(account, window, now);
+          const blocked = codexQuotaBlockCopy(account.limits);
           const checkedAt = Date.parse(account.limits?.checkedAt ?? "");
           const readTime =
             status.state === "stale" && Number.isFinite(checkedAt)
@@ -344,15 +347,18 @@ export function QuotaTopbarView({
               : "";
           // "unknown" means nothing readable at all; showing the failed check's time as an
           // expired reading misleads, so it reads as unavailable instead.
-          const staleText = status.state === "unknown" ? copy("Temporarily unreadable") : null;
-          const label = copy("{provider} · {plan} · {window} · {state}{time} · {remaining}%", {
-            provider: fullName(account),
-            plan: quotaPlanLabel(account.alias),
-            window: window ? windowName(window) : "",
-            state: stateLabel(status.state),
-            time: readTime,
-            remaining: status.remaining === null ? "–" : status.remaining,
-          });
+          const staleText =
+            !blocked && status.state === "unknown" ? copy("Temporarily unreadable") : null;
+          const label = blocked
+            ? `${fullName(account)} · ${codexText(blocked)}`
+            : copy("{provider} · {plan} · {window} · {state}{time} · {remaining}%", {
+                provider: fullName(account),
+                plan: quotaPlanLabel(account.alias),
+                window: window ? windowName(window) : "",
+                state: stateLabel(status.state),
+                time: readTime,
+                remaining: status.remaining === null ? "–" : status.remaining,
+              });
           return (
             <Tooltip key={account.id}>
               <TooltipTrigger
@@ -387,7 +393,11 @@ export function QuotaTopbarView({
                   </span>
                 ) : null}
                 <span className={styles["quota-chip-value"]}>
-                  {status.remaining === null ? "–" : `${status.remaining}%`}
+                  {blocked
+                    ? codexText(blocked)
+                    : status.remaining === null
+                      ? "–"
+                      : `${status.remaining}%`}
                 </span>
                 {!sharedWindow && window ? (
                   <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
@@ -395,7 +405,7 @@ export function QuotaTopbarView({
                 {staleText ? (
                   <small className={styles["quota-stale-note"]}>{staleText}</small>
                 ) : null}
-                {status.state === "unknown" || status.state === "reset" ? (
+                {!blocked && (status.state === "unknown" || status.state === "reset") ? (
                   <span className={styles["quota-chip-status"]}>{stateLabel(status.state)}</span>
                 ) : null}
               </TooltipTrigger>
@@ -519,6 +529,7 @@ export function QuotaTopbarView({
                     const checked = pins.includes(account.id),
                       index = pins.indexOf(account.id),
                       window = quotaWindow(account, preferences);
+                    const blocked = codexQuotaBlockCopy(account.limits);
                     return (
                       <div className={styles["quota-pick"]} key={account.id}>
                         <Checkbox
@@ -538,7 +549,9 @@ export function QuotaTopbarView({
                               </small>
                             </span>
                           </label>
-                          {checked && account.limits?.windows.length ? (
+                          {blocked ? (
+                            <small>{codexText(blocked)}</small>
+                          ) : checked && account.limits?.windows.length ? (
                             <UsageSegments
                               aria-label={
                                 copy("Quota window ") + account.title + " · " + account.alias
@@ -648,6 +661,7 @@ export function QuotaTopbarView({
                   {displayAccounts.map((account) => {
                     const window = quotaWindow(account, preferences),
                       status = quotaState(account, window, now);
+                    const blocked = codexQuotaBlockCopy(account.limits);
                     const windows =
                       account.limits?.unavailable?.reason === "unsupported"
                         ? []
@@ -696,11 +710,14 @@ export function QuotaTopbarView({
                             }
                           >
                             <strong>
-                              {status.remaining === null
-                                ? stateLabel(status.state)
-                                : `${status.remaining}%`}
+                              {blocked
+                                ? codexText(blocked)
+                                : status.remaining === null
+                                  ? stateLabel(status.state)
+                                  : `${status.remaining}%`}
                             </strong>
-                            {status.state === "stale" || status.state === "reset" || !showRows ? (
+                            {!blocked &&
+                            (status.state === "stale" || status.state === "reset" || !showRows) ? (
                               <small>
                                 {status.state === "stale"
                                   ? copy("Cached.")

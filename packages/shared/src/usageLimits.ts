@@ -390,6 +390,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ),
     ];
     const winner = fresher ? next : previous;
+    const previousAccess = previous.limits.access;
+    const nextAccess = next.limits.access;
+    const access =
+      nextAccess && (!previousAccess || nextAccess.checkedAt > previousAccess.checkedAt)
+        ? nextAccess
+        : previousAccess;
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
@@ -423,6 +429,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
+        ...(access === undefined ? {} : { access }),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),
@@ -817,6 +824,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
+  if (limits.access !== undefined && limits.access.status !== "allowed") return null;
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? "This account has no subscription limits.";
   }

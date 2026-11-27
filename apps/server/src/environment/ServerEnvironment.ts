@@ -284,7 +284,6 @@ export const make = Effect.gen(function* () {
       triage: true,
       oneTimeSchedules: true,
       freshContext: true,
-      coordinatedProviderFallback: true,
       scheduledTaskThreadModes: true,
       // The npm package is upstream's; this fork does not offer registry-based track switching.
       npmReleaseLookup: false,

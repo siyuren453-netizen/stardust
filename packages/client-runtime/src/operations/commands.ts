@@ -195,7 +195,6 @@ interface StartThreadBootstrap {
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly manualContinuationOfRunId?: RunId;
-  readonly preferProviderFallback?: true;
   readonly message: {
     readonly messageId: MessageId;
     readonly role: "user";
@@ -876,7 +875,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : {
               manualContinuationOfRunId: input.manualContinuationOfRunId,
-              ...(input.preferProviderFallback ? { preferProviderFallback: true } : {}),
             }),
         text:
           input.manualContinuationOfRunId !== undefined &&

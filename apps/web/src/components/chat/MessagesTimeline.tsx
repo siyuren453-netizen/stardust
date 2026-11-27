@@ -18,6 +18,10 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems, type TimelineMinimapItem } from "./timelineMinimapItems";
 import { ConversationOutlineRail } from "../../custom/ConversationOutlineRail";
 import {
+  useCodexQuotaSwitchNotices,
+  type CodexQuotaSwitchRun,
+} from "../../custom/useCodexQuotaSwitchNotices";
+import {
   collapseHistoricalSteps,
   collectAffectedDisclosureRowIds,
   deriveTimelineStepsScope,
@@ -32,6 +36,7 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
+  type ServerProvider,
   type ServerProviderSkill,
   type RunId,
   ThreadId,
@@ -43,6 +48,7 @@ import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
+const EMPTY_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds"] = [];
 
@@ -334,7 +340,8 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
-  runs: ReadonlyArray<HandoffTimelineRun>;
+  runs: ReadonlyArray<HandoffTimelineRun & CodexQuotaSwitchRun>;
+  providers?: ReadonlyArray<ServerProvider>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -438,6 +445,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  providers = EMPTY_PROVIDERS,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -819,6 +827,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
+  const codexQuotaSwitchNotices = useCodexQuotaSwitchNotices(runsProp, providers);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1164,6 +1173,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     workspaceRoot,
     skills,
     runs,
+    codexQuotaSwitchNotices,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,

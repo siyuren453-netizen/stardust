@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   BACKUP_CONFIG_KEYS,
-  CODEX_AUTO_SWITCH_STORAGE_KEY,
   CONFIG_BACKUP_SCHEMA,
   CONFIG_BACKUP_VERSION,
   MODEL_EFFORT_MEMORY_STORAGE_KEY,
@@ -78,15 +77,10 @@ describe("configBackup recursive sanitization", () => {
     });
   });
 
-  it("exports all 5 managed config keys while excluding secret storage and stripping stray secrets", () => {
+  it("exports all managed config keys while excluding secret storage and stripping stray secrets", () => {
     const storage = makeMemoryStorage({
       [PERSONAL_PREFERENCES_STORAGE_KEY]: JSON.stringify({ compactSidebar: true }),
       [PET_PREFERENCES_STORAGE_KEY]: JSON.stringify({ mode: "quiet", enabledPets: ["fox"] }),
-      [CODEX_AUTO_SWITCH_STORAGE_KEY]: JSON.stringify({
-        enabled: true,
-        thresholdPercent: 10,
-        apiKey: "should-be-stripped",
-      }),
       [MODEL_EFFORT_MEMORY_STORAGE_KEY]: JSON.stringify({
         "gpt-6.2-sol": "high",
         authToken: "should-also-strip",
@@ -126,11 +120,10 @@ describe("configBackup recursive sanitization", () => {
 
     const exported = exportPersonalConfigBackup(storage, new Date("2026-11-27T12:00:00.000Z"));
     expect(exported.exportedKeys).toEqual([...BACKUP_CONFIG_KEYS]);
-    expect(exported.strippedCount).toBe(2);
+    expect(exported.strippedCount).toBe(1);
     expect(exported.payload.schema).toBe(CONFIG_BACKUP_SCHEMA);
     expect(exported.payload.version).toBe(CONFIG_BACKUP_VERSION);
     expect(exported.json).not.toContain("sk-live-never-export");
-    expect(exported.json).not.toContain("should-be-stripped");
     expect(exported.json).not.toContain("should-also-strip");
     expect(findSensitiveFieldPaths(JSON.parse(exported.json))).toEqual([]);
   });

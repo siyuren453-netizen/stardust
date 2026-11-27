@@ -69,6 +69,7 @@ type CodexRateLimitsProbe =
         | null
         | undefined;
       readonly resetCredits: CodexResetCreditsSummary | null | undefined;
+      readonly ordinaryUsageAllowed?: boolean | null | undefined;
       readonly accountId?: string | null | undefined;
     }
   | { readonly failure: string };
@@ -750,6 +751,7 @@ const readCodexRateLimits = (
             snapshot: response.rateLimits,
             rateLimitsByLimitId: response.rateLimitsByLimitId,
             resetCredits: response.rateLimitResetCredits,
+            ordinaryUsageAllowed: response.ordinaryUsageAllowed,
             accountId: response.accountId,
           }
         : { failure: "Codex did not answer the usage request." },
@@ -1180,6 +1182,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             snapshot: snapshot.rateLimits.snapshot,
             rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
             resetCredits: snapshot.rateLimits.resetCredits,
+            ordinaryUsageAllowed: snapshot.rateLimits.ordinaryUsageAllowed,
             checkedAt,
           });
 

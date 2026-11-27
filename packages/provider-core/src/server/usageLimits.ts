@@ -58,12 +58,27 @@ export function applyUsageLimitsUpdate(input: {
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
   const verified = input.verified === true;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    (update.windows.length === 0 &&
+      update.access === undefined &&
+      update.canUseCredits === undefined) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
   const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
-  let changed = false;
+  const access =
+    update.access !== undefined &&
+    (previous?.access === undefined ||
+      Date.parse(input.checkedAt) >= Date.parse(previous.access.checkedAt))
+      ? { status: update.access, checkedAt: input.checkedAt }
+      : previous?.access;
+  const canUseCredits = update.canUseCredits ?? previous?.canUseCredits;
+  let changed =
+    access?.status !== previous?.access?.status ||
+    access?.checkedAt !== previous?.access?.checkedAt ||
+    canUseCredits !== previous?.canUseCredits;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
@@ -101,6 +116,8 @@ export function applyUsageLimitsUpdate(input: {
     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(access === undefined ? {} : { access }),
+    ...(canUseCredits === undefined ? {} : { canUseCredits }),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }
@@ -134,14 +151,26 @@ export function resolveUsageLimitsAfterProbe(input: {
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
-  if (
-    published &&
-    probed &&
-    !published.unavailable &&
-    !probed.unavailable &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+  if (published && probed && !published.unavailable && !probed.unavailable) {
+    const newerWindows = Date.parse(published.checkedAt) > Date.parse(probed.checkedAt);
+    const access =
+      published.access &&
+      (!probed.access ||
+        Date.parse(published.access.checkedAt) > Date.parse(probed.access.checkedAt))
+        ? published.access
+        : probed.access;
+    const canUseCredits = newerWindows
+      ? (published.canUseCredits ?? probed.canUseCredits)
+      : (probed.canUseCredits ?? published.canUseCredits);
+    if (!newerWindows && access === probed.access && canUseCredits === probed.canUseCredits) {
+      return probed;
+    }
+    return {
+      ...probed,
+      ...(newerWindows ? { checkedAt: published.checkedAt, windows: published.windows } : {}),
+      ...(access === undefined ? {} : { access }),
+      ...(canUseCredits === undefined ? {} : { canUseCredits }),
+    };
   }
   return probed;
 }
