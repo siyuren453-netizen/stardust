@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem cannot create Windows junctions.
 import * as NodeFSP from "node:fs/promises";
@@ -12,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
+  type CodexHomeLayout,
   codexHomeLaunchArgs,
   codexHomeLaunchOptions,
   materializeCodexShadowHome,
@@ -44,6 +46,44 @@ const writeTextFile = Effect.fn("CodexHomeLayout.test.writeTextFile")(function* 
   yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
   yield* fileSystem.writeFileString(filePath, contents);
 });
+
+const materializeWithWindowsFallback = Effect.fn(
+  "CodexHomeLayout.test.materializeWithWindowsFallback",
+)(function* (layout: CodexHomeLayout, allowHardLinks = true) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  yield* materializeCodexShadowHome(layout).pipe(
+    Effect.provideService(HostProcess.Platform, "win32"),
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fileSystem,
+      symlink: (_target, link) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "symlink",
+            pathOrDescriptor: link,
+          }),
+        ),
+      link: allowHardLinks
+        ? fileSystem.link
+        : (_target, link) =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "link",
+                pathOrDescriptor: link,
+                cause: Object.assign(new Error("Cross-device link not permitted"), {
+                  code: "EXDEV",
+                }),
+              }),
+            ),
+    }),
+  );
+});
+
+const earlierMtime = 1_780_000_000;
+const laterMtime = earlierMtime + 10;
 
 it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
   describe("resolveCodexHomeLayout", () => {
@@ -496,7 +536,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
       }),
     );
 
-    it.effect.skipIf(!symlinksSupported)(
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32" && !symlinksSupported)(
       "rejects shared entries that already exist in the shadow home as real files",
       () =>
         Effect.gen(function* () {
@@ -504,8 +544,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const sharedHome = yield* makeTempDir("t3code-codex-shared-");
           const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
           const shadowHome = path.join(shadowRoot, "shadow");
-          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
-          yield* writeTextFile(path.join(shadowHome, "config.toml"), 'model = "local"\n');
+          yield* writeTextFile(path.join(sharedHome, "sessions", "shared.jsonl"), "shared");
+          yield* writeTextFile(path.join(shadowHome, "sessions"), "local");
 
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({
@@ -520,12 +560,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(error).toMatchObject({
             sharedHomePath: sharedHome,
             effectiveHomePath: shadowHome,
-            entryName: "config.toml",
-            linkPath: path.join(shadowHome, "config.toml"),
-            targetPath: path.join(sharedHome, "config.toml"),
+            entryName: "sessions",
+            linkPath: path.join(shadowHome, "sessions"),
+            targetPath: path.join(sharedHome, "sessions"),
           });
           expect(error.message).toBe(
-            `Cannot create Codex shadow home entry 'config.toml' because '${path.join(shadowHome, "config.toml")}' already exists and is not a symlink.`,
+            `Cannot create Codex shadow home entry 'sessions' because '${path.join(shadowHome, "sessions")}' already exists and is not a symlink.`,
           );
         }),
     );
@@ -714,44 +754,183 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
-    it.effect(
-      "replaces stale shared file links without deleting old targets and rejects unrelated local file conflicts",
-      () =>
+    it.effect("replaces stale shared file links without deleting old targets", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const staleHome = yield* makeTempDir("t3code-codex-stale-");
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+        const shadowHome = path.join(shadowRoot, "shadow");
+
+        yield* writeTextFile(path.join(staleHome, "config.toml"), 'model = "old"\n');
+        yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "new"\n');
+        yield* fileSystem.utimes(path.join(staleHome, "config.toml"), earlierMtime, earlierMtime);
+        yield* fileSystem.utimes(path.join(sharedHome, "config.toml"), laterMtime, laterMtime);
+
+        const staleLayout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: staleHome, shadowHomePath: shadowHome }),
+        );
+        yield* materializeCodexShadowHome(staleLayout);
+
+        const nextLayout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        yield* materializeCodexShadowHome(nextLayout);
+
+        expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+          'model = "new"\n',
+        );
+        expect(yield* fileSystem.readFileString(path.join(staleHome, "config.toml"))).toBe(
+          'model = "old"\n',
+        );
+      }),
+    );
+
+    it.effect.each([
+      { entryName: "config.toml", replacedHome: "shadow" },
+      { entryName: "hooks.json", replacedHome: "shared" },
+    ] as const)(
+      "keeps the newer $entryName after a replacement in the $replacedHome home",
+      ({ entryName, replacedHome }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const staleHome = yield* makeTempDir("t3code-codex-stale-");
           const sharedHome = yield* makeTempDir("t3code-codex-shared-");
-          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
-          const shadowHome = path.join(shadowRoot, "shadow");
-          const conflictShadow = path.join(shadowRoot, "conflict-shadow");
-
-          yield* writeTextFile(path.join(staleHome, "config.toml"), 'model = "old"\n');
-          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "new"\n');
-
-          const staleLayout = yield* resolveCodexHomeLayout(
-            decodeCodexSettings({ homePath: staleHome, shadowHomePath: shadowHome }),
-          );
-          yield* materializeCodexShadowHome(staleLayout);
-
-          const nextLayout = yield* resolveCodexHomeLayout(
+          const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+          const otherShadowHome = yield* makeTempDir("t3code-codex-other-shadow-");
+          const sharedFile = path.join(sharedHome, entryName);
+          const shadowFile = path.join(shadowHome, entryName);
+          const otherShadowFile = path.join(otherShadowHome, entryName);
+          const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
           );
-          yield* materializeCodexShadowHome(nextLayout);
+          const otherLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: otherShadowHome }),
+          );
+          yield* writeTextFile(sharedFile, "older contents to preserve");
+          yield* fileSystem.utimes(sharedFile, earlierMtime, earlierMtime);
+          yield* materializeWithWindowsFallback(layout);
+          yield* materializeWithWindowsFallback(otherLayout);
 
-          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
-            'model = "new"\n',
-          );
-          expect(yield* fileSystem.readFileString(path.join(staleHome, "config.toml"))).toBe(
-            'model = "old"\n',
+          const replacedFile = replacedHome === "shadow" ? shadowFile : sharedFile;
+          const replacement = `${replacedFile}.tmp`;
+          yield* writeTextFile(replacement, "newer contents");
+          yield* fileSystem.utimes(replacement, laterMtime, laterMtime);
+          yield* fileSystem.rename(replacement, replacedFile);
+          const sharedBefore = yield* Effect.promise(() =>
+            NodeFSP.stat(sharedFile, { bigint: true }),
           );
 
-          yield* writeTextFile(path.join(conflictShadow, "config.toml"), 'model = "local"\n');
-          const conflictLayout = yield* resolveCodexHomeLayout(
-            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: conflictShadow }),
+          yield* materializeWithWindowsFallback(layout);
+          yield* materializeWithWindowsFallback(layout);
+
+          const sharedAfter = yield* Effect.promise(() =>
+            NodeFSP.stat(sharedFile, { bigint: true }),
           );
-          const error = yield* materializeCodexShadowHome(conflictLayout).pipe(Effect.flip);
-          expect(error).toBeInstanceOf(CodexShadowHomeEntryConflictError);
+          const shadowAfter = yield* Effect.promise(() =>
+            NodeFSP.stat(shadowFile, { bigint: true }),
+          );
+          expect(sharedAfter.ino).toBe(sharedBefore.ino);
+          expect(shadowAfter.ino).toBe(sharedAfter.ino);
+          expect(yield* fileSystem.readFileString(sharedFile)).toBe("newer contents");
+          expect(yield* fileSystem.readFileString(shadowFile)).toBe("newer contents");
+
+          const olderHome = replacedHome === "shadow" ? sharedHome : shadowHome;
+          const backups = (yield* fileSystem.readDirectory(olderHome)).filter((name) =>
+            name.startsWith(`${entryName}.orphaned-`),
+          );
+          expect(backups).toHaveLength(1);
+          expect(yield* fileSystem.readFileString(path.join(olderHome, backups[0]!))).toBe(
+            "older contents to preserve",
+          );
+          const otherHome = replacedHome === "shadow" ? shadowHome : sharedHome;
+          expect(yield* fileSystem.exists(path.join(otherHome, backups[0]!))).toBe(false);
+
+          if (replacedHome === "shadow") {
+            const otherShadow = yield* Effect.promise(() =>
+              NodeFSP.stat(otherShadowFile, { bigint: true }),
+            );
+            expect(otherShadow.ino).toBe(sharedAfter.ino);
+            expect(yield* fileSystem.readFileString(otherShadowFile)).toBe("newer contents");
+          }
+        }),
+    );
+
+    it.effect("relinks identical shared contents and keeps auth files private", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+        const sharedFile = path.join(sharedHome, "AGENTS.md");
+        const shadowFile = path.join(shadowHome, "AGENTS.md");
+        const sharedAuth = path.join(sharedHome, "auth.json");
+        const shadowAuth = path.join(shadowHome, "auth.json");
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        yield* writeTextFile(sharedFile, "shared instructions");
+        yield* writeTextFile(sharedAuth, '{"shared":true}');
+        yield* writeTextFile(shadowAuth, '{"shadow":true}');
+        yield* materializeWithWindowsFallback(layout);
+        const replacement = `${shadowFile}.tmp`;
+        yield* writeTextFile(replacement, "shared instructions");
+        yield* fileSystem.rename(replacement, shadowFile);
+
+        yield* materializeWithWindowsFallback(layout);
+
+        const shared = yield* Effect.promise(() => NodeFSP.stat(sharedFile, { bigint: true }));
+        const shadow = yield* Effect.promise(() => NodeFSP.stat(shadowFile, { bigint: true }));
+        expect(shadow.ino).toBe(shared.ino);
+        expect(yield* fileSystem.readFileString(sharedAuth)).toBe('{"shared":true}');
+        expect(yield* fileSystem.readFileString(shadowAuth)).toBe('{"shadow":true}');
+        for (const home of [sharedHome, shadowHome]) {
+          expect(
+            (yield* fileSystem.readDirectory(home)).some((name) => name.includes(".orphaned-")),
+          ).toBe(false);
+        }
+      }),
+    );
+
+    it.effect.each(["shared", "shadow"] as const)(
+      "syncs the newer %s copy when file links cannot be created",
+      (newerHome) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+          const sharedFile = path.join(sharedHome, "history.jsonl");
+          const shadowFile = path.join(shadowHome, "history.jsonl");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* writeTextFile(sharedFile, "older history");
+          yield* fileSystem.utimes(sharedFile, earlierMtime, earlierMtime);
+          yield* materializeWithWindowsFallback(layout, false);
+
+          const newer = newerHome === "shared" ? sharedFile : shadowFile;
+          const olderHome = newerHome === "shared" ? shadowHome : sharedHome;
+          yield* writeTextFile(newer, "newer history");
+          yield* fileSystem.utimes(newer, laterMtime, laterMtime);
+
+          yield* materializeWithWindowsFallback(layout, false);
+
+          const shared = yield* Effect.promise(() => NodeFSP.stat(sharedFile, { bigint: true }));
+          const shadow = yield* Effect.promise(() => NodeFSP.stat(shadowFile, { bigint: true }));
+          expect(shadow.ino).not.toBe(shared.ino);
+          expect(shared.mtimeMs).toBe(BigInt(laterMtime) * 1_000n);
+          expect(shadow.mtimeMs).toBe(shared.mtimeMs);
+          expect(yield* fileSystem.readFileString(sharedFile)).toBe("newer history");
+          expect(yield* fileSystem.readFileString(shadowFile)).toBe("newer history");
+          const backups = (yield* fileSystem.readDirectory(olderHome)).filter((name) =>
+            name.startsWith("history.jsonl.orphaned-"),
+          );
+          expect(backups).toHaveLength(1);
+          expect(yield* fileSystem.readFileString(path.join(olderHome, backups[0]!))).toBe(
+            "older history",
+          );
         }),
     );
   });
