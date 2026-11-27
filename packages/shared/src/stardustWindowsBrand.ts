@@ -1,9 +1,9 @@
 export const STARDUST_WINDOWS_BRAND = {
   appId: "com.siyuren.stardust.custom",
-  displayName: "星尘自定版",
+  displayName: "微光",
   publisher: "Siyu Personal Build",
-  description: "星尘自定版 (Stardust Custom)",
-  executableName: "StardustCustom",
+  description: "微光 (Glimmer)",
+  executableName: "Glimmer",
   iconFile: "stardust-windows.ico",
   resourceMonitor: "stardust-resource-monitor.exe",
   userDataDirName: "stardust-custom",

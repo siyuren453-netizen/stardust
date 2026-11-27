@@ -10,6 +10,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolvePlanDefaultCodexServiceTier } from "../CodexProvider.ts";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";
@@ -104,14 +105,91 @@ const BUNDLED_MARKETPLACE = "openai-bundled";
 
 const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
 
-export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
+const SERVICE_TIER_CONFIG_ARG_PATTERN = /(?:^|[\s"'])service_tier\s*=/u;
+
+const CodexAuthTokenFile = Schema.fromJsonString(
+  Schema.Struct({
+    tokens: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          id_token: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeCodexAuthTokenFile = Schema.decodeUnknownOption(CodexAuthTokenFile);
+
+const CodexIdTokenClaims = Schema.fromJsonString(
+  Schema.Struct({
+    "https://api.openai.com/auth": Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          chatgpt_plan_type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeCodexIdTokenClaims = Schema.decodeUnknownOption(CodexIdTokenClaims);
+
+export function parseCodexAuthPlanType(rawAuthJson: string): string | undefined {
+  const authFile = decodeCodexAuthTokenFile(rawAuthJson);
+  if (Option.isNone(authFile)) return undefined;
+  const idToken = authFile.value.tokens?.id_token;
+  if (!idToken) return undefined;
+  const parts = idToken.split(".");
+  if (parts.length < 2 || !parts[1]) return undefined;
+  let payloadJson: string;
+  try {
+    payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+  } catch {
+    return undefined;
+  }
+  const claims = decodeCodexIdTokenClaims(payloadJson);
+  if (Option.isNone(claims)) return undefined;
+  const plan = claims.value["https://api.openai.com/auth"]?.chatgpt_plan_type?.trim();
+  return plan && plan.toLowerCase() !== "unknown" ? plan : undefined;
+}
+
+export const readCodexHomePlanType = Effect.fn("CodexHomeLayout.readCodexHomePlanType")(function* (
+  codexHomePath: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const raw = yield* fileSystem
+    .readFileString(path.join(codexHomePath, "auth.json"))
+    .pipe(Effect.option);
+  return Option.match(raw, {
+    onNone: () => undefined,
+    onSome: parseCodexAuthPlanType,
+  });
+});
+
+export function codexHomeLaunchArgs(
+  path: Path.Path,
+  layout: CodexHomeLayout,
+  launchArgs: string,
+  planType?: string | null | undefined,
+) {
+  const overrides: Array<string> = [];
   const homePath = layout.effectiveHomePath;
-  if (layout.mode !== "authOverlay" || homePath === undefined) return launchArgs;
-  const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
-  const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
-  const override = `-c ${quoteCliArg(setting)}`;
-  // User launch args come last so an explicit source still wins.
-  return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+  if (layout.mode === "authOverlay" && homePath !== undefined) {
+    const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
+    const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
+    overrides.push(`-c ${quoteCliArg(setting)}`);
+  }
+  const planServiceTier = resolvePlanDefaultCodexServiceTier({
+    planType,
+    configuredServiceTier: undefined,
+  });
+  if (planServiceTier && !SERVICE_TIER_CONFIG_ARG_PATTERN.test(launchArgs)) {
+    overrides.push(`-c service_tier=${planServiceTier}`);
+  }
+  if (overrides.length === 0) return launchArgs;
+  // User launch args come last so explicit overrides still win.
+  const prefix = overrides.join(" ");
+  return launchArgs.length > 0 ? `${prefix} ${launchArgs}` : prefix;
 }
 
 const CodexShadowHomeContext = {

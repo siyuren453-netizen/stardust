@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-    安全只读地从原版星尘数据目录复制数据到「星尘自定版」独立目录（~/.stardust-custom/userdata）。
+    安全只读地从原版星尘数据目录复制数据到「微光」(Glimmer) 独立目录（~/.stardust-custom/userdata）。
 .DESCRIPTION
     绝不修改、删除或写入原版星尘数据目录中的任何文件。
     自动探测顺序：
@@ -167,6 +167,11 @@ function Get-RunningOriginalAppDescriptions {
         $findings.Add("原版后端服务（PID $sourcePid，来源：$ResolvedSourceDir\server-runtime.json）")
     }
 
+    $customProcessNames = @(
+        "Glimmer",
+        "StardustCustom",
+        "微光"
+    )
     $originalProcessNames = @(
         "星尘",
         "Stardust",
@@ -178,8 +183,10 @@ function Get-RunningOriginalAppDescriptions {
     $matchedDesktopProcs = @(
         Get-Process -ErrorAction SilentlyContinue | Where-Object {
             $name = $_.ProcessName
-            if ([string]::Equals($name, "StardustCustom", [System.StringComparison]::OrdinalIgnoreCase)) {
-                return $false
+            foreach ($customName in $customProcessNames) {
+                if ([string]::Equals($name, $customName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $false
+                }
             }
             foreach ($expected in $originalProcessNames) {
                 if ([string]::Equals($name, $expected, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -262,7 +269,18 @@ Assert-SafeTargetDir -CandidateTarget $ResolvedTarget -ResolvedSourceDir $Resolv
 # 2. 检查运行状态（目标运行一律拒绝；原版运行默认拒绝，仅显式 -Force 强警告放行）
 $TargetPid = Get-RunningServerPid -DataDir $ResolvedTarget
 if ($null -ne $TargetPid) {
-    throw "目标目录对应的「星尘自定版」后端仍在运行（PID $TargetPid），请先关闭自定版后再执行迁移。"
+    throw "目标目录对应的「微光」后端仍在运行（PID $TargetPid），请先关闭微光后再执行迁移。"
+}
+
+$RunningCustomDesktop = @(
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        [string]::Equals($_.ProcessName, "Glimmer", [System.StringComparison]::OrdinalIgnoreCase) -or
+        [string]::Equals($_.ProcessName, "StardustCustom", [System.StringComparison]::OrdinalIgnoreCase)
+    }
+)
+if ($RunningCustomDesktop.Count -gt 0) {
+    $customSample = ($RunningCustomDesktop | Select-Object -First 3 | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
+    throw "检测到「微光」(Glimmer) 或旧版 StardustCustom 桌面进程仍在运行（$customSample），请先完全关闭后再执行迁移。"
 }
 
 $RunningOriginal = @(Get-RunningOriginalAppDescriptions -ResolvedSourceDir $ResolvedSource)
@@ -271,7 +289,7 @@ if ($RunningOriginal.Count -gt 0) {
     if (-not $Force) {
         throw "安全拒绝：检测到原版星尘/T3 正在运行（$detail）。运行中复制 SQLite 可能导致目标库损坏或快照不一致。请先完全退出原版星尘/T3 后重试；如明确知晓风险并执意热复制，请显式传入 -Force。"
     }
-    Write-Warning "【高风险 -Force 强警告】检测到原版星尘/T3 正在运行（$detail）。本次只读复制不会改动原版目录，但热复制 SQLite 可能导致目标库事务不完整，迁移后请确认自定版启动正常。"
+    Write-Warning "【高风险 -Force 强警告】检测到原版星尘/T3 正在运行（$detail）。本次只读复制不会改动原版目录，但热复制 SQLite 可能导致目标库事务不完整，迁移后请确认微光启动正常。"
 }
 
 # 3. 整理待复制清单（跳过运行态锁、实例标识与 statev2.sqlite-shm，避免索引错配与冲突）
@@ -380,7 +398,7 @@ function Backup-TargetItemIfPresent {
     }
 }
 
-Write-Host "[星尘自定版] 数据安全迁移（源目录严格只读）" -ForegroundColor Cyan
+Write-Host "[微光] 数据安全迁移（源目录严格只读）" -ForegroundColor Cyan
 Write-Host "  源目录（只读）：$ResolvedSource"
 Write-Host "  目标目录：      $ResolvedTarget"
 if ($WhatIfPreference) {
@@ -435,9 +453,9 @@ foreach ($item in $PlannedCopies) {
 }
 
 if ($WhatIfPreference) {
-    Write-Host "[星尘自定版] 预览结束，未做任何改动。去掉 -WhatIf 即可执行实际复制。" -ForegroundColor Yellow
+    Write-Host "[微光] 预览结束，未做任何改动。去掉 -WhatIf 即可执行实际复制。" -ForegroundColor Yellow
 } else {
-    Write-Host "[星尘自定版] 迁移完成：已复制 $CopiedCount 项到 $ResolvedTarget（原版目录未做任何改动）。" -ForegroundColor Green
+    Write-Host "[微光] 迁移完成：已复制 $CopiedCount 项到 $ResolvedTarget（原版目录未做任何改动）。" -ForegroundColor Green
     if ($script:BackupCreated) {
         Write-Host "  覆盖前已自动备份 $($script:BackedUpCount) 项到：$BackupDir" -ForegroundColor Green
     }

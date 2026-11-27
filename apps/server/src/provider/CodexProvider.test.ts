@@ -1,23 +1,34 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import { CodexSettings, type ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
+  applyConfiguredCodexServiceTier,
   applyPreferredCodexDefaultModel,
+  checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
+  resolvePlanDefaultCodexServiceTier,
+  type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
+import { codexHomeLaunchArgs, parseCodexAuthPlanType } from "./Drivers/CodexHomeLayout.ts";
+
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{
@@ -340,3 +351,261 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
 });
+
+it("resolves default service tier by ChatGPT plan type", () => {
+  for (const businessPlan of [
+    "team",
+    "business",
+    "self_serve_business_usage_based",
+    "self_serve_business_prolite",
+  ]) {
+    assert.strictEqual(
+      resolvePlanDefaultCodexServiceTier({
+        planType: businessPlan,
+        configuredServiceTier: undefined,
+      }),
+      "priority",
+      `${businessPlan} without config`,
+    );
+    assert.strictEqual(
+      resolvePlanDefaultCodexServiceTier({
+        planType: businessPlan,
+        configuredServiceTier: "default",
+      }),
+      "priority",
+      `${businessPlan} overrides default`,
+    );
+  }
+
+  assert.strictEqual(
+    resolvePlanDefaultCodexServiceTier({ planType: "plus", configuredServiceTier: "priority" }),
+    "default",
+  );
+  assert.strictEqual(
+    resolvePlanDefaultCodexServiceTier({ planType: "plus", configuredServiceTier: "fast" }),
+    "default",
+  );
+  assert.strictEqual(
+    resolvePlanDefaultCodexServiceTier({ planType: "plus", configuredServiceTier: undefined }),
+    "default",
+  );
+
+  for (const passthroughPlan of ["pro", "enterprise", "free", "unknown", undefined, null]) {
+    assert.strictEqual(
+      resolvePlanDefaultCodexServiceTier({
+        planType: passthroughPlan,
+        configuredServiceTier: "priority",
+      }),
+      "priority",
+    );
+    assert.strictEqual(
+      resolvePlanDefaultCodexServiceTier({
+        planType: passthroughPlan,
+        configuredServiceTier: undefined,
+      }),
+      undefined,
+    );
+  }
+});
+
+it("matches priority/fast aliases and resets catalog defaults when applying service tiers", () => {
+  const modernModel = {
+    slug: "gpt-6.2-sol",
+    name: "GPT-6.2-Sol",
+    isCustom: false,
+    capabilities: mapCodexModelCapabilities({
+      additionalSpeedTiers: ["fast"],
+      defaultReasoningEffort: "medium",
+      defaultServiceTier: "priority",
+      description: "Modern model",
+      displayName: "GPT-6.2-Sol",
+      hidden: false,
+      id: "gpt-6.2-sol",
+      isDefault: true,
+      model: "gpt-6.2-sol",
+      serviceTiers: [{ id: "priority", name: "Fast", description: "2x speed" }],
+      supportedReasoningEfforts: [],
+    }),
+  };
+  const legacyModel = {
+    slug: "gpt-5.4",
+    name: "GPT-5.4",
+    isCustom: false,
+    capabilities: mapCodexModelCapabilities({
+      additionalSpeedTiers: ["fast"],
+      defaultReasoningEffort: "medium",
+      defaultServiceTier: null,
+      description: "Legacy model",
+      displayName: "GPT-5.4",
+      hidden: false,
+      id: "gpt-5.4",
+      isDefault: false,
+      model: "gpt-5.4",
+      serviceTiers: [],
+      supportedReasoningEfforts: [],
+    }),
+  };
+
+  const plusModels = applyConfiguredCodexServiceTier([modernModel, legacyModel], "default");
+  for (const model of plusModels) {
+    const tier = model.capabilities?.optionDescriptors?.find((d) => d.id === "serviceTier");
+    assert.strictEqual(tier?.type, "select");
+    assert.strictEqual(tier?.currentValue, "default");
+    if (tier?.type === "select") {
+      assert.deepStrictEqual(
+        tier.options.filter((o) => o.isDefault).map((o) => o.id),
+        ["default"],
+      );
+    }
+  }
+
+  const businessModels = applyConfiguredCodexServiceTier([modernModel, legacyModel], "priority");
+  const modernTier = businessModels[0]?.capabilities?.optionDescriptors?.find(
+    (d) => d.id === "serviceTier",
+  );
+  const legacyTier = businessModels[1]?.capabilities?.optionDescriptors?.find(
+    (d) => d.id === "serviceTier",
+  );
+  assert.strictEqual(modernTier?.currentValue, "priority");
+  assert.strictEqual(legacyTier?.currentValue, "fast");
+});
+
+it.effect("enforces plan-based default service tier in checkCodexProviderStatus", () =>
+  Effect.gen(function* () {
+    const settings = decodeCodexSettings({});
+    const makeModel = (defaultServiceTier: string | null) => ({
+      slug: "gpt-6.2-sol",
+      name: "GPT-6.2-Sol",
+      isCustom: false,
+      isDefault: true,
+      capabilities: mapCodexModelCapabilities({
+        additionalSpeedTiers: ["fast"],
+        defaultReasoningEffort: "medium",
+        defaultServiceTier,
+        description: "Test",
+        displayName: "GPT-6.2-Sol",
+        hidden: false,
+        id: "gpt-6.2-sol",
+        isDefault: true,
+        model: "gpt-6.2-sol",
+        serviceTiers: [{ id: "priority", name: "Fast", description: "2x speed" }],
+        supportedReasoningEfforts: [],
+      }),
+    });
+
+    const probeFor = (snapshot: CodexAppServerProviderSnapshot) => () => Effect.succeed(snapshot);
+    const tierOf = (provider: { readonly models: ReadonlyArray<ServerProviderModel> }) =>
+      provider.models[0]?.capabilities?.optionDescriptors?.find((d) => d.id === "serviceTier")
+        ?.currentValue;
+
+    // Plus must stay Standard even when global config.toml sets service_tier = "priority".
+    const plusProvider = yield* checkCodexProviderStatus(
+      settings,
+      probeFor({
+        account: {
+          account: { type: "chatgpt", email: "plus@example.com", planType: "plus" },
+          requiresOpenaiAuth: true,
+        },
+        version: "0.172.0",
+        models: [makeModel("priority")],
+        serviceTier: "priority",
+        skills: [],
+      }),
+    );
+    assert.strictEqual(tierOf(plusProvider), "default");
+
+    // Business defaults to Fast even when config.toml leaves service_tier unset.
+    const businessProvider = yield* checkCodexProviderStatus(
+      settings,
+      probeFor({
+        account: {
+          account: { type: "chatgpt", email: "team@example.com", planType: "team" },
+          requiresOpenaiAuth: true,
+        },
+        version: "0.172.0",
+        models: [makeModel(null)],
+        serviceTier: undefined,
+        skills: [],
+      }),
+    );
+    assert.strictEqual(tierOf(businessProvider), "priority");
+
+    // Pro keeps the configured service_tier from config.toml.
+    const proProvider = yield* checkCodexProviderStatus(
+      settings,
+      probeFor({
+        account: {
+          account: { type: "chatgpt", email: "pro@example.com", planType: "pro" },
+          requiresOpenaiAuth: true,
+        },
+        version: "0.172.0",
+        models: [makeModel(null)],
+        serviceTier: "priority",
+        skills: [],
+      }),
+    );
+    assert.strictEqual(tierOf(proProvider), "priority");
+
+    // Backend usage planType overrides stale token cache planType.
+    const upgradedProvider = yield* checkCodexProviderStatus(
+      settings,
+      probeFor({
+        account: {
+          account: { type: "chatgpt", email: "upgraded@example.com", planType: "plus" },
+          requiresOpenaiAuth: true,
+        },
+        rateLimits: {
+          snapshot: {
+            planType: "self_serve_business_prolite",
+            primary: null,
+            secondary: null,
+          },
+          resetCredits: null,
+        },
+        version: "0.172.0",
+        models: [makeModel(null)],
+        serviceTier: undefined,
+        skills: [],
+      }),
+    );
+    assert.strictEqual(tierOf(upgradedProvider), "priority");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("derives plan-aware service_tier launch args without clobbering explicit overrides", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const makeFakeAuthJson = (planType: string) => {
+      const payload = Buffer.from(
+        JSON.stringify({ "https://api.openai.com/auth": { chatgpt_plan_type: planType } }),
+        "utf8",
+      ).toString("base64url");
+      return JSON.stringify({ tokens: { id_token: `hdr.${payload}.sig` } });
+    };
+
+    assert.strictEqual(parseCodexAuthPlanType(makeFakeAuthJson("plus")), "plus");
+    assert.strictEqual(parseCodexAuthPlanType(makeFakeAuthJson("team")), "team");
+    assert.strictEqual(parseCodexAuthPlanType('{"OPENAI_API_KEY":"sk-test"}'), undefined);
+    assert.strictEqual(parseCodexAuthPlanType("not-json"), undefined);
+
+    const directLayout = {
+      mode: "direct" as const,
+      sharedHomePath: "/shared",
+      effectiveHomePath: undefined,
+      continuationKey: "codex:home:/shared",
+    };
+    assert.strictEqual(
+      codexHomeLaunchArgs(path, directLayout, "", "plus"),
+      "-c service_tier=default",
+    );
+    assert.strictEqual(
+      codexHomeLaunchArgs(path, directLayout, "", "self_serve_business_usage_based"),
+      "-c service_tier=priority",
+    );
+    assert.strictEqual(
+      codexHomeLaunchArgs(path, directLayout, "-c service_tier=fast", "plus"),
+      "-c service_tier=fast",
+    );
+    assert.strictEqual(codexHomeLaunchArgs(path, directLayout, "", "pro"), "");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

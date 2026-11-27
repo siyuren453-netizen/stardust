@@ -194,7 +194,7 @@ describe("GET /api/custom/swarm-boards", () => {
       }),
       planJson: JSON.stringify({
         goal: {
-          title: "星尘自定版第三期并行开发",
+          title: "微光第三期并行开发",
           line: "上线全景总览与 Swarm 实时协作看板",
         },
         tasks: {
@@ -284,7 +284,7 @@ describe("GET /api/custom/swarm-boards", () => {
     const newest = body.boards[0]!;
     expect(newest.title).toBe("第三期协作");
     expect(newest.goal).toEqual({
-      title: "星尘自定版第三期并行开发",
+      title: "微光第三期并行开发",
       line: "上线全景总览与 Swarm 实时协作看板",
     });
     expect(newest.tasks).toHaveLength(2);

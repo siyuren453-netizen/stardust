@@ -188,11 +188,8 @@ describe("DesktopAppIdentity", () => {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
         yield* identity.configure;
 
-        assert.equal(calls.setName[0], "星尘自定版");
-        assert.equal(
-          calls.setAboutPanelOptions[0]?.applicationName,
-          "星尘自定版 (Stardust Custom)",
-        );
+        assert.equal(calls.setName[0], "微光");
+        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "微光 (Glimmer)");
       }),
       { calls, environment: { platform: "win32" } },
     );

@@ -130,6 +130,7 @@ import {
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
+  readCodexHomePlanType,
   resolveCodexHomeLayout,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
 import {
@@ -915,6 +916,17 @@ function codexCyberAccess(
   return descriptor?.type === "select" ? { defaultProgram: descriptor.currentValue } : undefined;
 }
 
+function codexDefaultServiceTier(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+): string | undefined {
+  const descriptor = models
+    .find((candidate) => candidate.slug === model)
+    ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "serviceTier");
+  if (descriptor?.type !== "select") return undefined;
+  return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+}
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -927,6 +939,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
+    /** Published model default used when the selection carries no explicit service tier. */
+    readonly defaultServiceTier?: string | undefined;
     readonly managedSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -961,7 +975,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const serviceTier =
       input.omitServiceTier === true
         ? undefined
-        : getCodexServiceTierOptionValue(input.modelSelection);
+        : (getCodexServiceTierOptionValue(input.modelSelection) ?? input.defaultServiceTier);
     // A chosen program goes as is, even one the model lacks, so Codex rejects it visibly.
     const cyberAccessProgram =
       input.cyberAccess === undefined
@@ -2085,12 +2099,15 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     ),
   );
 
+  const planType = yield* readCodexHomePlanType(
+    homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath,
+  );
   const settings = {
     ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
+    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs, planType),
   } satisfies CodexSettings;
 
   return yield* makeCodexAdapterV2({
@@ -8115,6 +8132,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
+              defaultServiceTier: codexDefaultServiceTier(models, turnInput.modelSelection.model),
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
@@ -8437,11 +8455,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const applyServiceTier = Effect.fn("CodexAdapterV2.applyServiceTier")(function* (
           threadId: string,
           modelSelection: ModelSelection | undefined,
+          fallbackToCatalogDefault = false,
         ) {
-          const serviceTier =
-            adapterOptions.resolveRuntime === undefined
-              ? getCodexServiceTierOptionValue(modelSelection)
+          if (adapterOptions.resolveRuntime !== undefined) return;
+          const explicitServiceTier = getCodexServiceTierOptionValue(modelSelection);
+          const defaultServiceTier =
+            explicitServiceTier === undefined &&
+            fallbackToCatalogDefault &&
+            modelSelection !== undefined &&
+            adapterOptions.models !== undefined
+              ? codexDefaultServiceTier(yield* adapterOptions.models, modelSelection.model)
               : undefined;
+          const serviceTier = explicitServiceTier ?? defaultServiceTier;
           if (serviceTier === undefined) return;
           const applied = yield* client
             .request("thread/settings/update", { threadId, serviceTier })
@@ -8569,10 +8594,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
+                  adapterOptions.models ?? Effect.succeed<ReadonlyArray<ServerProviderModel>>([]),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers]) =>
-                client.request("thread/start", {
+              Effect.flatMap(([mcpSession, stdioMcpServers, models]) => {
+                const serviceTier = managedSharing
+                  ? undefined
+                  : (getCodexServiceTierOptionValue(threadInput.modelSelection) ??
+                    codexDefaultServiceTier(models, threadInput.modelSelection.model));
+                return client.request("thread/start", {
                   ...codexThreadRuntimeParams({
                     managedSharing,
                     sharingCompatibility:
@@ -8583,12 +8613,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
                   }),
+                  ...(serviceTier === undefined ? {} : { serviceTier }),
                   // Codex tags the child's MCP calls with thread_source "subagent".
                   ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
                     ? { threadSource: "subagent" }
                     : {}),
-                }),
-              ),
+                });
+              }),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase();
@@ -8870,7 +8901,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             modelSelection,
           }) {
             const threadId = providerThread.nativeThreadRef?.nativeId;
-            if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
+            if (threadId != null) yield* applyServiceTier(threadId, modelSelection, true);
           }),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.

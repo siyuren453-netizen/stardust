@@ -80,7 +80,7 @@ describe("DesktopEnvironment", () => {
       const packaged = yield* makeEnvironment({ platform: "win32", isPackaged: true });
       const development = yield* makeEnvironment({ platform: "win32", isPackaged: false });
 
-      assert.equal(packaged.displayName, "星尘自定版");
+      assert.equal(packaged.displayName, "微光");
       assert.equal(packaged.appUserModelId, "com.siyuren.stardust.custom");
       assert.equal(development.appUserModelId, "com.siyuren.stardust.custom.dev");
     }),

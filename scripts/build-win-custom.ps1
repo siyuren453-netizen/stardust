@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-    构建 Windows 版「星尘自定版」(Stardust Custom)，并可选以独立数据目录直接启动。
+    构建 Windows 版「微光」(Glimmer)，并可选以独立数据目录直接启动。
 .DESCRIPTION
     默认构建 dir 便携版（速度快、不污染系统安装目录与原版星尘）；也支持 -Target nsis 生成安装包。
     可选参数：
@@ -33,7 +33,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $BuildScript = Join-Path $RepoRoot "scripts\build-desktop-artifact.ts"
-$ExecutableName = "StardustCustom.exe"
+$ExecutableName = "Glimmer.exe"
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     throw "未找到 node 命令，请先安装或将 Node.js 加入 PATH。"
@@ -50,7 +50,7 @@ if ([System.IO.Path]::IsPathRooted($OutputDir)) {
 }
 
 $TargetLabel = if ($Target -eq "dir") { "便携版 (dir)" } else { "安装包 (nsis)" }
-Write-Host "[星尘自定版] 开始构建 Windows x64 $TargetLabel ..." -ForegroundColor Cyan
+Write-Host "[微光] 开始构建 Windows x64 $TargetLabel ..." -ForegroundColor Cyan
 Write-Host "  仓库目录：$RepoRoot"
 Write-Host "  输出目录：$ResolvedOutputDir"
 if ($SkipBuild) {
@@ -81,7 +81,7 @@ try {
     Pop-Location
 }
 
-Write-Host "[星尘自定版] 构建完成：$ResolvedOutputDir" -ForegroundColor Green
+Write-Host "[微光] 构建完成：$ResolvedOutputDir" -ForegroundColor Green
 
 $PortableExe = Join-Path (Join-Path $ResolvedOutputDir "win-unpacked") $ExecutableName
 if (-not (Test-Path -LiteralPath $PortableExe -PathType Leaf)) {
@@ -124,7 +124,7 @@ if ($Launch) {
         Join-Path $ResolvedHomeDir "electron-user-data"
     }
 
-    Write-Host "[星尘自定版] 正在以独立数据目录启动..." -ForegroundColor Cyan
+    Write-Host "[微光] 正在以独立数据目录启动..." -ForegroundColor Cyan
     Write-Host "  STARDUST_CUSTOM_HOME         = $ResolvedHomeDir"
     Write-Host "  T3CODE_HOME                  = <已清空，避免受宿主原版干扰>"
     Write-Host "  T3CODE_DESKTOP_USER_DATA_DIR = $ResolvedUserDataDir"

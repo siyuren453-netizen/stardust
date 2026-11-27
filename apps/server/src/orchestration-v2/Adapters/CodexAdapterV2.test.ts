@@ -299,6 +299,55 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("sends the chosen service tier, else the model's default", () =>
+    Effect.gen(function* () {
+      const build = (input: {
+        readonly chosen?: string;
+        readonly defaultServiceTier?: string;
+        readonly omitServiceTier?: boolean;
+      }) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-service-tier",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-6.2-sol",
+            ...(input.chosen === undefined
+              ? {}
+              : { options: [{ id: "serviceTier", value: input.chosen }] }),
+          },
+          ...(input.defaultServiceTier === undefined
+            ? {}
+            : { defaultServiceTier: input.defaultServiceTier }),
+          ...(input.omitServiceTier === undefined
+            ? {}
+            : { omitServiceTier: input.omitServiceTier }),
+        });
+
+      assert.notProperty(yield* build({}), "serviceTier");
+      assert.equal((yield* build({ defaultServiceTier: "default" })).serviceTier, "default");
+      assert.equal((yield* build({ defaultServiceTier: "priority" })).serviceTier, "priority");
+      // Explicit user overrides always beat plan defaults in either direction.
+      assert.equal(
+        (yield* build({ chosen: "priority", defaultServiceTier: "default" })).serviceTier,
+        "priority",
+      );
+      assert.equal(
+        (yield* build({ chosen: "default", defaultServiceTier: "priority" })).serviceTier,
+        "default",
+      );
+      assert.notProperty(
+        yield* build({
+          chosen: "priority",
+          defaultServiceTier: "default",
+          omitServiceTier: true,
+        }),
+        "serviceTier",
+      );
+    }),
+  );
+
   it.effect("sends MCP app model context as untrusted Codex context", () =>
     Effect.gen(function* () {
       const policy = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
@@ -2667,6 +2716,257 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    {
+      label: "Plus defaults to standard and allows manual fast toggle",
+      defaultTier: "default",
+      manualTier: "priority",
+    },
+    {
+      label: "Business defaults to fast and allows manual standard toggle",
+      defaultTier: "priority",
+      manualTier: "default",
+    },
+  ] as const)(
+    "$label across thread/start, turn/start, and thread/settings/update",
+    ({ defaultTier, manualTier }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `plan-tier-thread-${defaultTier}`;
+        const nativeTurnId = `plan-tier-turn-${defaultTier}`;
+        const publishedModels = [
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            isDefault: true,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "serviceTier",
+                  label: "Service Tier",
+                  type: "select" as const,
+                  currentValue: defaultTier,
+                  options: [
+                    {
+                      id: "default",
+                      label: "Standard",
+                      ...(defaultTier === "default" ? { isDefault: true } : {}),
+                    },
+                    {
+                      id: "priority",
+                      label: "Fast",
+                      ...(defaultTier === "priority" ? { isDefault: true } : {}),
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `plan-default-service-tier-${defaultTier}`,
+            entries: [
+              {
+                type: "expect_outbound",
+                label: "initialize",
+                frame: {
+                  id: 1,
+                  method: "initialize",
+                  params: {
+                    clientInfo: { name: "T3 Code", title: "T3 Code", version: packageJson.version },
+                    capabilities: {
+                      experimentalApi: true,
+                      optOutNotificationMethods: ["turn/diff/updated"],
+                      extensions: {
+                        "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
+                      },
+                    },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "initialize",
+                frame: {
+                  id: 1,
+                  result: {
+                    userAgent: "T3 Code/0.172.0",
+                    codexHome: "/tmp/codex-home",
+                    platformFamily: "unix",
+                    platformOs: "macos",
+                  },
+                },
+              },
+              { type: "expect_outbound", label: "initialized", frame: { method: "initialized" } },
+              {
+                type: "expect_outbound",
+                label: "thread/start",
+                frame: {
+                  id: 2,
+                  method: "thread/start",
+                  params: {
+                    config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                    serviceTier: defaultTier,
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "thread/start",
+                frame: {
+                  id: 2,
+                  result: {
+                    thread: {
+                      id: nativeThreadId,
+                      sessionId: nativeThreadId,
+                      projectId: null,
+                      forkedFromId: null,
+                      preview: "",
+                      ephemeral: false,
+                      modelProvider: "openai",
+                      createdAt: 1782622440,
+                      updatedAt: 1782622440,
+                      status: { type: "idle" },
+                      path: `/tmp/${nativeThreadId}.jsonl`,
+                      cwd: "/workspace",
+                      cliVersion: "0.172.0",
+                      source: "vscode",
+                      threadSource: null,
+                      agentNickname: null,
+                      agentRole: null,
+                      gitInfo: null,
+                      name: null,
+                      turns: [],
+                    },
+                    model: "gpt-5.4",
+                    modelProvider: "openai",
+                    serviceTier: defaultTier,
+                    cwd: "/workspace",
+                    instructionSources: [],
+                    approvalPolicy: "on-request",
+                    approvalsReviewer: "user",
+                    sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
+                    reasoningEffort: "medium",
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "turn/start",
+                frame: {
+                  id: 3,
+                  method: "turn/start",
+                  params: {
+                    threadId: nativeThreadId,
+                    input: [{ type: "text", text: "Hello." }],
+                    cwd: "/workspace",
+                    model: "gpt-5.4",
+                    approvalPolicy: "never",
+                    approvalsReviewer: "user",
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                    summary: "auto",
+                    serviceTier: defaultTier,
+                    collaborationMode: { mode: "default", settings: { model: "gpt-5.4" } },
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "turn/start",
+                frame: {
+                  id: 3,
+                  result: { turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }) },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "thread/settings/update manual",
+                frame: {
+                  id: 4,
+                  method: "thread/settings/update",
+                  params: { threadId: nativeThreadId, serviceTier: manualTier },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 4, result: {} } },
+              {
+                type: "expect_outbound",
+                label: "thread/settings/update reset to default",
+                frame: {
+                  id: 5,
+                  method: "thread/settings/update",
+                  params: { threadId: nativeThreadId, serviceTier: defaultTier },
+                },
+              },
+              { type: "emit_inbound", frame: { id: 5, result: {} } },
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed(publishedModels),
+        );
+
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`plan-tier-attempt-${defaultTier}`),
+            text: "Hello.",
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId,
+          ),
+        );
+        yield* (
+          harness.runtime.applyModelSelection?.({
+            providerThread: harness.providerThread,
+            modelSelection: {
+              ...CODEX_TEST_MODEL_SELECTION,
+              options: [{ id: "serviceTier", value: manualTier }],
+            },
+          }) ?? Effect.void
+        );
+        yield* (
+          harness.runtime.applyModelSelection?.({
+            providerThread: harness.providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+          }) ?? Effect.void
+        );
+        yield* harness.firstTerminal;
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("keeps native image views available to the clients", () =>

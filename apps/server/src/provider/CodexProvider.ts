@@ -181,6 +181,13 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
 
 const DEFAULT_SERVICE_TIER_ID = "default";
 
+const BUSINESS_CODEX_PLAN_TYPES: ReadonlySet<string> = new Set([
+  "team",
+  "business",
+  "self_serve_business_usage_based",
+  "self_serve_business_prolite",
+]);
+
 const SERVICE_TIER_DESCRIPTIONS: Readonly<Record<string, string>> = {
   ultrafast: "Even faster, more expensive",
 };
@@ -193,6 +200,32 @@ const CYBER_ACCESS_PROGRAM_LABELS: Readonly<Record<string, string>> = {
 
 function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
+}
+
+export function codexAccountPlanType(
+  account: CodexSchema.V2GetAccountResponse["account"],
+  usagePlanType: string | null | undefined,
+): string | undefined {
+  if (!account || account.type !== "chatgpt") return undefined;
+  const usage = usagePlanType?.trim();
+  if (usage && usage.toLowerCase() !== "unknown") return usage;
+  const cached = account.planType?.trim();
+  if (cached && cached.toLowerCase() !== "unknown") return cached;
+  return undefined;
+}
+
+export function resolvePlanDefaultCodexServiceTier(input: {
+  readonly planType: string | null | undefined;
+  readonly configuredServiceTier: string | undefined;
+}): string | undefined {
+  const plan = input.planType?.trim().toLowerCase();
+  if (plan && BUSINESS_CODEX_PLAN_TYPES.has(plan)) {
+    return "priority";
+  }
+  if (plan === "plus") {
+    return DEFAULT_SERVICE_TIER_ID;
+  }
+  return input.configuredServiceTier;
 }
 
 function codexAccountAuthLabel(
@@ -417,7 +450,7 @@ function withConfiguredSelectDefault(
   );
 }
 
-function applyConfiguredCodexServiceTier(
+export function applyConfiguredCodexServiceTier(
   models: ReadonlyArray<ServerProviderModel>,
   serviceTier: string | undefined,
 ): ReadonlyArray<ServerProviderModel> {
@@ -428,7 +461,9 @@ function applyConfiguredCodexServiceTier(
     (options) =>
       options.find(
         (option) =>
-          option.id === serviceTier || (serviceTier === "fast" && option.id === "priority"),
+          option.id === serviceTier ||
+          (serviceTier === "fast" && option.id === "priority") ||
+          (serviceTier === "priority" && option.id === "fast"),
       )?.id,
   );
 }
@@ -1148,6 +1183,15 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
+  const usagePlanType =
+    snapshot.rateLimits && "snapshot" in snapshot.rateLimits
+      ? snapshot.rateLimits.snapshot.planType
+      : undefined;
+  const effectiveServiceTier = resolvePlanDefaultCodexServiceTier({
+    planType: codexAccountPlanType(snapshot.account.account, usagePlanType),
+    configuredServiceTier: snapshot.serviceTier,
+  });
+
   return buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
@@ -1155,7 +1199,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     models: pipe(
       appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
-      (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
+      (models) => applyConfiguredCodexServiceTier(models, effectiveServiceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),
     skills: snapshot.skills,
