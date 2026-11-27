@@ -324,6 +324,46 @@ it("renders V11 sorted cards, health hero chip flash, V13 pace meters, tray live
   expect(compass.hasAttribute("data-flipped")).toBe(true);
 });
 
+it("chooses reset credits by Codex account and asks before spending", async () => {
+  using _locale = testUiLocale("en");
+  using _theme = appleLightTheme();
+  mock.calls = [];
+  const presentations = fixturePresentations();
+  const providers = [...presentations.values()][0]!.serverConfig.providers;
+  const original = providers.find((provider) => provider.driver === "codex")!;
+  const backup: ServerProvider = {
+    ...original,
+    instanceId: ProviderInstanceId.make("codex-backup"),
+    displayName: "Codex Backup",
+    auth: { status: "authenticated" as const, email: "backup@example.invalid" },
+    usageLimits: {
+      ...original.usageLimits!,
+      resetCredits: {
+        availableCount: 1,
+        options: [
+          {
+            ...original.usageLimits!.resetCredits!.options![0]!,
+            creditId: "backup-week",
+          },
+        ],
+      },
+    },
+  };
+  providers.push(backup);
+  await using screen = await render(<UsageLimitsPooled presentations={presentations} now={now} />);
+  await userEvent.click(
+    screen.container.querySelector<HTMLButtonElement>('#usage-limit-codex [data-lv9~="rc-pill"]')!,
+  );
+  await screen.getByRole("button", { name: /Codex Backup/ }).click();
+  expect(screen.container.querySelector('[data-pick-card="backup-week"]')).not.toBeNull();
+  expect(screen.container.querySelector('[data-pick-card="cx-wk-exp"]')).toBeNull();
+  await userEvent.click(
+    screen.container.querySelector<HTMLButtonElement>('[data-lv9~="rc-btn-primary"]')!,
+  );
+  expect(screen.container.querySelector('[data-lv9~="rc-confirm-bar"]')).not.toBeNull();
+  expect(mock.calls).toHaveLength(0);
+});
+
 it("V14 caps cards at two windows, reorders from the keyboard, remembers it and restores the auto order", async () => {
   using _locale = testUiLocale("zh-CN");
   using _theme = appleLightTheme();

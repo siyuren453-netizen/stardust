@@ -16,6 +16,154 @@ import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
+it("scrolls across many provider tabs with a mouse wheel and selects a hidden account", async () => {
+  const entries = deriveProviderInstanceEntries(
+    Array.from({ length: 8 }, (_, index) => ({
+      instanceId: ProviderInstanceId.make(`claude-${index}`),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: `Claude account ${index + 1}`,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const modelOptions = new Map(
+    entries.map((entry, index) => [
+      entry.instanceId,
+      [{ slug: `model-${index}`, name: `Model ${index + 1}` }],
+    ]),
+  );
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={entries[0]!.instanceId}
+      model="model-0"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={modelOptions}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const tabs = page.getByRole("toolbar", { name: "Providers" }).element() as HTMLElement;
+  expect(tabs.scrollWidth).toBeGreaterThan(tabs.clientWidth);
+
+  const wheel = new WheelEvent("wheel", { deltaY: 800, bubbles: true, cancelable: true });
+  tabs.dispatchEvent(wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(tabs.scrollLeft).toBeGreaterThan(0);
+
+  for (const init of [
+    { deltaY: 800, ctrlKey: true },
+    { deltaX: 30, deltaY: 5 },
+  ]) {
+    const nativeWheel = new WheelEvent("wheel", { ...init, bubbles: true, cancelable: true });
+    tabs.dispatchEvent(nativeWheel);
+    expect(nativeWheel.defaultPrevented).toBe(false);
+  }
+
+  const first = page.getByRole("button", { name: "Claude account 1", exact: true });
+  const last = page.getByRole("button", { name: "Claude account 8", exact: true });
+  (first.element() as HTMLElement).focus();
+  expect(tabs.scrollLeft).toBeLessThan(tabs.scrollWidth - tabs.clientWidth);
+  await userEvent.keyboard("{ArrowRight}".repeat(7));
+  await expect.element(last).toHaveFocus();
+  expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+    tabs.getBoundingClientRect().right + 1,
+  );
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("option", { name: /Model 8/ })).toBeVisible();
+});
+
+it("groups Codex accounts and keeps shared and account-only models selectable", async () => {
+  const [primary, backup] = deriveProviderInstanceEntries(
+    ["Primary", "Backup"].map((label) => ({
+      instanceId: ProviderInstanceId.make(`codex-${label}`),
+      displayName: `Codex ${label}`,
+      continuation: { groupKey: label },
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const change = vi.fn();
+  const toggle = vi.fn();
+  const shared = { slug: "shared-model", name: "Shared model" };
+  const extra = { slug: "backup-model", name: "Backup-only model" };
+  const options = new Map([
+    [primary!.instanceId, [shared]],
+    [backup!.instanceId, [shared, extra]],
+  ]);
+  const picker = (locked = false) => (
+    <ProviderModelPicker
+      environmentId={null}
+      codexPoolThreadKey="test-thread"
+      activeInstanceId={primary!.instanceId}
+      model={shared.slug}
+      lockedProvider={locked ? primary!.driverKind : null}
+      lockedContinuationGroupKey={locked ? "Primary" : null}
+      instanceEntries={[primary!, backup!]}
+      modelOptionsByInstance={options}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={change}
+      onToggleModel={toggle}
+    />
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    favorites: [
+      { provider: primary!.instanceId, model: shared.slug },
+      { provider: backup!.instanceId, model: shared.slug },
+    ],
+  });
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
+  await using screen = await render(picker());
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const tabs = page.getByRole("toolbar", { name: "Providers" });
+  await expect.element(tabs.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(3);
+  const sharedRow = page.getByRole("option", { name: /Shared model/ });
+  await expect
+    .element(tabs.getByRole("button", { name: "Frequent", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(sharedRow).toBeVisible();
+  expect(sharedRow.elements()).toHaveLength(1);
+  await tabs.getByRole("button", { name: "All", exact: true }).click();
+  await expect.element(sharedRow).toBeVisible();
+  expect(sharedRow.elements()).toHaveLength(1);
+  const search = page.getByRole("combobox");
+  await search.fill("Shared model");
+  await expect.element(sharedRow).toBeVisible();
+  expect(sharedRow.elements()).toHaveLength(1);
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(toggle).toHaveBeenCalledWith(primary!.instanceId, shared.slug);
+  await search.fill("Backup-only model");
+  await page.getByRole("option", { name: /Backup-only model/ }).click();
+  expect(change).toHaveBeenCalledWith(backup!.instanceId, extra.slug);
+  await screen.rerender(picker(true));
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("combobox").fill("Backup-only model");
+  await expect
+    .element(page.getByRole("option", { name: /Backup-only model/ }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",

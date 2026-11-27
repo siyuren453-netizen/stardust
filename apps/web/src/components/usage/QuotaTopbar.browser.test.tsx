@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -9,11 +9,14 @@ import { applyThemePalette } from "~/themePalette";
 import { QuotaTopbarView } from "./QuotaTopbar";
 import {
   DEFAULT_QUOTA_PREFERENCES,
+  CODEX_QUOTA_POOL_ID,
   QUOTA_PREFERENCES_KEY,
   QuotaPreferencesSchema,
+  codexQuotaPool,
   type QuotaAccount,
   type QuotaPreferences,
 } from "./quotaTopbarModel";
+import { DEFAULT_CODEX_AUTO_SWITCH_CONFIG } from "../../custom/codexAutoSwitch";
 
 const now = Date.parse("2026-10-24T12:00:00Z");
 const accounts: readonly QuotaAccount[] = ["Codex", "Claude", "Gemini", "Cursor", "Grok"].map(
@@ -50,6 +53,18 @@ const accounts: readonly QuotaAccount[] = ["Codex", "Claude", "Gemini", "Cursor"
   }),
 );
 const noop = () => {};
+function quotaTheme(themeId: string | null) {
+  const root = document.documentElement;
+  const previous = root.getAttribute("data-theme-id");
+  if (themeId === null) root.removeAttribute("data-theme-id");
+  else root.setAttribute("data-theme-id", themeId);
+  return {
+    [Symbol.dispose]() {
+      if (previous === null) root.removeAttribute("data-theme-id");
+      else root.setAttribute("data-theme-id", previous);
+    },
+  };
+}
 function Harness({
   refresh = noop,
   usage = noop,
@@ -134,6 +149,7 @@ function Following({
 }
 describe("quota topbar interactions", () => {
   it("uses one remaining label and preserves actual names for mixed windows", async () => {
+    using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
     await expect
@@ -172,6 +188,7 @@ describe("quota topbar interactions", () => {
     );
   });
   it("shows each window's reset time exactly once, without expanding", async () => {
+    using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
     await screen.getByRole("button", { name: "View quotas" }).click();
@@ -184,6 +201,7 @@ describe("quota topbar interactions", () => {
     expect(claude.textContent).not.toMatch(/Resets/);
   });
   it("keeps unavailable distinct from zero and shows cached values with their read time", async () => {
+    using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     const fresh = accounts.map((account, index) =>
       index === 0
@@ -209,6 +227,7 @@ describe("quota topbar interactions", () => {
   });
 
   it("chooses windows, orders pins, enforces four items, and retains a usable empty entry", async () => {
+    using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
     await screen.getByRole("button", { name: "View quotas" }).click();
@@ -242,6 +261,7 @@ describe("quota topbar interactions", () => {
     await expect.element(screen.getByRole("button", { name: "View quotas" })).toBeVisible();
   });
   it("persists explicit hidden pins and selected windows through remount", async () => {
+    using _theme = quotaTheme(null);
     localStorage.removeItem(QUOTA_PREFERENCES_KEY);
     try {
       await using screen = await render(<Persisted />);
@@ -262,6 +282,7 @@ describe("quota topbar interactions", () => {
     }
   });
   it("handles fresh snapshot objects during twelve route-like rerenders without discarding an open panel", async () => {
+    using _theme = quotaTheme(null);
     await using screen = await render(<Harness />);
     await screen.getByRole("button", { name: "View quotas" }).click();
     for (let i = 0; i < 12; i++)
@@ -280,6 +301,7 @@ describe("quota topbar interactions", () => {
   it.each([390, 1440])(
     "fits viewport %i and exposes full usage without a generated task",
     async (width) => {
+      using _theme = quotaTheme(null);
       await page.viewport(width, 900);
       const refresh = vi.fn(),
         usage = vi.fn();
@@ -361,6 +383,7 @@ it("uses remaining quota arcs and the Apple 30 percent threshold without changin
 });
 
 it("tells two logins of one driver apart, follows the open thread's login and falls back to the pins", async () => {
+  using _theme = quotaTheme(null);
   await page.viewport(1440, 900);
   await using screen = await render(<Following current={null} />);
   const chips = () => [...screen.container.querySelectorAll("[data-quota-id]")];
@@ -484,4 +507,69 @@ it("implements V9 Plan A Apple quiet mode, focused-row switch, and active-chip t
     if (before === null) root.removeAttribute("data-theme-id");
     else root.setAttribute("data-theme-id", before);
   }
+});
+
+it("opens the Codex pool from the two-window chip and keeps the narrow quota entry", async () => {
+  await page.viewport(900, 700);
+  const environmentId = EnvironmentId.make("env");
+  const providers = ["Codex Team", "Codex Plus"].map((displayName, index) => ({
+    instanceId: ProviderInstanceId.make(`codex-${index}`),
+    displayName,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: new Date(now).toISOString(),
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: accounts[0]!.limits,
+  }));
+  const codexPool = codexQuotaPool(
+    new Map([
+      [
+        environmentId,
+        {
+          entry: { target: { label: "Test" } },
+          connection: { phase: "connected" },
+          serverConfig: { providers },
+        },
+      ],
+    ]),
+    environmentId,
+    DEFAULT_CODEX_AUTO_SWITCH_CONFIG,
+    now,
+  )!;
+  const view = (width: number) => (
+    <div style={{ containerType: "inline-size", containerName: "quota-header", width }}>
+      <QuotaTopbarView
+        accounts={[codexPool.account, accounts[1]!]}
+        codexPool={codexPool}
+        current={{ environmentId, instanceId: providers[0]!.instanceId }}
+        now={now}
+        preferences={DEFAULT_QUOTA_PREFERENCES}
+        onPreferences={noop}
+        onRefresh={noop}
+        onUsage={noop}
+      />
+    </div>
+  );
+  await using screen = await render(view(700));
+  using _theme = quotaTheme("stardust");
+  const pool = screen.getByRole("button", {
+    name: /Codex smart account pool · 5 hours 72% · This week 62%/,
+  });
+  expect(
+    screen.container.querySelectorAll(`[data-quota-id="${CODEX_QUOTA_POOL_ID}"]`),
+  ).toHaveLength(1);
+  await pool.click();
+  await expect.element(screen.getByText("Primary account", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Standby account", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await screen.rerender(view(320));
+  await screen.getByRole("button", { name: "View quotas" }).click();
+  await screen.getByRole("button", { name: "Codex smart account pool", exact: true }).click();
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
 });

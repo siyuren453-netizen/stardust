@@ -180,6 +180,29 @@ it.each([false, true])("opens reset details on demand in the v9=%s layout", asyn
   expect(popover()).toBeNull();
 });
 
+it.each([false, true])(
+  "merges simultaneous Codex resets and keeps account names in the v9=%s layout",
+  async (v9) => {
+    using _theme = theme();
+    const [source] = pools()[0]!.accounts;
+    const data = collectLimitPools(
+      [
+        { ...source!, key: "one", displayName: "Codex Team" },
+        { ...source!, key: "two", displayName: "Codex Plus" },
+      ],
+      now,
+    );
+    await using screen = await render(<UsageResetTimeline pools={data} now={now} v9={v9} />);
+    const lane = screen.getByRole("button", { name: /Codex ·/ });
+    expect(lane.element().querySelectorAll("[data-reset-point]")).toHaveLength(1);
+    await lane.click();
+    const details = screen.container.querySelector("[data-timeline-detail]")!;
+    expect(details.querySelectorAll(".usage-timeline-detail-event")).toHaveLength(1);
+    expect(details.textContent).toContain("Codex Team");
+    expect(details.textContent).toContain("Codex Plus");
+  },
+);
+
 it("keeps the token readout above hovered bars without fading other bars", async () => {
   using _locale = testUiLocale("zh-CN");
   using _theme = theme();
