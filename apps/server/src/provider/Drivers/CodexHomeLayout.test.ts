@@ -4,16 +4,21 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem cannot create Windows junctions.
+import * as NodeFSP from "node:fs/promises";
 
 import { CodexSettings } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
+  codexHomeLaunchArgs,
+  codexHomeLaunchOptions,
   materializeCodexShadowHome,
   normalizeLinkTargetForComparison,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
+import { codexAppServerArgs, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const decodeCodexSettingsValue = Schema.decodeSync(CodexSettings);
 
@@ -66,7 +71,166 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
   });
 
+  it.effect("passes the shared SQLite directory to app-server without changing direct launches", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir("t3code-codex-");
+      const sharedHome = path.join(root, "shared home");
+      const shadowHome = path.join(root, "shadow home");
+      const launchArgs = '-c sqlite_home="elsewhere" -c log_dir="local-log"';
+      const overlay = yield* resolveCodexHomeLayout(
+        decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+      );
+      const direct = yield* resolveCodexHomeLayout(decodeCodexSettings({ homePath: sharedHome }));
+
+      const sharedStorageArgs = [
+        "-c",
+        `log_dir=${JSON.stringify(sharedHome)}`,
+        "-c",
+        `sqlite_home=${JSON.stringify(sharedHome)}`,
+      ];
+      expect(codexAppServerArgs(codexHomeLaunchArgs(path, overlay, launchArgs)).slice(-4)).toEqual(
+        sharedStorageArgs,
+      );
+      expect(codexHomeLaunchArgs(path, direct, launchArgs)).toBe(launchArgs);
+
+      const environment = { T3CODE_CODEX_LAUNCH_ARGS: "-c service_tier=fast" };
+      const launch = codexHomeLaunchOptions(path, overlay, launchArgs, environment);
+      const argv = codexAppServerArgs(resolveCodexLaunchArgs(launch.launchArgs, launch.environment));
+      expect(argv).toContain("service_tier=fast");
+      expect(argv.slice(-4)).toEqual(sharedStorageArgs);
+      expect(codexHomeLaunchOptions(path, direct, launchArgs, environment)).toEqual({
+        launchArgs,
+        environment,
+      });
+    }),
+  );
+
   describe("materializeCodexShadowHome", () => {
+    it.effect("excludes SQLite databases and their sidecars from shared file links", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+        const sqliteFiles = [
+          "state_5.sqlite",
+          "logs_2.sqlite-wal",
+          "thread_history_1.sqlite-shm",
+          "goals_1.sqlite-journal",
+          "memories_1.sqlite",
+          "queue_1.sqlite",
+          ".codex-global-state.sqlite",
+          "future.SQLITE3-WAL",
+        ];
+        for (const name of sqliteFiles) {
+          yield* writeTextFile(path.join(sharedHome, name), name);
+        }
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+
+        yield* materializeCodexShadowHome(layout);
+
+        const shadowEntries = yield* fileSystem.readDirectory(shadowHome);
+        for (const name of sqliteFiles) {
+          expect(shadowEntries).not.toContain(name);
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, name))).toBe(name);
+        }
+      }),
+    );
+
+    it.effect("unlinks shared SQLite files and keeps independent shadow files for recovery", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+        const shadowHome = yield* makeTempDir("t3code-codex-shadow-");
+        const otherShadow = yield* makeTempDir("t3code-codex-other-shadow-");
+        const sharedLinks = ["state_5.sqlite", "logs_2.sqlite-wal"];
+        const independentFiles = [
+          "state_5.sqlite-wal",
+          "state_5.sqlite-shm",
+          "state_5.sqlite-journal",
+          "goals_1.sqlite",
+          "queue_1.sqlite",
+        ];
+        for (const name of [...sharedLinks, ...independentFiles]) {
+          if (name !== "queue_1.sqlite") {
+            yield* writeTextFile(path.join(sharedHome, name), `shared ${name}`);
+          }
+          if (sharedLinks.includes(name)) {
+            yield* fileSystem.link(path.join(sharedHome, name), path.join(shadowHome, name));
+          } else {
+            yield* writeTextFile(path.join(shadowHome, name), `shadow ${name}`);
+          }
+        }
+        // Multiple shadow homes can share a sidecar that is independent of the shared home.
+        yield* fileSystem.link(
+          path.join(shadowHome, "state_5.sqlite-wal"),
+          path.join(otherShadow, "state_5.sqlite-wal"),
+        );
+        const layout = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+
+        yield* materializeCodexShadowHome(layout);
+        const firstEntries = yield* fileSystem.readDirectory(shadowHome);
+        yield* materializeCodexShadowHome(layout);
+
+        const entries = yield* fileSystem.readDirectory(shadowHome);
+        expect(entries.toSorted()).toEqual(firstEntries.toSorted());
+        for (const name of [...sharedLinks, ...independentFiles]) {
+          expect(entries).not.toContain(name);
+          if (name !== "queue_1.sqlite") {
+            expect(yield* fileSystem.readFileString(path.join(sharedHome, name))).toBe(
+              `shared ${name}`,
+            );
+          }
+        }
+        const backups = entries.filter((entry) => entry.includes(".orphaned-"));
+        expect(backups).toHaveLength(independentFiles.length);
+        const suffix = backups[0]!.split(".orphaned-")[1];
+        expect(suffix).toBeTruthy();
+        for (const name of independentFiles) {
+          expect(
+            yield* fileSystem.readFileString(path.join(shadowHome, `${name}.orphaned-${suffix}`)),
+          ).toBe(`shadow ${name}`);
+        }
+        expect(
+          yield* fileSystem.readFileString(path.join(otherShadow, "state_5.sqlite-wal")),
+        ).toBe("shadow state_5.sqlite-wal");
+      }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32" && !symlinksSupported)(
+      "rejects a directory link to the shared home before touching shared SQLite files",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-");
+          const shadowHome = path.join(shadowRoot, "alias");
+          const database = path.join(sharedHome, "state_5.sqlite");
+          yield* writeTextFile(database, "shared database");
+          yield* Effect.promise(() =>
+            NodeFSP.symlink(
+              sharedHome,
+              shadowHome,
+              HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir",
+            ),
+          );
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+
+          const error = yield* materializeCodexShadowHome(layout).pipe(Effect.flip);
+
+          expect(error).toBeInstanceOf(CodexShadowHomePathConflictError);
+          expect(yield* fileSystem.readFileString(database)).toBe("shared database");
+        }),
+    );
     it.effect.skipIf(!symlinksSupported)(
       "keeps Finder metadata local across repeated shadow home setup",
       () =>

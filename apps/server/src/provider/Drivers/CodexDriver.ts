@@ -53,7 +53,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import {
   codexContinuationIdentity,
-  codexHomeLaunchArgs,
+  codexHomeLaunchOptions,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
@@ -187,11 +187,11 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* mergeProviderInstanceEnvironment(
+    const providerEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       yield* HostProcess.Environment,
     );
-    const environmentHome = processEnv.CODEX_HOME;
+    const environmentHome = providerEnvironment.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
         ? { ...config, homePath: environmentHome }
@@ -216,12 +216,18 @@ export const CodexDriver: ProviderDriver<
           }),
       ),
     );
+    const { launchArgs, environment: processEnv } = codexHomeLaunchOptions(
+      pathService,
+      homeLayout,
+      config.launchArgs,
+      providerEnvironment,
+    );
     const effectiveConfig = {
       ...config,
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       homePath: homeLayout.effectiveHomePath ?? "",
-      launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
+      launchArgs,
     } satisfies CodexSettings;
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(

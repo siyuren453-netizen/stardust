@@ -128,7 +128,7 @@ import {
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
-  codexHomeLaunchArgs,
+  codexHomeLaunchOptions,
   materializeCodexShadowHome,
   readCodexHomePlanType,
   resolveCodexHomeLayout,
@@ -2102,18 +2102,25 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   const planType = yield* readCodexHomePlanType(
     homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath,
   );
+  const launch = codexHomeLaunchOptions(
+    yield* Path.Path,
+    homeLayout,
+    config.launchArgs,
+    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    planType,
+  );
   const settings = {
     ...config,
     enabled,
     binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
     homePath: homeLayout.effectiveHomePath ?? "",
-    launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs, planType),
+    launchArgs: launch.launchArgs,
   } satisfies CodexSettings;
 
   return yield* makeCodexAdapterV2({
     instanceId,
     settings,
-    environment: yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+    environment: launch.environment,
     clientFactory,
     digest,
     fileSystem,

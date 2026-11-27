@@ -22,6 +22,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
+import { normalizeLinkTargetForComparison } from "./Drivers/CodexHomeLayout.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -123,15 +124,16 @@ it.live.each(
             assert.equal(runtime.homeLayout.mode, "direct");
           } else {
             assert.include(effective.config.homePath, instanceId);
-            assert.include(effective.config.homePath, "userdata/providers/codex");
+            assert.include(effective.config.homePath, path.join("userdata", "providers", "codex"));
             assert.equal(runtime.homeLayout.mode, "authOverlay");
+            const sessionsLink = path.join(effective.config.homePath, "sessions");
             assert.equal(
-              yield* fs.readLink(path.join(effective.config.homePath, "sessions")),
-              path.join(sharedHome, "sessions"),
+              normalizeLinkTargetForComparison(path, sessionsLink, yield* fs.readLink(sessionsLink)),
+              normalizeLinkTargetForComparison(path, sessionsLink, path.join(sharedHome, "sessions")),
             );
             assert.equal(
-              yield* fs.readLink(path.join(effective.config.homePath, "config.toml")),
-              path.join(sharedHome, "config.toml"),
+              yield* fs.readFileString(path.join(effective.config.homePath, "config.toml")),
+              "# shared config\n",
             );
             assert.isFalse(yield* fs.exists(path.join(effective.config.homePath, "auth.json")));
           }
@@ -140,6 +142,17 @@ it.live.each(
           assert.isUndefined(effective.environment.OPENAI_BASE_URL);
           assert.isUndefined(effective.environment.T3CODE_CODEX_LAUNCH_ARGS);
           const args = codexAppServerArgs(effective.config.launchArgs);
+          const sqliteHome = `sqlite_home=${JSON.stringify(sharedHome)}`;
+          if (account === "additional") {
+            assert.deepEqual(args.slice(-4), [
+              "-c",
+              `log_dir=${JSON.stringify(sharedHome)}`,
+              "-c",
+              sqliteHome,
+            ]);
+          } else {
+            assert.notInclude(args, sqliteHome);
+          }
           assert.include(args, 'model_provider="openai_token_sharing"');
           const provider = args.find((arg) =>
             arg.startsWith("model_providers.openai_token_sharing="),
