@@ -291,13 +291,18 @@ describe("AgentDevice startup", () => {
   it.effect("uses the SDK a later shell environment selects", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-sdk-" });
-      const standard = `${home}/Library/Android/sdk`;
-      const profile = `${home}/profile-sdk`;
+      const standard = path.join(home, "Library", "Android", "sdk");
+      const profile = path.join(home, "profile-sdk");
       for (const root of [standard, profile]) {
-        for (const tool of ["platform-tools/adb", "emulator/emulator"]) {
-          yield* fs.makeDirectory(`${root}/${tool.split("/")[0]}`, { recursive: true });
-          yield* fs.writeFileString(`${root}/${tool}`, "");
+        for (const [directory, tool] of [
+          ["platform-tools", "adb"],
+          ["emulator", "emulator"],
+        ] as const) {
+          const toolDirectory = path.join(root, directory);
+          yield* fs.makeDirectory(toolDirectory, { recursive: true });
+          yield* fs.writeFileString(path.join(toolDirectory, tool), "");
         }
       }
       const environment: NodeJS.ProcessEnv = { HOME: home, PATH: "" };
@@ -320,7 +325,7 @@ describe("AgentDevice startup", () => {
       const ready = yield* host.ensureAgentReady(() => Effect.void);
       yield* ready.run("emulator", ["-list-avds"]);
 
-      const emulator = `${profile}/emulator/emulator`;
+      const emulator = path.join(profile, "emulator", "emulator");
       const sdkRuns = runs.filter(
         (run) => run.command === emulator || run.args.includes("devices"),
       );
@@ -333,7 +338,9 @@ describe("AgentDevice startup", () => {
       ]);
       for (const run of sdkRuns) {
         expect(run.env?.ANDROID_HOME).toBe(profile);
-        expect(run.env?.PATH?.split(":")[0]).toBe(`${profile}/platform-tools`);
+        expect(run.env?.PATH).toBe(
+          [path.join(profile, "platform-tools"), path.join(profile, "emulator"), ""].join(":"),
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -842,7 +849,7 @@ it.effect.each([
             );
           },
         }),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(Layer.mergeAll(NodePath.layerPosix, FileSystem.layerNoop({}))),
       );
     expect(result.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS).toBe(expected);
   }),
@@ -851,24 +858,29 @@ it.effect.each([
 it.effect("keeps local Android and iOS available without ffmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-ffmpeg-" });
-    yield* fs.makeDirectory(`${baseDir}/bin`);
-    yield* fs.writeFileString(`${baseDir}/bin/xcrun`, "#!/bin/sh\nexit 0\n");
-    yield* fs.chmod(`${baseDir}/bin/xcrun`, 0o755);
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({
+      directory: process.cwd(),
+      prefix: "t3-device-ffmpeg-",
+    });
+    yield* fs.writeFileString(path.join(baseDir, "xcrun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const sdk = path.join(baseDir, "sdk");
     for (const [directory, tool] of [
       ["platform-tools", "adb"],
       ["emulator", "emulator"],
       ["cmdline-tools/latest/bin", "avdmanager"],
-    ]) {
-      yield* fs.makeDirectory(`${baseDir}/sdk/${directory}`, { recursive: true });
-      yield* fs.writeFileString(`${baseDir}/sdk/${directory}/${tool}`, "");
+    ] as const) {
+      const toolDirectory = path.join(sdk, directory);
+      yield* fs.makeDirectory(toolDirectory, { recursive: true });
+      yield* fs.writeFileString(path.join(toolDirectory, tool), "");
     }
     const onTestHost = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provideService(HostProcess.Environment, {
           HOME: baseDir,
-          PATH: `${baseDir}/bin`,
-          ANDROID_HOME: `${baseDir}/sdk`,
+          // A relative entry keeps the drive colon out of the simulated macOS PATH.
+          PATH: path.basename(baseDir),
+          ANDROID_HOME: sdk,
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
