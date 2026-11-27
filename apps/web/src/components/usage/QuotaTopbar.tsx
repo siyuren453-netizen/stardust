@@ -19,7 +19,7 @@ import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models
 import { useQuietThreadShell } from "../../state/entities";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
-import { codexQuotaBlockCopy, useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
+import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -40,6 +40,7 @@ import {
   QuotaPreferencesSchema,
   createQuotaTopbarSelector,
   hasQuotaDetails,
+  quotaBlockReason,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -408,7 +409,7 @@ export function QuotaTopbarView({
     preferences,
     now,
     shown.followedId,
-  );
+  ).slice(0, 4);
   const update = (patch: Partial<QuotaPreferences>) => onPreferences({ ...preferences, ...patch });
   const choose = (id: string, checked: boolean) => {
     if (checked && pins.length >= 4) {
@@ -534,7 +535,7 @@ export function QuotaTopbarView({
               </Tooltip>
             );
           }
-          const blocked = codexQuotaBlockCopy(account.limits);
+          const blocked = quotaBlockReason(account.limits);
           const checkedAt = Date.parse(account.limits?.checkedAt ?? "");
           const readTime =
             status.state === "stale" && Number.isFinite(checkedAt)
@@ -727,12 +728,12 @@ export function QuotaTopbarView({
             {view === "settings" ? (
               <>
                 <div className={styles["quota-list"]}>
-                  {[...selected, ...accounts.filter((a) => !shown.ids.includes(a.id))].map(
+                  {[...selected, ...accounts.filter((a) => !selected.includes(a))].map(
                     (account) => {
                       const checked = pins.includes(account.id),
                         index = pins.indexOf(account.id),
                         window = quotaWindow(account, preferences);
-                      const blocked = codexQuotaBlockCopy(account.limits);
+                      const blocked = quotaBlockReason(account.limits);
                       return (
                         <div className={styles["quota-pick"]} key={account.id}>
                           <Checkbox
@@ -894,7 +895,7 @@ export function QuotaTopbarView({
                     }
                     const window = quotaWindow(account, preferences),
                       status = quotaState(account, window, now);
-                    const blocked = codexQuotaBlockCopy(account.limits);
+                    const blocked = quotaBlockReason(account.limits);
                     const windows =
                       account.limits?.unavailable?.reason === "unsupported"
                         ? []
@@ -1173,10 +1174,9 @@ export function QuotaTopbar() {
   // Until some login reports a quota (fresh install, nothing signed in, or no readable limits),
   // an empty "Remaining quota" pill is only clutter.
   if (!codexPool && !accounts.some(hasQuotaDetails)) return null;
-  const visibleAccounts = [
-    ...(codexPool ? [codexPool.account] : []),
-    ...accounts.filter((account) => account.driver !== "codex"),
-  ];
+  const visibleAccounts = codexPool
+    ? [codexPool.account, ...accounts.filter((account) => account.driver !== "codex")]
+    : accounts;
   return (
     <div className={styles["quota-topbar-host"]}>
       <QuotaTopbarView
