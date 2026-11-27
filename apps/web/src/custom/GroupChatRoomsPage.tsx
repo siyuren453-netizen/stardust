@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -86,6 +86,11 @@ import type { UiLocale } from "~/i18n";
 import { m } from "~/i18n/messages";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import {
+  collectRunningGroupRoomThreads,
+  stopGroupRoomRuns,
+  type ActiveRoomRunSession,
+} from "./groupRoomRuns";
+import {
   orchestratorRoomsText,
   useOrchestratorRoomsText,
   type OrchestratorRoomsCopyKey,
@@ -131,17 +136,6 @@ interface ModelCatalogOption {
   readonly ready: boolean;
 }
 
-interface ActiveRoomRunSession {
-  readonly roomId: string;
-  aborted: boolean;
-  offlineNotified: boolean;
-  readonly abortController: AbortController;
-  readonly activeThreads: Map<
-    string,
-    { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
-  >;
-}
-
 interface TurnWaitResult {
   readonly outcome: "done" | "error" | "aborted";
   readonly text: string;
@@ -185,37 +179,16 @@ function interruptParticipantThreadBestEffort(ref: {
   ).catch(() => undefined);
 }
 
-function interruptSessionActiveThreads(
-  session: ActiveRoomRunSession,
-  extraThreads?: Iterable<{ readonly environmentId: EnvironmentId; readonly threadId: ThreadId }>,
-): Promise<void> {
-  const targets = new Map<
-    string,
-    { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
-  >();
-  for (const [key, ref] of session.activeThreads) {
-    targets.set(key, ref);
-  }
-  const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === session.roomId);
-  if (latestRoom) {
-    for (const member of latestRoom.participants) {
-      if (!member.threadRef) continue;
-      const envId = member.threadRef.environmentId as EnvironmentId;
-      const threadId = member.threadRef.threadId as ThreadId;
-      const shell = readThreadShell(scopeThreadRef(envId, threadId));
-      if (shell && classifyPersonalActiveThread(shell)?.kind === "running") {
-        targets.set(`${envId}:${threadId}`, { environmentId: envId, threadId });
-      }
-    }
-  }
-  if (extraThreads) {
-    for (const ref of extraThreads) {
-      targets.set(`${ref.environmentId}:${ref.threadId}`, ref);
-    }
-  }
-  if (targets.size === 0) return Promise.resolve();
-  return Promise.all([...targets.values()].map(interruptParticipantThreadBestEffort)).then(
-    () => undefined,
+function isRunningThread(shell: EnvironmentThreadShell | null | undefined): boolean {
+  return shell != null && classifyPersonalActiveThread(shell)?.kind === "running";
+}
+
+function stopRoomRuns(roomId: string, session: ActiveRoomRunSession | null): Promise<void> {
+  return stopGroupRoomRuns(
+    roomId,
+    session,
+    (ref) => isRunningThread(readThreadShell(ref)),
+    interruptParticipantThreadBestEffort,
   );
 }
 
@@ -566,10 +539,8 @@ export function GroupChatRoomsPage() {
     return () => {
       const session = activeSessionRef.current;
       if (session) {
-        session.aborted = true;
-        session.abortController.abort();
         activeSessionRef.current = null;
-        void interruptSessionActiveThreads(session);
+        void stopRoomRuns(session.roomId, session);
         const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === session.roomId);
         if (latestRoom) {
           for (const message of latestRoom.messages) {
@@ -625,13 +596,9 @@ export function GroupChatRoomsPage() {
   const isActiveRoomRunning = activeRoom !== null && runningRoomId === activeRoom.id;
   const anyMemberThreadRunning =
     activeRoom !== null &&
-    activeRoom.participants.some((member) => {
-      if (!member.threadRef) return false;
-      const shell = threadShellByKey.get(
-        `${member.threadRef.environmentId}:${member.threadRef.threadId}`,
-      );
-      return shell ? classifyPersonalActiveThread(shell)?.kind === "running" : false;
-    });
+    collectRunningGroupRoomThreads(activeRoom, (ref) =>
+      isRunningThread(threadShellByKey.get(scopedThreadKey(ref))),
+    ).size > 0;
 
   const openThreadPrimary = (environmentId: EnvironmentId, threadId: ThreadId) => {
     void navigate({
@@ -699,12 +666,10 @@ export function GroupChatRoomsPage() {
 
   const handleConfirmDeleteRoom = () => {
     if (!roomPendingDelete) return;
-    if (activeSessionRef.current?.roomId === roomPendingDelete.id) {
-      const session = activeSessionRef.current;
-      session.aborted = true;
-      session.abortController.abort();
+    const session = activeSessionRef.current;
+    void stopRoomRuns(roomPendingDelete.id, session);
+    if (session?.roomId === roomPendingDelete.id) {
       activeSessionRef.current = null;
-      void interruptSessionActiveThreads(session);
       setRunningRoomId(null);
     }
     deleteGroupRoom(roomPendingDelete.id);
@@ -814,33 +779,7 @@ export function GroupChatRoomsPage() {
     if (!activeRoom || stoppingAll) return;
     setStoppingAll(true);
 
-    const session = activeSessionRef.current;
-    const threadsToInterrupt = new Map<
-      string,
-      { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
-    >();
-
-    if (session && session.roomId === activeRoom.id) {
-      session.aborted = true;
-      session.abortController.abort();
-      for (const [key, ref] of session.activeThreads) {
-        threadsToInterrupt.set(key, ref);
-      }
-    }
-
-    for (const member of activeRoom.participants) {
-      if (!member.threadRef) continue;
-      const key = `${member.threadRef.environmentId}:${member.threadRef.threadId}`;
-      const shell = threadShellByKey.get(key);
-      if (shell && classifyPersonalActiveThread(shell)?.kind === "running") {
-        threadsToInterrupt.set(key, {
-          environmentId: member.threadRef.environmentId as EnvironmentId,
-          threadId: member.threadRef.threadId as ThreadId,
-        });
-      }
-    }
-
-    await Promise.all([...threadsToInterrupt.values()].map(interruptParticipantThreadBestEffort));
+    await stopRoomRuns(activeRoom.id, activeSessionRef.current);
 
     const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === activeRoom.id);
     if (latestRoom) {
@@ -920,8 +859,8 @@ export function GroupChatRoomsPage() {
         : null;
 
     const targetThreadId: ThreadId = reusableRef ? reusableRef.threadId : newThreadId();
-    const targetThreadRef = { environmentId, threadId: targetThreadId };
-    const threadMapKey = `${environmentId}:${targetThreadId}`;
+    const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
+    const threadMapKey = scopedThreadKey(targetThreadRef);
     session.activeThreads.set(threadMapKey, targetThreadRef);
 
     const placeholder = appendGroupRoomMessage(roomId, {
@@ -1007,11 +946,10 @@ export function GroupChatRoomsPage() {
       bindGroupRoomParticipantThread(roomId, participant.id, targetThreadRef);
     }
 
-    // Close the in-flight race window: if the user clicked Stop All or left the page while
-    // startTurnCommand was in flight, immediately interrupt the newly started backend turn.
+    // The first interrupt may have arrived before the server created the turn.
     if (session.aborted || session.abortController.signal.aborted) {
       session.activeThreads.delete(threadMapKey);
-      void interruptParticipantThreadBestEffort(targetThreadRef);
+      await interruptParticipantThreadBestEffort(targetThreadRef);
       return updateGroupRoomMessage(roomId, placeholder.id, {
         status: "aborted",
       });
@@ -1237,8 +1175,8 @@ export function GroupChatRoomsPage() {
 
     if (activeSessionRef.current === session) {
       activeSessionRef.current = null;
+      setRunningRoomId(null);
     }
-    setRunningRoomId(null);
   };
 
   const effectiveMaxRounds = activeRoom

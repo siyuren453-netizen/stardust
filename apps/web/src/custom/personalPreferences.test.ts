@@ -10,7 +10,6 @@ import {
   getPersonalPreferencesSnapshot,
   PERSONAL_PREFERENCES_STORAGE_KEY,
   resetQuickPrompts,
-  restoreQuickPrompts,
   setActiveOnlyFilter,
   setCompactSettings,
   setCompactSidebar,
@@ -226,11 +225,12 @@ describe("personalPreferences", () => {
     expect(updateQuickPrompt(created!.id, { title: "  " })).toBeNull();
 
     const beforeDelete = getPersonalPreferencesSnapshot().quickPrompts.map((item) => ({ ...item }));
-    expect(deleteQuickPrompt(created!.id)).toBe(true);
-    expect(deleteQuickPrompt("missing-id")).toBe(false);
+    const undoDelete = deleteQuickPrompt(created!.id);
+    expect(undoDelete).not.toBeNull();
+    expect(deleteQuickPrompt("missing-id")).toBeNull();
 
-    const restoredAfterDelete = restoreQuickPrompts(beforeDelete);
-    expect(restoredAfterDelete).toEqual(beforeDelete);
+    expect(undoDelete?.()).toBe(true);
+    expect(getPersonalPreferencesSnapshot().quickPrompts).toEqual(beforeDelete);
 
     for (const item of getPersonalPreferencesSnapshot().quickPrompts) {
       deleteQuickPrompt(item.id);
@@ -238,10 +238,38 @@ describe("personalPreferences", () => {
     __resetPersonalPreferencesCacheForTests();
     expect(getPersonalPreferencesSnapshot().quickPrompts).toEqual([]);
 
-    const restored = resetQuickPrompts();
-    expect(restored).toEqual(DEFAULT_QUICK_PROMPTS);
+    const undoReset = resetQuickPrompts();
+    expect(getPersonalPreferencesSnapshot().quickPrompts).toEqual(DEFAULT_QUICK_PROMPTS);
 
-    expect(restoreQuickPrompts([])).toEqual([]);
+    expect(undoReset()).toBe(true);
+    expect(getPersonalPreferencesSnapshot().quickPrompts).toEqual([]);
+  });
+
+  it("undoes a deletion at its original index without rewinding later changes", () => {
+    const beforeDelete = getPersonalPreferencesSnapshot().quickPrompts;
+    const removed = beforeDelete[1]!;
+    const laterDeleted = beforeDelete[2]!;
+    const laterEdited = beforeDelete[3]!;
+    const undoDelete = deleteQuickPrompt(removed.id);
+    const added = addQuickPrompt({ title: "新提示词", content: "新内容" });
+    const edited = updateQuickPrompt(laterEdited.id, { content: "改过的内容" });
+    deleteQuickPrompt(laterDeleted.id);
+
+    expect(undoDelete?.()).toBe(true);
+    expect(getPersonalPreferencesSnapshot().quickPrompts).toEqual([
+      added,
+      removed,
+      beforeDelete[0],
+      edited,
+    ]);
+    expect(undoDelete?.()).toBe(false);
+  });
+
+  it("keeps edits made after a reset when its old undo is invoked", () => {
+    const undoReset = resetQuickPrompts();
+    const added = addQuickPrompt({ title: "新提示词", content: "新内容" });
+    expect(undoReset()).toBe(false);
+    expect(getPersonalPreferencesSnapshot().quickPrompts[0]).toEqual(added);
   });
 
   it("notifies subscribers on change and respects unsubscribe", () => {

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { stopGroupRoomRuns, type ActiveRoomRunSession } from "./groupRoomRuns";
 import {
   __resetOrchestratorRoomsForTests,
   addGroupRoomParticipant,
@@ -343,6 +345,84 @@ describe("orchestratorRooms", () => {
 
       expect(deleteGroupRoom(room!.id)).toBe(true);
       expect(getGroupRoomsSnapshot().activeRoomId).toBe(second!.id);
+    });
+
+    it("stops running members after a room is restored from storage", async () => {
+      const room = createGroupRoom({
+        name: "评审",
+        projectKey: "env-1:project-1",
+        mode: "parallel",
+      })!;
+      for (const name of ["running", "idle"]) {
+        const member = addGroupRoomParticipant(room.id, {
+          name,
+          handle: name,
+          providerInstanceId: "provider-a",
+          model: "model-a",
+        })!;
+        bindGroupRoomParticipantThread(room.id, member.id, {
+          environmentId: "env-1",
+          threadId: name,
+        });
+      }
+      appendGroupRoomMessage(room.id, {
+        role: "assistant",
+        authorName: "成员",
+        text: "",
+        round: 1,
+        status: "streaming",
+        threadRef: { environmentId: "env-1", threadId: "starting" },
+      });
+      reloadOrchestratorRoomsFromStorage();
+      const stopped: string[] = [];
+      await stopGroupRoomRuns(
+        room.id,
+        null,
+        (ref) => ref.threadId !== "idle",
+        async (ref) => {
+          stopped.push(ref.threadId);
+        },
+      );
+      expect(stopped).toEqual(["running", "starting"]);
+    });
+
+    it("aborts the local room run and deduplicates member threads before deletion", async () => {
+      const room = createGroupRoom({
+        name: "评审",
+        projectKey: "env-1:project-1",
+        mode: "parallel",
+      })!;
+      const member = addGroupRoomParticipant(room.id, {
+        name: "成员",
+        handle: "member",
+        providerInstanceId: "provider-a",
+        model: "model-a",
+      })!;
+      const running = { environmentId: "env-1" as EnvironmentId, threadId: "running" as ThreadId };
+      const starting = { ...running, threadId: "starting" as ThreadId };
+      bindGroupRoomParticipantThread(room.id, member.id, running);
+      const session: ActiveRoomRunSession = {
+        roomId: room.id,
+        aborted: false,
+        offlineNotified: false,
+        abortController: new AbortController(),
+        activeThreads: new Map([
+          ["running", running],
+          ["starting", starting],
+        ]),
+      };
+      const stopped: string[] = [];
+      await stopGroupRoomRuns(
+        room.id,
+        session,
+        () => true,
+        async (ref) => {
+          expect(session.aborted).toBe(true);
+          expect(session.abortController.signal.aborted).toBe(true);
+          stopped.push(ref.threadId);
+        },
+      );
+      expect(stopped).toEqual(["running", "starting"]);
     });
 
     it("normalizes handles and parses project keys safely", () => {

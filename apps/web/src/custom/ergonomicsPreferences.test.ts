@@ -50,12 +50,15 @@ function createMemoryStorage(): Storage {
 interface MockIdbState {
   readonly openedNames: string[];
   readonly stores: Map<string, Map<string, unknown>>;
+  abortNextWrite: boolean;
+  onNextWrite?: () => void;
 }
 
-function createMockIndexedDb(): { readonly factory: IDBFactory; readonly state: MockIdbState } {
+function installMockIndexedDb(): MockIdbState {
   const state: MockIdbState = {
     openedNames: [],
     stores: new Map(),
+    abortNextWrite: false,
   };
 
   const factory = {
@@ -87,6 +90,7 @@ function createMockIndexedDb(): { readonly factory: IDBFactory; readonly state: 
         transaction: (storeName: string) => {
           const table = state.stores.get(storeName) ?? new Map<string, unknown>();
           state.stores.set(storeName, table);
+          let hasWrite = false;
           const tx: {
             oncomplete: (() => void) | null;
             onerror: (() => void) | null;
@@ -117,13 +121,22 @@ function createMockIndexedDb(): { readonly factory: IDBFactory; readonly state: 
                 queueMicrotask(() => {
                   req.result = table.get(key);
                   req.onsuccess?.();
-                  tx.oncomplete?.();
+                  if (!hasWrite) tx.oncomplete?.();
                 });
                 return req;
               },
               put: (value: unknown, key: string) => {
-                table.set(key, value);
+                hasWrite = true;
+                const onWrite = state.onNextWrite;
+                delete state.onNextWrite;
+                onWrite?.();
                 queueMicrotask(() => {
+                  if (state.abortNextWrite) {
+                    state.abortNextWrite = false;
+                    tx.onabort?.();
+                    return;
+                  }
+                  table.set(key, value);
                   tx.oncomplete?.();
                 });
               },
@@ -152,11 +165,13 @@ function createMockIndexedDb(): { readonly factory: IDBFactory; readonly state: 
     },
   } as unknown as IDBFactory;
 
-  return { factory, state };
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: factory });
+  return state;
 }
 
 const VALID_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const REPLACEMENT_DATA_URL = "data:image/jpeg;base64,/9j/2Q==";
 
 const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
 const originalIndexedDbDescriptor = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
@@ -209,7 +224,7 @@ describe("ergonomicsPreferences", () => {
     expect(getErgonomicsSnapshot().performancePreset).toBe("full");
   });
 
-  it("clamps wallpaper tuning parameters and purges legacy localStorage wallpaper key on reload", () => {
+  it("clamps wallpaper tuning parameters and keeps legacy wallpaper when IndexedDB is unavailable", async () => {
     localStorage.setItem(
       ERGONOMICS_STORAGE_KEY,
       JSON.stringify({
@@ -232,8 +247,8 @@ describe("ergonomicsPreferences", () => {
     expect(reloaded.wallpaper.opacity).toBe(WALLPAPER_LIMITS.opacityMax);
     expect(reloaded.wallpaper.blurPx).toBe(WALLPAPER_LIMITS.blurMin);
     expect(reloaded.wallpaper.scrimOpacity).toBe(WALLPAPER_LIMITS.scrimMax);
-    // Legacy localStorage wallpaper entry is immediately cleared so draft quota is freed.
-    expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
+    expect(await loadCustomWallpaperImage()).toBe(VALID_PNG_DATA_URL);
+    expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBe(VALID_PNG_DATA_URL);
     expect(getCustomWallpaperImageSnapshot()).toBe(VALID_PNG_DATA_URL);
 
     const clampedLow = updateWallpaperPreferences({
@@ -297,29 +312,97 @@ describe("ergonomicsPreferences", () => {
   });
 
   it("persists wallpaper DataURL in IndexedDB (stardust-custom-media/wallpapers/active) and migrates legacy localStorage", async () => {
-    const mockIdb = createMockIndexedDb();
-    Object.defineProperty(globalThis, "indexedDB", {
-      configurable: true,
-      value: mockIdb.factory,
-    });
+    const state = installMockIndexedDb();
     __resetErgonomicsForTests();
 
     localStorage.setItem(LEGACY_WALLPAPER_STORAGE_KEY, VALID_PNG_DATA_URL);
     const migrated = await loadCustomWallpaperImage();
     expect(migrated).toBe(VALID_PNG_DATA_URL);
     expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
-    expect(mockIdb.state.openedNames).toContain("stardust-custom-media");
-    expect(mockIdb.state.stores.get("wallpapers")?.get("active")).toBe(VALID_PNG_DATA_URL);
+    expect(state.openedNames).toContain("stardust-custom-media");
+    expect(state.stores.get("wallpapers")?.get("active")).toBe(VALID_PNG_DATA_URL);
 
     // Clear and re-save through IndexedDB without touching localStorage.
     await clearCustomWallpaperImage();
-    expect(mockIdb.state.stores.get("wallpapers")?.get("active")).toBeUndefined();
+    expect(state.stores.get("wallpapers")?.get("active")).toBeUndefined();
     expect(await loadCustomWallpaperImage({ force: true })).toBeNull();
 
     expect(await setCustomWallpaperImage(VALID_PNG_DATA_URL)).toEqual({ ok: true });
-    expect(mockIdb.state.stores.get("wallpapers")?.get("active")).toBe(VALID_PNG_DATA_URL);
+    expect(state.stores.get("wallpapers")?.get("active")).toBe(VALID_PNG_DATA_URL);
     expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
     expect(await loadCustomWallpaperImage({ force: true })).toBe(VALID_PNG_DATA_URL);
+  });
+
+  it.each(["load", "reload"])(
+    "retries legacy wallpaper migration after an aborted %s",
+    async (entry) => {
+      const state = installMockIndexedDb();
+      state.abortNextWrite = true;
+      localStorage.setItem(LEGACY_WALLPAPER_STORAGE_KEY, VALID_PNG_DATA_URL);
+
+      if (entry === "reload") reloadErgonomicsFromStorage();
+      const loading = loadCustomWallpaperImage();
+      expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBe(VALID_PNG_DATA_URL);
+      expect(await loading).toBe(VALID_PNG_DATA_URL);
+      expect(state.stores.get("wallpapers")?.get("active")).toBeUndefined();
+      expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBe(VALID_PNG_DATA_URL);
+
+      expect(await loadCustomWallpaperImage()).toBe(VALID_PNG_DATA_URL);
+      expect(state.stores.get("wallpapers")?.get("active")).toBe(VALID_PNG_DATA_URL);
+      expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
+    },
+  );
+
+  it("keeps the existing IndexedDB image when reloading with a legacy image", async () => {
+    const state = installMockIndexedDb();
+    expect(await setCustomWallpaperImage(REPLACEMENT_DATA_URL)).toEqual({ ok: true });
+    __resetErgonomicsForTests();
+    localStorage.setItem(LEGACY_WALLPAPER_STORAGE_KEY, VALID_PNG_DATA_URL);
+    reloadErgonomicsFromStorage();
+
+    expect(await loadCustomWallpaperImage()).toBe(REPLACEMENT_DATA_URL);
+    expect(state.stores.get("wallpapers")?.get("active")).toBe(REPLACEMENT_DATA_URL);
+    expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each(["replace", "clear"])(
+    "preserves a concurrent %s after migration starts writing",
+    async (action) => {
+      const state = installMockIndexedDb();
+      localStorage.setItem(LEGACY_WALLPAPER_STORAGE_KEY, VALID_PNG_DATA_URL);
+      const writeStarted = new Promise<void>((resolve) => {
+        state.onNextWrite = resolve;
+      });
+      const migrating = loadCustomWallpaperImage();
+      await writeStarted;
+      expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBe(VALID_PNG_DATA_URL);
+
+      const changing =
+        action === "replace"
+          ? setCustomWallpaperImage(REPLACEMENT_DATA_URL)
+          : clearCustomWallpaperImage();
+      const loading = loadCustomWallpaperImage({ force: true });
+      await Promise.all([migrating, changing]);
+
+      const expected = action === "replace" ? REPLACEMENT_DATA_URL : null;
+      expect(await loading).toBe(expected);
+      expect(getCustomWallpaperImageSnapshot()).toBe(expected);
+      expect(state.stores.get("wallpapers")?.get("active") ?? null).toBe(expected);
+      expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBeNull();
+    },
+  );
+
+  it("keeps the old image when its replacement fails to save", async () => {
+    const state = installMockIndexedDb();
+    localStorage.setItem(LEGACY_WALLPAPER_STORAGE_KEY, VALID_PNG_DATA_URL);
+    state.abortNextWrite = true;
+
+    expect(await setCustomWallpaperImage(REPLACEMENT_DATA_URL)).toEqual({
+      ok: false,
+      reason: "storage_quota",
+    });
+    expect(localStorage.getItem(LEGACY_WALLPAPER_STORAGE_KEY)).toBe(VALID_PNG_DATA_URL);
+    expect(await loadCustomWallpaperImage()).toBe(VALID_PNG_DATA_URL);
   });
 });
 

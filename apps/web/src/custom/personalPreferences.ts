@@ -290,37 +290,36 @@ export function updateQuickPrompt(
   return updated;
 }
 
-export function deleteQuickPrompt(id: string): boolean {
+export function deleteQuickPrompt(id: string): (() => boolean) | null {
   const current = getPersonalPreferencesSnapshot();
-  const nextPrompts = current.quickPrompts.filter((item) => item.id !== id);
-  if (nextPrompts.length === current.quickPrompts.length) {
-    return false;
-  }
+  const index = current.quickPrompts.findIndex((item) => item.id === id);
+  const deleted = current.quickPrompts[index];
+  if (!deleted) return null;
   commitPersonalPreferences({
     ...current,
-    quickPrompts: nextPrompts,
+    quickPrompts: current.quickPrompts.filter((item) => item.id !== id),
   });
-  return true;
+  return () => {
+    const latest = getPersonalPreferencesSnapshot();
+    if (latest.quickPrompts.some((item) => item.id === id)) return false;
+    const quickPrompts = [...latest.quickPrompts];
+    quickPrompts.splice(index, 0, deleted);
+    commitPersonalPreferences({ ...latest, quickPrompts });
+    return true;
+  };
 }
 
-export function resetQuickPrompts(): readonly QuickPromptItem[] {
+export function resetQuickPrompts(): () => boolean {
   const current = getPersonalPreferencesSnapshot();
-  const next = commitPersonalPreferences({
-    ...current,
-    quickPrompts: DEFAULT_QUICK_PROMPTS.map((item) => ({ ...item })),
-  });
-  return next.quickPrompts;
-}
-
-export function restoreQuickPrompts(
-  prompts: readonly QuickPromptItem[],
-): readonly QuickPromptItem[] {
-  const current = getPersonalPreferencesSnapshot();
-  const next = commitPersonalPreferences({
-    ...current,
-    quickPrompts: normalizeQuickPrompts(prompts),
-  });
-  return next.quickPrompts;
+  const defaults = DEFAULT_QUICK_PROMPTS.map((item) => ({ ...item }));
+  commitPersonalPreferences({ ...current, quickPrompts: defaults });
+  const previousPrompts = current.quickPrompts;
+  return () => {
+    const latest = getPersonalPreferencesSnapshot();
+    if (latest.quickPrompts !== defaults) return false;
+    commitPersonalPreferences({ ...latest, quickPrompts: previousPrompts });
+    return true;
+  };
 }
 
 export function appendPromptText(existing: string, snippet: string): string {

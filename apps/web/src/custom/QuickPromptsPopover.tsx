@@ -28,7 +28,6 @@ import {
   appendPromptText,
   deleteQuickPrompt,
   resetQuickPrompts,
-  restoreQuickPrompts,
   updateQuickPrompt,
   usePersonalPreferences,
   type QuickPromptItem,
@@ -165,7 +164,7 @@ export function QuickPromptsPopover({
   const registerUndoAction = (
     title: string,
     description: string | undefined,
-    previousPrompts: readonly QuickPromptItem[],
+    undo: () => boolean,
   ) => {
     clearPendingUndo(true);
     let undone = false;
@@ -173,15 +172,17 @@ export function QuickPromptsPopover({
     const applyUndo = () => {
       if (undone) return;
       undone = true;
-      restoreQuickPrompts(previousPrompts);
+      const didUndo = undo();
       if (toastId !== null) {
         toastManager.close(toastId);
       }
       setUndoChange((current) => (current?.toastId === toastId ? null : current));
-      toastManager.add({
-        type: "success",
-        title: t("Changes undone"),
-      });
+      if (didUndo) {
+        toastManager.add({
+          type: "success",
+          title: t("Changes undone"),
+        });
+      }
     };
     toastId = toastManager.add({
       type: "info",
@@ -201,22 +202,21 @@ export function QuickPromptsPopover({
   };
 
   const handleDelete = (item: QuickPromptItem) => {
-    const previousPrompts = quickPrompts.map((entry) => ({ ...entry }));
-    if (!deleteQuickPrompt(item.id)) return;
+    const undo = deleteQuickPrompt(item.id);
+    if (!undo) return;
     setConfirmingReset(false);
     if (editor?.mode === "edit" && editor.id === item.id) {
       resetEditor();
     }
-    registerUndoAction(t("Prompt deleted"), item.title, previousPrompts);
+    registerUndoAction(t("Prompt deleted"), item.title, undo);
   };
 
   const handleResetDefaults = () => {
-    const previousPrompts = quickPrompts.map((entry) => ({ ...entry }));
-    resetQuickPrompts();
+    const undo = resetQuickPrompts();
     setConfirmingReset(false);
     resetEditor();
     setQuery("");
-    registerUndoAction(t("Default prompts restored"), undefined, previousPrompts);
+    registerUndoAction(t("Default prompts restored"), undefined, undo);
   };
 
   const applyPrompt = async (item: QuickPromptItem) => {

@@ -77,6 +77,7 @@ let cachedWallpaperImage: string | null = null;
 let memoryFallbackWallpaperImage: string | null = null;
 let wallpaperHydrated = false;
 let wallpaperHydrationPromise: Promise<string | null> | null = null;
+let wallpaperMutationPromise: Promise<unknown> | null = null;
 let wallpaperMutationEpoch = 0;
 let storageListenerAttached = false;
 
@@ -143,12 +144,10 @@ function removeStorageKey(key: string): void {
   }
 }
 
-function takeAndPurgeLegacyLocalStorageWallpaper(): string | null {
-  const raw = readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
-  if (raw !== null) {
+function removeLegacyWallpaperIfUnchanged(raw: string | null): void {
+  if (raw !== null && readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY) === raw) {
     removeStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
   }
-  return isValidWallpaperDataUrl(raw) ? raw.trim() : null;
 }
 
 function hasIndexedDb(): boolean {
@@ -177,13 +176,17 @@ function openWallpaperDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
-async function readWallpaperFromMediaStore(): Promise<string | null> {
-  if (!hasIndexedDb()) {
-    return memoryFallbackWallpaperImage;
-  }
+async function readWallpaperFromMediaStore(
+  legacyRaw: string | null,
+  epoch: number,
+): Promise<string | null> {
+  const legacyImage = isValidWallpaperDataUrl(legacyRaw) ? legacyRaw.trim() : null;
+  const fallback = () =>
+    memoryFallbackWallpaperImage ??
+    (readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY) === legacyRaw ? legacyImage : null);
   const db = await openWallpaperDatabase();
   if (!db) {
-    return memoryFallbackWallpaperImage;
+    return fallback();
   }
   return new Promise((resolve) => {
     let settled = false;
@@ -198,20 +201,36 @@ async function readWallpaperFromMediaStore(): Promise<string | null> {
       resolve(value);
     };
     try {
-      const tx = db.transaction(WALLPAPER_IDB_STORE, "readonly");
+      // Check for an existing image in the transaction that would install the legacy one.
+      const tx = db.transaction(
+        WALLPAPER_IDB_STORE,
+        legacyImage === null ? "readonly" : "readwrite",
+      );
       const store = tx.objectStore(WALLPAPER_IDB_STORE);
       const req = store.get(WALLPAPER_IDB_ACTIVE_KEY);
-      let resultValue: unknown;
+      let image: string | null = null;
       req.onsuccess = () => {
-        resultValue = req.result;
+        if (epoch !== wallpaperMutationEpoch) return;
+        if (isValidWallpaperDataUrl(req.result)) {
+          image = req.result.trim();
+        } else if (
+          legacyImage !== null &&
+          readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY) === legacyRaw
+        ) {
+          store.put(legacyImage, WALLPAPER_IDB_ACTIVE_KEY);
+          image = legacyImage;
+        }
       };
-      req.onerror = () => finish(memoryFallbackWallpaperImage);
-      tx.oncomplete = () =>
-        finish(isValidWallpaperDataUrl(resultValue) ? resultValue.trim() : null);
-      tx.onerror = () => finish(memoryFallbackWallpaperImage);
-      tx.onabort = () => finish(memoryFallbackWallpaperImage);
+      tx.oncomplete = () => {
+        if (image !== null && epoch === wallpaperMutationEpoch) {
+          removeLegacyWallpaperIfUnchanged(legacyRaw);
+        }
+        finish(image);
+      };
+      tx.onerror = () => finish(fallback());
+      tx.onabort = () => finish(fallback());
     } catch {
-      finish(memoryFallbackWallpaperImage);
+      finish(fallback());
     }
   });
 }
@@ -436,11 +455,8 @@ export function reloadErgonomicsFromStorage(): ErgonomicsPreferences {
   const raw = readStorageKey(ERGONOMICS_STORAGE_KEY);
   cachedStorageRaw = raw;
   cachedPreferences = parseErgonomicsPreferences(raw);
-  const migratedLegacy = takeAndPurgeLegacyLocalStorageWallpaper();
-  if (migratedLegacy !== null) {
-    memoryFallbackWallpaperImage = migratedLegacy;
-    updateCachedWallpaperImage(migratedLegacy);
-    void writeWallpaperToMediaStore(migratedLegacy);
+  if (isValidWallpaperDataUrl(readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY))) {
+    void loadCustomWallpaperImage();
   }
   applyPerformancePresetToDocument(cachedPreferences.performancePreset);
   emitPreferenceChange();
@@ -466,37 +482,28 @@ export function useErgonomicsPreferences(): ErgonomicsPreferences {
 export async function loadCustomWallpaperImage(options?: {
   readonly force?: boolean;
 }): Promise<string | null> {
-  const force = options?.force === true;
-  // Always clear any leftover localStorage wallpaper entry so draft quota is never crowded.
-  const legacyImage = takeAndPurgeLegacyLocalStorageWallpaper();
-
-  if (!force && wallpaperHydrated && legacyImage === null) {
-    return cachedWallpaperImage;
+  if (wallpaperMutationPromise !== null) {
+    await wallpaperMutationPromise;
+    return loadCustomWallpaperImage(options);
   }
-  if (!force && wallpaperHydrationPromise !== null && legacyImage === null) {
+  const force = options?.force === true;
+  const legacyRaw = readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
+
+  if (!force && wallpaperHydrationPromise !== null) {
     return wallpaperHydrationPromise;
+  }
+  if (!force && wallpaperHydrated && !isValidWallpaperDataUrl(legacyRaw)) {
+    return cachedWallpaperImage;
   }
 
   const startEpoch = wallpaperMutationEpoch;
   const pending = (async () => {
-    const stored = await readWallpaperFromMediaStore();
+    const stored = await readWallpaperFromMediaStore(legacyRaw, startEpoch);
     if (startEpoch !== wallpaperMutationEpoch) {
       return cachedWallpaperImage;
     }
-    if (stored !== null) {
-      updateCachedWallpaperImage(stored);
-      return stored;
-    }
-    if (legacyImage !== null) {
-      await writeWallpaperToMediaStore(legacyImage);
-      if (startEpoch !== wallpaperMutationEpoch) {
-        return cachedWallpaperImage;
-      }
-      updateCachedWallpaperImage(legacyImage);
-      return legacyImage;
-    }
-    updateCachedWallpaperImage(null);
-    return null;
+    updateCachedWallpaperImage(stored);
+    return stored;
   })();
 
   wallpaperHydrationPromise = pending;
@@ -594,12 +601,13 @@ export async function setCustomWallpaperImage(dataUrl: string): Promise<SaveWall
     return { ok: false, reason: "invalid_type" };
   }
   const trimmed = dataUrl.trim();
-  removeStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
+  const legacyRaw = readStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
+  const writeEpoch = ++wallpaperMutationEpoch;
 
-  const writeEpoch = wallpaperMutationEpoch + 1;
-  wallpaperMutationEpoch = writeEpoch;
-
-  const wrote = await writeWallpaperToMediaStore(trimmed);
+  const writing = writeWallpaperToMediaStore(trimmed);
+  wallpaperMutationPromise = writing;
+  const wrote = await writing;
+  if (wallpaperMutationPromise === writing) wallpaperMutationPromise = null;
   if (!wrote) {
     return { ok: false, reason: "storage_quota" };
   }
@@ -607,6 +615,7 @@ export async function setCustomWallpaperImage(dataUrl: string): Promise<SaveWall
     return { ok: true };
   }
 
+  if (hasIndexedDb()) removeLegacyWallpaperIfUnchanged(legacyRaw);
   updateCachedWallpaperImage(trimmed);
   const current = getErgonomicsSnapshot();
   commitPreferences({
@@ -623,6 +632,8 @@ export async function setCustomWallpaperImage(dataUrl: string): Promise<SaveWall
 export async function clearCustomWallpaperImage(): Promise<ErgonomicsPreferences> {
   wallpaperMutationEpoch += 1;
   removeStorageKey(LEGACY_WALLPAPER_IMAGE_STORAGE_KEY);
+  const deleting = deleteWallpaperFromMediaStore();
+  wallpaperMutationPromise = deleting;
   updateCachedWallpaperImage(null);
   const current = getErgonomicsSnapshot();
   const next = commitPreferences({
@@ -633,7 +644,8 @@ export async function clearCustomWallpaperImage(): Promise<ErgonomicsPreferences
       enabled: false,
     },
   });
-  await deleteWallpaperFromMediaStore();
+  await deleting;
+  if (wallpaperMutationPromise === deleting) wallpaperMutationPromise = null;
   return next;
 }
 
@@ -682,6 +694,7 @@ export function __resetErgonomicsForTests(): void {
   memoryFallbackWallpaperImage = null;
   wallpaperHydrated = false;
   wallpaperHydrationPromise = null;
+  wallpaperMutationPromise = null;
   wallpaperMutationEpoch = 0;
   prefListeners.clear();
   imageListeners.clear();
