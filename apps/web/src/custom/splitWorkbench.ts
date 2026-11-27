@@ -17,9 +17,14 @@ export interface SplitPaneSlot {
 }
 
 export type SplitMaximizedPane = "primary" | string | null;
+export type SplitResizeAxis = "columns" | "rows";
+export const MIN_SPLIT_PERCENT = 30;
+export const MAX_SPLIT_PERCENT = 70;
 
 interface SplitWorkbenchState {
   readonly layout: SplitWorkbenchLayout;
+  readonly lastSplitLayout: Exclude<SplitWorkbenchLayout, "single"> | null;
+  readonly splitPercent: Readonly<Record<SplitResizeAxis, number>>;
   readonly secondaryPanes: readonly SplitPaneSlot[];
   readonly activePaneId: string | null;
   readonly maximizedPane: SplitMaximizedPane;
@@ -50,6 +55,8 @@ function makeEmptySlots(): readonly SplitPaneSlot[] {
 
 export const DEFAULT_SPLIT_WORKBENCH_STATE: SplitWorkbenchState = Object.freeze({
   layout: "single",
+  lastSplitLayout: null,
+  splitPercent: Object.freeze({ columns: 50, rows: 50 }),
   secondaryPanes: makeEmptySlots(),
   activePaneId: null,
   maximizedPane: null,
@@ -109,6 +116,12 @@ function normalizeLayout(raw: unknown): SplitWorkbenchLayout {
     return raw as SplitWorkbenchLayout;
   }
   return DEFAULT_SPLIT_WORKBENCH_STATE.layout;
+}
+
+function normalizeSplitPercent(raw: unknown): number {
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.round(Math.max(MIN_SPLIT_PERCENT, Math.min(MAX_SPLIT_PERCENT, raw)))
+    : 50;
 }
 
 function normalizeSlots(raw: unknown): readonly SplitPaneSlot[] {
@@ -179,6 +192,11 @@ function parseSplitWorkbenchState(raw: string | null): SplitWorkbenchState {
     }
     const record = parsed as Record<string, unknown>;
     const layout = normalizeLayout(record.layout);
+    const lastSplitLayout = normalizeLayout(record.lastSplitLayout);
+    const splitPercent =
+      typeof record.splitPercent === "object" && record.splitPercent !== null
+        ? (record.splitPercent as Record<string, unknown>)
+        : {};
     const secondaryPanes = normalizeSlots(record.secondaryPanes);
     const maximizedPane = normalizeMaximizedPane(record.maximizedPane, layout);
     const activePaneId = normalizeActivePaneId(record.activePaneId, layout);
@@ -193,6 +211,12 @@ function parseSplitWorkbenchState(raw: string | null): SplitWorkbenchState {
 
     return Object.freeze({
       layout,
+      lastSplitLayout:
+        layout !== "single" ? layout : lastSplitLayout !== "single" ? lastSplitLayout : null,
+      splitPercent: Object.freeze({
+        columns: normalizeSplitPercent(splitPercent.columns),
+        rows: normalizeSplitPercent(splitPercent.rows),
+      }),
       secondaryPanes,
       activePaneId,
       maximizedPane,
@@ -240,12 +264,10 @@ function emitChange(): void {
 
 function commitState(next: SplitWorkbenchState): SplitWorkbenchState {
   const normalized: SplitWorkbenchState = Object.freeze({
-    layout: next.layout,
-    secondaryPanes: next.secondaryPanes,
+    ...next,
+    lastSplitLayout: next.layout === "single" ? next.lastSplitLayout : next.layout,
     activePaneId: normalizeActivePaneId(next.activePaneId, next.layout),
     maximizedPane: normalizeMaximizedPane(next.maximizedPane, next.layout),
-    edgeGlowEnabled: next.edgeGlowEnabled,
-    showCrossModelFooter: next.showCrossModelFooter,
   });
   const serialized = JSON.stringify(normalized);
   if (cachedState !== null && serialized === JSON.stringify(cachedState)) {
@@ -335,8 +357,24 @@ export function setSplitLayout(layout: SplitWorkbenchLayout): SplitWorkbenchStat
   return commitState({
     ...current,
     layout,
-    maximizedPane: normalizeMaximizedPane(current.maximizedPane, layout),
-    activePaneId: normalizeActivePaneId(current.activePaneId, layout),
+    maximizedPane: null,
+  });
+}
+
+export function reopenSplitWorkbench(): SplitWorkbenchState {
+  const current = getSplitWorkbenchSnapshot();
+  return current.layout === "single" && current.lastSplitLayout !== null
+    ? setSplitLayout(current.lastSplitLayout)
+    : current;
+}
+
+export function setSplitPercent(axis: SplitResizeAxis, percent: number): SplitWorkbenchState {
+  const current = getSplitWorkbenchSnapshot();
+  const nextPercent = normalizeSplitPercent(percent);
+  if (current.splitPercent[axis] === nextPercent) return current;
+  return commitState({
+    ...current,
+    splitPercent: Object.freeze({ ...current.splitPercent, [axis]: nextPercent }),
   });
 }
 
@@ -455,24 +493,20 @@ export function closeSecondaryPane(slotId: string): SplitWorkbenchState {
     ),
   );
 
-  let nextMaximized = current.maximizedPane;
-  if (nextLayout === "single" || current.maximizedPane === slotId) {
-    nextMaximized = null;
-  } else if (typeof current.maximizedPane === "string" && current.maximizedPane !== "primary") {
-    const prevMaxIndex = SECONDARY_SLOT_IDS.indexOf(
-      current.maximizedPane as (typeof SECONDARY_SLOT_IDS)[number],
-    );
-    if (prevMaxIndex > slotIndex) {
-      nextMaximized = SECONDARY_SLOT_IDS[prevMaxIndex - 1] ?? null;
-    }
-  }
+  const remapPane = (id: string | null): string | null => {
+    if (id === null) return null;
+    const index = current.secondaryPanes.findIndex((slot) => slot.id === id);
+    if (index === slotIndex) return null;
+    return index > slotIndex ? (SECONDARY_SLOT_IDS[index - 1] ?? null) : id;
+  };
 
   return commitState({
     ...current,
     layout: nextLayout,
+    lastSplitLayout: nextLayout === "single" ? null : nextLayout,
     secondaryPanes: nextSlots,
-    activePaneId: current.activePaneId === slotId ? null : current.activePaneId,
-    maximizedPane: normalizeMaximizedPane(nextMaximized, nextLayout),
+    activePaneId: remapPane(current.activePaneId),
+    maximizedPane: remapPane(current.maximizedPane),
   });
 }
 

@@ -67,7 +67,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import {
+  BackgroundThreadContext,
+  HiddenThreadContext,
+  SplitChatPaneContext,
+  splitChatPaneId,
+} from "./backgroundThread";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
@@ -778,6 +783,8 @@ export function useComposerStash(input: {
   // dialog even when a focused widget (the model picker search) stops the key.
   const embedded = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  const splitPane = use(SplitChatPaneContext);
+  const threadId = routeThreadRef.threadId;
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(
@@ -795,10 +802,18 @@ export function useComposerStash(input: {
         capture: true,
         context: readShortcutContext,
         // A side chat's composer takes the keys pressed in its pane; the main one takes the rest.
-        when: (event) => isInSideChatPane(event.target) === embedded,
+        when: (event) => {
+          if (splitChatPaneId(event.target) !== splitPane) return false;
+          if (splitPane === null) return isInSideChatPane(event.target) === embedded;
+          return (
+            event.target instanceof Element &&
+            event.target.closest("[data-side-chat-pane]")?.getAttribute("data-side-chat-pane") ===
+              threadId
+          );
+        },
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);
+  }, [embedded, hiddenThread, splitPane, threadId, handleStashShortcut, readShortcutContext]);
 
   return {
     stashQueue,

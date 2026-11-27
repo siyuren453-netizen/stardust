@@ -1,17 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  deriveRunlessWorkStartedAt,
-  deriveThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/threads";
-import type {
-  AssetResource,
-  EnvironmentId,
-  OrchestrationV2ThreadProjection,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { T } from "gt-react";
 import {
@@ -19,7 +10,6 @@ import {
   ArrowUpRightIcon,
   ChevronDownIcon,
   Columns2Icon,
-  EyeIcon,
   Maximize2Icon,
   Minimize2Icon,
   WifiOffIcon,
@@ -27,31 +17,25 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useAssetUrls } from "../assets/assetUrls";
-import type { MessagesTimelineHistoryControls } from "../components/chat/MessagesTimeline";
-import { ReadOnlyThreadTimeline } from "../components/chat/ReadOnlyThreadTimeline";
-import type { TurnItemSource } from "../components/chat/timelineRowContext";
+import ChatView from "../components/ChatView";
+import {
+  BackgroundThreadContext,
+  HiddenThreadContext,
+  SplitChatPaneContext,
+} from "../components/chat/backgroundThread";
+import { ComposerHandleContext } from "../composerHandleContext";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
-import { useStableCallback } from "../hooks/useStableCallback";
 import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
-import { derivePhase } from "../session-logic";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useThreadHistory,
-  useVisibleThreadShells,
-} from "../state/entities";
+import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
-import { orchestrationEnvironment } from "../state/orchestration";
 import { environmentUnreachableAtom, useEnvironmentPresentation } from "../state/presentation";
-import { threadEnvironment, useEnvironmentThread } from "../state/threads";
-import { useAtomCommand } from "../state/use-atom-command";
+import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import {
@@ -60,56 +44,6 @@ import {
   type SemanticEdgeGlowTone,
 } from "./SemanticEdgeGlow";
 import { isSameSplitPaneTarget, type SplitPaneSlot, type SplitPaneTarget } from "./splitWorkbench";
-
-type AttachmentImageResource = Extract<AssetResource, { readonly _tag: "attachment" }>;
-
-const EMPTY_IMAGE_RESOURCES: ReadonlyArray<AttachmentImageResource> = Object.freeze([]);
-const ignore = () => {};
-
-const environmentTurnItemSourceCache = new Map<EnvironmentId, TurnItemSource>();
-
-function getEnvironmentTurnItemSource(environmentId: EnvironmentId): TurnItemSource {
-  const existing = environmentTurnItemSourceCache.get(environmentId);
-  if (existing) {
-    return existing;
-  }
-  const source: TurnItemSource = {
-    detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
-    commandOutput: (input) => orchestrationEnvironment.v2.commandOutput({ environmentId, input }),
-  };
-  environmentTurnItemSourceCache.set(environmentId, source);
-  return source;
-}
-
-function collectImageAttachmentResources(
-  projection: OrchestrationV2ThreadProjection,
-): ReadonlyArray<AttachmentImageResource> {
-  const seen = new Set<string>();
-  const resources: AttachmentImageResource[] = [];
-  for (const row of projection.visibleTurnItems) {
-    if (row.item.type !== "user_message") continue;
-    for (const attachment of row.item.attachments) {
-      if (attachment.type !== "image" || seen.has(attachment.id)) continue;
-      seen.add(attachment.id);
-      resources.push({ _tag: "attachment", attachmentId: attachment.id });
-    }
-  }
-  return resources.length === 0 ? EMPTY_IMAGE_RESOURCES : resources;
-}
-
-function buildAttachmentUrlMap(
-  resources: ReadonlyArray<AttachmentImageResource>,
-  urls: ReadonlyArray<string | null>,
-): ReadonlyMap<string, string> {
-  const map = new Map<string, string>();
-  for (let index = 0; index < resources.length; index += 1) {
-    const url = urls[index];
-    if (url) {
-      map.set(resources[index]!.attachmentId, url);
-    }
-  }
-  return map;
-}
 
 type PaneThreadStatusKind = "attention" | "error" | "running" | "done" | "idle";
 
@@ -269,9 +203,10 @@ function SplitThreadPickerList({
       <li key={`${choice.thread.environmentId}:${choice.thread.id}`}>
         <button
           type="button"
+          disabled={isPrimary}
           onClick={() => onSelect(candidateTarget)}
           className={cn(
-            "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
             isSelected ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-accent/70",
           )}
         >
@@ -373,129 +308,39 @@ function SplitThreadPickerList({
   );
 }
 
-function SplitPaneLiveTimeline({
-  slotId,
-  environmentId,
-  threadId,
-  projection,
-  imageResources,
-  onPromoteToPrimary,
-}: {
-  readonly slotId: string;
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly projection: OrchestrationV2ThreadProjection;
-  readonly imageResources: ReadonlyArray<AttachmentImageResource>;
-  readonly onPromoteToPrimary: () => void;
-}) {
-  const { t } = useSplitWorkbenchText();
-  const threadRef = scopeThreadRef(environmentId, threadId);
-  const threadHistory = useThreadHistory(threadRef);
-  const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
-    label: "load earlier split thread history",
-    reportFailure: false,
-  });
-  const resolvedUrls = useAssetUrls(environmentId, imageResources);
-  const renderHtmlRender = useStableCallback(() => (
-    <p className="chat-content-lane text-xs text-muted-foreground">
-      {t("Open in main chat to view this visual.")}
-    </p>
-  ));
-
-  const attachmentUrlMap = buildAttachmentUrlMap(imageResources, resolvedUrls);
-  const turnItemSource = getEnvironmentTurnItemSource(environmentId);
-  const runtime = deriveThreadStructureRuntime(projection);
-  const isWorking =
-    derivePhase(runtime) === "running" || deriveRunlessWorkStartedAt(projection) !== null;
-
-  const historyControls: MessagesTimelineHistoryControls | undefined = shouldShowLoadEarlierControl(
-    threadHistory,
-  )
-    ? {
-        hasMoreHistory: threadHistory.hasMoreHistory,
-        loading: threadHistory.loading,
-        error: threadHistory.error,
-        onLoadEarlier: (throughEntryId) => {
-          void loadEarlierThreadHistory({
-            environmentId,
-            input: {
-              threadId,
-              ...(throughEntryId === undefined ? {} : { throughEntryId }),
-            },
-          });
-        },
-      }
-    : undefined;
-
-  // Keep ":" out of threadKey so ReadOnlyThreadTimeline stays cleanly isolated from primary route state.
-  const isolatedThreadKey = `split-${slotId}-${encodeURIComponent(environmentId)}-${encodeURIComponent(threadId)}`;
-
-  return (
-    <div
-      data-chat-canvas=""
-      className="flex min-h-0 flex-1 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
-    >
-      <ReadOnlyThreadTimeline
-        threadKey={isolatedThreadKey}
-        projection={projection}
-        historyControls={historyControls}
-        turnItemSource={turnItemSource}
-        attachmentUrls={() => attachmentUrlMap}
-        onImageExpand={ignore}
-        onFileOpen={ignore}
-        renderHtmlRender={renderHtmlRender}
-      >
-        {() => (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-muted/25 px-3 py-1.5 text-2xs text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <EyeIcon aria-hidden className="size-3.5 shrink-0" />
-              <span className="truncate">
-                {isWorking
-                  ? `${t("Read-only live mirror")} · ${t("Working")}`
-                  : t("Read-only live mirror")}
-              </span>
-            </span>
-            <Button size="xs" variant="outline" onClick={onPromoteToPrimary}>
-              <ArrowUpRightIcon aria-hidden />
-              <span>{t("Open in primary")}</span>
-            </Button>
-          </div>
-        )}
-      </ReadOnlyThreadTimeline>
-    </div>
-  );
-}
-
 function SplitPaneThreadBody({
   slotId,
   environmentId,
   threadId,
-  onClearPane,
+  onSwitchThread,
   onClosePane,
-  onPromoteToPrimary,
+  hidden,
 }: {
   readonly slotId: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly onClearPane: () => void;
+  readonly onSwitchThread: () => void;
   readonly onClosePane: () => void;
-  readonly onPromoteToPrimary: () => void;
+  readonly hidden: boolean;
 }) {
   const { t } = useSplitWorkbenchText();
   const uiText = useUiText();
   const threadState = useEnvironmentThread(environmentId, threadId);
   const { presentation } = useEnvironmentPresentation(environmentId);
   const environmentUnreachable = useAtomValue(environmentUnreachableAtom(environmentId));
-  const projection = Option.getOrNull(threadState.data);
+  const hiddenThreadKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const connectionPhase = presentation?.connection.phase;
+  const environmentDisconnected =
+    environmentUnreachable ||
+    (connectionPhase !== undefined &&
+      connectionPhase !== "connected" &&
+      connectionPhase !== "connecting");
+  const unavailable =
+    hiddenThreadKeys.has(threadKey({ environmentId, threadId })) ||
+    threadState.status === "deleted" ||
+    (Option.isNone(threadState.data) && Option.isSome(threadState.error));
 
-  if (projection === null) {
-    const connectionPhase = presentation?.connection.phase ?? null;
-    const environmentDisconnected =
-      environmentUnreachable ||
-      (presentation !== null &&
-        connectionPhase !== "connected" &&
-        connectionPhase !== "connecting");
-    const unavailable = threadState.status === "deleted" || Option.isSome(threadState.error);
+  if (environmentDisconnected || unavailable || Option.isNone(threadState.data)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center">
         {environmentDisconnected ? (
@@ -510,7 +355,7 @@ function SplitPaneThreadBody({
               <T>This thread is on an environment this app is not connected to.</T>
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-              <Button size="xs" variant="outline" onClick={onClearPane}>
+              <Button size="xs" variant="outline" onClick={onSwitchThread}>
                 {t("Switch thread")}
               </Button>
               <Button size="xs" variant="ghost-muted" onClick={onClosePane}>
@@ -525,7 +370,7 @@ function SplitPaneThreadBody({
               {t("Thread was deleted or disconnected.")}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-              <Button size="xs" variant="outline" onClick={onClearPane}>
+              <Button size="xs" variant="outline" onClick={onSwitchThread}>
                 {t("Switch thread")}
               </Button>
               <Button size="xs" variant="ghost-muted" onClick={onClosePane}>
@@ -543,17 +388,23 @@ function SplitPaneThreadBody({
     );
   }
 
-  const imageResources = collectImageAttachmentResources(projection);
-
   return (
-    <SplitPaneLiveTimeline
-      slotId={slotId}
-      environmentId={environmentId}
-      threadId={threadId}
-      projection={projection}
-      imageResources={imageResources}
-      onPromoteToPrimary={onPromoteToPrimary}
-    />
+    <div data-side-chat-pane={threadId} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <BackgroundThreadContext value>
+        <HiddenThreadContext value={hidden}>
+          <SplitChatPaneContext value={slotId}>
+            <ComposerHandleContext value={null}>
+              <ChatView
+                environmentId={environmentId}
+                threadId={threadId}
+                routeKind="server"
+                embedded="split"
+              />
+            </ComposerHandleContext>
+          </SplitChatPaneContext>
+        </HiddenThreadContext>
+      </BackgroundThreadContext>
+    </div>
   );
 }
 
@@ -563,7 +414,7 @@ interface SplitPaneCardProps {
   readonly isActive: boolean;
   readonly isMaximized: boolean;
   readonly hidden?: boolean;
-  readonly inert?: boolean;
+  readonly positionClassName?: string | undefined;
   readonly edgeGlowEnabled: boolean;
   readonly primaryTarget: SplitPaneTarget | null;
   readonly allSecondarySlots: ReadonlyArray<SplitPaneSlot>;
@@ -589,7 +440,7 @@ export function SplitPaneCard({
   isActive,
   isMaximized,
   hidden = false,
-  inert = hidden,
+  positionClassName,
   edgeGlowEnabled,
   primaryTarget,
   allSecondarySlots,
@@ -613,6 +464,7 @@ export function SplitPaneCard({
       ? scopeThreadRef(slot.target.environmentId as EnvironmentId, slot.target.threadId as ThreadId)
       : null;
   const threadShell = useQuietThreadShell(targetRef);
+  const isPrimary = isSameSplitPaneTarget(primaryTarget, slot.target);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [swapMenuOpen, setSwapMenuOpen] = useState(false);
 
@@ -639,28 +491,28 @@ export function SplitPaneCard({
       framed
       className={cn(
         "min-h-0 min-w-0",
-        isActive && glowTone === "none" && "border-foreground/20",
+        isActive && (!edgeGlowEnabled || glowTone === "none") && "border-foreground/25",
         hidden && "hidden",
+        positionClassName,
       )}
     >
       <section
         aria-label={t("Split pane {index}", { index: paneIndex })}
         data-slot="split-pane-card"
         data-pane-id={slot.id}
-        inert={inert}
+        data-split-chat-pane={slot.id}
+        inert={hidden}
         onPointerDownCapture={() => onFocusPane(slot.id)}
-        className="flex min-h-0 flex-1 flex-col bg-background"
+        onFocusCapture={() => onFocusPane(slot.id)}
+        className="@container flex min-h-0 flex-1 flex-col bg-background"
       >
         <header
           className={cn(
             "flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-2.5",
             reserveSidebarControlLeft && "pl-(--workspace-titlebar-content-left)",
+            reserveTitlebarControlsRight &&
+              "pr-(--workspace-titlebar-controls-reserve) @max-[320px]:mt-(--workspace-topbar-height) @max-[320px]:pr-2.5",
           )}
-          style={
-            reserveTitlebarControlsRight
-              ? { paddingRight: "calc(var(--workspace-titlebar-controls-width, 9.5rem) + 1.25rem)" }
-              : undefined
-          }
         >
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <Popover open={switcherOpen} onOpenChange={setSwitcherOpen}>
@@ -683,10 +535,10 @@ export function SplitPaneCard({
                   )}
                 />
                 <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                  {slot.target === null ? t("Select a thread to compare") : displayTitle}
+                  {slot.target === null ? t("Select a thread") : displayTitle}
                 </span>
                 {projectTitle ? (
-                  <span className="hidden max-w-28 shrink-0 truncate text-3xs text-muted-foreground xl:inline">
+                  <span className="hidden max-w-28 shrink-0 truncate text-3xs text-muted-foreground @lg:inline">
                     {projectTitle}
                   </span>
                 ) : null}
@@ -713,7 +565,7 @@ export function SplitPaneCard({
             </Popover>
 
             {edgeGlowEnabled && badgeVariant && badgeLabel ? (
-              <span className="hidden shrink-0 sm:inline-flex">
+              <span className="hidden shrink-0 @lg:inline-flex">
                 <Badge size="sm" variant={badgeVariant}>
                   {t(badgeLabel)}
                 </Badge>
@@ -722,7 +574,7 @@ export function SplitPaneCard({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-            {slot.target !== null ? (
+            {slot.target !== null && !isPrimary ? (
               <SharedTooltipTrigger
                 render={<span className="flex shrink-0" />}
                 label={t("Open in primary")}
@@ -836,12 +688,7 @@ export function SplitPaneCard({
                   <Columns2Icon aria-hidden className="size-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-xs font-semibold text-foreground">
-                    {t("Select a thread to compare")}
-                  </h2>
-                  <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
-                    {t("Pick a thread from the list below to follow live updates side by side.")}
-                  </p>
+                  <h2 className="text-xs font-semibold text-foreground">{t("Select a thread")}</h2>
                 </div>
               </div>
               <SplitThreadPickerList
@@ -855,14 +702,24 @@ export function SplitPaneCard({
               />
             </div>
           </div>
+        ) : isPrimary ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
+            <p className="text-sm text-muted-foreground">
+              {t("This thread is open in the primary pane.")}
+            </p>
+            <Button size="xs" variant="outline" onClick={() => setSwitcherOpen(true)}>
+              {t("Switch thread")}
+            </Button>
+          </div>
         ) : (
           <SplitPaneThreadBody
+            key={`${encodeURIComponent(slot.target.environmentId)}/${encodeURIComponent(slot.target.threadId)}`}
             slotId={slot.id}
             environmentId={slot.target.environmentId as EnvironmentId}
             threadId={slot.target.threadId as ThreadId}
-            onClearPane={() => onClearPane(slot.id)}
+            onSwitchThread={() => setSwitcherOpen(true)}
             onClosePane={() => onClosePane(slot.id)}
-            onPromoteToPrimary={() => onPromoteToPrimary(slot.id)}
+            hidden={hidden}
           />
         )}
       </section>

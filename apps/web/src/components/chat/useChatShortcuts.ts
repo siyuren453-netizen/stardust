@@ -11,6 +11,7 @@ import { isInSideChatPane } from "../../lib/sideChatPane";
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { splitChatPaneId } from "./backgroundThread";
 import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
 
@@ -37,6 +38,7 @@ interface ChatShortcutsInput {
    * composer chords only inside `composerElement`.
    */
   readonly embedded?: boolean;
+  readonly splitPane?: boolean;
   readonly composerElement?: HTMLElement | null;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scriptKeybindings: ResolvedKeybindingsConfig;
@@ -62,6 +64,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (splitChatPaneId(event.target) !== null) return;
     if (event.target instanceof Element && event.target.closest("[data-keybinding-capture]")) {
       return;
     }
@@ -120,6 +123,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
+      (input.splitPane &&
+        event.target instanceof Element &&
+        event.target.closest("[data-side-chat-pane]") !== event.currentTarget) ||
       isInSideChatPane(event.target) !== embedded
     )
       return;
@@ -132,11 +138,27 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (input.splitPane && event.target instanceof Element) {
+      if (
+        event.target.closest("[data-side-chat-pane]") !== event.currentTarget ||
+        event.target.closest("[data-keybinding-capture]")
+      )
+        return;
+    }
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       context: input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
-    if (command === "chat.find") run = input.commands[command];
+    if (
+      command === "chat.find" ||
+      (input.splitPane &&
+        command !== null &&
+        (SIDE_CHAT_PANE_COMMANDS.has(command) ||
+          command === "thread.stop" ||
+          command === "thread.steerQueuedMessage" ||
+          command === "thread.editQueuedMessage"))
+    )
+      run = input.commands[command];
     else if (command && event.target instanceof Node && composerElement?.contains(event.target)) {
       run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
     }

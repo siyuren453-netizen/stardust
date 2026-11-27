@@ -21,6 +21,7 @@ import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitW
 import {
   closeSplitWorkbench,
   getTotalPaneCount,
+  reopenSplitWorkbench,
   restoreSplitLayout,
   setEdgeGlowEnabled,
   setShowCrossModelFooter,
@@ -164,6 +165,17 @@ export function SplitWorkbenchToolbarButton() {
               >
                 <SquareIcon aria-hidden />
                 <span>{t("Close split view")}</span>
+              </Button>
+            ) : state.lastSplitLayout !== null && !isMobile ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => {
+                  reopenSplitWorkbench();
+                  setOpen(false);
+                }}
+              >
+                {t("Reopen split view")}
               </Button>
             ) : null}
           </div>

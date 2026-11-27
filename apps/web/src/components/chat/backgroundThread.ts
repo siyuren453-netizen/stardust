@@ -8,3 +8,11 @@ export const BackgroundThreadContext = createContext(false);
 
 /** True only for a thread kept mounted out of sight under Settings or Usage. */
 export const HiddenThreadContext = createContext(false);
+
+export const SplitChatPaneContext = createContext<string | null>(null);
+
+export function splitChatPaneId(target: EventTarget | null): string | null {
+  return target instanceof Element
+    ? (target.closest("[data-split-chat-pane]")?.getAttribute("data-split-chat-pane") ?? null)
+    : null;
+}
