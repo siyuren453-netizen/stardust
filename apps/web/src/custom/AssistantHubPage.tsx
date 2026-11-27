@@ -237,12 +237,17 @@ function QuickAddAssistants({
   const t = useAssistantText();
   const locale = useAssistantLocale();
   return (
-    <section className="rounded-xl border bg-card p-3">
+    <section className="@container rounded-xl border bg-card p-3">
       <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
-        <BotIcon className="size-4 text-primary" aria-hidden />
+        <BotIcon className="size-4 text-info-foreground" aria-hidden />
         {t("Quick-add specialist assistants")}
       </h2>
-      <div className="flex flex-wrap gap-1.5">
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-1.5",
+          locale === "zh" ? "@min-[14.75rem]:grid-cols-2" : "@min-[23rem]:grid-cols-2",
+        )}
+      >
         {SPECIALIST_PRESETS.map((preset) => {
           const { name, profile } = createAssistantPreset(preset, locale);
           const added = installed.has(preset);
@@ -250,7 +255,7 @@ function QuickAddAssistants({
             <Button
               key={preset}
               variant="secondary"
-              size="sm-pill"
+              size="xs-pill"
               disabled={added || !enabled || creating}
               onClick={() => onAdd(preset)}
               title={profile.role}

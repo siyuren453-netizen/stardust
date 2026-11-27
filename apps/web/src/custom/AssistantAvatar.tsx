@@ -4,7 +4,6 @@ import {
   BotIcon,
   CodeXmlIcon,
   FlaskConicalIcon,
-  HeadsetIcon,
   PenLineIcon,
   PresentationIcon,
   ShapesIcon,
@@ -13,13 +12,13 @@ import {
 import { cn } from "../lib/utils";
 
 const appearances = {
-  butler: [HeadsetIcon, "bg-primary/15 text-primary"],
-  intelligence: [BinocularsIcon, "bg-warning/12 text-warning-foreground"],
-  development: [CodeXmlIcon, "bg-success/12 text-success-foreground"],
-  design: [ShapesIcon, "bg-info/12 text-info-foreground"],
-  writing: [PenLineIcon, "bg-annotation/12 text-annotation"],
-  slides: [PresentationIcon, "bg-primary/15 text-primary"],
-  research: [FlaskConicalIcon, "bg-info/12 text-info-foreground"],
+  butler: [BotIcon, "bg-violet-600 text-white"],
+  intelligence: [BinocularsIcon, "bg-warning-surface text-warning-foreground"],
+  development: [CodeXmlIcon, "bg-success/18 text-success-foreground"],
+  design: [ShapesIcon, "bg-info/18 text-info-foreground"],
+  writing: [PenLineIcon, "bg-rose-500/18 text-rose-700 dark:text-rose-300"],
+  slides: [PresentationIcon, "bg-indigo-500/20 text-indigo-700 dark:text-indigo-300"],
+  research: [FlaskConicalIcon, "bg-cyan-500/18 text-cyan-700 dark:text-cyan-300"],
 } as const;
 
 export function AssistantAvatar({
@@ -42,7 +41,7 @@ export function AssistantAvatar({
         tone,
       )}
     >
-      <Icon className={small ? "size-3" : "size-4"} />
+      <Icon className={cn("text-inherit", small ? "size-3" : "size-4")} />
     </span>
   );
 }

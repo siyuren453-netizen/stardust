@@ -4170,16 +4170,19 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       : storedGrouping;
   const useWorkspaceCollections = sidebarGrouping !== "project";
   const sidebarProjects = (() => {
-    return buildSidebarProjectSnapshots({
-      projects: orderedProjects,
-      workspaceCollections: useWorkspaceCollections,
-      legacyCategoryRules: categorySettings.legacyRules,
-      settings: projectGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
-      isDesktopLocalEnvironment: (environmentId) => desktopLocalEnvironmentIds.has(environmentId),
-      isWslEnvironment: (environmentId) => wslEnvironmentIds.has(environmentId),
-    });
+    return buildSidebarProjectSnapshots(
+      {
+        projects: orderedProjects,
+        workspaceCollections: useWorkspaceCollections,
+        legacyCategoryRules: categorySettings.legacyRules,
+        settings: projectGroupingSettings,
+        primaryEnvironmentId,
+        resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
+        isDesktopLocalEnvironment: (environmentId) => desktopLocalEnvironmentIds.has(environmentId),
+        isWslEnvironment: (environmentId) => wslEnvironmentIds.has(environmentId),
+      },
+      uiText("No project"),
+    );
   })();
   const sidebarProjectByKey = (() =>
     new Map(sidebarProjects.map((project) => [project.projectKey, project] as const)))();

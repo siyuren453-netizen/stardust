@@ -43,7 +43,7 @@ const OVERVIEW_ZH_CN = {
 
   // Thread card & subagent tree
   "Untitled thread": "未命名会话",
-  "No project": "未分组项目",
+  "No project": "无项目",
   "Open thread": "进入会话",
   "Open in split": "分屏打开",
   "From parent: {title}": "所属父会话：{title}",

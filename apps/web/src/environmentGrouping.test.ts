@@ -47,6 +47,36 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("environment grouping", () => {
+  it("localizes the default scratch label while preserving project titles and grouping keys", () => {
+    const input = {
+      projects: [
+        makeProject({ title: "No project", workspaceRoot: "/local/scratch", isScratch: true }),
+        makeProject({
+          id: ProjectId.make("remote-scratch"),
+          environmentId: remoteEnvironmentId,
+          title: "Scratch notes",
+          workspaceRoot: "/remote/scratch",
+          isScratch: true,
+        }),
+        makeProject({ id: ProjectId.make("ordinary"), title: "No project" }),
+      ],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    };
+    const original = buildSidebarProjectSnapshots(input);
+    const translated = buildSidebarProjectSnapshots(input, "无项目");
+
+    expect(translated.map((group) => group.displayName)).toEqual([
+      "无项目",
+      "Scratch notes",
+      "No project",
+    ]);
+    expect(translated.map((group) => [group.projectKey, group.title])).toEqual(
+      original.map((group) => [group.projectKey, group.title]),
+    );
+  });
+
   it("opens physical scratch settings from the merged filter, including a remote thread target", () => {
     const local = makeProject({
       title: "No project",

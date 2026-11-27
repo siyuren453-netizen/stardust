@@ -40,6 +40,7 @@ import { barColor, PaceIcon } from "../components/usage/UsageLimits";
 import { createQuotaAccountsSelector } from "../components/usage/quotaTopbarModel";
 import { quotaWindowLabel } from "../components/usage/usageQuotaPresentation";
 import { isElectron } from "../env";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShells } from "../state/entities";
@@ -176,7 +177,7 @@ function PanoramicQuotaBentoBar() {
           <button
             type="button"
             aria-label={t("Quota overview")}
-            className="[-webkit-app-region:no-drag] inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-card/75 px-2.5 text-xs text-foreground transition-colors outline-none hover:border-border hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="[-webkit-app-region:no-drag] hidden h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-card/75 px-2.5 text-xs whitespace-nowrap text-foreground transition-colors outline-none hover:border-border hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[4.5rem]/panoramic-quota:inline-flex"
           >
             {summary.accountCount > 0 ? (
               <>
@@ -184,38 +185,42 @@ function PanoramicQuotaBentoBar() {
                   aria-hidden
                   className={cn("size-1.5 shrink-0 rounded-full", quotaToneDotClass(summary.tone))}
                 />
-                <span className="hidden items-center gap-2 md:inline-flex">
+                <span className="hidden min-w-0 items-center gap-2 @min-[18rem]/panoramic-quota:inline-flex">
                   {previewAccounts.map((account) => (
                     <span
                       key={account.id}
-                      className="inline-flex items-center gap-1 text-2xs tabular-nums"
+                      className="inline-flex min-w-0 items-center gap-1 text-2xs tabular-nums"
                     >
                       <span className="max-w-20 truncate text-muted-foreground">
                         {account.title}
                       </span>
-                      <span className="font-medium text-foreground">
+                      <span className="shrink-0 font-medium text-foreground">
                         {account.lowestRemaining}%
                       </span>
                     </span>
                   ))}
                   {summary.accountCount > previewAccounts.length ? (
-                    <span className="text-2xs tabular-nums text-muted-foreground">
+                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
                       +{summary.accountCount - previewAccounts.length}
                     </span>
                   ) : null}
                 </span>
-                <span className="inline-flex items-center gap-1 text-2xs font-medium tabular-nums md:hidden">
-                  <span>{t("Account quota")}</span>
+                <span className="inline-flex items-center gap-1 text-2xs font-medium tabular-nums @min-[18rem]/panoramic-quota:hidden">
+                  <span className="hidden @min-[10rem]/panoramic-quota:inline">
+                    {t("Account quota")}
+                  </span>
                   <span>{summary.lowestRemaining}%</span>
                 </span>
               </>
             ) : (
               <>
-                <GaugeIcon className="size-3.5 text-muted-foreground" />
-                <span className="text-2xs text-muted-foreground">{t("Account quota")}</span>
+                <GaugeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="hidden text-2xs text-muted-foreground @min-[10rem]/panoramic-quota:inline">
+                  {t("Account quota")}
+                </span>
               </>
             )}
-            <ChevronDownIcon className="size-3 text-muted-foreground" />
+            <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
           </button>
         }
       />
@@ -357,7 +362,7 @@ function PanoramicQuotaBentoBar() {
 }
 
 export function PanoramicOverviewPage() {
-  const { t } = useOverviewText();
+  const { t, locale } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const threads = useQuietThreadShells();
@@ -446,9 +451,13 @@ export function PanoramicOverviewPage() {
     };
   }, [activeTab, swarmAutoRefresh]);
 
+  const noProjectTitle = t("No project");
   const dashboard = buildPanoramicDashboard({
     threads,
-    projects,
+    projects: projects.map((project) => {
+      const title = getProjectDisplayTitle(project, noProjectTitle);
+      return title === project.title ? project : { ...project, title };
+    }),
     query,
     projectKey: selectedProjectKey === ALL_PROJECTS_VALUE ? null : selectedProjectKey,
     viewMode,
@@ -494,13 +503,10 @@ export function PanoramicOverviewPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* Top bar */}
         <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <h1
-              className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
-              title={t("Panoramic board")}
-            >
-              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary sm:block" />
-              <span className="truncate">{t("Panoramic board")}</span>
+          <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+            <h1 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary @min-[24rem]/quota-header:block" />
+              {t("Panoramic board")}
             </h1>
 
             {/* Dual view switch */}
@@ -525,7 +531,7 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <LayersIcon className="size-3.5 shrink-0" />
-                <span>{t("Threads")}</span>
+                <span className="@max-[17rem]/quota-header:sr-only">{t("Threads")}</span>
                 <Badge size="sm" variant={activeThreadCount > 0 ? "info" : "secondary"}>
                   {dashboard.totalVisibleThreads}
                 </Badge>
@@ -547,7 +553,15 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <UsersIcon className="size-3.5 shrink-0" />
-                <span className="sr-only sm:not-sr-only">{t("Swarm collaboration")}</span>
+                <span
+                  className={
+                    locale === "zh-CN"
+                      ? "@max-[19.5rem]/quota-header:sr-only"
+                      : "@max-[24rem]/quota-header:sr-only"
+                  }
+                >
+                  {t("Swarm collaboration")}
+                </span>
                 <Badge size="sm" variant={swarmCount > 0 ? "success" : "secondary"}>
                   {swarmCount}
                 </Badge>
@@ -555,7 +569,9 @@ export function PanoramicOverviewPage() {
             </div>
           </div>
 
-          <PanoramicQuotaBentoBar />
+          <div className="@container/panoramic-quota flex min-w-0 flex-1 justify-end">
+            <PanoramicQuotaBentoBar />
+          </div>
         </WorkspacePageHeader>
 
         {activeTab === "threads" ? (
