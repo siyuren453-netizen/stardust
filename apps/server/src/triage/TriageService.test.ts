@@ -58,14 +58,14 @@ const makeTriage = (
 ) =>
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
-    const commands: string[] = [];
+    const commands: ReadonlyArray<string>[] = [];
     const triage = yield* Layer.build(TriageService.layer).pipe(
       Effect.map(Context.get(TriageService.TriageService)),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
         execute: (input) => {
           const command = input.args[0] ?? "";
-          commands.push(command);
+          commands.push(input.args);
           return answer(command).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
@@ -89,7 +89,7 @@ const readContext = Effect.gen(function* () {
   return yield* fs.readFileString(`${sessions}/${session}/context.md`);
 });
 
-it.effect("sessions started during a clone share it, and a release tag is looked up once", () =>
+it.effect("sessions share a single release tag lookup and clone from the fork", () =>
   Effect.gen(function* () {
     const fetches = yield* Queue.unbounded<void>();
     const { triage, commands } = yield* makeTriage((command) =>
@@ -104,10 +104,10 @@ it.effect("sessions started during a clone share it, and a release tag is looked
     yield* triage.prepare({ client: {} });
     yield* Queue.take(fetches);
 
-    assert.deepEqual(
-      commands.filter((command) => command === "ls-remote" || command === "init"),
-      ["ls-remote", "init"],
-    );
+    assert.deepEqual(commands.map(([command]) => command), ["ls-remote", "init", "remote", "fetch"]);
+    const repository = "https://github.com/siyuren453-netizen/stardust";
+    assert.equal(commands[0]?.[1], repository);
+    assert.deepEqual(commands[2], ["remote", "add", "origin", repository]);
   }).pipe(Effect.provide(TestLayer)),
 );
 
@@ -122,7 +122,7 @@ it.effect("reuses a finished clone without fetching", () =>
 
     yield* triage.prepare({ client: {} });
 
-    assert.deepEqual(commands, ["ls-remote", "rev-parse"]);
+    assert.deepEqual(commands.map(([command]) => command), ["ls-remote", "rev-parse"]);
     assert.include(yield* readContext, "The server cloned the source for its own version");
   }).pipe(Effect.provide(TestLayer)),
 );
@@ -157,7 +157,7 @@ it.effect("does not trust a folder without its own .git, even inside a repo at t
 
     yield* triage.prepare({ client: {} });
 
-    assert.notInclude(commands, "rev-parse");
+    assert.notInclude(commands.map(([command]) => command), "rev-parse");
     assert.include(yield* readContext, "is not a complete checkout");
   }).pipe(Effect.provide(TestLayer)),
 );
