@@ -3196,3 +3196,77 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
     transform: none;
   }
 }
+
+/* Theme-safe custom wallpaper stacking: leaves every theme CSS variable untouched. */
+html[data-stardust-wallpaper="on"] [data-slot="stardust-root-shell"],
+html[data-stardust-wallpaper="on"] [data-slot="sidebar-wrapper"] {
+  position: relative;
+  z-index: 1;
+}
+html[data-stardust-wallpaper="on"] [data-slot="sidebar-inset"] {
+  background-color: color-mix(in srgb, var(--background) 82%, transparent);
+}
+
+/* Align collapsed code preview height with 12 preview lines plus pre top padding (0.8rem). */
+.chat-markdown-codeblock-collapsed-preview {
+  font-size: var(--font-size-code, inherit);
+  max-height: calc(12lh + 0.8rem);
+}
+
+/* Performance presets: focus softens ambient decoration; quiet disables blur & motion for 0fps idle. */
+html[data-stardust-perf="focus"] {
+  --glass-blur: 4px;
+  --glass-saturation: 1;
+}
+html[data-stardust-perf="focus"] [data-stardust-particles] {
+  display: none !important;
+}
+html[data-stardust-perf="focus"] :is(.stardust-nebula, .sidebar-stage-backdrop) {
+  opacity: 0.25;
+}
+html[data-stardust-perf="focus"]
+  :is(.skin-activity-glint, .live-activity-focus, .live-activity-focus-counter) {
+  animation: none !important;
+}
+
+html[data-stardust-perf="quiet"] {
+  --glass-blur: 0px;
+  --glass-opacity: 100%;
+  --glass-saturation: 1;
+}
+html[data-stardust-perf="quiet"]
+  :is(
+    .surface-glass,
+    .alert-glass,
+    .dialog-glass,
+    .dropdown-glass,
+    .dialog-backdrop,
+    [data-slot="sidebar-inner"],
+    [data-slot="sheet-popup"][data-sidebar="sidebar"],
+    [data-panel-layout-controls],
+    [data-liquid-quota-popup]
+  ) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-stardust-perf="quiet"] :is([data-stardust-particles], .stardust-nebula, .stardust-star) {
+  display: none !important;
+}
+html[data-stardust-perf="quiet"] *,
+html[data-stardust-perf="quiet"] *::before,
+html[data-stardust-perf="quiet"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-stardust-perf="quiet"]
+  :is(
+    .visible-animate-spin,
+    .live-activity-focus,
+    .live-activity-focus-counter,
+    .skin-activity-glint
+  ) {
+  animation: none !important;
+  will-change: auto !important;
+}

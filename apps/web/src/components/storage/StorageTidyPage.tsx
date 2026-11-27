@@ -14,6 +14,8 @@ import { useEffect, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useUiText } from "~/i18n/useUiText";
 import { platformProfile } from "~/lib/PlatformProfile";
+import { SubagentArchiveCard } from "../../custom/SubagentArchiveCard";
+import { useWindowsStorageText } from "../../custom/i18n/windowsStorageText";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -27,7 +29,7 @@ import { MOLE_INSTALL_COMMAND, defaultSelection } from "./storageTidyModel";
 const POLL_MS = 1000;
 
 type Translate = ReturnType<typeof useUiText>;
-function errorCopy(t: Translate, code: string): string {
+function errorCopy(t: Translate, code: string, windowsNothingRestored?: string): string {
   switch (code) {
     case "build-directory-invalid":
       return t(
@@ -41,8 +43,11 @@ function errorCopy(t: Translate, code: string): string {
     case "not-recoverable":
       return t("This cleanup can no longer be undone.");
     case "nothing-restored":
-      return t(
-        "Nothing could be put back. The items may have been emptied from Trash or the original folders changed.",
+      return (
+        windowsNothingRestored ??
+        t(
+          "Nothing could be put back. The items may have been emptied from Trash or the original folders changed.",
+        )
       );
     case "archive-missing":
       return t("The archive folder could not be found.");
@@ -52,13 +57,13 @@ function errorCopy(t: Translate, code: string): string {
 }
 
 function StorageTidyUnavailable() {
-  const t = useUiText();
+  const { t } = useWindowsStorageText();
   return (
     <SettingsPageContainer width="wide">
       <Empty size="compact">
         <EmptyHeader>
           <EmptyTitle role="heading" aria-level={1}>
-            {t("Storage & cleanup is macOS-only for now")}
+            {t("Storage unsupported platform")}
           </EmptyTitle>
         </EmptyHeader>
       </Empty>
@@ -67,23 +72,38 @@ function StorageTidyUnavailable() {
 }
 
 export function StorageTidySettingsPanel() {
-  return platformProfile.id === "mac" ? (
-    <MacStorageTidySettingsPanel />
+  return platformProfile.id === "mac" || platformProfile.id === "windows" ? (
+    <SupportedStorageTidySettingsPanel />
   ) : (
     <StorageTidyUnavailable />
   );
 }
 
-function MacStorageTidySettingsPanel() {
+function isWindowsServerPlatform(os: string | undefined): boolean {
+  return os === "windows" || os === "win32";
+}
+
+function SupportedStorageTidySettingsPanel() {
   const { environment } = useSettingsScope();
   const primary = usePrimaryEnvironmentId();
   const environmentId = environment?.environmentId ?? primary;
   const serverPlatform = environment?.serverConfig?.environment.platform.os;
-  if (serverPlatform !== undefined && serverPlatform !== "darwin") {
+  if (
+    serverPlatform !== undefined &&
+    serverPlatform !== "darwin" &&
+    !isWindowsServerPlatform(serverPlatform)
+  ) {
     return <StorageTidyUnavailable />;
   }
+  const isWindows =
+    isWindowsServerPlatform(serverPlatform) ||
+    (serverPlatform === undefined && platformProfile.id === "windows");
   return environmentId ? (
-    <StorageTidyEnvironment key={environmentId} environmentId={environmentId} />
+    <StorageTidyEnvironment
+      key={environmentId}
+      environmentId={environmentId}
+      isWindows={isWindows}
+    />
   ) : (
     <SettingsPageContainer width="wide">{null}</SettingsPageContainer>
   );
@@ -91,10 +111,13 @@ function MacStorageTidySettingsPanel() {
 
 export function StorageTidyEnvironment({
   environmentId,
+  isWindows = false,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly isWindows?: boolean;
 }) {
   const t = useUiText();
+  const { t: tw } = useWindowsStorageText();
   const atom = serverEnvironment.storageTidyState({ environmentId, input: {} });
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
@@ -154,26 +177,29 @@ export function StorageTidyEnvironment({
     async (input: StorageTidyActionInput, onFailure?: (message: string) => void) => {
       setPending(true);
       setError(null);
+      let succeeded = false;
       try {
         const outcome = await run({ environmentId, input });
         if (outcome._tag === "Success") {
           setOverride({ base: queried, value: outcome.value });
           setNowMs(Date.now());
           refresh();
-          return true;
+          succeeded = true;
+        } else {
+          const failure = squashAtomCommandFailure(outcome);
+          const code =
+            failure instanceof Error
+              ? failure.message
+              : String((failure as { message?: unknown })?.message ?? failure);
+          const windowsNothingRestored = isWindows ? tw("Windows nothing restored") : undefined;
+          (onFailure ?? setError)(errorCopy(t, code, windowsNothingRestored));
         }
-        const failure = squashAtomCommandFailure(outcome);
-        const code =
-          failure instanceof Error
-            ? failure.message
-            : String((failure as { message?: unknown })?.message ?? failure);
-        (onFailure ?? setError)(errorCopy(t, code));
       } catch (cause) {
-        (onFailure ?? setError)(errorCopy(t, String(cause)));
-      } finally {
-        setPending(false);
+        const windowsNothingRestored = isWindows ? tw("Windows nothing restored") : undefined;
+        (onFailure ?? setError)(errorCopy(t, String(cause), windowsNothingRestored));
       }
-      return false;
+      setPending(false);
+      return succeeded;
     },
   );
 
@@ -200,6 +226,8 @@ export function StorageTidyEnvironment({
     <StorageTidyView
       state={state}
       mode={mode}
+      isWindows={isWindows}
+      footer={<SubagentArchiveCard environmentId={environmentId} canWrite={permitted === true} />}
       activeVolumePath={volumePath}
       selected={selected}
       rescueEnabled={rescueEnabled}

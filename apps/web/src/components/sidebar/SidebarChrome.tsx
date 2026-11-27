@@ -11,8 +11,10 @@ import {
   ArrowRightIcon,
   BookmarkIcon,
   ChartNoAxesColumnIcon,
+  CompassIcon,
   EllipsisIcon,
   LayoutGridIcon,
+  MessagesSquareIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -65,7 +67,12 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
+import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
 import { useOverviewText } from "../../custom/i18n/overviewText";
+import {
+  setShowOrchestratorInSidebar,
+  useMasterOrchestratorState,
+} from "../../custom/orchestratorRooms";
 import {
   setCompactSidebar,
   setShowSidebarQuickBar,
@@ -276,6 +283,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const uiText = useUiText();
   const customT = useCustomText();
   const { t: overviewT } = useOverviewText();
+  const { t: orchT } = useOrchestratorRoomsText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -286,6 +294,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
+  const orchestratorState = useMasterOrchestratorState();
   const petPreferences = usePetPreferences();
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
@@ -317,6 +326,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const handleOverviewClick = () => {
     closeMobileSidebar();
     void navigate({ href: "/overview" });
+  };
+  const handleOrchestratorClick = () => {
+    closeMobileSidebar();
+    void navigate({ href: "/orchestrator" });
+  };
+  const handleRoomsClick = () => {
+    closeMobileSidebar();
+    void navigate({ href: "/rooms" });
   };
   const handleArchivedClick = () => {
     closeMobileSidebar();
@@ -405,6 +422,30 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           <PopoverPopup side="top" align="start" width="sm" padding="compact">
             <PopoverTitle>{customT("More tools")}</PopoverTitle>
             <div className="mt-2 flex flex-col gap-0.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleOrchestratorClick();
+                }}
+              >
+                <CompassIcon />
+                <span>{orchT("Master orchestrator")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleRoomsClick();
+                }}
+              >
+                <MessagesSquareIcon />
+                <span>{orchT("Group chat rooms")}</span>
+              </Button>
               {compactSidebar ? (
                 <Button
                   size="sm"
@@ -508,6 +549,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   size="sm"
                   checked={showSidebarQuickBar}
                   onCheckedChange={setShowSidebarQuickBar}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sidebar-orchestrator-pin-toggle"
+                  className="cursor-pointer select-none text-xs text-foreground"
+                >
+                  {orchT("Pin orchestrator in sidebar")}
+                </label>
+                <Switch
+                  id="sidebar-orchestrator-pin-toggle"
+                  size="sm"
+                  checked={orchestratorState.showInSidebar}
+                  onCheckedChange={setShowOrchestratorInSidebar}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">

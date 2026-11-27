@@ -14,12 +14,17 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
+import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import {
+  createWindowsTrayController,
+  sharedWindowsPowerSaveBlocker,
+} from "../window/WindowsDesktopPolish.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -308,9 +313,40 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const assetsOption = yield* Effect.serviceOption(DesktopAssets.DesktopAssets);
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
+  const trayRuntimeContext = yield* Effect.context<
+    DesktopWindow.DesktopWindow | ElectronApp.ElectronApp
+  >();
+  const runTrayEffect = Effect.runForkWith(trayRuntimeContext);
+  const installWindowsTray = Effect.gen(function* () {
+    if (environment.platform !== "win32") return;
+    const iconPaths = Option.isSome(assetsOption)
+      ? yield* assetsOption.value.iconPaths
+      : { ico: Option.none<string>(), icns: Option.none<string>(), png: Option.none<string>() };
+    const iconPath = Option.getOrNull(Option.orElse(iconPaths.ico, () => iconPaths.png));
+    const tray = createWindowsTrayController({
+      platform: environment.platform,
+      tooltip: environment.displayName,
+      iconPath,
+      powerSaveController: sharedWindowsPowerSaveBlocker,
+      onShowMainWindow: () => {
+        runTrayEffect(desktopWindow.revealOrCreateMain.pipe(Effect.ignoreCause));
+      },
+      onQuit: () => {
+        runTrayEffect(electronApp.quit.pipe(Effect.ignoreCause));
+      },
+    });
+    const disposeTrayAndPowerSave = () => {
+      tray.dispose();
+      sharedWindowsPowerSaveBlocker.dispose();
+    };
+    yield* electronApp.on("before-quit", disposeTrayAndPowerSave);
+    yield* Effect.addFinalizer(() => Effect.sync(disposeTrayAndPowerSave));
+  });
   const startAppActivation = appActivation.start.pipe(
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
@@ -338,6 +374,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     yield* DesktopCliShim.install;
     if (!(yield* Ref.get(state.quitting))) {
       yield* desktopWindow.createMainIfBackendReady;
+      yield* installWindowsTray;
     }
     // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.
     yield* startAppActivation;
@@ -353,6 +390,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   ) {
     yield* desktopWindow.ensureMain;
   }
+  yield* installWindowsTray;
   yield* startAppActivation;
   yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
 });

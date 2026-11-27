@@ -136,6 +136,10 @@ const VIAL_TRANSLATE_ZH_CN = {
   "Config model effort memory": "模型思考强度记忆",
   "Config thought translator": "思考过程翻译配置",
   "Config split workbench": "分屏工作台与边光偏好",
+  "Config master orchestrator": "总控管家绑定与指令模板",
+  "Config group rooms": "多模型群聊房间配置",
+  "Config workspace spaces": "代码/轻聊双空间与文件夹",
+  "Config ergonomics": "幽灵续写、性能预设与壁纸参数",
 } as const satisfies Record<string, string>;
 
 export type VialTranslateCopyKey = keyof typeof VIAL_TRANSLATE_ZH_CN;
@@ -159,6 +163,10 @@ const VIAL_TRANSLATE_EN_OVERRIDES: Partial<Record<VialTranslateCopyKey, string>>
   "Config model effort memory": "Model effort memory",
   "Config thought translator": "Thought translator settings",
   "Config split workbench": "Split workbench & edge glow",
+  "Config master orchestrator": "Master orchestrator & templates",
+  "Config group rooms": "Multi-agent group rooms",
+  "Config workspace spaces": "Code / Chat dual spaces & folders",
+  "Config ergonomics": "Ghost text, performance preset & wallpaper",
 };
 
 function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {

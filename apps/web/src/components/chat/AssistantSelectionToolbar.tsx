@@ -5,8 +5,9 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { MessageSquarePlusIcon, QuoteIcon } from "lucide-react";
-import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useErgonomicsText } from "~/custom/i18n/ergonomicsText";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -19,6 +20,7 @@ import {
 } from "~/lib/selectionActions";
 import { useUiText } from "~/i18n/useUiText";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -43,6 +45,12 @@ export function AssistantSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const uiText = useUiText();
+  const { t: ergonomicsT } = useErgonomicsText();
+  const triggerSideChat = useEffectEvent((citation: AssistantCitation) => {
+    if (!onAskInSideChat) return false;
+    onAskInSideChat(citation);
+    return true;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
   useLayoutEffect(() => {
@@ -63,7 +71,14 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
-    const clear = () => setSelection(null);
+    let contextMenuFrame: number | null = null;
+    const clear = () => {
+      if (contextMenuFrame !== null) {
+        window.cancelAnimationFrame(contextMenuFrame);
+        contextMenuFrame = null;
+      }
+      setSelection(null);
+    };
     const update = (pointer: SelectionActionPoint | null) => {
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
@@ -161,7 +176,52 @@ export function AssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
+    const onViewportContextMenu = (event: MouseEvent) => {
+      // Preserve native Copy/Inspect menu: only resurface the floating /btw toolbar above a valid selection.
+      const captured = captureAssistantTextSelection(viewport, window.getSelection());
+      const messageId = captured?.source.dataset.assistantCitationSource;
+      if (!captured || !messageId) return;
+      if (captured.selector.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return;
+      const point: SelectionActionPoint = { x: event.clientX, y: event.clientY };
+      if (contextMenuFrame !== null) window.cancelAnimationFrame(contextMenuFrame);
+      contextMenuFrame = window.requestAnimationFrame(() => {
+        contextMenuFrame = null;
+        update(point);
+      });
+    };
     const focusActions = (event: KeyboardEvent) => {
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        !event.defaultPrevented &&
+        event.code === "KeyB"
+      ) {
+        const captured = captureAssistantTextSelection(viewport, window.getSelection());
+        const messageId = captured?.source.dataset.assistantCitationSource;
+        if (
+          captured &&
+          messageId &&
+          captured.selector.text.length <= ASSISTANT_CITATION_MAX_TEXT_LENGTH
+        ) {
+          const handled = triggerSideChat({
+            version: 1,
+            ...threadRef,
+            messageId: MessageId.make(messageId),
+            ...captured.selector,
+          });
+          if (handled) {
+            event.preventDefault();
+            event.stopPropagation();
+            window.getSelection()?.removeAllRanges();
+            actions.cancel();
+            clear();
+            return;
+          }
+        }
+      }
       const toolbar = toolbarRef.current;
       if (
         event.key !== "Tab" ||
@@ -184,9 +244,12 @@ export function AssistantSelectionToolbar({
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) document.addEventListener("keydown", focusActions, true);
+    viewport.addEventListener("contextmenu", onViewportContextMenu);
     document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
+      if (contextMenuFrame !== null) window.cancelAnimationFrame(contextMenuFrame);
       document.removeEventListener("keydown", focusActions, true);
+      viewport.removeEventListener("contextmenu", onViewportContextMenu);
       document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
@@ -241,10 +304,23 @@ export function AssistantSelectionToolbar({
         {tooLong ? uiText("Shorten selection") : uiText("Cite")}
       </Button>
       {onAskInSideChat && !tooLong ? (
-        <Button type="button" size="xs" variant="glass" onClick={askInSideChat}>
+        <SharedTooltipTrigger
+          label={ergonomicsT("Side chat ask tooltip")}
+          side="top"
+          render={
+            <Button
+              type="button"
+              size="xs"
+              variant="glass"
+              aria-label={ergonomicsT("Side chat ask tooltip")}
+              onClick={askInSideChat}
+            />
+          }
+        >
           <MessageSquarePlusIcon aria-hidden="true" className="size-3.5" />
-          {uiText("Ask in side chat")}
-        </Button>
+          <span className="font-mono text-2xs opacity-80">/btw</span>
+          <span>{ergonomicsT("Side chat ask")}</span>
+        </SharedTooltipTrigger>
       ) : null}
     </div>,
     document.body,

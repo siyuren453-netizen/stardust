@@ -1,0 +1,471 @@
+import { useLocale } from "gt-react";
+
+import { readUiLocale, type UiLocale } from "~/i18n";
+import { isChineseLocale } from "~/i18n/customLocale";
+
+export interface OrchestratorQuickTemplate {
+  readonly id: string;
+  readonly title: string;
+  readonly tag: string;
+  readonly content: string;
+  readonly includeSituationContext: boolean;
+}
+
+export const GROUP_ROOM_ALL_MENTION_TOKENS: readonly string[] = Object.freeze([
+  "all",
+  "everyone",
+  "所有人",
+  "全员",
+]);
+
+const DEFAULT_TEMPLATE_SPEC = [
+  {
+    id: "decompose-parallel",
+    titleKey: "Default template decompose title",
+    tagKey: "Default template decompose tag",
+    contentKey: "Default template decompose content",
+    includeSituationContext: true,
+  },
+  {
+    id: "claude-strict-review",
+    titleKey: "Default template review title",
+    tagKey: "Default template review tag",
+    contentKey: "Default template review content",
+    includeSituationContext: true,
+  },
+  {
+    id: "cross-project-progress",
+    titleKey: "Default template digest title",
+    tagKey: "Default template digest tag",
+    contentKey: "Default template digest content",
+    includeSituationContext: true,
+  },
+  {
+    id: "unblock-attention",
+    titleKey: "Default template triage title",
+    tagKey: "Default template triage tag",
+    contentKey: "Default template triage content",
+    includeSituationContext: true,
+  },
+] as const;
+
+export function getDefaultOrchestratorTemplates(
+  locale: UiLocale = readUiLocale(),
+): readonly OrchestratorQuickTemplate[] {
+  return Object.freeze(
+    DEFAULT_TEMPLATE_SPEC.map((spec) =>
+      Object.freeze({
+        id: spec.id,
+        title: orchestratorRoomsText(spec.titleKey, undefined, locale),
+        tag: orchestratorRoomsText(spec.tagKey, undefined, locale),
+        content: orchestratorRoomsText(spec.contentKey, undefined, locale),
+        includeSituationContext: spec.includeSituationContext,
+      }),
+    ),
+  );
+}
+
+const ORCHESTRATOR_ROOMS_ZH_CN = {
+  // Built-in default orchestrator templates
+  "Default template decompose title": "拆解并并行推进",
+  "Default template decompose tag": "规划",
+  "Default template decompose content":
+    "请结合当前目标和项目态势，把工作拆解为互不冲突的并行子任务，标明每个子任务的文件边界、优先级与验收标准，直接给我可落地的执行顺序。",
+  "Default template review title": "让 Claude 严格审查",
+  "Default template review tag": "审查",
+  "Default template review content":
+    "请以严格的资深审查者视角检查最近改动：重点排查边界条件遗漏、状态同步漏洞、深浅色与窄屏兼容以及测试缺口，按风险高低给出具体修改建议。",
+  "Default template digest title": "汇总跨项目今日进展",
+  "Default template digest tag": "日报",
+  "Default template digest content":
+    "请结合下方跨项目实时态势，简洁汇总今天各项目的进展、当前卡点（待确认与出错线程），以及接下来最值得立刻处理的三件事。",
+  "Default template triage title": "集中排查阻塞与报错",
+  "Default template triage tag": "排障",
+  "Default template triage content":
+    "请优先梳理当前所有待审批、待回答和出错的线程，区分哪些需要我立即确认、哪些是代码根因错误，并给出最快解除阻塞的操作顺序。",
+
+  // Sidebar & navigation
+  "Master orchestrator": "总控管家",
+  "Orchestrator short": "总控",
+  "Group chat rooms": "群聊房间",
+  "Rooms short": "群聊",
+  "Pin orchestrator in sidebar": "侧栏快捷栏置顶总控",
+  "Show orchestrator shortcut in top quick bar": "在左侧顶部快捷栏显示总控管家入口",
+  "Open orchestrator": "打开总控管家",
+  "Open group rooms": "打开群聊房间",
+  "Panoramic overview": "全景总览",
+
+  // Master Orchestrator page
+  "Master orchestrator subtitle": "绑定常驻总控主线程，一眼掌握跨项目态势并一键派发指令",
+  "Pinned master thread": "总控主线程",
+  "Bound status": "已绑定",
+  "Unbound status": "未绑定",
+  "No master thread bound": "暂未绑定总控主线程",
+  "No master thread hint": "从下方下拉列表挑选一条现有线程，或选定项目后一键新建专属的总控主线程。",
+  "Select existing thread": "选择现有线程",
+  "Search thread placeholder": "搜索线程标题或项目...",
+  "Change master thread": "更换主线程",
+  "Bind master thread": "绑定主线程",
+  "Unbind master thread": "解绑",
+  "Master thread bound toast": "已绑定总控主线程",
+  "Master thread unbound toast": "已解绑总控主线程",
+  "Master thread missing warning": "已绑定的主线程在当前列表中未找到（可能已删除或所在环境离线）",
+  "Create and bind new": "新建并绑定",
+  "Creating master thread": "正在创建…",
+  "Master thread created toast": "已新建并绑定总控主线程",
+  "Master thread create failed": "创建总控主线程失败",
+  "Default master thread title": "总控管家",
+  "Select project": "选择项目",
+  "No projects available": "暂无可用项目",
+  "Environment offline": "环境离线",
+  "Environment online": "已连接",
+  "No operate permission": "当前连接没有操作线程的权限",
+  "No ready provider for project": "该项目所属环境暂无可用模型，请先检查提供方配置",
+  "Open in primary": "主屏打开",
+  "Open in split": "分屏打开",
+  "Untitled thread": "未命名会话",
+  "No project": "未分组项目",
+
+  // Cross-project situation bar
+  "Cross-project situation": "跨项目实时态势",
+  "Running threads": "进行中",
+  "Attention threads": "待确认",
+  "Error threads": "出错",
+  "Active projects": "活跃项目",
+  "{active}/{total} projects": "{active} / {total} 个项目",
+  "All threads idle": "全部项目当前无运行中或阻塞线程",
+  "All threads idle hint": "有新的待审批、待回答、出错或进行中线程时会自动汇总在这里。",
+  "Needs attention": "待确认",
+  "Status running": "进行中",
+  "Status error": "出错",
+  "Status idle": "空闲",
+  "Quote into command": "引用到指令",
+  "Quoted into command": "已插入到下方指令框",
+  "More threads count": "还有 {count} 条活跃线程，可前往全景总览查看",
+
+  // Quick dispatch composer & templates
+  "Quick command dispatch": "直接给总控发指令",
+  "Quick command placeholder": "输入要派发给总控主线程的任务，或点击下方模板快速填入…",
+  "Attach live situation": "附带当前跨项目态势摘要",
+  "Send to master": "直接发送给总控",
+  "Sending to master": "发送中…",
+  "Fill draft and open": "预填草稿并进入",
+  "Copy command": "复制指令",
+  "Copied to clipboard": "已复制到剪贴板",
+  "Copy failed": "复制失败，请检查剪贴板权限",
+  "Dispatched to master": "已派发给总控主线程",
+  "Dispatch failed": "派发失败",
+  "Draft prefilled toast": "已预填草稿并跳转到主线程",
+  "Bind master thread first": "请先绑定或新建总控主线程，或使用「复制指令」手动粘贴。",
+  "Situation snapshot heading": "【跨项目实时态势快照】",
+  "Situation counts line": "进行中 {running} · 待确认 {attention} · 出错 {error}",
+  "Situation all idle line": "当前所有项目线程均处于空闲状态。",
+  "Situation item line": "- [{status}] {project} / {title}",
+
+  // Templates management
+  "Quick templates": "快捷指令模板",
+  "Add template": "新增模板",
+  "Reset defaults": "恢复默认",
+  "Confirm reset": "确认恢复？",
+  Cancel: "取消",
+  Save: "保存",
+  Delete: "删除",
+  "Template title": "模板标题",
+  "Template title placeholder": "例如：拆解并并行推进",
+  "Template tag": "标签",
+  "Template tag placeholder": "规划 / 审查",
+  "Template content": "指令内容",
+  "Template content placeholder": "输入点击模板后要发送或预填给总控管家的指令…",
+  "Include live situation label": "派发时自动附带跨项目态势摘要",
+  "With live situation badge": "带实时态势",
+  "Template added toast": "已添加快捷模板",
+  "Template deleted toast": "已删除快捷模板",
+  "Templates reset toast": "已恢复默认模板",
+  "No templates yet": "暂无快捷指令模板",
+  "Prefill and open": "预填并进入",
+  "Dispatch now": "直接派发",
+
+  // Group Chat Rooms page
+  "Rooms sidebar title": "房间列表",
+  "New room": "新建房间",
+  "Room name": "房间名称",
+  "Room name placeholder": "例如：方案评审会议室",
+  "Default room name": "多模型讨论室 {index}",
+  "Rename room": "重命名房间",
+  "Delete room": "删除房间",
+  "Delete room confirm title": "确认删除房间「{name}」？",
+  "Delete room confirm description":
+    "删除后将清空该房间的成员配置与群聊记录，但不会删除已创建的底层模型线程。",
+  "Confirm delete": "确认删除",
+  "No rooms yet": "还没有群聊房间",
+  "No rooms hint": "创建一个多模型房间，挑选 2–5 位不同模型成员，让它们同时回答或逐个互相质疑。",
+  "Create first room": "创建第一个房间",
+  "Select a room": "请选择左侧房间或新建房间",
+
+  // Room header & controls
+  "Mode parallel": "同时回答",
+  "Mode turn-based": "逐个发言",
+  "Mode parallel hint": "同一轮里所有成员并行作答，适合快速对比思路",
+  "Mode turn-based hint": "按顺序轮流发言，后一位能看到前一位刚说的内容并直接回应",
+  "Round budget": "轮次预算",
+  "{count} rounds": "{count} 轮",
+  "Round counter": "第 {current} / {max} 轮",
+  "Round budget reached": "已达本轮上限（{max} 轮），自动收尾",
+  "Stop all": "停止全部",
+  "Stopping all": "正在停止…",
+  "Stopped all toast": "已中止本轮讨论并向活跃成员发送停止指令",
+  "Clear timeline": "清空记录",
+  "Clear timeline confirm title": "确认清空房间聊天记录？",
+  "Clear timeline confirm description":
+    "仅清空当前群聊房间的时间线显示，不会删除成员对应的真实线程历史。",
+  "Participants count": "{count} 位成员",
+  "Participants panel": "成员管理",
+  "Hide participants": "收起成员",
+  "Show participants": "管理成员",
+  "Room project": "所属项目",
+  "Room project required": "请先在顶栏为房间选择一个所属项目（需位于已连接环境）",
+  "Room environment offline": "该项目所在环境当前离线，暂无法发送消息，历史记录仍可浏览。",
+  "Room no operate scope": "当前连接没有该环境的线程操作权限，暂无法驱动成员发言。",
+
+  // Participants editor
+  "Participants limit hint": "建议配置 2–5 位成员（最多 5 位）",
+  "Add participant": "添加成员",
+  "Edit participant": "编辑成员",
+  "Remove participant": "移除成员",
+  "Participant name": "成员昵称",
+  "Participant name placeholder": "例如：架构师 Claude",
+  "Participant handle": "@标识",
+  "Participant handle placeholder": "例如：claude",
+  "Participant model": "模型",
+  "Participant role prompt": "角色提示词",
+  "Participant role prompt placeholder": "说明该成员的立场与职责，例如：专注找架构风险与边界漏洞",
+  "Select model": "选择真实模型",
+  "No models available in environment": "当前环境暂未发现可用模型，请先在设置中启用提供方。",
+  "Participant bound thread": "已绑定专属线程",
+  "Participant no thread yet": "首次发言时自动建线程",
+  "Open source thread": "打开原线程",
+  "Reset participant thread": "解绑旧线程",
+  "Participant added toast": "已加入房间成员",
+  "Participant updated toast": "已更新成员配置",
+  "Participant removed toast": "已移除成员",
+  "Max participants reached": "每个房间最多支持 5 位成员",
+  "At least one participant required": "请先添加至少 1 位成员（建议 2–5 位）再发送消息",
+
+  // Room timeline & composer
+  "Timeline empty title": "开始一场多模型圆桌讨论",
+  "Timeline empty hint":
+    "直接输入议题让全体成员参与，或用 @标识（如 @claude、@codex、@all）点名指定成员回复。",
+  "Mention quick insert": "点名：",
+  "Mention all": "@all 全员",
+  "Room input placeholder": "输入议题，支持 @成员 或 @all（Ctrl/Cmd + Enter 发送）…",
+  "Send message": "发送",
+  "Discussion running": "讨论进行中…",
+  "Message status pending": "等待发言",
+  "Message status streaming": "正在回复",
+  "Message status done": "已完成",
+  "Message status error": "回复失败",
+  "Message status aborted": "已中止",
+  "You label": "我",
+  "System label": "房间护栏",
+  "Round badge": "第 {round} 轮",
+  "Empty reply fallback": "（本轮未返回文本回复，可点击「打开原线程」查看完整执行记录）",
+  "System aborted notice": "已手动停止全部活跃成员，剩余轮次已锁定取消。",
+  "System budget finished notice": "已完成预设 {max} 轮讨论，护栏自动收尾。",
+  "System member deleted error": "该成员绑定的线程已被删除，可解绑后重试。",
+  "System run failed fallback": "成员执行失败，请打开原线程查看详情。",
+  "Send failed offline": "所属项目环境已离线，无法启动成员发言。",
+
+  // Room prompt assembly (sent to models)
+  "Prompt header":
+    "你正在多模型群聊房间「{roomName}」中参与讨论（模式：{mode}，当前第 {round}/{maxRounds} 轮）。",
+  "Prompt identity": "你的身份：{name}（@{handle}，使用模型 {model}）。",
+  "Prompt role": "你的角色定位：{rolePrompt}",
+  "Prompt peers": "同房间其他成员：{peers}",
+  "Prompt user topic": "用户议题：\n{userMessage}",
+  "Prompt transcript heading": "近期群聊记录摘要（按时间顺序）：",
+  "Prompt transcript self tag": "（你之前的发言）",
+  "Prompt rule round 1":
+    "请直接从你的角色立场给出清晰、具体、可验证的观点，不要客套，不要冒充其他成员。",
+  "Prompt rule follow up":
+    "这是第 {round} 轮讨论。请重点回应、补充或直接质疑其他成员刚才的观点，明确指出分歧、盲区或更优方案，避免重复已说过的内容。",
+  "Prompt rule final round": "本轮是预设的最后一轮，请在回应后给出简洁明确的最终建议。",
+} as const satisfies Record<string, string>;
+
+export type OrchestratorRoomsCopyKey = keyof typeof ORCHESTRATOR_ROOMS_ZH_CN;
+
+const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, string>> = {
+  "Default template decompose title": "Decompose and parallelize",
+  "Default template decompose tag": "Plan",
+  "Default template decompose content":
+    "Break the current goal into non-overlapping parallel tasks with explicit file ownership, priorities, and verification criteria, then give me a concrete execution order.",
+  "Default template review title": "Strict Claude code review",
+  "Default template review tag": "Review",
+  "Default template review content":
+    "Review the recent changes strictly for edge cases, state sync bugs, light/dark or narrow layout regressions, and missing tests. Rank findings by severity with concrete fixes.",
+  "Default template digest title": "Summarize cross-project progress",
+  "Default template digest tag": "Digest",
+  "Default template digest content":
+    "Using the live cross-project snapshot below, summarize today's progress, current blockers (needs-attention and failed threads), and the top three next actions.",
+  "Default template triage title": "Triage blockers and failures",
+  "Default template triage tag": "Triage",
+  "Default template triage content":
+    "Inspect all threads waiting for approval, awaiting input, or failing right now. Separate quick confirmations from root-cause bugs and recommend the fastest unblock order.",
+  "Orchestrator short": "Master",
+  "Rooms short": "Rooms",
+  "Master orchestrator subtitle":
+    "Pin a persistent master thread, monitor live cross-project status, and dispatch templates in one click.",
+  "Bound status": "Bound",
+  "Unbound status": "Unbound",
+  "No master thread hint":
+    "Bind any existing thread below, or pick a project to create and bind a dedicated master thread.",
+  "Search thread placeholder": "Search thread title or project...",
+  "Unbind master thread": "Unbind",
+  "Master thread bound toast": "Master thread bound",
+  "Master thread unbound toast": "Master thread unbound",
+  "Master thread missing warning":
+    "The bound thread is not currently visible (it may be deleted or on an offline environment).",
+  "Creating master thread": "Creating…",
+  "Master thread created toast": "Created and bound master thread",
+  "Default master thread title": "Master Orchestrator",
+  "No ready provider for project":
+    "No ready model provider found on this project's environment. Check provider settings first.",
+  "Active projects": "Active projects",
+  "{active}/{total} projects": "{active} / {total} projects",
+  "All threads idle": "All projects are idle right now",
+  "All threads idle hint":
+    "Running, pending-approval, awaiting-input, and failed threads across projects will appear here.",
+  "Status running": "Running",
+  "Status error": "Error",
+  "Status idle": "Idle",
+  "More threads count": "{count} more active threads. Open Panoramic overview to inspect all.",
+  "Quick command placeholder":
+    "Write an instruction for the master thread, or click a template below…",
+  "Sending to master": "Sending…",
+  "Draft prefilled toast": "Prefilled draft and opened master thread",
+  "Bind master thread first":
+    "Bind or create a master thread first, or copy the command to paste manually.",
+  "Situation snapshot heading": "[Live Cross-Project Situation]",
+  "Situation counts line": "Running {running} · Needs attention {attention} · Errors {error}",
+  "Situation all idle line": "All threads across projects are currently idle.",
+  "Situation item line": "- [{status}] {project} / {title}",
+  "Confirm reset": "Confirm reset?",
+  "Template title placeholder": "e.g. Decompose and parallelize",
+  "Template tag placeholder": "Plan / Review",
+  "Template content placeholder":
+    "Enter the instruction to send or prefill into the master thread…",
+  "Include live situation label": "Attach live cross-project situation summary when dispatching",
+  "With live situation badge": "With live status",
+  "Template added toast": "Quick template added",
+  "Template deleted toast": "Quick template deleted",
+  "Templates reset toast": "Default templates restored",
+  "Rooms sidebar title": "Rooms",
+  "Room name placeholder": "e.g. Architecture Review Room",
+  "Default room name": "Model Room {index}",
+  "Delete room confirm title": 'Delete room "{name}"?',
+  "Delete room confirm description":
+    "This removes the room configuration and local timeline, while keeping all underlying model threads intact.",
+  "No rooms hint":
+    "Create a multi-model room with 2–5 models to compare parallel answers or run turn-based critique.",
+  "Mode parallel": "Parallel",
+  "Mode turn-based": "Turn-based",
+  "Mode parallel hint": "All participating models answer in parallel per round",
+  "Mode turn-based hint":
+    "Members respond in sequence so each sees and critiques what the previous member said",
+  "Round counter": "Round {current} / {max}",
+  "Round budget reached": "Round limit ({max}) reached, stopped automatically",
+  "Stopping all": "Stopping…",
+  "Stopped all toast": "Aborted discussion and sent stop signal to active members",
+  "Clear timeline confirm title": "Clear this room timeline?",
+  "Clear timeline confirm description":
+    "Clears only the room view history; underlying model threads remain untouched.",
+  "Participants count": "{count} members",
+  "Participants panel": "Members",
+  "Hide participants": "Hide members",
+  "Show participants": "Manage members",
+  "Room project required":
+    "Select a project on a connected environment in the header before starting a discussion.",
+  "Room environment offline":
+    "This project's environment is currently offline. History stays readable, but sending is paused.",
+  "Room no operate scope":
+    "This connection does not have permission to operate threads in this environment.",
+  "Participants limit hint": "Recommended 2–5 members (max 5)",
+  "Participant name placeholder": "e.g. Architect Claude",
+  "Participant handle placeholder": "e.g. claude",
+  "Participant role prompt placeholder":
+    "Define this member's stance, e.g. focus on architecture risks and edge cases",
+  "No models available in environment":
+    "No models are currently exposed on this environment. Check provider settings first.",
+  "Participant bound thread": "Dedicated thread bound",
+  "Participant no thread yet": "Creates thread on first turn",
+  "Reset participant thread": "Unbind thread",
+  "Participant added toast": "Member added to room",
+  "Participant updated toast": "Member updated",
+  "Participant removed toast": "Member removed",
+  "Max participants reached": "Each room supports up to 5 members",
+  "At least one participant required": "Add at least 1 member (2–5 recommended) before sending",
+  "Timeline empty title": "Start a multi-model roundtable",
+  "Timeline empty hint":
+    "Send a topic to involve everyone, or @mention specific handles like @claude, @codex, or @all.",
+  "Mention quick insert": "Mention:",
+  "Mention all": "@all everyone",
+  "Room input placeholder": "Type a topic with optional @mentions (Ctrl/Cmd + Enter to send)…",
+  "Discussion running": "Discussion in progress…",
+  "Message status pending": "Waiting",
+  "Message status streaming": "Replying",
+  "Message status done": "Done",
+  "Message status error": "Failed",
+  "Message status aborted": "Stopped",
+  "You label": "You",
+  "System label": "Room guard",
+  "Round badge": "Round {round}",
+  "Empty reply fallback":
+    "(No text response returned in this turn. Open the source thread for full execution output.)",
+  "System aborted notice": "Stopped all active members and locked remaining rounds.",
+  "System budget finished notice": "Completed the configured {max}-round budget and wrapped up.",
+  "System member deleted error": "The member's bound thread was deleted. Unbind it and try again.",
+  "System run failed fallback": "Member run failed. Open the source thread for details.",
+  "Send failed offline": "The room project's environment is offline.",
+  "Prompt header":
+    'You are participating in multi-model room "{roomName}" (mode: {mode}, round {round}/{maxRounds}).',
+  "Prompt identity": "Your identity: {name} (@{handle}, model {model}).",
+  "Prompt role": "Your role instructions: {rolePrompt}",
+  "Prompt peers": "Other members in this room: {peers}",
+  "Prompt user topic": "User topic:\n{userMessage}",
+  "Prompt transcript heading": "Recent room transcript (chronological):",
+  "Prompt transcript self tag": " (your previous turn)",
+  "Prompt rule round 1":
+    "Give a direct, concrete, verifiable answer from your role perspective. Do not speak on behalf of other members.",
+  "Prompt rule follow up":
+    "This is round {round}. Directly respond to, refine, or challenge points made by other members, call out disagreements or risks, and avoid repeating earlier statements.",
+  "Prompt rule final round":
+    "This is the final budgeted round; finish with a concise, actionable conclusion.",
+};
+
+function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {
+  if (!values) return template;
+  return template.replace(/\{([A-Za-z0-9_]+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(values, name) ? String(values[name]) : placeholder,
+  );
+}
+
+export function orchestratorRoomsText(
+  key: OrchestratorRoomsCopyKey,
+  values?: Readonly<Record<string, unknown>>,
+  locale: UiLocale = readUiLocale(),
+): string {
+  const template =
+    locale === "zh-CN"
+      ? ORCHESTRATOR_ROOMS_ZH_CN[key]
+      : (ORCHESTRATOR_ROOMS_EN_OVERRIDES[key] ?? key);
+  return interpolate(template, values);
+}
+
+export function useOrchestratorRoomsText() {
+  const requestedLocale = useLocale();
+  const locale: UiLocale = isChineseLocale(requestedLocale) ? "zh-CN" : "en";
+  return {
+    locale,
+    t: (key: OrchestratorRoomsCopyKey, values?: Readonly<Record<string, unknown>>) =>
+      orchestratorRoomsText(key, values, locale),
+  };
+}

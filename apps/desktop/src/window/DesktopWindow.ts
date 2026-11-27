@@ -52,6 +52,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { resolveWindowsTitleBarOverlay } from "./WindowsDesktopPolish.ts";
 import { WINDOWS_MICA_ARGUMENT, windowsMicaSupported } from "./WindowsWindowProfile.ts";
 
 const TITLEBAR_HEIGHT = 40;
@@ -368,6 +369,13 @@ function getWindowTitleBarOptions(
     };
   }
 
+  if (platform === "win32") {
+    return {
+      titleBarStyle: "hidden",
+      titleBarOverlay: resolveWindowsTitleBarOverlay(shouldUseDarkColors, TITLEBAR_HEIGHT),
+    };
+  }
+
   return {
     titleBarStyle: "hidden",
     titleBarOverlay: {
@@ -380,10 +388,12 @@ function getWindowTitleBarOptions(
 
 /** Mica sits under translucent surfaces, so it yields to reduced transparency and high contrast. */
 function micaAllowedByTheme(): boolean {
-  return (
-    !Electron.nativeTheme.prefersReducedTransparency &&
-    !Electron.nativeTheme.shouldUseHighContrastColors
-  );
+  try {
+    const theme = Electron.nativeTheme;
+    return !theme.prefersReducedTransparency && !theme.shouldUseHighContrastColors;
+  } catch {
+    return false;
+  }
 }
 
 function syncWindowAppearance(
@@ -402,7 +412,7 @@ function syncWindowAppearance(
     window.setBackgroundColor(
       useMica ? "#00000000" : getInitialWindowBackgroundColor(shouldUseDarkColors),
     );
-    if (micaSupported && hasTitleBarOverlay) {
+    if (micaSupported && hasTitleBarOverlay && typeof window.setBackgroundMaterial === "function") {
       window.setBackgroundMaterial(useMica ? "mica" : "none");
     }
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
@@ -926,6 +936,13 @@ export const make = Effect.gen(function* () {
       runFork(flushBoundsPersist);
     });
 
+    if (environment.platform === "win32") {
+      window.on("focus", () => {
+        if (!window.isDestroyed() && typeof window.flashFrame === "function") {
+          window.flashFrame(false);
+        }
+      });
+    }
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {

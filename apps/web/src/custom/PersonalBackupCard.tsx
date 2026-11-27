@@ -24,10 +24,13 @@ import {
   type BackupUndoSnapshot,
 } from "./configBackup";
 import { useVialTranslateText, type VialTranslateCopyKey } from "./i18n/vialTranslateText";
+import { ERGONOMICS_STORAGE_KEY } from "./ergonomicsPreferences";
+import { GROUP_ROOMS_STORAGE_KEY, MASTER_ORCHESTRATOR_STORAGE_KEY } from "./orchestratorRooms";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
 import { SPLIT_WORKBENCH_STORAGE_KEY } from "./splitWorkbench";
 import { THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY } from "./thoughtTranslator";
+import { WORKSPACE_SPACES_STORAGE_KEY } from "./workspaceSpaces";
 
 const CONFIG_KEY_LABELS: Record<BackupConfigKey, VialTranslateCopyKey> = {
   [PERSONAL_PREFERENCES_STORAGE_KEY]: "Config personal preferences",
@@ -36,6 +39,10 @@ const CONFIG_KEY_LABELS: Record<BackupConfigKey, VialTranslateCopyKey> = {
   [MODEL_EFFORT_MEMORY_STORAGE_KEY]: "Config model effort memory",
   [THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY]: "Config thought translator",
   [SPLIT_WORKBENCH_STORAGE_KEY]: "Config split workbench",
+  [MASTER_ORCHESTRATOR_STORAGE_KEY]: "Config master orchestrator",
+  [GROUP_ROOMS_STORAGE_KEY]: "Config group rooms",
+  [WORKSPACE_SPACES_STORAGE_KEY]: "Config workspace spaces",
+  [ERGONOMICS_STORAGE_KEY]: "Config ergonomics",
 };
 
 const DIFF_STATUS_LABEL: Record<BackupKeyDiffStatus, VialTranslateCopyKey> = {

@@ -4,8 +4,10 @@ import type {
   StorageTidyState,
   StorageTidyVolume,
 } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 
 import { useUiText } from "~/i18n/useUiText";
+import { useWindowsStorageText } from "../../custom/i18n/windowsStorageText";
 import { formatBytes } from "../../lib/formatBytes";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -24,6 +26,8 @@ export type StorageTidyViewMode = "start" | "scanning" | "result" | "executing" 
 export type StorageTidyViewProps = {
   readonly state: StorageTidyState;
   readonly mode: StorageTidyViewMode;
+  readonly isWindows?: boolean;
+  readonly footer?: ReactNode;
   readonly activeVolumePath: string;
   readonly selected: ReadonlySet<string>;
   readonly rescueEnabled: boolean;
@@ -49,14 +53,17 @@ function LastRunStrip({
   operation,
   nowMs,
   busy,
+  isWindows = false,
   onUndo,
 }: {
   readonly operation: StorageTidyOperation;
   readonly nowMs: number;
   readonly busy: boolean;
+  readonly isWindows?: boolean;
   readonly onUndo: () => void;
 }) {
   const t = useUiText();
+  const { t: tw } = useWindowsStorageText();
   const days = recoveryDaysLeft(operation.recoverableUntil, nowMs);
   if (
     operation.phase !== "completed" ||
@@ -74,26 +81,45 @@ function LastRunStrip({
     >
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">
-          {t("Last cleanup: {size} is still in Trash", {
-            size: formatBytes(operation.trashedBytes),
-          })}
+          {isWindows
+            ? tw("Windows last cleanup staging", {
+                size: formatBytes(operation.trashedBytes),
+              })
+            : t("Last cleanup: {size} is still in Trash", {
+                size: formatBytes(operation.trashedBytes),
+              })}
         </div>
         <div className="text-xs text-muted-foreground">
-          {t("You can undo it for {days} more days. After that this app empties its Trash batch.", {
-            days,
-          })}
+          {isWindows
+            ? tw("Windows undo staging window", { days })
+            : t(
+                "You can undo it for {days} more days. After that this app empties its Trash batch.",
+                { days },
+              )}
         </div>
       </div>
       <Button variant="outline" size="sm" disabled={busy} onClick={onUndo}>
-        {t("Undo what went to Trash")}
+        {isWindows ? tw("Windows undo staging button") : t("Undo what went to Trash")}
       </Button>
     </section>
   );
 }
 
+function WindowsStorageNotes() {
+  const { t } = useWindowsStorageText();
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p>{t("Windows storage note staging")}</p>
+      <p>{t("Windows storage note rules")}</p>
+    </div>
+  );
+}
+
 export function StorageTidyView(props: StorageTidyViewProps) {
   const t = useUiText();
+  const { t: tw } = useWindowsStorageText();
   const { state, mode } = props;
+  const isWindows = props.isWindows === true;
   const volume: StorageTidyVolume | undefined =
     state.volumes.find((row) => row.path === props.activeVolumePath) ?? state.volumes[0];
   const dateLabel = new Date(props.nowMs).toLocaleDateString("sv-SE");
@@ -153,7 +179,9 @@ export function StorageTidyView(props: StorageTidyViewProps) {
                     total: state.progress.total,
                   })}
                   {" · "}
-                  {scanStepLabel(t, state.progress.step)}
+                  {isWindows && state.progress.step === "mole"
+                    ? tw("Windows system caches step")
+                    : scanStepLabel(t, state.progress.step)}
                 </p>
               ) : null}
               {mode === "start" && operation ? (
@@ -161,6 +189,7 @@ export function StorageTidyView(props: StorageTidyViewProps) {
                   operation={operation}
                   nowMs={props.nowMs}
                   busy={props.busy}
+                  isWindows={isWindows}
                   onUndo={() => props.onUndo(operation)}
                 />
               ) : null}
@@ -209,6 +238,11 @@ export function StorageTidyView(props: StorageTidyViewProps) {
                 disabled={!props.canWrite || props.busy}
                 onScan={props.onScan}
               />
+              {isWindows ? (
+                <p className="rounded-xl border border-border/70 bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
+                  {tw("Windows result hint")}
+                </p>
+              ) : null}
               <StorageTidyResults
                 state={state}
                 summary={summary}
@@ -243,7 +277,7 @@ export function StorageTidyView(props: StorageTidyViewProps) {
             />
           ) : null}
 
-          {mode === "start" ? <StorageTidyNotes /> : null}
+          {mode === "start" ? isWindows ? <WindowsStorageNotes /> : <StorageTidyNotes /> : null}
           {mode === "start" || mode === "result" ? (
             <StorageTidySettingsSection
               settings={state.settings}
@@ -253,6 +287,7 @@ export function StorageTidyView(props: StorageTidyViewProps) {
               onChange={props.onSettingsChange}
             />
           ) : null}
+          {props.footer ?? null}
         </div>
       </SettingsPageContainer>
       {summary && (

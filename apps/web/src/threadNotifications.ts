@@ -1,9 +1,12 @@
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
+import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
+import { environmentThreadShells } from "./state/threads";
 
 type NotificationMode = ClientSettings["notificationMode"];
 export const NOTIFICATION_MODE_LABELS = {
@@ -38,6 +41,53 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
+let lastBadgeCount = 0;
+let lastBadgeImage: string | null = null;
+let lastReportedActiveTasks: number | null = null;
+let stopActiveTasksSubscription: (() => void) | undefined;
+
+function countActiveThreads(
+  threads: ReadonlyArray<{ readonly runtime?: Parameters<typeof threadRuntimeIsActive>[0] }>,
+): number {
+  let active = 0;
+  for (const thread of threads) {
+    if (threadRuntimeIsActive(thread.runtime)) active += 1;
+  }
+  return active;
+}
+
+function readActiveTaskCount(): number {
+  try {
+    return countActiveThreads(appAtomRegistry.get(environmentThreadShells.threadShellsAtom));
+  } catch {
+    return 0;
+  }
+}
+
+function ensureActiveTasksSubscription() {
+  if (stopActiveTasksSubscription) return;
+  try {
+    stopActiveTasksSubscription = subscribeAtomChanges(
+      environmentThreadShells.threadShellsAtom,
+      (threads) => {
+        const activeBridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
+        if (!activeBridge) return;
+        const activeTasks = countActiveThreads(threads);
+        if (activeTasks === lastReportedActiveTasks) return;
+        lastReportedActiveTasks = activeTasks;
+        void activeBridge
+          .setNotificationBadge({
+            count: lastBadgeCount,
+            image: lastBadgeImage,
+            activeTasks,
+          })
+          .catch(() => undefined);
+      },
+    );
+  } catch {
+    // Registry may be unavailable in isolated unit tests.
+  }
+}
 
 export function setNotificationBadge(count: number) {
   const bridge = window.desktopBridge;
@@ -78,7 +128,14 @@ export function setNotificationBadge(count: number) {
       originalFavicon = undefined;
     }
   }
-  void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
+  lastBadgeCount = count;
+  lastBadgeImage = image;
+  if (bridge) {
+    ensureActiveTasksSubscription();
+    const activeTasks = readActiveTaskCount();
+    lastReportedActiveTasks = activeTasks;
+    void bridge.setNotificationBadge({ count, image, activeTasks }).catch(() => undefined);
+  }
 }
 
 let audioContext: AudioContext | undefined;

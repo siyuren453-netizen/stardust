@@ -2,6 +2,7 @@
 // Guards shared by every removal in 存储与清理: the target is not a link, stays on one volume,
 // belongs to the current user, fits a node and time budget, and has not changed since the scan.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -15,6 +16,19 @@ export class TidyGuardError extends Error {
     this.code = code;
   }
 }
+export class MoveSourceCleanupError extends TidyGuardError {
+  readonly destination: string;
+  readonly causeError: unknown;
+  constructor(destination: string, cause: unknown) {
+    super(
+      "move-source-cleanup-failed",
+      `Copied to ${destination}, but removing source failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.destination = destination;
+    this.causeError = cause;
+  }
+}
+
 export const guardCode = (error: unknown): string =>
   error instanceof TidyGuardError
     ? error.code
@@ -22,7 +36,33 @@ export const guardCode = (error: unknown): string =>
       ? `error:${error.message.slice(0, 160)}`
       : "error";
 
+const isWindowsDrivePath = (value: string): boolean => /^[A-Za-z]:(?:[\\/]|$)/.test(value);
+
+export function normalizePathForCompare(value: string): string {
+  if (isWindowsDrivePath(value)) {
+    const normalized = NodePath.win32.normalize(value);
+    if (/^[A-Za-z]:\\?$/.test(normalized)) {
+      return `${normalized.slice(0, 2).toLowerCase()}\\`;
+    }
+    return normalized.replace(/\\+$/, "").toLowerCase();
+  }
+  return NodePath.normalize(value);
+}
+
 export const isInside = (child: string, parent: string) => {
+  if (isWindowsDrivePath(child) || isWindowsDrivePath(parent)) {
+    if (!isWindowsDrivePath(child) || !isWindowsDrivePath(parent)) return false;
+    const relative = NodePath.win32.relative(
+      normalizePathForCompare(parent),
+      normalizePathForCompare(child),
+    );
+    return (
+      relative !== "" &&
+      relative !== ".." &&
+      !relative.startsWith("..\\") &&
+      !NodePath.win32.isAbsolute(relative)
+    );
+  }
   const relative = NodePath.relative(parent, child);
   return (
     relative !== "" &&
@@ -31,6 +71,60 @@ export const isInside = (child: string, parent: string) => {
     !NodePath.isAbsolute(relative)
   );
 };
+
+const POSIX_PROTECTED_DIRECTORIES = [
+  "/System",
+  "/usr",
+  "/bin",
+  "/sbin",
+  "/etc",
+  "/private/etc",
+  "/Library",
+  "/Applications",
+] as const;
+
+const WINDOWS_PROTECTED_SUBTREES = [
+  "windows",
+  "program files",
+  "program files (x86)",
+  "programdata",
+  "$recycle.bin",
+  "system volume information",
+  "recovery",
+  "perflogs",
+] as const;
+
+/** Blocks OS-critical roots on both macOS and Windows (case-insensitive for Windows paths). */
+export function isProtectedSystemPath(targetPath: string): boolean {
+  const trimmed = targetPath.trim();
+  if (trimmed === "") return true;
+  if (isWindowsDrivePath(trimmed)) {
+    const normalized = normalizePathForCompare(trimmed);
+    if (/^[a-z]:\\$/.test(normalized)) return true;
+    const tail = normalized.slice(3);
+    if (tail === "users") return true;
+    return WINDOWS_PROTECTED_SUBTREES.some(
+      (prefix) => tail === prefix || tail.startsWith(`${prefix}\\`),
+    );
+  }
+  if (/^\\\\[^\\]+\\[^\\]+\\?$/.test(trimmed)) return true;
+  const normalizedPosix = NodePath.posix.normalize(trimmed);
+  if (normalizedPosix === "/") return true;
+  return POSIX_PROTECTED_DIRECTORIES.some(
+    (root) => normalizedPosix === root || isInside(normalizedPosix, root),
+  );
+}
+
+export function allocatedBytesForStat(st: {
+  readonly size: number;
+  readonly blocks?: number;
+}): number {
+  if (typeof st.blocks === "number" && st.blocks > 0) return st.blocks * 512;
+  return st.size > 0 ? Math.ceil(st.size / 512) * 512 : 0;
+}
+
+export const windowsTrashRoot = (stateDir: string): string =>
+  NodePath.join(stateDir, "storage-tidy", "trash");
 
 export type Measure = {
   bytes: number;
@@ -57,7 +151,10 @@ export type MeasureOptions = {
  */
 export async function measureTree(root: string, options: MeasureOptions): Promise<Measure> {
   const rootStat = await NodeFSP.lstat(root);
-  if (rootStat.isSymbolicLink() || (await NodeFSP.realpath(root)) !== root)
+  if (
+    rootStat.isSymbolicLink() ||
+    normalizePathForCompare(await NodeFSP.realpath(root)) !== normalizePathForCompare(root)
+  )
     throw new TidyGuardError("path-link");
   if (options.uid !== null && rootStat.uid !== options.uid) throw new TidyGuardError("not-owned");
   const measure: Measure = {
@@ -84,14 +181,14 @@ export async function measureTree(root: string, options: MeasureOptions): Promis
     measure.latest = Math.max(measure.latest, st.mtimeMs);
     if (st.isFile()) {
       measure.files++;
-      if (st.nlink === 1) measure.bytes += (st.blocks ?? Math.ceil(st.size / 512)) * 512;
+      if (st.nlink === 1) measure.bytes += allocatedBytesForStat(st);
       if (options.tallyAssets && isRescueAsset(current.relative)) {
         measure.assets++;
         measure.assetBytes += st.size;
       }
       continue;
     }
-    measure.bytes += (st.blocks ?? Math.ceil(st.size / 512)) * 512;
+    measure.bytes += allocatedBytesForStat(st);
     const names = await NodeFSP.readdir(current.path);
     if (names.length + nodes > options.maxNodes) throw new TidyGuardError("scan-budget");
     for (let start = 0; start < names.length; start += 256) {
@@ -118,9 +215,12 @@ export async function verifyForRemoval(
   allowedRoots: ReadonlyArray<string>,
   options: MeasureOptions,
 ): Promise<Measure> {
-  if (!NodePath.isAbsolute(path) || NodePath.normalize(path) !== path)
+  if (
+    !NodePath.isAbsolute(path) ||
+    normalizePathForCompare(NodePath.normalize(path)) !== normalizePathForCompare(path)
+  )
     throw new TidyGuardError("path-invalid");
-  if (!allowedRoots.some((root) => isInside(path, root)))
+  if (isProtectedSystemPath(path) || !allowedRoots.some((root) => isInside(path, root)))
     throw new TidyGuardError("outside-allowed-roots");
   const measure = await measureTree(path, options);
   if (measure.latest > stamp.latest) throw new TidyGuardError("changed-since-scan");
@@ -128,12 +228,27 @@ export async function verifyForRemoval(
   return measure;
 }
 
-/** Trash folder on the same volume as `path`: `~/.Trash`, or `<mount>/.Trashes/<uid>` on another disk. */
+/**
+ * Trash folder for `path`: on macOS `~/.Trash` or `<mount>/.Trashes/<uid>`; on Windows a managed
+ * app-controlled staging folder so moves stay undoable without silently deleting user files.
+ */
 export async function trashDirectoryFor(
   path: string,
   home: string,
   uid: number | null,
+  options?: { readonly platform?: NodeJS.Platform; readonly stateDir?: string },
 ): Promise<string> {
+  if (options?.platform === "win32") {
+    const candidate = options.stateDir
+      ? windowsTrashRoot(options.stateDir)
+      : NodePath.join(home, ".t3-trash");
+    await NodeFSP.mkdir(candidate, { recursive: true });
+    const st = await NodeFSP.lstat(candidate).catch(() => null);
+    if (!st || !st.isDirectory() || st.isSymbolicLink()) {
+      throw new TidyGuardError("trash-unavailable");
+    }
+    return candidate;
+  }
   const target = await NodeFSP.lstat(path);
   const usable = async (directory: string) => {
     try {
@@ -170,6 +285,43 @@ export async function trashDirectoryFor(
   return candidate;
 }
 
+async function copyTreeWithoutSymlinks(source: string, destination: string): Promise<void> {
+  const st = await NodeFSP.lstat(source);
+  if (st.isSymbolicLink()) throw new TidyGuardError("path-link");
+  if (st.isFile()) {
+    await NodeFSP.copyFile(source, destination);
+    return;
+  }
+  if (!st.isDirectory()) throw new TidyGuardError("special-file");
+  await NodeFSP.mkdir(destination, { recursive: true });
+  for (const name of await NodeFSP.readdir(source)) {
+    await copyTreeWithoutSymlinks(NodePath.join(source, name), NodePath.join(destination, name));
+  }
+}
+
+/** Moves a file or folder atomically on the same volume, or safely via staged copy across volumes. */
+export async function movePathSafely(source: string, destination: string): Promise<void> {
+  try {
+    await NodeFSP.rename(source, destination);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code !== "EXDEV") throw error;
+  }
+  const staging = `${destination}.moving-${NodeCrypto.randomBytes(4).toString("hex")}`;
+  try {
+    await copyTreeWithoutSymlinks(source, staging);
+    await NodeFSP.rename(staging, destination);
+  } catch (error) {
+    await NodeFSP.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  try {
+    await NodeFSP.rm(source, { recursive: true });
+  } catch (error) {
+    throw new MoveSourceCleanupError(destination, error);
+  }
+}
+
 export type GitResult = { readonly code: number; readonly stdout: string };
 export type GitRunner = (
   cwd: string,
@@ -188,6 +340,7 @@ export const runGit: GitRunner = (cwd, args, timeoutMs = 20_000) =>
         timeout: timeoutMs,
         maxBuffer: 64 * 1024 * 1024,
         encoding: "buffer",
+        windowsHide: true,
         env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
       },
       (error, stdout) => {
@@ -204,23 +357,35 @@ export type TarRunner = (
   args: ReadonlyArray<string>,
   options?: { readonly cwd?: string },
 ) => Promise<GitResult>;
-/** Fixed `/usr/bin/tar`; arguments are built by this app, never taken from the client. */
-export const runTar: TarRunner = (args, options) =>
-  new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(
-      "/usr/bin/tar",
-      [...args],
-      {
-        ...(options?.cwd ? { cwd: options.cwd } : {}),
-        timeout: 20 * 60_000,
-        maxBuffer: 256 * 1024 * 1024,
-      },
-      (error, stdout) => {
-        if (error && typeof (error as { code?: unknown }).code !== "number") reject(error);
-        else resolve({ code: error ? Number((error as { code: number }).code) : 0, stdout });
-      },
-    );
-  });
+
+/** Platform-aware tar runner; arguments are built by this app, never taken from the client. */
+export function createRunTar(platform: NodeJS.Platform, env?: NodeJS.ProcessEnv): TarRunner {
+  const binary =
+    platform === "win32"
+      ? env?.SystemRoot
+        ? NodePath.win32.join(env.SystemRoot, "System32", "tar.exe")
+        : "tar.exe"
+      : "/usr/bin/tar";
+  return (args, options) =>
+    new Promise((resolve, reject) => {
+      NodeChildProcess.execFile(
+        binary,
+        [...args],
+        {
+          ...(options?.cwd ? { cwd: options.cwd } : {}),
+          timeout: 20 * 60_000,
+          maxBuffer: 256 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout) => {
+          if (error && typeof (error as { code?: unknown }).code !== "number") reject(error);
+          else resolve({ code: error ? Number((error as { code: number }).code) : 0, stdout });
+        },
+      );
+    });
+}
+
+export const runTar: TarRunner = createRunTar(NodePath.sep === "\\" ? "win32" : "darwin");
 
 /** Dirty file count for a work tree; null when git cannot tell (treated as dirty by callers). */
 export async function gitDirtyCount(git: GitRunner, directory: string): Promise<number | null> {

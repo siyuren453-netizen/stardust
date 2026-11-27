@@ -114,6 +114,7 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
+import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
 import * as SwarmBoardRoute from "./custom/swarmBoardRoute.ts";
 import * as ThoughtTranslateRoute from "./custom/thoughtTranslateRoute.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -932,6 +933,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     CustomApiScanRoute.layerCustomApiScanRoute,
+    SubagentArchiveRoute.layerSubagentArchiveRoute,
     SwarmBoardRoute.layerSwarmBoardRoute,
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
     GuestHttp.layer,

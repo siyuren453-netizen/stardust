@@ -47,12 +47,17 @@ import {
 } from "./storageTidyModel.ts";
 import {
   TidyGuardError,
+  allocatedBytesForStat,
   gitDirtyCount,
   guardCode,
   isInside,
+  isProtectedSystemPath,
   measureTree,
+  movePathSafely,
+  normalizePathForCompare,
   trashDirectoryFor,
   verifyForRemoval,
+  windowsTrashRoot,
   type GitRunner,
   type Measure,
   type TarRunner,
@@ -73,6 +78,7 @@ export type TidyRoots = {
 
 export type TidyDeps = {
   readonly roots: TidyRoots;
+  readonly platform?: NodeJS.Platform;
   readonly now: () => number;
   readonly uid: number | null;
   readonly git: GitRunner;
@@ -187,7 +193,11 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     try {
       const real = await NodeFSP.realpath(directory);
       const st = await NodeFSP.lstat(real);
-      return st.isDirectory() && real !== NodePath.parse(real).root && real !== roots.home
+      return st.isDirectory() &&
+        real !== NodePath.parse(real).root &&
+        normalizePathForCompare(real) !== normalizePathForCompare(roots.home) &&
+        !isInside(roots.home, real) &&
+        !isProtectedSystemPath(real)
         ? real
         : "";
     } catch {
@@ -197,14 +207,18 @@ export function createStorageTidyEngine(deps: TidyDeps) {
   const saveSettings = async (patch: Partial<StorageTidySettings>) => {
     const next = { ...(await loadSettings()), ...patch };
     if (patch.buildDirectory !== undefined && patch.buildDirectory !== "") {
+      if (isProtectedSystemPath(patch.buildDirectory)) {
+        throw new TidyGuardError("build-directory-invalid");
+      }
       const directory = NodePath.resolve(patch.buildDirectory);
       const real = await NodeFSP.realpath(directory).catch(() => "");
       if (
         !NodePath.isAbsolute(patch.buildDirectory) ||
         real === "" ||
         real === NodePath.parse(real).root ||
-        real === roots.home ||
+        normalizePathForCompare(real) === normalizePathForCompare(roots.home) ||
         isInside(roots.home, real) ||
+        isProtectedSystemPath(real) ||
         UNSAFE_BUILD_DIRECTORIES.some((root) => real === root || isInside(real, root)) ||
         !(await NodeFSP.lstat(real)).isDirectory()
       )
@@ -264,7 +278,11 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       for (const batch of manifest.batches) {
         const parent = NodePath.dirname(batch);
         const trashes =
-          parent === NodePath.join(roots.home, ".Trash") || /\.Trashes\/\d+$/.test(parent);
+          normalizePathForCompare(parent) ===
+            normalizePathForCompare(NodePath.join(roots.home, ".Trash")) ||
+          normalizePathForCompare(parent) ===
+            normalizePathForCompare(windowsTrashRoot(roots.stateDir)) ||
+          /\.Trashes[\\/]\d+$/.test(parent);
         if (!trashes || NodePath.basename(batch) !== trashBatchName(op.id)) continue;
         const st = await NodeFSP.lstat(batch).catch(() => null);
         if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
@@ -461,7 +479,12 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const devPaths: string[] = [];
       for (const cache of devCaches) {
         const real = await realOf(cache.path);
-        if (real !== cache.path || !isInside(real, roots.home)) continue;
+        if (
+          real === "" ||
+          normalizePathForCompare(real) !== normalizePathForCompare(cache.path) ||
+          !isInside(real, roots.home)
+        )
+          continue;
         const { good } = await measureMany([real]);
         if (good.length === 0) continue;
         devPaths.push(real);
@@ -594,7 +617,11 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         const rootStat = await NodeFSP.lstat(root).catch(() => null);
         if (!rootStat) continue;
         const real = await realOf(root);
-        if (rootStat.isSymbolicLink() || real !== root || !rootStat.isDirectory()) {
+        if (
+          rootStat.isSymbolicLink() ||
+          normalizePathForCompare(real) !== normalizePathForCompare(root) ||
+          !rootStat.isDirectory()
+        ) {
           add({
             item: base("session-archive", "remind", "sessions", tool, tool, [], {
               key: `sessions:${tool}`,
@@ -632,7 +659,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
               stamps.push({
                 path,
                 latest: st.mtimeMs,
-                bytes: (st.blocks ?? Math.ceil(st.size / 512)) * 512,
+                bytes: allocatedBytesForStat(st),
                 files: 1,
                 dev: st.dev,
                 assets: 0,
@@ -977,7 +1004,11 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         if (budget.left < st.size) continue;
         const target = NodePath.join(destination, rel);
         await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true, mode: 0o700 });
-        await NodeFSP.copyFile(path, target, NodeFSP.constants.COPYFILE_FICLONE);
+        if (deps.platform === "win32") {
+          await NodeFSP.copyFile(path, target);
+        } else {
+          await NodeFSP.copyFile(path, target, NodeFSP.constants.COPYFILE_FICLONE);
+        }
         budget.left -= st.size;
         copied++;
         bytes += st.size;
@@ -1055,11 +1086,14 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const assetBudget = { left: MAX_RESCUE_TOTAL_BYTES };
       const trashBatches = new Map<string, string>();
       const batchFor = async (path: string) => {
-        const trash = await trashDirectoryFor(path, roots.home, deps.uid);
+        const trash = await trashDirectoryFor(path, roots.home, deps.uid, {
+          ...(deps.platform !== undefined ? { platform: deps.platform } : {}),
+          stateDir: roots.stateDir,
+        });
         let batch = trashBatches.get(trash);
         if (!batch) {
           batch = NodePath.join(trash, trashBatchName(opId));
-          await NodeFSP.mkdir(batch, { mode: 0o700 });
+          await NodeFSP.mkdir(batch, { recursive: true, mode: 0o700 });
           trashBatches.set(trash, batch);
           batches.push(batch);
         }
@@ -1160,7 +1194,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
             );
             const list = `${archive}.list`;
             const relatives = entry.stamps.map((s) =>
-              NodePath.relative(entry.archiveBase!, s.path),
+              NodePath.relative(entry.archiveBase!, s.path).replaceAll("\\", "/"),
             );
             await NodeFSP.writeFile(list, relatives.join("\0"), { mode: 0o600 });
             const made = await deps.tar(["-czf", archive, "--null", "-T", list], {
@@ -1201,7 +1235,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
                   batch,
                   `${String(moves.length + 1).padStart(4, "0")}-${slug(NodePath.basename(stamp.path))}`,
                 );
-                await NodeFSP.rename(stamp.path, target);
+                await movePathSafely(stamp.path, target);
                 moves.push({ original: stamp.path, trashed: target, bytes: measured.bytes });
               }
               done++;
@@ -1313,7 +1347,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         );
         if (!inTrash || inTrash.isSymbolicLink() || !parentOk || (await exists(move.original)))
           continue;
-        await NodeFSP.rename(move.trashed, move.original);
+        await movePathSafely(move.trashed, move.original);
         restored++;
       }
       for (const batch of manifest.batches) {

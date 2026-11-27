@@ -3,16 +3,32 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-const native = vi.hoisted(() => ({
-  setBadgeCount: vi.fn(),
-  setOverlayIcon: vi.fn(),
-  isDestroyed: vi.fn(() => false),
-  getFocusedWindow: vi.fn(() => null as object | null),
-  image: { isEmpty: vi.fn(() => false) },
-  createFromDataURL: vi.fn(),
-  webContents: { send: vi.fn() },
-  listeners: new Map<string, () => void>(),
-}));
+const native = vi.hoisted(() => {
+  const activeBlockers = new Set<number>();
+  let nextBlockerId = 1;
+  return {
+    setBadgeCount: vi.fn(),
+    setOverlayIcon: vi.fn(),
+    setProgressBar: vi.fn(),
+    flashFrame: vi.fn(),
+    isDestroyed: vi.fn(() => false),
+    getFocusedWindow: vi.fn(() => null as object | null),
+    image: { isEmpty: vi.fn(() => false) },
+    createFromDataURL: vi.fn(),
+    webContents: { send: vi.fn() },
+    listeners: new Map<string, () => void>(),
+    activeBlockers,
+    powerSaveStart: vi.fn((_type: string) => {
+      const id = nextBlockerId++;
+      activeBlockers.add(id);
+      return id;
+    }),
+    powerSaveStop: vi.fn((id: number) => {
+      activeBlockers.delete(id);
+    }),
+    powerSaveIsStarted: vi.fn((id: number) => activeBlockers.has(id)),
+  };
+});
 vi.mock("electron", () => ({
   app: {
     setBadgeCount: native.setBadgeCount,
@@ -24,6 +40,11 @@ vi.mock("electron", () => ({
     getAllWindows: () => [native],
   },
   nativeImage: { createFromDataURL: native.createFromDataURL },
+  powerSaveBlocker: {
+    start: native.powerSaveStart,
+    stop: native.powerSaveStop,
+    isStarted: native.powerSaveIsStarted,
+  },
 }));
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
@@ -40,6 +61,7 @@ beforeEach(() => {
   native.createFromDataURL.mockReturnValue(native.image);
   native.setBadgeCount.mockImplementation(() => true);
   native.listeners.clear();
+  native.activeBlockers.clear();
 });
 
 it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
@@ -96,4 +118,97 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
     expect(native.listeners.size).toBe(0);
     expect(handlers.size).toBe(0);
   }),
+);
+
+it.effect(
+  "preserves lastActiveTasks on partial Windows badge updates and clears only on explicit 0 or null",
+  () =>
+    Effect.gen(function* () {
+      const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installNotificationBadge();
+          const handler = handlers.get("desktop:set-notification-badge")!;
+          const event = { sender: { id: 1 } };
+
+          for (const invalid of [
+            { ...badge, activeTasks: -1 },
+            { ...badge, activeTasks: 10_001 },
+            { ...badge, activeTasks: 1.5 },
+            { ...badge, progress: -0.1 },
+            { ...badge, progress: 1.1 },
+          ]) {
+            yield* Effect.promise(() => expect(handler(event, invalid)).rejects.toBeDefined());
+          }
+
+          // Active tasks start taskbar progress and powerSaveBlocker even when count === 0.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, { count: 0, image: null, activeTasks: 2, progress: 0.5 }),
+            ),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(0.5, { mode: "normal" });
+          expect(native.activeBlockers.size).toBe(1);
+
+          // Partial update omitting activeTasks and progress must keep lastActiveTasks (2) alive.
+          yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
+          expect(native.activeBlockers.size).toBe(1);
+          expect(native.powerSaveStop).not.toHaveBeenCalled();
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(1, { mode: "paused" });
+          expect(native.flashFrame).toHaveBeenLastCalledWith(true);
+
+          // Focusing window clears attention badge but preserves active progress and powerSaveBlocker.
+          native.getFocusedWindow.mockReturnValue({});
+          native.listeners.get("browser-window-focus")!();
+          expect(native.activeBlockers.size).toBe(1);
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(0.5, { mode: "normal" });
+
+          // Explicit activeTasks: 0 clears progress bar and releases powerSaveBlocker.
+          yield* Effect.promise(() =>
+            Promise.resolve(handler(event, { count: 0, image: null, activeTasks: 0 })),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+          expect(native.activeBlockers.size).toBe(0);
+
+          // Re-activate tasks with indeterminate progress, then clear via explicit activeTasks: null.
+          yield* Effect.promise(() =>
+            Promise.resolve(handler(event, { count: 0, image: null, activeTasks: 1 })),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(2, { mode: "indeterminate" });
+          expect(native.activeBlockers.size).toBe(1);
+
+          yield* Effect.promise(() =>
+            Promise.resolve(handler(event, { count: 0, image: null, activeTasks: null })),
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+          expect(native.activeBlockers.size).toBe(0);
+
+          // Re-activate tasks, then clear via null payload.
+          yield* Effect.promise(() =>
+            Promise.resolve(handler(event, { count: 0, image: null, activeTasks: 3 })),
+          );
+          expect(native.activeBlockers.size).toBe(1);
+
+          yield* Effect.promise(() => Promise.resolve(handler(event, null)));
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+          expect(native.activeBlockers.size).toBe(0);
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide([
+          ElectronApp.layer,
+          DesktopIpc.layerTest({
+            handle: (channel, handler) => {
+              handlers.set(channel, handler);
+            },
+            removeHandler: (channel) => {
+              handlers.delete(channel);
+            },
+            on: vi.fn(),
+            removeAllListeners: vi.fn(),
+          }),
+        ]),
+      );
+      expect(native.activeBlockers.size).toBe(0);
+    }),
 );

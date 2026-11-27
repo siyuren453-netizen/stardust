@@ -15,7 +15,9 @@ export function isSidebarUtilityPage(pathname: string) {
     pathname === "/pull-requests" ||
     pathname === "/issues" ||
     pathname === "/workflows" ||
-    pathname === "/overview"
+    pathname === "/overview" ||
+    pathname === "/orchestrator" ||
+    pathname === "/rooms"
   );
 }
 

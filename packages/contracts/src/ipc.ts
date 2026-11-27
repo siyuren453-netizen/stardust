@@ -1133,6 +1133,23 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopNotificationBadgeSchema = Schema.Struct({
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2_147_483_647 })),
+  image: Schema.NullOr(
+    Schema.String.check(
+      Schema.isMaxLength(16_384),
+      Schema.isPattern(/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i),
+    ),
+  ),
+  activeTasks: Schema.optional(
+    Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
+  ),
+  progress: Schema.optional(
+    Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  ),
+});
+export type DesktopNotificationBadge = typeof DesktopNotificationBadgeSchema.Type;
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1141,7 +1158,7 @@ export interface DesktopBridge {
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   restartAudioService?: () => Promise<boolean>;
-  setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
+  setNotificationBadge: (badge: DesktopNotificationBadge | null) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;

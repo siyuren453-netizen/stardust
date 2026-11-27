@@ -323,6 +323,27 @@ import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 import { PixelPetStage } from "../../custom/pet/PixelPetStage";
+import { ComposerGhostTextHint } from "../../custom/ComposerGhostTextHint";
+import {
+  deriveGhostTextSuggestion,
+  useErgonomicsPreferences,
+} from "../../custom/ergonomicsPreferences";
+import { useErgonomicsText } from "../../custom/i18n/ergonomicsText";
+
+function findLatestAssistantMessage(
+  entries: ReadonlyArray<TimelineEntry>,
+): { readonly id: string; readonly text: string } | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.kind !== "message") continue;
+    if (entry.message.role !== "assistant" || entry.message.streaming) continue;
+    const text = entry.message.text.trim();
+    if (text.length > 0) {
+      return { id: entry.message.id, text };
+    }
+  }
+  return null;
+}
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -2583,10 +2604,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread,
     activeThreadRuns,
   );
+  const ergonomicsPreferences = useErgonomicsPreferences();
+  const { locale: ergonomicsLocale } = useErgonomicsText();
+  const [isComposerComposing, setIsComposerComposing] = useState(false);
+  const [dismissedGhostSuggestionKey, setDismissedGhostSuggestionKey] = useState<string | null>(
+    null,
+  );
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
-  const offeredPromptSuggestion =
+  const canOfferComposerSuggestion =
     phase !== "running" &&
     !isSendBusy &&
     !freshSessionArmed &&
@@ -2595,9 +2622,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !isComposerApprovalState &&
     !activePendingProgress &&
     !projectSelectionRequired &&
-    !showProviderUnavailable
-      ? promptSuggestion
+    !showProviderUnavailable;
+  const offeredPromptSuggestion = canOfferComposerSuggestion ? promptSuggestion : null;
+  const latestAssistantMessage = ergonomicsPreferences.ghostTextEnabled
+    ? findLatestAssistantMessage(promptHistoryEntries)
+    : null;
+  const hasPendingThreadError =
+    activeThread?.latestRun?.status === "failed" ||
+    activeThread?.runtime?.status === "failed" ||
+    activeThread?.runtime?.lastError != null;
+  const ghostSuggestionKey = `${composerDraftTargetKey}:${latestAssistantMessage?.id ?? "none"}:${hasPendingThreadError ? "err" : "ok"}`;
+  const localGhostSuggestion =
+    ergonomicsPreferences.ghostTextEnabled &&
+    offeredPromptSuggestion === null &&
+    canOfferComposerSuggestion &&
+    prompt.length === 0 &&
+    !isComposerComposing &&
+    !isComposerCollapsedMobile &&
+    dismissedGhostSuggestionKey !== ghostSuggestionKey
+      ? deriveGhostTextSuggestion({
+          lastAssistantText: latestAssistantMessage?.text,
+          hasPendingError: hasPendingThreadError,
+          locale: ergonomicsLocale,
+        })
       : null;
+  const effectivePromptSuggestion = offeredPromptSuggestion ?? localGhostSuggestion;
+  const dismissEffectivePromptSuggestion = () => {
+    if (offeredPromptSuggestion !== null) {
+      dismissPromptSuggestion();
+    } else {
+      setDismissedGhostSuggestionKey(ghostSuggestionKey);
+    }
+  };
+  const acceptLocalGhostSuggestionStable = useStableCallback(() => {
+    const accepted = promptSuggestionToAccept(localGhostSuggestion, promptRef.current);
+    if (accepted !== null) {
+      applyPromptReplacement(0, 0, accepted);
+      composerEditorRef.current?.focusAtEnd();
+    }
+  });
+  const dismissLocalGhostSuggestionStable = useStableCallback(() => {
+    setDismissedGhostSuggestionKey(ghostSuggestionKey);
+  });
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
@@ -2640,8 +2706,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readComposerSnapshot,
       applyPromptReplacement,
       submitComposer,
-      promptSuggestion: offeredPromptSuggestion,
-      dismissPromptSuggestion,
+      promptSuggestion: effectivePromptSuggestion,
+      dismissPromptSuggestion: dismissEffectivePromptSuggestion,
     })(key, event, isTaskItem);
   };
 
@@ -3972,7 +4038,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {composerAttachmentFileList}
 
+              <ComposerGhostTextHint
+                suggestion={localGhostSuggestion}
+                onAccept={acceptLocalGhostSuggestionStable}
+                onDismiss={dismissLocalGhostSuggestionStable}
+              />
+
               <div
+                onCompositionStart={() => setIsComposerComposing(true)}
+                onCompositionEnd={() => setIsComposerComposing(false)}
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",

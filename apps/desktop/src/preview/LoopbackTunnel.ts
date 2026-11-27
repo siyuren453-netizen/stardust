@@ -378,11 +378,15 @@ const make = Effect.gen(function* () {
 
   /** What the command printed, or nothing when it could not run or took too long. */
   const commandOutput = (command: string, args: ReadonlyArray<string>) =>
-    spawner.string(ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore" })).pipe(
-      Effect.timeoutOption(OWNER_LOOKUP_TIMEOUT),
-      Effect.map(Option.getOrElse(() => "")),
-      Effect.orElseSucceed(() => ""),
-    );
+    spawner
+      .string(
+        ChildProcess.make(command, args, { stdin: "ignore", stderr: "ignore", windowsHide: true }),
+      )
+      .pipe(
+        Effect.timeoutOption(OWNER_LOOKUP_TIMEOUT),
+        Effect.map(Option.getOrElse(() => "")),
+        Effect.orElseSucceed(() => ""),
+      );
 
   const isOwnLinuxConnection = Effect.fn("LoopbackTunnel.isOwnLinuxConnection")(function* (
     client: ConnectionEnd,

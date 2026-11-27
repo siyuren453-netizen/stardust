@@ -1,7 +1,16 @@
 import { useGT } from "gt-react";
-import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CopyIcon,
+  PlayIcon,
+  WrapTextIcon,
+} from "lucide-react";
 import { toHtml } from "hast-util-to-html";
 import React, { use, useEffect, useState, type ReactNode } from "react";
+
+import { useErgonomicsText } from "../../custom/i18n/ergonomicsText";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -30,6 +39,79 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
 const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const LONG_CODE_BLOCK_COLLAPSE_THRESHOLD = 48;
+const COLLAPSED_CODE_BLOCK_PREVIEW_LINES = 12;
+const MAX_COLLAPSED_STATE_ENTRIES = 200;
+
+const manualCollapsedBlocks = new Map<string, true>();
+
+function countCodeLines(code: string): number {
+  let end = code.length;
+  if (end === 0) return 0;
+  if (code.charCodeAt(end - 1) === 10) {
+    end -= 1;
+    if (end > 0 && code.charCodeAt(end - 1) === 13) {
+      end -= 1;
+    }
+  } else if (code.charCodeAt(end - 1) === 13) {
+    end -= 1;
+  }
+  if (end === 0) return 1;
+
+  let lines = 1;
+  for (let index = 0; index < end; index += 1) {
+    const ch = code.charCodeAt(index);
+    if (ch === 10) {
+      lines += 1;
+    } else if (ch === 13) {
+      lines += 1;
+      if (index + 1 < end && code.charCodeAt(index + 1) === 10) {
+        index += 1;
+      }
+    }
+  }
+  return lines;
+}
+
+function hashCodeSnippet(code: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  const len = code.length;
+  const step = len > 4096 ? Math.floor(len / 2048) : 1;
+  for (let index = 0; index < len; index += step) {
+    const ch = code.charCodeAt(index);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + index), 0x85ebca6b);
+  }
+  const tailStart = Math.max(0, len - 64);
+  for (let index = tailStart; index < len; index += 1) {
+    const ch = code.charCodeAt(index);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + index), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+function createCollapseMemoryKey(
+  language: string,
+  fenceTitle: string | null,
+  code: string,
+  lineCount: number,
+): string {
+  return `${language}|${fenceTitle ?? ""}|${lineCount}|${code.length}|${hashCodeSnippet(code)}`;
+}
+
+function writeManualCollapsedState(key: string, collapsed: boolean): void {
+  manualCollapsedBlocks.delete(key);
+  if (!collapsed) return;
+  if (manualCollapsedBlocks.size >= MAX_COLLAPSED_STATE_ENTRIES) {
+    const oldestKey = manualCollapsedBlocks.keys().next().value;
+    if (oldestKey !== undefined) {
+      manualCollapsedBlocks.delete(oldestKey);
+    }
+  }
+  manualCollapsedBlocks.set(key, true);
+}
 
 const highlightedCodeCache = new LRUCache<string>(
   MAX_HIGHLIGHT_CACHE_ENTRIES,
@@ -153,6 +235,7 @@ export function MarkdownCodeBlock({
   children: ReactNode;
 }) {
   const gt = useGT();
+  const { t: ergonomicsT } = useErgonomicsText();
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
     timeout: 1200,
     onError: (cause) =>
@@ -168,6 +251,43 @@ export function MarkdownCodeBlock({
   const defaultWrapped = useClientSettings((settings) => settings.wordWrap);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrapped = wrapOverride ?? defaultWrapped;
+  const lineCount = countCodeLines(code);
+  const canManualCollapse = !diagram && lineCount >= LONG_CODE_BLOCK_COLLAPSE_THRESHOLD;
+  const collapseMemoryKey = canManualCollapse
+    ? createCollapseMemoryKey(language, fenceTitle, code, lineCount)
+    : null;
+  const [collapseState, setCollapseState] = useState<{
+    readonly key: string | null;
+    readonly collapsed: boolean;
+  }>(() => ({
+    key: collapseMemoryKey,
+    collapsed: collapseMemoryKey !== null ? manualCollapsedBlocks.has(collapseMemoryKey) : false,
+  }));
+  const manualCollapsed =
+    collapseState.key === collapseMemoryKey
+      ? collapseState.collapsed
+      : collapseMemoryKey !== null
+        ? manualCollapsedBlocks.has(collapseMemoryKey)
+        : false;
+  const isCollapsed = canManualCollapse && manualCollapsed;
+  const remainingLines = Math.max(0, lineCount - COLLAPSED_CODE_BLOCK_PREVIEW_LINES);
+  const handleToggleManualCollapse = () => {
+    if (collapseMemoryKey === null) return;
+    const nextCollapsed = !manualCollapsed;
+    writeManualCollapsedState(collapseMemoryKey, nextCollapsed);
+    setCollapseState({ key: collapseMemoryKey, collapsed: nextCollapsed });
+  };
+  const handleExpandManualCollapse = () => {
+    if (collapseMemoryKey === null) return;
+    writeManualCollapsedState(collapseMemoryKey, false);
+    setCollapseState({ key: collapseMemoryKey, collapsed: false });
+  };
+  const collapseButtonLabel = isCollapsed
+    ? ergonomicsT("Expand all {count} lines", { count: lineCount })
+    : ergonomicsT("Collapse · {count} lines", { count: lineCount });
+  const collapseTooltipLabel = isCollapsed
+    ? ergonomicsT("Expand full code block")
+    : ergonomicsT("Collapse long code block");
   const wrapLabel = wrapped ? gt("Disable line wrap") : gt("Wrap lines");
   const copyLabel = copied ? gt("Copied") : gt("Copy code");
   const command = code.trim();
@@ -226,6 +346,28 @@ export function MarkdownCodeBlock({
           role="toolbar"
           aria-label={gt("Code block actions")}
         >
+          {canManualCollapse ? (
+            <SharedTooltipTrigger
+              label={collapseTooltipLabel}
+              render={
+                <Button
+                  type="button"
+                  variant={isCollapsed ? "secondary" : "ghost-muted"}
+                  size="xs"
+                  aria-expanded={!isCollapsed}
+                  aria-label={collapseButtonLabel}
+                  onClick={handleToggleManualCollapse}
+                />
+              }
+            >
+              {isCollapsed ? (
+                <ChevronDownIcon className="size-3" />
+              ) : (
+                <ChevronUpIcon className="size-3" />
+              )}
+              <span>{collapseButtonLabel}</span>
+            </SharedTooltipTrigger>
+          ) : null}
           {canWrap ? (
             <SharedTooltipTrigger
               label={wrapLabel}
@@ -264,7 +406,30 @@ export function MarkdownCodeBlock({
         </span>
       }
     >
-      {children}
+      {isCollapsed ? (
+        <div data-collapsed="true">
+          <div className="chat-markdown-codeblock-collapsed-preview relative overflow-hidden">
+            {children}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-secondary to-transparent dark:from-background/90"
+            />
+          </div>
+          <div className="flex items-center justify-center border-t border-border/45 bg-secondary/80 px-3 py-1.5 dark:bg-input/20">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              onClick={handleExpandManualCollapse}
+            >
+              <ChevronDownIcon aria-hidden="true" className="size-3.5" />
+              {ergonomicsT("Expand remaining {count} lines", { count: remainingLines })}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
     </MarkdownCodeBlockFrame>
   );
 }

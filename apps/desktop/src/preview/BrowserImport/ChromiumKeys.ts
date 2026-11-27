@@ -187,6 +187,7 @@ export const unwrapWindowsDpapiKey = Effect.fn("ChromiumKeys.unwrapWindowsDpapiK
             {
               env: environment,
               stdin: Stream.encodeText(Stream.make(wrapped.toString("base64"))),
+              windowsHide: true,
             },
           ),
         )

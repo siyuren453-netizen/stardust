@@ -13,6 +13,8 @@ import {
   stripSensitiveFields,
   undoConfigBackupImport,
 } from "./configBackup";
+import { ERGONOMICS_STORAGE_KEY } from "./ergonomicsPreferences";
+import { GROUP_ROOMS_STORAGE_KEY, MASTER_ORCHESTRATOR_STORAGE_KEY } from "./orchestratorRooms";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
 import { SPLIT_WORKBENCH_STORAGE_KEY } from "./splitWorkbench";
@@ -20,6 +22,7 @@ import {
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY,
 } from "./thoughtTranslator";
+import { WORKSPACE_SPACES_STORAGE_KEY } from "./workspaceSpaces";
 
 function makeMemoryStorage(initial: Record<string, string> = {}): Storage {
   const map = new Map<string, string>(Object.entries(initial));
@@ -97,6 +100,24 @@ describe("configBackup recursive sanitization", () => {
         layout: "two-col",
         edgeGlowEnabled: true,
         showCrossModelFooter: true,
+      }),
+      [MASTER_ORCHESTRATOR_STORAGE_KEY]: JSON.stringify({
+        showInSidebar: true,
+        pinnedThreadRef: null,
+        templates: [],
+      }),
+      [GROUP_ROOMS_STORAGE_KEY]: JSON.stringify({
+        rooms: [],
+      }),
+      [WORKSPACE_SPACES_STORAGE_KEY]: JSON.stringify({
+        enabled: false,
+        activeSpace: "code",
+        folders: [],
+        threadFolderByKey: {},
+      }),
+      [ERGONOMICS_STORAGE_KEY]: JSON.stringify({
+        ghostTextEnabled: false,
+        performancePreset: "full",
       }),
       [THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY]: JSON.stringify({
         apiKey: "sk-live-never-export",

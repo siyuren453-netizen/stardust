@@ -44,6 +44,7 @@ import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
+import { CustomWallpaperLayer } from "../custom/CustomWallpaperLayer";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import {
@@ -121,7 +122,7 @@ export const Route = createRootRoute({
 
 function RootRouteNotFoundView() {
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6">
+    <main className="relative z-10 flex h-full min-h-0 min-w-0 flex-1 items-center justify-center bg-background p-6">
       <div className="flex max-w-sm flex-col items-center gap-4 text-center">
         <h1 className="text-lg font-medium text-foreground">
           <T>Page not found</T>
@@ -149,7 +150,10 @@ function RootRouteView() {
         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
             thread, panel or message pay for tooltips nobody hovers. */}
         <SharedTooltipProvider>
-          <RootRouteBranch />
+          <CustomWallpaperLayer />
+          <div data-slot="stardust-root-shell" className="h-full w-full">
+            <RootRouteBranch />
+          </div>
         </SharedTooltipProvider>
       </AnchoredToastProvider>
     </ToastProvider>
@@ -263,33 +267,35 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
   const report = errorReport(error, pathname);
 
   return (
-    <StandalonePage>
-      <StandalonePageHeader title={gt("Something went wrong.")} description={message} />
+    <div className="relative z-10 h-full w-full bg-background">
+      <StandalonePage>
+        <StandalonePageHeader title={gt("Something went wrong.")} description={message} />
 
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
-          }
-        >
-          <T>Try again</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
-          <T>Reload app</T>
-        </Button>
-        <CopyErrorButton report={report} />
-      </div>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            onClick={() =>
+              isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
+            }
+          >
+            <T>Try again</T>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+            <T>Reload app</T>
+          </Button>
+          <CopyErrorButton report={report} />
+        </div>
 
-      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
-        <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
-          <T>Error report</T>
-        </p>
-        <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
-          {report}
-        </pre>
-      </div>
-    </StandalonePage>
+        <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+          <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+            <T>Error report</T>
+          </p>
+          <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
+            {report}
+          </pre>
+        </div>
+      </StandalonePage>
+    </div>
   );
 }
 

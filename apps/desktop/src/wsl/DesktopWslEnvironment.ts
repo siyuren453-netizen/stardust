@@ -192,6 +192,7 @@ const runWslProcess = (
     stderr: "pipe",
     killSignal: "SIGTERM",
     forceKillAfter: PROCESS_TERMINATE_GRACE,
+    windowsHide: true,
   });
 
   return Effect.scoped(
@@ -966,6 +967,7 @@ const probeWslDistros: Effect.Effect<
       stderr: "ignore",
       killSignal: "SIGTERM",
       forceKillAfter: PROCESS_TERMINATE_GRACE,
+      windowsHide: true,
     });
     const handle = yield* spawner.spawn(command);
     const stdoutBytes = yield* Stream.runCollect(handle.stdout);
@@ -1009,6 +1011,7 @@ const preWarmImpl = (
         stderr: "ignore",
         killSignal: "SIGTERM",
         forceKillAfter: PROCESS_TERMINATE_GRACE,
+        windowsHide: true,
       });
       const handle = yield* spawner.spawn(command);
       yield* handle.exitCode;
@@ -1034,6 +1037,7 @@ export const windowsToWslPathImpl = (
           stderr: "ignore",
           killSignal: "SIGTERM",
           forceKillAfter: PROCESS_TERMINATE_GRACE,
+          windowsHide: true,
         },
       );
       const handle = yield* spawner.spawn(command);
@@ -1068,6 +1072,7 @@ const getDistroIpImpl = (
           stderr: "ignore",
           killSignal: "SIGTERM",
           forceKillAfter: PROCESS_TERMINATE_GRACE,
+          windowsHide: true,
         },
       );
       const handle = yield* spawner.spawn(command);
@@ -1105,6 +1110,7 @@ const getUserHomeImpl = (
           stderr: "ignore",
           killSignal: "SIGTERM",
           forceKillAfter: PROCESS_TERMINATE_GRACE,
+          windowsHide: true,
         },
       );
       const handle = yield* spawner.spawn(command);
@@ -1144,6 +1150,7 @@ const wslServiceRegistered = Effect.scoped(
               stderr: "ignore",
               killSignal: "SIGTERM",
               forceKillAfter: PROCESS_TERMINATE_GRACE,
+              windowsHide: true,
             }),
           )
           .pipe(

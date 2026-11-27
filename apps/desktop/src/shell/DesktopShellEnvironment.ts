@@ -302,6 +302,7 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
           stderr: "ignore",
           killSignal: "SIGTERM",
           forceKillAfter: input.terminateGrace ?? PROCESS_TERMINATE_GRACE,
+          windowsHide: true,
         }),
       );
       return yield* Effect.all([Stream.mkString(Stream.decodeText(child.stdout)), child.exitCode], {

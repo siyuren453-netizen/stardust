@@ -1,4 +1,10 @@
+import { ERGONOMICS_STORAGE_KEY, reloadErgonomicsFromStorage } from "./ergonomicsPreferences";
 import { vialTranslateText } from "./i18n/vialTranslateText";
+import {
+  GROUP_ROOMS_STORAGE_KEY,
+  MASTER_ORCHESTRATOR_STORAGE_KEY,
+  reloadOrchestratorRoomsFromStorage,
+} from "./orchestratorRooms";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
 import { SPLIT_WORKBENCH_STORAGE_KEY, reloadSplitWorkbenchFromStorage } from "./splitWorkbench";
@@ -6,6 +12,7 @@ import {
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   reloadThoughtTranslatorConfigFromStorage,
 } from "./thoughtTranslator";
+import { WORKSPACE_SPACES_STORAGE_KEY, reloadWorkspaceSpacesFromStorage } from "./workspaceSpaces";
 
 export const CODEX_AUTO_SWITCH_STORAGE_KEY = "stardust.custom.codexAutoSwitch.v1";
 export const MODEL_EFFORT_MEMORY_STORAGE_KEY = "stardust.custom.modelEffortMemory.v1";
@@ -17,6 +24,10 @@ export const BACKUP_CONFIG_KEYS = [
   MODEL_EFFORT_MEMORY_STORAGE_KEY,
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   SPLIT_WORKBENCH_STORAGE_KEY,
+  MASTER_ORCHESTRATOR_STORAGE_KEY,
+  GROUP_ROOMS_STORAGE_KEY,
+  WORKSPACE_SPACES_STORAGE_KEY,
+  ERGONOMICS_STORAGE_KEY,
 ] as const;
 
 export type BackupConfigKey = (typeof BACKUP_CONFIG_KEYS)[number];
@@ -354,6 +365,15 @@ function notifyLocalStorageSync(key: BackupConfigKey, newValue: string | null): 
   }
   if (key === SPLIT_WORKBENCH_STORAGE_KEY) {
     reloadSplitWorkbenchFromStorage();
+  }
+  if (key === MASTER_ORCHESTRATOR_STORAGE_KEY || key === GROUP_ROOMS_STORAGE_KEY) {
+    reloadOrchestratorRoomsFromStorage();
+  }
+  if (key === WORKSPACE_SPACES_STORAGE_KEY) {
+    reloadWorkspaceSpacesFromStorage();
+  }
+  if (key === ERGONOMICS_STORAGE_KEY) {
+    reloadErgonomicsFromStorage();
   }
   if (typeof window === "undefined" || typeof StorageEvent === "undefined") {
     return;
