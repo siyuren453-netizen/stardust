@@ -14,13 +14,11 @@ import {
 } from "./thoughtTranslator";
 import { WORKSPACE_SPACES_STORAGE_KEY, reloadWorkspaceSpacesFromStorage } from "./workspaceSpaces";
 
-export const CODEX_AUTO_SWITCH_STORAGE_KEY = "stardust.custom.codexAutoSwitch.v1";
 export const MODEL_EFFORT_MEMORY_STORAGE_KEY = "stardust.custom.modelEffortMemory.v1";
 
 export const BACKUP_CONFIG_KEYS = [
   PERSONAL_PREFERENCES_STORAGE_KEY,
   PET_PREFERENCES_STORAGE_KEY,
-  CODEX_AUTO_SWITCH_STORAGE_KEY,
   MODEL_EFFORT_MEMORY_STORAGE_KEY,
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   SPLIT_WORKBENCH_STORAGE_KEY,

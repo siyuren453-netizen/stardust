@@ -395,23 +395,6 @@ describe("V2 environment commands", () => {
           dispatchMode: "start",
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-        yield* startThreadTurn({
-          commandId: CommandId.make("command-auto-switch"),
-          threadId: v2ThreadId,
-          manualContinuationOfRunId: resumedRunId,
-          preferProviderFallback: true,
-          message: {
-            messageId: MessageId.make("message-auto-switch"),
-            role: "user",
-            text: "",
-            attachments: [],
-          },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          dispatchMode: "start",
-        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-
-        expect(commands[0]).not.toHaveProperty("preferProviderFallback");
         expect(commands).toEqual([
           expect.objectContaining({
             type: "message.dispatch",
@@ -435,13 +418,6 @@ describe("V2 environment commands", () => {
             threadId: v2ThreadId,
             text: "",
             dispatchMode: { type: "start_immediately" },
-          }),
-          expect.objectContaining({
-            type: "message.dispatch",
-            commandId: "command-auto-switch",
-            manualContinuationOfRunId: resumedRunId,
-            preferProviderFallback: true,
-            text: "Continue where you left off.",
           }),
         ]);
       }).pipe(Effect.provide(layerTestRandom)),

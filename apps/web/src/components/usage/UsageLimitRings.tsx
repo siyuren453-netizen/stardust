@@ -110,6 +110,7 @@ export function UsageLimitRings({
   onHoverStart,
   onHoverEnd,
   previewAffectedWindowIds,
+  blockedAccounts,
   children,
 }: {
   readonly pool: LimitPool;
@@ -124,6 +125,7 @@ export function UsageLimitRings({
   readonly onHoverStart?: (() => void) | undefined;
   readonly onHoverEnd?: (() => void) | undefined;
   readonly previewAffectedWindowIds?: ReadonlySet<string> | undefined;
+  readonly blockedAccounts?: ReactNode;
   readonly children: ReactNode;
 }) {
   const text = useUiText();
@@ -156,6 +158,7 @@ export function UsageLimitRings({
   const [open, setOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const remaining = usable.length ? Math.min(...usable.map((w) => w.remainingPercent)) : null;
+  const hasOnlyBlockedAccounts = Boolean(blockedAccounts) && all.length === 0;
   // Prefer the weekly window for the back-face burn curve; fall back to the first window.
   const primaryWindow = all.find((w) => w.kind === "weekly") ?? all[0];
 
@@ -212,6 +215,7 @@ export function UsageLimitRings({
     .slice(0, 2);
   const hiddenRows = visibleRows.length - cardRows.length;
   const verdict = (() => {
+    if (hasOnlyBlockedAccounts) return null;
     if (staleLabel) return staleLabel;
     if (remaining === null) return text("Gemini quota not reported");
     if (remaining <= 0) {
@@ -319,7 +323,7 @@ export function UsageLimitRings({
                 }}
               >
                 <b data-lv9="num" data-usage-figure>
-                  {remaining === null ? (
+                  {hasOnlyBlockedAccounts ? null : remaining === null ? (
                     "?"
                   ) : (
                     <UsageCount value={remaining} format={formatPercent} />
@@ -333,6 +337,9 @@ export function UsageLimitRings({
                 {verdict}
               </div>
               <div data-lv9="v13-rows" data-usage-limit-windows>
+                {blockedAccounts ? (
+                  <div className="relative z-4 max-h-20 overflow-y-auto">{blockedAccounts}</div>
+                ) : null}
                 {cardRows.map((w) => {
                   const pct = Math.round(w.remainingPercent);
                   const isUnused = pool.driver === "antigravity" && !w.id.startsWith("gemini-");
@@ -527,14 +534,17 @@ export function UsageLimitRings({
         onOpenChange={setOpen}
         title={copy("{provider} · Quota details", { provider: label })}
         description={
-          staleLabel ??
-          (all.length === 0
-            ? text("Gemini quota not reported")
-            : copy(
-                "The solid line shows the average rate. The dotted line projects that rate forward from the current reading.",
-              ))
+          hasOnlyBlockedAccounts
+            ? ""
+            : (staleLabel ??
+              (all.length === 0
+                ? text("Gemini quota not reported")
+                : copy(
+                    "The solid line shows the average rate. The dotted line projects that rate forward from the current reading.",
+                  )))
         }
       >
+        {blockedAccounts}
         {staleLabel ? <p role="status">{staleLabel}</p> : null}
         {windows.flatMap((group) =>
           group.members.map((member) => (

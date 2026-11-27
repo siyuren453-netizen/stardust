@@ -1,7 +1,11 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
+  isProviderAvailable,
   ProviderDriverKind,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ServerProviderUsageWindow,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   collectLimitAccounts,
@@ -12,12 +16,8 @@ import {
 export { quotaAccounts, type QuotaAccount } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
+import { codexQuotaBlockCopy } from "../../custom/i18n/codexSwitchText";
 import { quotaReadingStale } from "./usageQuotaPresentation";
-import {
-  evaluateCodexAccountHealth,
-  isCodexInstanceInPool,
-  type CodexAutoSwitchConfig,
-} from "../../custom/codexAutoSwitch";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
@@ -25,10 +25,25 @@ export const QUOTA_TOPBAR_FRESH_MS = 30 * 60_000;
 export const QUOTA_TOPBAR_REFRESH_MS = 10 * 60_000;
 export const CODEX_QUOTA_POOL_ID = "codex-pool";
 
+type QuotaPresentation = NonNullable<ReturnType<Parameters<typeof quotaAccounts>[0]["get"]>>;
+type QuotaTopbarPresentations = ReadonlyMap<
+  EnvironmentId,
+  QuotaPresentation & {
+    readonly serverConfig:
+      | (NonNullable<QuotaPresentation["serverConfig"]> & {
+          readonly settings?: Pick<
+            ServerSettings,
+            "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold"
+          >;
+        })
+      | null;
+  }
+>;
+
 export function codexQuotaPool(
-  presentations: Parameters<typeof quotaAccounts>[0],
+  presentations: QuotaTopbarPresentations,
   environmentId: EnvironmentId | null,
-  config: CodexAutoSwitchConfig,
+  activeInstanceId: ProviderInstanceId | undefined,
   now: number,
 ) {
   const hasCodex = (p: ReturnType<typeof presentations.get>) =>
@@ -47,38 +62,51 @@ export function codexQuotaPool(
   const providers = serverConfig.providers.filter(
     (provider) => provider.driver === "codex" && provider.enabled,
   );
-  if (!providers.length) return null;
+  const active =
+    id === environmentId
+      ? providers.find((provider) => provider.instanceId === activeInstanceId)
+      : undefined;
+  const groupKey = active?.continuation?.groupKey;
+  const settings = serverConfig.settings ?? DEFAULT_SERVER_SETTINGS;
   const accounts = providers.map((provider) => {
     const limits = provider.usageLimits;
+    const blocked = codexQuotaBlockCopy(limits);
+    const available =
+      provider.installed &&
+      provider.auth.status === "authenticated" &&
+      isProviderAvailable(provider);
     const fresh =
       limits?.unavailable === undefined &&
       !quotaReadingStale(limits, now - (QUOTA_TOPBAR_FRESH_MS - 10 * 60_000), connected);
-    const windows = fresh
-      ? (limits?.windows ?? []).filter((window) => {
-          const resetAt = Date.parse(window.resetsAt ?? "");
-          return (
-            Number.isFinite(window.usedPercent) && (!Number.isFinite(resetAt) || resetAt > now)
-          );
-        })
-      : [];
-    const hasExpiredWindow =
-      fresh &&
-      limits?.windows.some((window) => {
-        const resetAt = Date.parse(window.resetsAt ?? "");
-        return Number.isFinite(resetAt) && resetAt <= now;
-      });
-    const snapshot = { ...provider, usageLimits: limits && { ...limits, windows } };
+    const planWindows =
+      limits?.windows.filter(({ kind }) => kind === "session" || kind === "weekly") ?? [];
+    const windows =
+      available && fresh && !blocked && limits?.zeroSpendCap !== true
+        ? planWindows.filter(
+            (window) =>
+              Number.isFinite(window.usedPercent) && !(Date.parse(window.resetsAt ?? "") <= now),
+          )
+        : [];
+    const planExhausted = windows.some((window) => window.usedPercent >= 100);
+    const usingCredits = planExhausted && limits?.canUseCredits === true;
     return {
-      provider: snapshot,
+      provider,
+      available,
+      blocked,
+      windows,
+      usingCredits,
+      exhausted: limits?.zeroSpendCap === true || (planExhausted && !usingCredits),
       resetCredits: fresh ? limits?.resetCredits?.availableCount : undefined,
-      health: evaluateCodexAccountHealth(snapshot, config.switchThresholdPercent, now),
-      inPool: isCodexInstanceInPool(provider.instanceId, config.poolInstanceIds),
-      needsRefresh: Boolean(hasExpiredWindow),
+      inPool:
+        active === undefined ||
+        provider.instanceId === active.instanceId ||
+        (groupKey !== undefined && provider.continuation?.groupKey === groupKey),
+      needsRefresh: fresh && planWindows.some((window) => Date.parse(window.resetsAt ?? "") <= now),
     };
   });
-  const usable = accounts.flatMap(({ provider, inPool, health }) =>
-    inPool && health.available && health.quotaKnown && provider.usageLimits?.zeroSpendCap !== true
-      ? [provider]
+  const usable = accounts.flatMap(({ provider, inPool, windows }) =>
+    inPool && provider.usageLimits && windows.length > 0
+      ? [{ ...provider, usageLimits: { ...provider.usageLimits, windows } }]
       : [],
   );
   const limits = collectLimitAccounts(
@@ -114,7 +142,7 @@ export function codexQuotaPool(
         }
       : undefined,
   };
-  return { account, accounts, environmentId: id };
+  return { account, accounts, activeInstanceId: active?.instanceId, settings };
 }
 
 export type CodexQuotaPool = NonNullable<ReturnType<typeof codexQuotaPool>>;
@@ -150,6 +178,15 @@ export const DEFAULT_QUOTA_PREFERENCES: QuotaPreferences = {
   followSession: true,
   sortByRemaining: true,
 };
+
+export function hasQuotaDetails(account: QuotaAccount): boolean {
+  return (
+    account.limits?.unavailable?.reason !== "unsupported" &&
+    (account.id === CODEX_QUOTA_POOL_ID ||
+      Boolean(account.limits?.windows.length || codexQuotaBlockCopy(account.limits)))
+  );
+}
+
 export function quotaPins(
   preferences: QuotaPreferences,
   accounts: readonly QuotaAccount[],
@@ -165,12 +202,7 @@ export function quotaPins(
         (priority.indexOf(b.driver) < 0 ? 10 : priority.indexOf(b.driver)),
     )
     .filter((a) => {
-      if (
-        (!a.limits?.windows.length && a.id !== CODEX_QUOTA_POOL_ID) ||
-        a.limits?.unavailable?.reason === "unsupported" ||
-        drivers.has(a.driver)
-      )
-        return false;
+      if (!hasQuotaDetails(a) || drivers.has(a.driver)) return false;
       drivers.add(a.driver);
       return true;
     })
@@ -186,8 +218,7 @@ export function followedQuotaAccount(
   return (
     accounts.find(
       (account) =>
-        (account.limits?.windows.length || account.id === CODEX_QUOTA_POOL_ID) &&
-        account.limits?.unavailable?.reason !== "unsupported" &&
+        hasQuotaDetails(account) &&
         account.instances.some(
           (instance) =>
             instance.environmentId === current.environmentId &&
@@ -219,7 +250,12 @@ export function quotaWindow(
   account: QuotaAccount,
   preferences: QuotaPreferences,
 ): ServerProviderUsageWindow | null {
-  if (account.limits?.unavailable?.reason === "unsupported") return null;
+  const access = account.limits?.access;
+  if (
+    (access && access.status !== "allowed") ||
+    account.limits?.unavailable?.reason === "unsupported"
+  )
+    return null;
   const wanted = preferences.windows[account.id];
   if (wanted) return account.limits?.windows.find((w) => `${w.kind}:${w.id}` === wanted) ?? null;
   return (
@@ -289,12 +325,26 @@ export function createQuotaTopbarSelector() {
   let previous:
     | {
         readonly accounts: readonly QuotaAccount[];
-        readonly presentations: Parameters<typeof quotaAccounts>[0];
+        readonly presentations: QuotaTopbarPresentations;
       }
     | undefined;
-  return (presentations: Parameters<typeof quotaAccounts>[0]) => {
+  let previousPoolInputs: readonly unknown[] | undefined;
+  return (presentations: QuotaTopbarPresentations) => {
     const accounts = selectAccounts(presentations);
-    if (previous?.accounts === accounts) return previous;
+    const poolInputs = [...presentations.values()].flatMap(({ serverConfig }) => [
+      serverConfig?.settings?.codexQuotaPoolEnabled,
+      serverConfig?.settings?.codexQuotaPoolThreshold,
+      ...(serverConfig?.providers ?? [])
+        .filter(({ driver }) => driver === "codex")
+        .map(({ continuation }) => continuation?.groupKey),
+    ]);
+    if (
+      previous?.accounts === accounts &&
+      previousPoolInputs?.length === poolInputs.length &&
+      poolInputs.every((value, index) => value === previousPoolInputs?.[index])
+    )
+      return previous;
+    previousPoolInputs = poolInputs;
     return (previous = { accounts, presentations });
   };
 }

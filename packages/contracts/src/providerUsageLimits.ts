@@ -43,12 +43,25 @@ export const ServerProviderResetCredits = Schema.Struct({
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
+const ProviderUsageAccessStatus = Schema.Literals([
+  "allowed",
+  "creditsDepleted",
+  "spendLimitReached",
+  "rateLimitReached",
+  "restricted",
+]);
+export type ProviderUsageAccessStatus = typeof ProviderUsageAccessStatus.Type;
+
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
+  access: Schema.optional(
+    Schema.Struct({ status: ProviderUsageAccessStatus, checkedAt: IsoDateTime }),
+  ),
+  canUseCredits: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
@@ -69,6 +82,8 @@ export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 /** Partial updates merge windows by id; omitted windows remain unchanged. */
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),
+  access: Schema.optional(ProviderUsageAccessStatus),
+  canUseCredits: Schema.optional(Schema.Boolean),
 });
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 

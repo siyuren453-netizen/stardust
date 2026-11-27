@@ -7,6 +7,7 @@ import type {
   ManagedPolicyDocument,
   ProviderDriverKind,
   ProviderReplayTranscript,
+  ServerProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -52,6 +53,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderContinuationService from "../ProviderContinuationService.ts";
 import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../ProviderSessionManager.ts";
@@ -307,9 +309,7 @@ export function layerWithRegistry<Error>(
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
     ) => ProjectionStore.ProjectionStoreV2Shape;
-    readonly wrapEventStream?: (
-      stream: EventSink.EventSinkV2Shape["stream"],
-    ) => EventSink.EventSinkV2Shape["stream"];
+    readonly liveProviders?: Effect.Effect<ReadonlyArray<ServerProvider>>;
     readonly managedPolicy?: ManagedPolicyDocument;
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
@@ -397,17 +397,6 @@ export function layerWithRegistry<Error>(
   const layerEventSink = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
   );
-  const wrapEventStream = options.wrapEventStream;
-  const layerEventSinkProvided =
-    wrapEventStream === undefined
-      ? layerEventSink
-      : Layer.effect(
-          EventSink.EventSinkV2,
-          Effect.map(EventSink.EventSinkV2, (sink) => ({
-            ...sink,
-            stream: wrapEventStream(sink.stream),
-          })),
-        ).pipe(Layer.provide(layerEventSink));
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(
     Layer.provide(Layer.merge(layerRuntimeBase, layerServerSettings)),
   );
@@ -421,7 +410,7 @@ export function layerWithRegistry<Error>(
           options.providerInstances ?? { getInstance: () => Effect.undefined },
         ),
         layerStores,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
         GitVcsDriver.layer.pipe(
@@ -457,13 +446,13 @@ export function layerWithRegistry<Error>(
   );
   const layerPersistence = Layer.mergeAll(
     layerStores,
-    layerEventSinkProvided,
+    layerEventSink,
     layerCommandReceiptStoreProvided,
     IdAllocator.layer,
     layerProviderEventIngestorProvided,
   );
   const layerCommandOutputHubProvided = CommandOutputRecorder.layer.pipe(
-    Layer.provide(Layer.merge(layerEventSinkProvided, layerStores)),
+    Layer.provide(Layer.merge(layerEventSink, layerStores)),
   );
   const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
     configureMcp: false,
@@ -472,7 +461,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerCommandOutputHubProvided,
         layerProvidedRegistry,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
@@ -491,7 +480,7 @@ export function layerWithRegistry<Error>(
         McpAppModelContext.layerEmpty,
         PreviewAgentActivity.layer,
         layerCheckpointServiceProvided,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         layerProviderEventIngestorProvided,
         layerServerSettings,
@@ -504,7 +493,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerContextHandoffServiceProvided,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
@@ -522,7 +511,7 @@ export function layerWithRegistry<Error>(
   const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        layerEventSinkProvided,
+        layerEventSink,
         McpAppModelContext.layerEmpty,
         layerStores,
         layerProviderSessionManagerProvided,
@@ -536,7 +525,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,
@@ -551,7 +540,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
-        layerEventSinkProvided,
+        layerEventSink,
         IdAllocator.layer,
         layerStores,
         ThreadCommandExecutor.layer,
@@ -582,6 +571,9 @@ export function layerWithRegistry<Error>(
         layerContextHandoffServiceProvided,
         layerPersistence,
         layerProvidedRegistry,
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: options.liveProviders ?? Effect.succeed([]),
+        }),
         layerContinuationRequests,
         layerRuntime,
         layerProviderSessionManagerProvided,
@@ -644,7 +636,7 @@ export function layerWithRegistry<Error>(
     layerOrchestratorProvided,
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
-    layerEventSinkProvided,
+    layerEventSink,
     layerContinuationWorkerProvided,
     layerCommandOutputHubProvided,
     ThreadCommandExecutor.layer,
@@ -669,12 +661,7 @@ export function layerWithRegistry<Error>(
         ).pipe(
           Layer.provide(ProviderRuntimeRecoveryService.layer),
           Layer.provide(
-            Layer.mergeAll(
-              layerStores,
-              layerEventSinkProvided,
-              IdAllocator.layer,
-              layerServerSettings,
-            ),
+            Layer.mergeAll(layerStores, layerEventSink, IdAllocator.layer, layerServerSettings),
           ),
         )
       : Layer.empty;

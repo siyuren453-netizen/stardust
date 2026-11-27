@@ -1,4 +1,5 @@
 import type {
+  ProviderUsageAccessStatus,
   ProviderUsageLimitsUpdate,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
@@ -20,6 +21,12 @@ export interface CodexRateLimitSnapshot {
   readonly limitId?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
+  readonly ordinaryUsageAllowed?: boolean | null;
+  readonly spendControlReached?: boolean | null;
+  readonly credits?: {
+    readonly hasCredits: boolean;
+    readonly unlimited: boolean;
+  } | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
   readonly individualLimit?: {
@@ -113,6 +120,59 @@ function codexResetCreditsToContract(
   };
 }
 
+function codexUsageAccess(snapshot: CodexRateLimitSnapshot): ProviderUsageAccessStatus | undefined {
+  switch (snapshot.rateLimitReachedType) {
+    case "workspace_owner_credits_depleted":
+    case "workspace_member_credits_depleted":
+      return "creditsDepleted";
+    case "workspace_owner_usage_limit_reached":
+    case "workspace_member_usage_limit_reached":
+      return "spendLimitReached";
+    case "rate_limit_reached":
+      return "rateLimitReached";
+  }
+  if (snapshot.spendControlReached === true) return "spendLimitReached";
+  if (snapshot.ordinaryUsageAllowed === false) return "restricted";
+  if (snapshot.ordinaryUsageAllowed === true) return "allowed";
+}
+
+function codexCreditOverage(snapshot: CodexRateLimitSnapshot): boolean | undefined {
+  if (!snapshot.credits) return undefined;
+  return snapshot.credits.hasCredits || snapshot.credits.unlimited;
+}
+
+export function codexAccountRateLimitSnapshot(response: {
+  readonly rateLimits: CodexRateLimitSnapshot;
+  readonly rateLimitsByLimitId?:
+    | Readonly<Record<string, CodexRateLimitSnapshot>>
+    | null
+    | undefined;
+  readonly ordinaryUsageAllowed?: boolean | null | undefined;
+}): CodexRateLimitSnapshot {
+  const root = response.rateLimits;
+  const keyed = response.rateLimitsByLimitId?.codex;
+  const snapshot = keyed
+    ? {
+        ...(!root.limitId || root.limitId === "codex"
+          ? {
+              ...(root.credits === undefined ? {} : { credits: root.credits }),
+              ...(root.rateLimitReachedType === undefined
+                ? {}
+                : { rateLimitReachedType: root.rateLimitReachedType }),
+              ...(root.spendControlReached === undefined
+                ? {}
+                : { spendControlReached: root.spendControlReached }),
+            }
+          : {}),
+        ...keyed,
+        limitId: "codex",
+      }
+    : root;
+  return response.ordinaryUsageAllowed === undefined
+    ? snapshot
+    : { ...snapshot, ordinaryUsageAllowed: response.ordinaryUsageAllowed };
+}
+
 export function codexRateLimitsToLimits(input: {
   readonly snapshot: CodexRateLimitSnapshot;
   readonly rateLimitsByLimitId?:
@@ -120,16 +180,27 @@ export function codexRateLimitsToLimits(input: {
     | null
     | undefined;
   readonly resetCredits?: CodexResetCreditsSummary | null | undefined;
+  readonly ordinaryUsageAllowed?: boolean | null | undefined;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = codexAccountRateLimitSnapshot({
+    rateLimits: input.snapshot,
+    rateLimitsByLimitId: input.rateLimitsByLimitId,
+    ordinaryUsageAllowed: input.ordinaryUsageAllowed,
+  });
+  const windows = codexRateLimitsToWindows(snapshot);
+  const mainLimit = !snapshot.limitId || snapshot.limitId === "codex";
+  const access = mainLimit ? codexUsageAccess(snapshot) : undefined;
+  const canUseCredits = mainLimit ? codexCreditOverage(snapshot) : undefined;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
     }),
     ...(resetCredits ? { resetCredits } : {}),
+    ...(access === undefined ? {} : { access: { status: access, checkedAt: input.checkedAt } }),
+    ...(canUseCredits === undefined ? {} : { canUseCredits }),
   };
 }
 
@@ -137,6 +208,7 @@ export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
+  if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
   const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
@@ -149,7 +221,15 @@ export function codexRateLimitsToUpdate(
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  const access = codexUsageAccess(snapshot);
+  const canUseCredits = codexCreditOverage(snapshot);
+  return windows.length > 0 || access !== undefined || canUseCredits !== undefined
+    ? {
+        windows,
+        ...(access === undefined ? {} : { access }),
+        ...(canUseCredits === undefined ? {} : { canUseCredits }),
+      }
+    : undefined;
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -177,9 +257,16 @@ export function mergeCodexRateLimits(
     ...previous,
     ...(update.limitId !== undefined ? { limitId: update.limitId } : {}),
     ...(update.planType !== undefined ? { planType: update.planType } : {}),
-    ...(update.rateLimitReachedType !== undefined
-      ? { rateLimitReachedType: update.rateLimitReachedType }
+    ...(update.rateLimitReachedType !== undefined || update.ordinaryUsageAllowed === true
+      ? { rateLimitReachedType: update.rateLimitReachedType ?? null }
       : {}),
+    ...(update.ordinaryUsageAllowed !== undefined
+      ? { ordinaryUsageAllowed: update.ordinaryUsageAllowed }
+      : {}),
+    ...(update.spendControlReached !== undefined || update.ordinaryUsageAllowed === true
+      ? { spendControlReached: update.spendControlReached ?? null }
+      : {}),
+    ...(update.credits !== undefined ? { credits: update.credits } : {}),
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
@@ -191,6 +278,8 @@ export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
 ): string | null {
   if (!snapshot) return null;
+  const access = codexUsageAccess(snapshot);
+  if (access !== undefined && access !== "allowed" && access !== "rateLimitReached") return null;
   const windows = codexRateLimitsToWindows(snapshot).filter((window) => window.usedPercent >= 100);
   if (windows.length === 0 || windows.some((window) => !window.resetsAt)) return null;
   return windows.reduce<string | null>(

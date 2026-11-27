@@ -68,6 +68,7 @@ export interface TimelineRowSharedState {
   runs: ReadonlyArray<HandoffTimelineRun>;
   assistantName?: string | undefined;
   assistantNamesByRun?: ReadonlyMap<string, string> | undefined;
+  codexQuotaSwitchNotices: ReadonlyMap<RunId, string>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;

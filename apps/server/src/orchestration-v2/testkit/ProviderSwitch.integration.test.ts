@@ -22,6 +22,7 @@ import {
   ProviderTurnId,
   RunId,
   ScheduledTaskId,
+  type ServerProvider,
   RuntimeRequestId,
   NodeId,
   ThreadId,
@@ -124,6 +125,10 @@ function makeTestAdapter(input: {
   readonly failure?: ReturnType<typeof makeProviderFailure>;
   readonly rejectedNativeThreads?: Ref.Ref<ReadonlySet<string>>;
   readonly failedRunOrdinals?: ReadonlySet<number>;
+  readonly failTurn?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+  readonly beforeTurnTerminal?: (
+    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+  ) => Effect.Effect<void>;
   readonly managedSharing?: true;
   readonly rejectSharingTurn?: (
     turn: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -400,12 +405,12 @@ function makeTestAdapter(input: {
                 if (input.releaseFirstTurn === undefined) return;
                 yield* Deferred.await(input.releaseFirstTurn);
               }
+              yield* input.beforeTurnTerminal?.(turnInput) ?? Effect.void;
               const eventTime = yield* DateTime.now;
               const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId ?? "";
-              if (
-                input.rejectedNativeThreads &&
-                input.failedRunOrdinals?.has(turnInput.runOrdinal)
-              ) {
+              const failedRun =
+                input.failedRunOrdinals?.has(turnInput.runOrdinal) || input.failTurn?.(turnInput);
+              if (input.rejectedNativeThreads && failedRun) {
                 yield* Ref.update(
                   input.rejectedNativeThreads,
                   (ids) => new Set([...ids, nativeThreadId]),
@@ -420,9 +425,7 @@ function makeTestAdapter(input: {
                   (yield* Ref.get(input.capturedTurns)).length,
                 ) === true;
               const terminalStatus =
-                input.failedRunOrdinals?.has(turnInput.runOrdinal) ||
-                rejectedHistory ||
-                rejectedSharing
+                failedRun || rejectedHistory || rejectedSharing
                   ? "failed"
                   : input.interruptedRunOrdinals?.has(turnInput.runOrdinal)
                     ? "interrupted"
@@ -7388,142 +7391,363 @@ describe("orchestration v2 provider switching", () => {
 });
 
 it.live.each([
-  { enabled: true, chain: "available", clientAutoSwitch: false },
-  { enabled: false, chain: "available", clientAutoSwitch: false },
-  { enabled: true, chain: "available", clientAutoSwitch: true },
-  { enabled: true, chain: "empty", clientAutoSwitch: true },
-  { enabled: true, chain: "unavailable", clientAutoSwitch: true },
-])(
-  "quota fallback with enabled=$enabled, chain=$chain and client auto-switch=$clientAutoSwitch",
-  ({ enabled, chain, clientAutoSwitch }) =>
+  {
+    scenario: "background failure",
+    enabled: true,
+    usedPercent: 0,
+    manual: false,
+    expectedChild: "pool",
+    retries: true,
+  },
+  {
+    scenario: "exhausted usage window",
+    enabled: true,
+    usedPercent: 100,
+    manual: false,
+    expectedChild: "pool",
+    retries: false,
+  },
+  {
+    scenario: "configured threshold",
+    enabled: true,
+    usedPercent: 75,
+    manual: false,
+    expectedChild: "pool",
+    retries: false,
+  },
+  {
+    scenario: "quota exhaustion during workspace preparation",
+    enabled: true,
+    usedPercent: 100,
+    manual: false,
+    expectedChild: "pool",
+    retries: false,
+  },
+  {
+    scenario: "disabled pool",
+    enabled: false,
+    usedPercent: 100,
+    manual: false,
+    expectedChild: "source",
+    retries: false,
+  },
+  {
+    scenario: "wake failure",
+    enabled: true,
+    usedPercent: 0,
+    manual: false,
+    expectedChild: "source",
+    retries: false,
+  },
+  {
+    scenario: "manual chain",
+    enabled: true,
+    usedPercent: 0,
+    manual: true,
+    expectedChild: "manual",
+    retries: true,
+  },
+] as const)(
+  "Codex quota pool handles delegated work with $scenario",
+  ({ scenario, enabled, usedPercent, manual, expectedChild, retries }) =>
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("quota-fallback");
+      const cwd = yield* checkpointWorkspace("codex-quota-pool");
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const releaseFallbackReaction = yield* Deferred.make<void>();
-      const serverFallback = enabled && chain === "available";
-      const target = {
-        ...CODEX_MODEL_SELECTION,
-        instanceId: ProviderInstanceId.make("codex-fallback-test"),
-      };
-      const registry = ProviderAdapterRegistry.layerFromAdapters([
-        makeTestAdapter({
-          instanceId: CODEX_MODEL_SELECTION.instanceId,
-          driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
-          modelSelection: CODEX_MODEL_SELECTION,
-          responseByRunOrdinal: {},
-          failedRunOrdinals: new Set([1]),
-          failure: makeProviderFailure({
-            class: "usage_limit",
-            message: "test quota exhausted",
-            retryable: false,
+      const parentStarted = yield* Deferred.make<void>();
+      const releaseParent = yield* Deferred.make<void>();
+      const parentEnded = yield* Deferred.make<void>();
+      const generation = yield* Ref.make(0);
+      const liveUsage = yield* Ref.make(0);
+      const source = CODEX_MODEL_SELECTION;
+      const pool = { ...source, instanceId: ProviderInstanceId.make("codex-quota-pool") };
+      const manualTarget = { ...source, instanceId: ProviderInstanceId.make("codex-manual-chain") };
+      const selections = { source, pool, manual: manualTarget };
+      const continuationKey = "codex:quota-pool-test";
+      const wakeFails = scenario === "wake failure";
+      const preparesWorkspace = scenario === "quota exhaustion during workspace preparation";
+      const capabilities = preparesWorkspace
+        ? {
+            ...CodexProviderCapabilitiesV2,
+            turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: false },
+          }
+        : CodexProviderCapabilitiesV2;
+      const childTask = "Review these exact constraints";
+      const childResult = "Review complete";
+      const now = yield* DateTime.now;
+      const checkedAt = DateTime.formatIso(now);
+      const resetsAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      const createProvider = (selection: ModelSelection, used: number): ServerProvider => ({
+        instanceId: selection.instanceId,
+        driver: CODEX_DRIVER,
+        continuation: { groupKey: continuationKey },
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: [
+          { slug: selection.model, name: selection.model, isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+        usageLimits: {
+          checkedAt,
+          windows: [
+            { id: "primary", kind: "session", label: "Session", usedPercent: used, resetsAt },
+          ],
+        },
+      });
+      const adapters = ProviderAdapterRegistry.layerFromAdapters(
+        Object.values(selections).map((modelSelection) =>
+          makeTestAdapter({
+            instanceId: modelSelection.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities,
+            modelSelection,
+            responseByRunOrdinal: { 1: childResult, 2: childResult },
+            capturedTurns,
+            nativeThreadGeneration: generation,
+            beforeTurnTerminal: (turn) =>
+              turn.threadId === threadId || preparesWorkspace
+                ? Effect.void
+                : Deferred.await(parentEnded),
+            ...(modelSelection === source
+              ? {
+                  holdFirstTurn: parentStarted,
+                  releaseFirstTurn: releaseParent,
+                  failTurn: (turn) =>
+                    wakeFails
+                      ? turn.threadId === threadId && turn.runOrdinal === 2
+                      : turn.threadId !== threadId && turn.runOrdinal === 1,
+                  ...(wakeFails ? { promptDroppedRunOrdinals: new Set([2]) } : {}),
+                  failure: makeProviderFailure({
+                    class: "usage_limit",
+                    message: "Test quota exhausted",
+                    resetAt: resetsAt,
+                  }),
+                }
+              : {}),
           }),
-          capturedTurns,
-        }),
-        makeTestAdapter({
-          instanceId: target.instanceId,
-          driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
-          modelSelection: target,
-          responseByRunOrdinal: { 2: "Finished via configured fallback" },
-          capturedTurns,
-        }),
-      ]);
+        ),
+      );
+      const registry = Layer.effect(
+        ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+        Effect.map(ProviderAdapterRegistry.ProviderAdapterRegistryV2, (registry) => ({
+          ...registry,
+          getMetadata: (instanceId) =>
+            Effect.map(registry.get(instanceId), (adapter) => ({
+              driver: adapter.driver,
+              continuationKey,
+              enabled: true,
+              capabilities,
+            })),
+        })),
+      ).pipe(Layer.provide(adapters));
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const eventSink = yield* EventSink.EventSinkV2;
         yield* orchestrator.dispatch({
           type: "thread.create",
-          commandId: CommandId.make("fallback:create"),
+          commandId: CommandId.make("quota:create"),
           threadId,
           projectId,
-          title: "Quota fallback",
-          modelSelection: CODEX_MODEL_SELECTION,
+          title: "Parent",
+          modelSelection: source,
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
-          worktreePath: null,
+          worktreePath: cwd,
           createdBy: "user",
           creationSource: "web",
         });
         const afterSequence = yield* eventSink.latestSequence();
+        const waitForParentRun = (ordinal: number) =>
+          eventSink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.threadId === threadId &&
+                event.payload.ordinal === ordinal &&
+                (event.payload.status === "completed" || event.payload.status === "failed"),
+            ),
+            Stream.runHead,
+          );
         yield* orchestrator.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("fallback:send"),
+          commandId: CommandId.make("quota:send"),
           threadId,
-          messageId: MessageId.make("fallback:message"),
-          text: "Keep these exact constraints",
+          messageId: MessageId.make("quota:message"),
+          text: "Delegate the review",
           attachments: [],
-          modelSelection: CODEX_MODEL_SELECTION,
+          modelSelection: source,
           createdBy: "user",
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         });
-        const [failed] = yield* eventSink.stream({ afterSequence }).pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "run.updated" &&
-              event.payload.ordinal === 1 &&
-              event.payload.status === "failed",
-          ),
-          Stream.take(1),
-          Stream.runCollect,
-        );
-        if (clientAutoSwitch) {
-          assert.isTrue(failed?.event.type === "run.updated");
-          if (failed?.event.type !== "run.updated") return;
-          const result = yield* orchestrator
-            .dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make("fallback:client-auto-switch"),
-              threadId,
-              messageId: MessageId.make("fallback:client-message"),
-              text: "Continue where you left off.",
-              attachments: [],
-              modelSelection: target,
-              createdBy: "user",
-              creationSource: "web",
-              manualContinuationOfRunId: failed.event.payload.id,
-              preferProviderFallback: true,
-              dispatchMode: { type: "start_immediately" },
-            })
-            .pipe(Effect.result);
-          yield* Deferred.succeed(releaseFallbackReaction, undefined);
-          assert.equal(result._tag, serverFallback ? "Failure" : "Success");
-        }
-        const continues = serverFallback || clientAutoSwitch;
-        yield* eventSink.stream({ afterSequence }).pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "run.updated" &&
-              event.payload.ordinal === (continues ? 2 : 1) &&
-              event.payload.status === (continues ? "completed" : "failed"),
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-        );
-        yield* worker.drain();
-        const projection = yield* orchestrator.getThreadProjection(threadId);
-        const turns = yield* Ref.get(capturedTurns);
-        assert.equal(projection.runs.length, continues ? 2 : 1);
-        if (serverFallback) {
-          assert.equal(projection.runs[1]?.providerFallbackOfRunId, projection.runs[0]?.id);
-          assert.equal(projection.runs[1]?.providerInstanceId, target.instanceId);
-          assert.equal(
-            projection.messages.find((message) => message.id === projection.runs[1]?.userMessageId)
-              ?.text,
-            "Keep these exact constraints",
+        yield* Deferred.await(parentStarted);
+        const [parentRun] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        if (!preparesWorkspace) yield* Ref.set(liveUsage, usedPercent);
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("quota:delegate"),
+          parentThreadId: threadId,
+          parentRunId: parentRun!.id,
+          parentNodeId: parentRun!.rootNodeId!,
+          task: childTask,
+          modelSelection: parentRun!.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(preparesWorkspace
+            ? { workspaceStrategy: { type: "worktree", baseRef: "main" } as const }
+            : {}),
+        });
+        let preparingRunId: RunId | undefined;
+        let preparingTaskId: NodeId | undefined;
+        if (preparesWorkspace) {
+          const [preparingTask] = (yield* orchestrator.getThreadProjection(threadId)).subagents;
+          assert.exists(preparingTask);
+          const childThreadId = preparingTask.childThreadId;
+          assert.exists(childThreadId);
+          const [preparingRun] = (yield* orchestrator.getThreadProjection(childThreadId)).runs;
+          assert.isDefined(preparingRun);
+          assert.equal(preparingRun.status, "preparing");
+          assert.equal(preparingRun.providerInstanceId, source.instanceId);
+          assert.equal(preparingTask.providerInstanceId, source.instanceId);
+          assert.isUndefined(preparingRun.codexQuotaPoolFromInstanceId);
+          assert.isEmpty(
+            (yield* Ref.get(capturedTurns)).filter((turn) => turn.threadId === childThreadId),
           );
-          assert.isTrue(turns.at(-1)?.text.endsWith("Keep these exact constraints"));
-        } else if (clientAutoSwitch) {
-          assert.equal(projection.runs[1]?.manualContinuationOfRunId, projection.runs[0]?.id);
+          preparingRunId = preparingRun.id;
+          preparingTaskId = preparingTask.id;
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("quota:workspace"),
+            threadId: childThreadId,
+            worktreePath: cwd,
+          });
+          yield* Ref.set(liveUsage, usedPercent);
+          yield* orchestrator.dispatch({
+            type: "prepared-run.release",
+            commandId: CommandId.make("quota:release-prepared"),
+            threadId: childThreadId,
+            runId: preparingRun.id,
+          });
+          yield* eventSink.stream({ afterSequence, eventType: "run.created" }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.created" &&
+                event.threadId === threadId &&
+                event.payload.ordinal === 2 &&
+                event.payload.status === "queued",
+            ),
+            Stream.runHead,
+          );
+        }
+        yield* Deferred.succeed(releaseParent, undefined);
+        yield* waitForParentRun(1);
+        yield* Deferred.succeed(parentEnded, undefined);
+        yield* waitForParentRun(2);
+        if (wakeFails) {
+          yield* eventSink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "subagent.updated" &&
+                event.threadId === threadId &&
+                event.payload.completionDelivery?.state === "delivered",
+            ),
+            Stream.runHead,
+          );
+        }
+        yield* worker.drain();
+
+        const parent = yield* orchestrator.getThreadProjection(threadId);
+        const [task] = parent.subagents;
+        assert.isDefined(task);
+        const child = yield* orchestrator.getThreadProjection(task!.childThreadId!);
+        const target = selections[expectedChild];
+        const turns = yield* Ref.get(capturedTurns);
+        const childTurns = turns.filter((turn) => turn.threadId === child.thread.id);
+        const parentTurns = turns.filter((turn) => turn.threadId === threadId);
+        const [initial, resumed] = child.runs;
+        assert.deepEqual(
+          childTurns.map((turn) => turn.modelSelection.instanceId),
+          retries ? [source.instanceId, target.instanceId] : [target.instanceId],
+        );
+        assert.lengthOf(child.runs, retries ? 2 : 1);
+        assert.equal(initial?.status, retries || !enabled ? "failed" : "completed");
+        if (retries) {
+          assert.equal(resumed?.status, "completed");
+          assert.equal(resumed?.providerFallbackOfRunId, initial?.id);
+          assert.equal(childTurns[1]?.nativeThreadId, childTurns[0]?.nativeThreadId);
+          assert.equal(
+            child.messages.find((message) => message.id === resumed?.userMessageId)?.text,
+            childTask,
+          );
+        } else if (expectedChild !== "source") {
+          assert.equal(initial?.codexQuotaPoolFromInstanceId, source.instanceId);
+          assert.isUndefined(initial?.providerFallbackOfRunId);
+        }
+        assert.equal(task?.status, enabled ? "completed" : "failed");
+        if (enabled) assert.equal(task?.result, childResult);
+        if (preparesWorkspace) {
+          assert.equal(initial?.id, preparingRunId);
+          assert.equal(initial?.providerInstanceId, pool.instanceId);
+          assert.equal(task?.id, preparingTaskId);
+          assert.equal(task?.providerInstanceId, pool.instanceId);
+          assert.deepEqual(task?.modelSelection, pool);
+          const taskItem = parent.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === task.id,
+          );
+          assert.equal(
+            taskItem?.type === "subagent" ? taskItem.providerInstanceId : undefined,
+            pool.instanceId,
+          );
+          assert.deepEqual(
+            parent.messages.find((message) => message.id === parent.runs[1]?.userMessageId)
+              ?.delegatedCompletion?.taskIds,
+            [task.id],
+          );
+        }
+        const wake = parent.runs[1];
+        const preemptedWake = enabled && !wakeFails;
+        assert.equal(wake?.status, wakeFails ? "failed" : "completed");
+        assert.include(parentTurns[1]?.text, enabled ? childResult : "Test quota exhausted");
+        assert.deepEqual(
+          parentTurns.map((turn) => turn.modelSelection.instanceId),
+          [
+            source.instanceId,
+            preemptedWake ? pool.instanceId : source.instanceId,
+            ...(wakeFails ? [pool.instanceId] : []),
+          ],
+        );
+        assert.equal(
+          wake?.codexQuotaPoolFromInstanceId,
+          preemptedWake ? source.instanceId : undefined,
+        );
+        assert.equal(parentTurns[1]?.nativeThreadId, parentTurns[0]?.nativeThreadId);
+        if (wakeFails) {
+          const resumedWake = parent.runs[2];
+          assert.equal(resumedWake?.status, "completed");
+          assert.equal(resumedWake?.providerFallbackOfRunId, wake?.id);
+          assert.equal(resumedWake?.userMessageId, wake?.userMessageId);
+          assert.equal(parentTurns[2]?.nativeThreadId, parentTurns[0]?.nativeThreadId);
+          assert.include(parentTurns[2]?.text, childResult);
+          assert.deepEqual(
+            parent.messages.find((message) => message.id === resumedWake?.userMessageId)
+              ?.delegatedCompletion?.taskIds,
+            [task.id],
+          );
         }
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(
             {
-              name: "quota-fallback",
+              name: "codex-quota-pool",
               runtimePolicyOverride: {
                 cwd,
                 approvalPolicy: "never",
@@ -7532,36 +7756,150 @@ it.live.each([
             },
             registry,
             {
+              runContinuationWorker: true,
+              liveProviders: Ref.get(liveUsage).pipe(
+                Effect.map((usage) => [
+                  createProvider(source, usage),
+                  createProvider(pool, 5),
+                  createProvider(manualTarget, 70),
+                ]),
+              ),
               settingsOverrides: {
-                providerFallbackEnabled: enabled,
-                providerFallbackChains:
-                  chain === "empty"
-                    ? {}
-                    : {
-                        [CODEX_MODEL_SELECTION.instanceId]: [
-                          chain === "available"
-                            ? target.instanceId
-                            : ProviderInstanceId.make("missing-provider"),
-                        ],
-                      },
-                providerInstances: { [target.instanceId]: { driver: "codex", enabled: true } },
-              },
-              wrapEventStream: (stream) => (input) => {
-                const events = stream(input);
-                // Let the browser see the committed failure before the server reaction receives it.
-                return clientAutoSwitch && input?.eventType === "run.updated"
-                  ? events.pipe(
-                      Stream.tap(({ event }) =>
-                        event.type === "run.updated" && event.payload.status === "failed"
-                          ? Deferred.await(releaseFallbackReaction)
-                          : Effect.void,
-                      ),
-                    )
-                  : events;
+                ...(enabled ? {} : { codexQuotaPoolEnabled: false }),
+                ...(usedPercent === 75 ? { codexQuotaPoolThreshold: 70 } : {}),
+                providerFallbackEnabled: manual,
+                providerFallbackChains: manual
+                  ? { [source.instanceId]: [manualTarget.instanceId] }
+                  : {},
+                providerInstances: {
+                  [pool.instanceId]: { driver: "codex", enabled: true },
+                  [manualTarget.instanceId]: { driver: "codex", enabled: true },
+                },
               },
             },
           ),
         ),
       );
     }).pipe(Effect.scoped),
+);
+
+it.effect("continues a mentioned assistant through a Codex quota switch", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("codex-assistant-quota");
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const source = CODEX_MODEL_SELECTION;
+    const backup = { ...source, instanceId: ProviderInstanceId.make("codex-assistant-backup") };
+    const defaultSelection = { ...source, model: "thread-default" };
+    const assistantId = ThreadId.make("quota-specialist-assistant");
+    const profile = {
+      kind: "assistant",
+      role: "Research",
+      instructions: "Cite each source.",
+    } as const;
+    const adapters = ProviderAdapterRegistry.layerFromAdapters(
+      [source, backup].map((modelSelection) =>
+        makeTestAdapter({
+          instanceId: modelSelection.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection,
+          responseByRunOrdinal: { 2: "Research complete" },
+          capturedTurns,
+          ...(modelSelection === source
+            ? {
+                failedRunOrdinals: new Set([1]),
+                failure: makeProviderFailure({
+                  class: "usage_limit",
+                  message: "Test quota exhausted",
+                }),
+              }
+            : {}),
+        }),
+      ),
+    );
+    const now = yield* DateTime.now;
+    const liveProviders = [source, backup].map((selection): ServerProvider => ({
+      instanceId: selection.instanceId,
+      driver: CODEX_DRIVER,
+      continuation: { groupKey: "codex:assistant" },
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [{ slug: source.model, name: source.model, isCustom: false, capabilities: null }],
+      slashCommands: [],
+      skills: [],
+    }));
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      for (const id of [threadId, assistantId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`quota-assistant:create:${id}`),
+          threadId: id,
+          projectId,
+          title: id === assistantId ? "Researcher" : "Source",
+          modelSelection: id === assistantId ? source : defaultSelection,
+          ...(id === assistantId ? { assistantProfile: profile } : {}),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      const afterSequence = yield* eventSink.latestSequence();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("quota-assistant:send"),
+        threadId,
+        messageId: MessageId.make("quota-assistant:message"),
+        text: `@bot:${assistantId} Find the report`,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* eventSink.stream({ afterSequence, eventType: "run.updated" }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.threadId === threadId &&
+            event.payload.ordinal === 2 &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
+      yield* worker.drain();
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const [failed, retried] = projection.runs;
+      assert.equal(failed?.status, "failed");
+      assert.deepEqual(failed?.modelSelection, source);
+      assert.deepEqual(retried?.modelSelection, backup);
+      assert.equal(retried?.providerFallbackOfRunId, failed?.id);
+      assert.deepEqual(retried?.respondingAssistant, failed?.respondingAssistant);
+      assert.equal(retried?.respondingAssistant?.threadId, assistantId);
+      assert.deepEqual(projection.thread.modelSelection, defaultSelection);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(assistantId)).runs, 0);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "codex-assistant-quota", runtimePolicyOverride: { cwd } },
+          adapters,
+          {
+            runContinuationWorker: true,
+            liveProviders: Effect.succeed(liveProviders),
+            settingsOverrides: {
+              providerInstances: { [backup.instanceId]: { driver: "codex", enabled: true } },
+            },
+          },
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
 );

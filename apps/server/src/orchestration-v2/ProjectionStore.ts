@@ -692,6 +692,11 @@ export interface ProjectionStoreV2Shape {
   readonly findThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
+  readonly getCodexQuotaPoolBlocks: (
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    now: DateTime.Utc,
+    recoveredAtByInstance?: ReadonlyMap<ProviderInstanceId, string>,
+  ) => Effect.Effect<ReadonlySet<ProviderInstanceId>, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -5057,6 +5062,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : new ProjectionStoreReadError({ threadId, cause }),
           ),
         ),
+    );
+
+    const getCodexQuotaPoolBlocks = Effect.fn("ProjectionStore.getCodexQuotaPoolBlocks")(
+      function* (
+        instanceIds: ReadonlyArray<ProviderInstanceId>,
+        now: DateTime.Utc,
+        recoveredAtByInstance?: ReadonlyMap<ProviderInstanceId, string>,
+      ) {
+        if (instanceIds.length === 0) return new Set<ProviderInstanceId>();
+        const rows = yield* sql<{
+          readonly provider_instance_id: string;
+          readonly completed_at: string;
+          readonly reset_at: unknown;
+        }>`
+          WITH latest_quota_results AS (
+            SELECT run.provider_instance_id, run.status, run.completed_at,
+              json_extract(item.payload_json, '$.failure.resetAt') AS reset_at,
+              ROW_NUMBER() OVER (
+                PARTITION BY run.provider_instance_id
+                ORDER BY run.completed_at DESC, run.ordinal DESC, run.run_id DESC
+              ) AS result_rank
+            FROM orchestration_v2_projection_runs run
+            LEFT JOIN orchestration_v2_projection_turn_items item ON
+              run.status = 'failed' AND item.turn_item_id = (
+                SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+                WHERE error.thread_id = run.thread_id AND error.run_id = run.run_id
+                  AND error.type = 'error' AND error.status = 'failed'
+                  AND error.node_id IS CASE WHEN json_valid(run.payload_json)
+                    THEN json_extract(run.payload_json, '$.rootNodeId') END
+                ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+                LIMIT 1
+              )
+            WHERE run.provider_instance_id IN (SELECT value FROM json_each(${encodeIdList(instanceIds)}))
+              AND run.completed_at IS NOT NULL
+              AND (run.status = 'completed' OR CASE WHEN json_valid(item.payload_json)
+                THEN json_extract(item.payload_json, '$.failure.class') = 'usage_limit' END)
+          )
+          SELECT provider_instance_id, completed_at, reset_at FROM latest_quota_results
+          WHERE result_rank = 1 AND status = 'failed'
+        `;
+        const nowMs = DateTime.toEpochMillis(now);
+        return new Set(
+          rows.flatMap(({ provider_instance_id, completed_at, reset_at }) => {
+            const instanceId = ProviderInstanceId.make(provider_instance_id);
+            const reset = typeof reset_at === "string" ? Date.parse(reset_at) : Number.NaN;
+            if (Number.isFinite(reset)) return reset > nowMs ? [instanceId] : [];
+            const recoveredAt = recoveredAtByInstance?.get(instanceId);
+            return recoveredAt !== undefined && Date.parse(recoveredAt) > Date.parse(completed_at)
+              ? []
+              : [instanceId];
+          }),
+        );
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
@@ -10142,6 +10201,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
+      getCodexQuotaPoolBlocks: readOnReader(getCodexQuotaPoolBlocks),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),

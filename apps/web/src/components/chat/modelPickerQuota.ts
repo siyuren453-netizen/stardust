@@ -5,6 +5,7 @@ import type {
   UsageProviderKind,
 } from "@t3tools/contracts";
 import type { ModelThroughputTotals } from "@t3tools/shared/usageMerge";
+import { quotaReadingStale } from "@t3tools/shared/usageLimits";
 import { DEFAULT_QUOTA_PREFERENCES, quotaState, quotaWindow } from "../usage/quotaTopbarModel";
 
 /** Minimum completed turns required before a model can earn the "Ultrafast" tag. */
@@ -85,6 +86,7 @@ export function modelPickerQuotaInfo(
   now: number,
 ): ModelPickerQuotaInfo | null {
   const limits = provider.usageLimits;
+  if (limits?.unavailable || quotaReadingStale(limits, now)) return null;
   const account = {
     id: "",
     driver: provider.driver,
@@ -95,10 +97,10 @@ export function modelPickerQuotaInfo(
     alias: "",
     limits,
     connected: true,
-    failed: !!limits?.unavailable,
+    failed: false,
   };
   const status = quotaState(account, quotaWindow(account, DEFAULT_QUOTA_PREFERENCES), now);
-  if (limits?.unavailable || status.state !== "current" || status.remaining === null) return null;
+  if (status.state !== "current" || status.remaining === null) return null;
   return {
     label: uiText("{remaining}% left", { remaining: status.remaining }),
     low: status.remaining < 15,

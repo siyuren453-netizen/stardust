@@ -1598,6 +1598,8 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+const CodexQuotaPoolThreshold = Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 100 }));
+
 export const ServerSettings = Schema.Struct({
   memory: Schema.optionalKey(MemoryState),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -1703,6 +1705,10 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  codexQuotaPoolEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  codexQuotaPoolThreshold: CodexQuotaPoolThreshold.pipe(
+    Schema.withDecodingDefault(Effect.succeed(90)),
+  ),
   providerFallbackEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   providerFallbackChains: Schema.Record(ProviderInstanceId, Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2183,6 +2189,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  codexQuotaPoolEnabled: Schema.optionalKey(Schema.Boolean),
+  codexQuotaPoolThreshold: Schema.optionalKey(CodexQuotaPoolThreshold),
   providerFallbackEnabled: Schema.optionalKey(Schema.Boolean),
   providerFallbackChains: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.Array(ProviderInstanceId)),

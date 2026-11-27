@@ -111,7 +111,7 @@ it("groups Codex accounts and keeps shared and account-only models selectable", 
   const picker = (locked = false) => (
     <ProviderModelPicker
       environmentId={null}
-      codexPoolThreadKey="test-thread"
+      groupCodexAccounts
       activeInstanceId={primary!.instanceId}
       model={shared.slug}
       lockedProvider={locked ? primary!.driverKind : null}

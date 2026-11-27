@@ -12,7 +12,6 @@ import { SettingsRow, SettingsSection } from "../components/settings/settingsLay
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
-  CODEX_AUTO_SWITCH_STORAGE_KEY,
   MODEL_EFFORT_MEMORY_STORAGE_KEY,
   applyConfigBackupImport,
   exportPersonalConfigBackup,
@@ -35,7 +34,6 @@ import { WORKSPACE_SPACES_STORAGE_KEY } from "./workspaceSpaces";
 const CONFIG_KEY_LABELS: Record<BackupConfigKey, VialTranslateCopyKey> = {
   [PERSONAL_PREFERENCES_STORAGE_KEY]: "Config personal preferences",
   [PET_PREFERENCES_STORAGE_KEY]: "Config pixel pet",
-  [CODEX_AUTO_SWITCH_STORAGE_KEY]: "Config codex auto switch",
   [MODEL_EFFORT_MEMORY_STORAGE_KEY]: "Config model effort memory",
   [THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY]: "Config thought translator",
   [SPLIT_WORKBENCH_STORAGE_KEY]: "Config split workbench",

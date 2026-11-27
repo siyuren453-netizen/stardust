@@ -9654,6 +9654,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const now = yield* DateTime.now;
       const later = DateTime.add(now, { minutes: 1 });
       const projectId = ProjectId.make("project:projection-session-error-lookup");
+      const providerInstanceId = ProviderInstanceId.make("codex-projection-session-error-lookup");
+      const selection = { ...modelSelection, instanceId: providerInstanceId };
       const attachErroredSession = Effect.fnUntraced(function* (
         name: string,
         lastError: string,
@@ -9672,7 +9674,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             projectId,
             title: name,
             providerInstanceId,
-            modelSelection,
+            modelSelection: selection,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
@@ -9722,6 +9724,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const threadId = yield* attachErroredSession("own", failure.message, now);
       const runId = RunId.make("run:projection-session-error-lookup:own");
       const rootNodeId = NodeId.make("node:projection-session-error-lookup:own");
+      const limitedRun = {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection: selection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("message:projection-session-error-lookup:own"),
+        rootNodeId,
+        activeAttemptId: null,
+        status: "failed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      } as const;
       yield* projectionStore.apply({
         id: EventId.make("event:projection-session-error-lookup:own:run"),
         type: "run.created",
@@ -9731,25 +9750,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         driver,
         providerInstanceId,
         occurredAt: now,
-        payload: {
-          id: runId,
-          threadId,
-          ordinal: 1,
-          providerInstanceId,
-          modelSelection,
-          providerThreadId: null,
-          userMessageId: MessageId.make("message:projection-session-error-lookup:own"),
-          rootNodeId,
-          activeAttemptId: null,
-          status: "failed",
-          requestedAt: now,
-          startedAt: now,
-          completedAt: now,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
+        payload: limitedRun,
       });
-      yield* projectionStore.apply({
+      const limitError = {
         id: EventId.make("event:projection-session-error-lookup:own:error"),
         type: "turn-item.updated",
         threadId,
@@ -9772,7 +9775,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           type: "error",
           failure,
         },
-      });
+      } as const;
+      yield* projectionStore.apply(limitError);
       for (let index = 0; index < 24; index++) {
         yield* attachErroredSession(`other-${index}`, "other session failed", later);
       }
@@ -9827,6 +9831,61 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           assert.include(errorLookup, "(thread_id=? AND run_id=? AND node_id=?)");
         }
       }
+
+      const otherThreadId = yield* attachErroredSession("other-run", "other session failed", later);
+      const otherRun = {
+        ...limitedRun,
+        id: RunId.make("run:projection-session-error-lookup:other-run"),
+        threadId: otherThreadId,
+        userMessageId: MessageId.make("message:projection-session-error-lookup:other-run"),
+        rootNodeId: NodeId.make("node:projection-session-error-lookup:other-run"),
+      };
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-session-error-lookup:other-run:started"),
+        type: "run.created",
+        threadId: otherThreadId,
+        occurredAt: now,
+        payload: { ...otherRun, status: "running", completedAt: null },
+      });
+      const blocked = yield* projectionStore.getCodexQuotaPoolBlocks([providerInstanceId], later);
+      assert.deepStrictEqual(blocked, new Set([providerInstanceId]));
+      const expired = yield* projectionStore.getCodexQuotaPoolBlocks(
+        [providerInstanceId],
+        DateTime.makeUnsafe(failure.resetAt),
+      );
+      assert.equal(expired.size, 0);
+      const { resetAt: _resetAt, ...failureWithoutReset } = failure;
+      yield* projectionStore.apply({
+        ...limitError,
+        id: EventId.make("event:projection-session-error-lookup:own:error-without-reset"),
+        payload: { ...limitError.payload, failure: failureWithoutReset },
+      });
+      assert.deepStrictEqual(
+        yield* projectionStore.getCodexQuotaPoolBlocks(
+          [providerInstanceId],
+          later,
+          new Map([[providerInstanceId, DateTime.formatIso(now)]]),
+        ),
+        new Set([providerInstanceId]),
+      );
+      assert.equal(
+        (yield* projectionStore.getCodexQuotaPoolBlocks(
+          [providerInstanceId],
+          later,
+          new Map([[providerInstanceId, DateTime.formatIso(later)]]),
+        )).size,
+        0,
+      );
+
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-session-error-lookup:other-run:completed"),
+        type: "run.updated",
+        threadId: otherThreadId,
+        occurredAt: later,
+        payload: { ...otherRun, status: "completed", completedAt: later },
+      });
+      const recovered = yield* projectionStore.getCodexQuotaPoolBlocks([providerInstanceId], later);
+      assert.equal(recovered.size, 0);
     }),
   );
 

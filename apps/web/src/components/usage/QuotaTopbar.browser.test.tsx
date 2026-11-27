@@ -16,7 +16,6 @@ import {
   type QuotaAccount,
   type QuotaPreferences,
 } from "./quotaTopbarModel";
-import { DEFAULT_CODEX_AUTO_SWITCH_CONFIG } from "../../custom/codexAutoSwitch";
 
 const now = Date.parse("2026-10-24T12:00:00Z");
 const accounts: readonly QuotaAccount[] = ["Codex", "Claude", "Gemini", "Cursor", "Grok"].map(
@@ -517,6 +516,7 @@ it("opens the Codex pool from the two-window chip and keeps the narrow quota ent
     displayName,
     driver: ProviderDriverKind.make("codex"),
     enabled: true,
+    continuation: { groupKey: "shared-codex" },
     installed: true,
     version: null,
     status: "ready" as const,
@@ -539,7 +539,7 @@ it("opens the Codex pool from the two-window chip and keeps the narrow quota ent
       ],
     ]),
     environmentId,
-    DEFAULT_CODEX_AUTO_SWITCH_CONFIG,
+    providers[0]!.instanceId,
     now,
   )!;
   const view = (width: number) => (

@@ -1143,6 +1143,7 @@ export function EnvironmentProviderSettings({
       </SettingsSection>
       <ProviderFallbackSettings
         settings={settings}
+        providers={serverProviders}
         instances={rows.map((row) => {
           const instance = row.explicitInstance ?? { driver: row.driver };
           return { instanceId: row.instanceId, instance, label: providerInstanceName(instance) };

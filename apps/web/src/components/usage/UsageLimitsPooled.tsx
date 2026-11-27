@@ -29,6 +29,7 @@ import {
 } from "./usageResetCreditPresentation";
 import { t3LimitWindows } from "./usageQuotaPresentation";
 import { uiText as copy } from "~/i18n";
+import { codexQuotaBlockCopy, useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { UsageResetTimeline } from "./UsageResetTimeline";
 import { StardustOrbitMeter, gapText, healthSentence } from "./UsageLimitsHealth";
 import {
@@ -1138,6 +1139,7 @@ function PoolSection({
   readonly previewAffectedWindowIds?: ReadonlySet<string> | undefined;
 }) {
   const uiText = useUiText();
+  const codexText = useCodexSwitchText();
   const apple = useAppleMaterialTheme();
   const color = barColor(pool.driver);
   const label = title;
@@ -1145,6 +1147,19 @@ function PoolSection({
   const fullLabel =
     pool.id === undefined || label === driverLabel ? label : `${label} · ${driverLabel}`;
   const windows = t3LimitWindows(pool);
+  const blockedRows = pool.accounts.flatMap((account) => {
+    const blocked = codexQuotaBlockCopy(account.limits);
+    return blocked
+      ? [
+          <div key={account.key} className="flex flex-wrap justify-between gap-x-2 text-xs">
+            <AccountName account={account} />
+            <span className="text-destructive">{codexText(blocked)}</span>
+          </div>,
+        ]
+      : [];
+  });
+  const blockedAccounts =
+    blockedRows.length > 0 ? <div className="space-y-1">{blockedRows}</div> : null;
   const state = quotaForecastState(
     windows.flatMap((w) => w.members.map((m) => m.window)),
     now,
@@ -1178,6 +1193,7 @@ function PoolSection({
           onHoverStart={onHoverStart}
           onHoverEnd={onHoverEnd}
           previewAffectedWindowIds={previewAffectedWindowIds}
+          blockedAccounts={blockedAccounts}
         >
           {totalCredits > 0 && onToggleResetTray ? (
             <button
@@ -1231,6 +1247,7 @@ function PoolSection({
           </span>
         ) : null}
       </h2>
+      {blockedAccounts}
       {pool.accounts.map((account) =>
         account.redeem &&
         (account.limits.resetCredits?.availableCount ?? 0) > 0 &&
@@ -1403,7 +1420,12 @@ export function UsageLimitsPooled({
   const [selectedResetChoiceKey, setSelectedResetChoiceKey] = useState<string | null>(null);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const collected = collectLimitPools(collectLimitAccounts(presentations), now, {
+  const accounts = collectLimitAccounts(presentations).map((account) =>
+    codexQuotaBlockCopy(account.limits)
+      ? { ...account, limits: { ...account.limits, windows: [] } }
+      : account,
+  );
+  const collected = collectLimitPools(accounts, now, {
     separateDrivers: SEPARATE_LIMIT_DRIVERS,
   });
   const titles = limitPoolTitles(collected);

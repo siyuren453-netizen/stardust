@@ -3,10 +3,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { collectLimitAccounts, collectLimitPools, limitPoolId } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_CODEX_AUTO_SWITCH_CONFIG } from "../../custom/codexAutoSwitch";
 import {
   CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
@@ -14,6 +14,7 @@ import {
   mergeCodexQuotaPins,
   quotaAccounts,
   createQuotaAccountsSelector,
+  createQuotaTopbarSelector,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -58,11 +59,20 @@ function provider(overrides: Partial<ServerProvider> = {}): ServerProvider {
     ...overrides,
   };
 }
-function present(providers: readonly ServerProvider[], phase = "connected", environment = "env") {
+function present(
+  providers: readonly ServerProvider[],
+  phase = "connected",
+  environment = "env",
+  settings?: Pick<ServerSettings, "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold">,
+) {
   return new Map([
     [
       EnvironmentId.make(environment),
-      { entry: { target: { label: "Test" } }, connection: { phase }, serverConfig: { providers } },
+      {
+        entry: { target: { label: "Test" } },
+        connection: { phase },
+        serverConfig: { providers, ...(settings ? { settings } : {}) },
+      },
     ],
   ]);
 }
@@ -72,6 +82,7 @@ describe("quota topbar data", () => {
       const original = provider({
         instanceId: ProviderInstanceId.make(id),
         auth: { status: "authenticated", email: `${id}@example.invalid` },
+        continuation: { groupKey: "shared-codex" },
       });
       return {
         ...original,
@@ -89,6 +100,7 @@ describe("quota topbar data", () => {
     const stale = login("stale", 0, 0);
     const failed = login("failed", 0, 0);
     const excluded = login("excluded", 0, 0);
+    const blocked = login("blocked", 5, 5);
     const poolMembers = [
       first,
       second,
@@ -97,22 +109,34 @@ describe("quota topbar data", () => {
         ...failed,
         usageLimits: { ...failed.usageLimits, unavailable: { reason: "probeFailed" as const } },
       },
-      excluded,
+      { ...excluded, continuation: { groupKey: "other-codex" } },
+      {
+        ...blocked,
+        usageLimits: {
+          ...blocked.usageLimits,
+          access: { status: "creditsDepleted" as const, checkedAt: blocked.usageLimits.checkedAt },
+        },
+      },
     ];
     const presentations = present(poolMembers);
-    const config = {
-      ...DEFAULT_CODEX_AUTO_SWITCH_CONFIG,
-      poolInstanceIds: poolMembers.slice(0, -1).map((entry) => entry.instanceId),
-    };
-    const pool = codexQuotaPool(presentations, EnvironmentId.make("env"), config, now)!;
+    const environmentId = EnvironmentId.make("env");
+    const pool = codexQuotaPool(presentations, environmentId, first.instanceId, now)!;
     expect(pool.account.limits?.windows.map((window) => window.usedPercent)).toEqual([30, 50]);
-    expect(pool.accounts.map(({ health }) => health.quotaKnown)).toEqual([
-      true,
-      true,
-      false,
-      false,
-      true,
-    ]);
+    expect(pool.accounts.map(({ windows }) => windows.length)).toEqual([2, 2, 0, 0, 2, 0]);
+    expect(
+      pool.accounts.find(({ provider }) => provider.instanceId === excluded.instanceId)?.inPool,
+    ).toBe(false);
+    expect(
+      pool.accounts.find(({ provider }) => provider.instanceId === blocked.instanceId)?.blocked,
+    ).toBe("Credits exhausted");
+    const select = createQuotaTopbarSelector();
+    const selected = select(presentations);
+    const settings = { codexQuotaPoolEnabled: false, codexQuotaPoolThreshold: 95 } as const;
+    const changed = select(present(poolMembers, "connected", "env", settings));
+    expect(changed.accounts).toBe(selected.accounts);
+    expect(
+      codexQuotaPool(changed.presentations, environmentId, first.instanceId, now)?.settings,
+    ).toEqual(settings);
     const raw = quotaAccounts(presentations);
     const preferences = mergeCodexQuotaPins(
       {
@@ -124,7 +148,7 @@ describe("quota topbar data", () => {
     );
     expect(quotaPins(preferences, [pool.account])).toEqual([CODEX_QUOTA_POOL_ID, "other"]);
     expect(
-      codexQuotaPool(present(poolMembers, "disconnected"), EnvironmentId.make("env"), config, now)
+      codexQuotaPool(present(poolMembers, "disconnected"), environmentId, first.instanceId, now)
         ?.account.limits,
     ).toBeUndefined();
     const expired = {
@@ -137,9 +161,32 @@ describe("quota topbar data", () => {
         })),
       },
     };
-    expect(codexQuotaPool(present([expired]), null, config, now)?.account.limits).toBeUndefined();
+    expect(
+      codexQuotaPool(present([expired]), null, undefined, now)?.account.limits,
+    ).toBeUndefined();
   });
 
+  it.each([true, false])(
+    "keeps a blocked account visible without advertising quota (windows: %s)",
+    (hasWindows) => {
+      const original = provider();
+      const limits = original.usageLimits!;
+      const [account] = quotaAccounts(
+        present([
+          provider({
+            usageLimits: {
+              ...limits,
+              windows: hasWindows ? limits.windows : [],
+              access: { status: "creditsDepleted", checkedAt: limits.checkedAt },
+            },
+          }),
+        ]),
+      );
+      expect(account?.limits?.access?.status).toBe("creditsDepleted");
+      expect(quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES)).toBeNull();
+      expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, [account!])).toEqual([account!.id]);
+    },
+  );
   it("ignores provider probes/catalogs but refreshes quota, account and connection changes", () => {
     const select = createQuotaAccountsSelector();
     const original = provider();

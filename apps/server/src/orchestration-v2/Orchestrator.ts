@@ -1,5 +1,8 @@
 import { isProviderCommand } from "./runOutput.ts";
 import {
+  attemptedFallbackInstanceIds,
+  codexQuotaPoolMembers,
+  codexQuotaPoolStartCandidates,
   providerFallbackCandidates,
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
@@ -85,6 +88,7 @@ import {
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
   type ProviderSessionId,
+  type ServerSettings as ServerSettingsValue,
   RunId,
   RuntimeMode,
   ThreadLinkedPullRequest,
@@ -1138,6 +1142,17 @@ function queueTailModelSelection(
   );
 }
 
+function fallbackMatchesThreadSelection(
+  thread: OrchestrationV2AppThread,
+  run: OrchestrationV2Run,
+): boolean {
+  return (
+    run.respondingAssistant !== undefined ||
+    (thread.providerInstanceId === run.providerInstanceId &&
+      modelSelectionsEqual(thread.modelSelection, run.modelSelection))
+  );
+}
+
 /**
  * The provider's latest run stopped on its usage limit and nothing ran after it.
  * With `now` (automatic starts), a run on another provider since does not lift
@@ -1728,6 +1743,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
   const usageProtection = Option.getOrUndefined(
     yield* Effect.serviceOption(ClaudeUsageProtection.ClaudeUsageProtection),
   );
@@ -2575,6 +2593,143 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const codexQuotaPoolContext = Effect.fn("Orchestrator.codexQuotaPoolContext")(function* (
+    settings: ServerSettingsValue,
+    thread: OrchestrationV2AppThread,
+    source: ProviderInstanceId,
+    manualCandidates: ReadonlyArray<ProviderInstanceId> = [],
+  ) {
+    const providers = yield* providerRegistry?.getProviders ?? Effect.succeed([]);
+    const candidates = settings.codexQuotaPoolEnabled
+      ? codexQuotaPoolMembers(source, providers).filter((instanceId) =>
+          resolveProjectProviderInstanceEnabled(settings, thread.projectId, instanceId),
+        )
+      : [];
+    const now = yield* DateTime.now;
+    const codexManualCandidates = settings.codexQuotaPoolEnabled
+      ? manualCandidates.filter((id) =>
+          providers.some((provider) => provider.instanceId === id && provider.driver === "codex"),
+        )
+      : [];
+    const alternatives = new Set([...candidates, ...codexManualCandidates]);
+    const blockedInstanceIds =
+      alternatives.size === 0
+        ? new Set<ProviderInstanceId>()
+        : yield* projectionStore.getCodexQuotaPoolBlocks(
+            [source, ...alternatives],
+            now,
+            new Map(
+              providers.flatMap((provider) => {
+                const access = provider.usageLimits?.access;
+                return access?.status === "allowed"
+                  ? [[provider.instanceId, access.checkedAt]]
+                  : [];
+              }),
+            ),
+          );
+    return { providers, candidates, now: DateTime.toEpochMillis(now), blockedInstanceIds };
+  });
+
+  const selectCodexQuotaPoolAccount = Effect.fn("Orchestrator.selectCodexQuotaPoolAccount")(
+    function* (
+      settings: ServerSettingsValue,
+      thread: OrchestrationV2AppThread,
+      source: ModelSelection,
+    ) {
+      if (!settings.codexQuotaPoolEnabled || providerRegistry === undefined) return source;
+      const context = yield* codexQuotaPoolContext(settings, thread, source.instanceId);
+      const ranked = codexQuotaPoolStartCandidates({
+        ...context,
+        sourceInstanceId: source.instanceId,
+        threshold: settings.codexQuotaPoolThreshold,
+      });
+      for (const instanceId of ranked) {
+        const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
+        if (Option.isNone(adapter)) continue;
+        const model = providerFallbackModelSelection(
+          instanceId,
+          source,
+          true,
+          context.providers.find((provider) => provider.instanceId === instanceId)?.models,
+        );
+        if (model !== null) return model;
+      }
+      return source;
+    },
+  );
+
+  const fallbackCandidatesForRun = Effect.fn("Orchestrator.fallbackCandidatesForRun")(function* (
+    settings: ServerSettingsValue,
+    projection: OrchestrationV2ThreadProjection,
+    source: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage,
+  ) {
+    const manualCandidates =
+      message.notification === undefined && message.idleCompaction === undefined
+        ? providerFallbackCandidates(settings, source, projection.runs)
+        : [];
+    const context = yield* codexQuotaPoolContext(
+      settings,
+      projection.thread,
+      source.providerInstanceId,
+      manualCandidates,
+    );
+    const manual = rankCodexFallbackCandidates({
+      ...context,
+      sourceInstanceId: source.providerInstanceId,
+      candidates: manualCandidates.filter((id) => !context.blockedInstanceIds.has(id)),
+    });
+    const { attempted, root } = attemptedFallbackInstanceIds(source, projection.runs);
+    const automatic =
+      root === null
+        ? []
+        : rankCodexFallbackCandidates({
+            ...context,
+            sourceInstanceId: source.providerInstanceId,
+            candidates: context.candidates.filter((id) => !context.blockedInstanceIds.has(id)),
+            attemptedInstanceIds: attempted,
+          });
+    return [...new Set([...manual, ...automatic])];
+  });
+
+  const providerFallbackNotice = (
+    run: OrchestrationV2Run,
+    from: ProviderInstanceId,
+    settings: ServerSettingsValue,
+    now: DateTime.Utc,
+  ) => {
+    const label = (id: ProviderInstanceId) => settings.providerInstances[id]?.displayName ?? id;
+    return {
+      type: "turn-item.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`turn-item:provider-fallback:${run.id}`),
+        threadId: run.threadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: run.ordinal * 100 - 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "system_notice",
+        message:
+          run.providerFallbackOfRunId === undefined
+            ? `已从 ${label(from)} 自动切换到 ${label(run.providerInstanceId)}`
+            : `${label(from)} 额度已用完或触发限流，已自动切到 ${label(run.providerInstanceId)}`,
+      },
+    } satisfies Omit<Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>, "id">;
+  };
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -2644,11 +2799,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const requestedSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const modelSelection =
+        queuedMessage === undefined || isBufferedProviderNotification(queuedMessage)
+          ? requestedSelection
+          : yield* selectCodexQuotaPoolAccount(settings, projection.thread, requestedSelection);
+      const switchedAccount = requestedSelection.instanceId !== modelSelection.instanceId;
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
+        ...(switchedAccount ? { codexQuotaPoolFromInstanceId: requestedSelection.instanceId } : {}),
       };
       if (
         usageProtection &&
@@ -2686,7 +2848,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun.startedAt === null &&
         failedRun.workspacePreparation?.type === "worktree" &&
         projection.thread.worktreePath === null;
-      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
       const projectOverride =
         settings.projectSettingsOverrides[projection.thread.projectId]?.providerInstances?.[
           queuedRun.providerInstanceId
@@ -3470,6 +3631,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: startingRun,
           },
+          ...(switchedAccount
+            ? [providerFallbackNotice(startingRun, requestedSelection.instanceId, settings, now)]
+            : []),
         ],
         [
           ...sessionsToDetach.map((session) => ({
@@ -7415,16 +7579,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    const fallbackSource =
+      command.providerFallbackOfRunId === undefined
+        ? undefined
+        : projection.runs.find((run) => run.id === command.providerFallbackOfRunId);
     if (command.providerFallbackOfRunId !== undefined) {
-      const source = projection.runs.find((run) => run.id === command.providerFallbackOfRunId);
+      const source = fallbackSource;
+      const sourceMessage = projection.messages.find(
+        (message) => message.id === source?.userMessageId,
+      );
       const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
       if (
         source === undefined ||
+        sourceMessage === undefined ||
         source.status !== "failed" ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
-        projection.thread.providerInstanceId !== source.providerInstanceId ||
-        !modelSelectionsEqual(projection.thread.modelSelection, source.modelSelection) ||
+        !fallbackMatchesThreadSelection(projection.thread, source) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
@@ -7437,9 +7608,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.thread.projectId,
           command.modelSelection.instanceId,
         ) ||
-        !providerFallbackCandidates(settings, source, projection.runs).includes(
-          command.modelSelection.instanceId,
-        ) ||
+        !(yield* fallbackCandidatesForRun(settings, projection, source, sourceMessage).pipe(
+          mapDispatchError(command),
+        )).includes(command.modelSelection.instanceId) ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       )
         return yield* new OrchestratorDispatchError({
@@ -7768,7 +7939,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     const mention =
-      command.createdBy === "user" && command.context?.guest === undefined
+      fallbackSource === undefined &&
+      command.createdBy === "user" &&
+      command.context?.guest === undefined
         ? assistantMentionAtStart(command.text)
         : null;
     const mentionedThread = mention === null ? null : yield* findThread(mention.threadId);
@@ -7793,13 +7966,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const respondingAssistant =
-      mentionedThread?.assistantProfile === undefined
+      fallbackSource?.respondingAssistant ??
+      (mentionedThread?.assistantProfile === undefined
         ? undefined
         : {
             threadId: mentionedThread.id,
             name: mentionedThread.title,
             profile: mentionedThread.assistantProfile,
-          };
+          });
     if (respondingAssistant !== undefined && mentionedThread !== null) {
       const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
       if (
@@ -7914,6 +8088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
       command.restartContinuationOfRunId ??
+      command.providerFallbackOfRunId ??
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId;
     const outputSchema =
@@ -7978,7 +8153,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
         (dispatchMode.type !== "queue_after_active" &&
           !(
-            command.restartContinuationOfRunId !== undefined &&
+            (command.restartContinuationOfRunId !== undefined || fallbackSource !== undefined) &&
             dispatchMode.type === "start_immediately"
           )))
     ) {
@@ -7991,10 +8166,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let delegatedCompletion: OrchestrationV2ConversationMessage["delegatedCompletion"] | undefined;
     if (command.delegatedCompletion !== undefined) {
       const requestedCompletion = command.delegatedCompletion;
+      const retryingDelivery = fallbackSource?.userMessageId === command.messageId;
       if (
         command.createdBy !== "agent" ||
         command.creationSource !== "server" ||
-        dispatchMode.type !== "queue_after_active"
+        (dispatchMode.type !== "queue_after_active" && !retryingDelivery)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -8013,6 +8189,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         delivery.generation !== requestedCompletion.generation ||
         delivery.messageId !== command.messageId ||
         (projection.messages.some((candidate) => candidate.id === command.messageId) &&
+          !retryingDelivery &&
           command.steerFollowUpOfRunId === undefined &&
           !isUndeliveredMailboxSteer(projection, command.messageId))
       ) {
@@ -8708,6 +8885,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return;
     }
+    const requestedSelection = modelSelection;
+    const quotaPoolSettings =
+      fallbackSource === undefined &&
+      startsOrQueuesRun &&
+      !isBufferedProviderNotification(incomingMessage) &&
+      providerRegistry !== undefined
+        ? yield* serverSettings.getSettings.pipe(mapDispatchError(command))
+        : undefined;
+    if (quotaPoolSettings !== undefined) {
+      modelSelection = yield* selectCodexQuotaPoolAccount(
+        quotaPoolSettings,
+        projection.thread,
+        requestedSelection,
+      ).pipe(mapDispatchError(command));
+      if (
+        modelSelection.instanceId !== requestedSelection.instanceId &&
+        activeProviderThread !== undefined
+      ) {
+        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      }
+    }
+    const codexQuotaPoolFromInstanceId =
+      requestedSelection.instanceId === modelSelection.instanceId
+        ? undefined
+        : requestedSelection.instanceId;
+    const automaticSwitchFields = {
+      ...(command.providerFallbackOfRunId === undefined
+        ? {}
+        : { providerFallbackOfRunId: command.providerFallbackOfRunId }),
+      ...(codexQuotaPoolFromInstanceId === undefined ? {} : { codexQuotaPoolFromInstanceId }),
+    };
+    const switchFrom = fallbackSource?.providerInstanceId ?? codexQuotaPoolFromInstanceId;
+    const recordProviderFallbackNotice = Effect.fn("Orchestrator.recordProviderFallbackNotice")(
+      function* (run: OrchestrationV2Run, now: DateTime.Utc) {
+        if (switchFrom === undefined) return;
+        const settings =
+          quotaPoolSettings ?? (yield* serverSettings.getSettings.pipe(mapDispatchError(command)));
+        yield* emit(events, command)(providerFallbackNotice(run, switchFrom, settings, now));
+      },
+    );
     // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
     const supersedesForkTransfer = freshContext && command.scheduledTaskId === undefined;
     const pendingForkTransfer = supersedesForkTransfer
@@ -8947,6 +9164,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
         checkpointId: null,
         contextHandoffId: legacyImportHandoff?.id ?? null,
+        ...automaticSwitchFields,
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
@@ -9207,6 +9425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } satisfies PendingOrchestrationEffectV2,
         ]);
       }
+      yield* recordProviderFallbackNotice(run, now);
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-turn.start:${runId}`,
         commandId: command.commandId,
@@ -9757,6 +9976,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ordinal,
       providerInstanceId: modelSelection.instanceId,
       modelSelection,
+      ...(respondingAssistant === undefined ? {} : { respondingAssistant }),
       providerThreadId: providerThread.id,
       userMessageId: command.messageId,
       rootNodeId,
@@ -9773,9 +9993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         mergeBackHandoff?.id ??
         legacyImportRecoveryHandoff?.id ??
         null,
-      ...(command.providerFallbackOfRunId === undefined
-        ? {}
-        : { providerFallbackOfRunId: command.providerFallbackOfRunId }),
+      ...automaticSwitchFields,
       ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
       ...(command.restartContinuationOfRunId === undefined
         ? {}
@@ -10171,37 +10389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: checkpointScope,
     });
-    if (command.providerFallbackOfRunId !== undefined) {
-      const source = projection.runs.find((run) => run.id === command.providerFallbackOfRunId)!;
-      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
-      const label = (id: ProviderInstanceId) => settings.providerInstances[id]?.displayName ?? id;
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: command.threadId,
-        runId,
-        nodeId: rootNodeId,
-        providerInstanceId: modelSelection.instanceId,
-        occurredAt: now,
-        payload: {
-          id: TurnItemId.make(`turn-item:provider-fallback:${runId}`),
-          threadId: command.threadId,
-          runId,
-          nodeId: rootNodeId,
-          providerThreadId: providerThread.id,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: ordinal * 100 - 2,
-          status: "completed",
-          title: null,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "system_notice",
-          message: `${label(source.providerInstanceId)} 额度已用完或触发限流，已自动切到 ${label(modelSelection.instanceId)}`,
-        },
-      });
-    }
+    yield* recordProviderFallbackNotice(run, now);
     if (handoffTurnItem !== null) {
       yield* emitEvent({
         type: "turn-item.updated",
@@ -10481,37 +10669,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: childThread,
       });
-      yield* emitEvent({
-        type: "node.updated",
-        threadId: command.parentThreadId,
-        runId: parentRun.id,
-        nodeId: taskNodeId,
-        driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
-        occurredAt: now,
-        payload: taskNode,
-      });
-      yield* emitEvent({
-        type: "subagent.updated",
-        threadId: command.parentThreadId,
-        runId: parentRun.id,
-        nodeId: taskNodeId,
-        driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
-        occurredAt: now,
-        payload: task,
-      });
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: command.parentThreadId,
-        runId: parentRun.id,
-        nodeId: taskNodeId,
-        driver: targetAdapter.driver,
-        providerInstanceId: command.modelSelection.instanceId,
-        occurredAt: now,
-        payload: taskTurnItem,
-      });
-
       const childMessageCommand = {
         type: "message.dispatch",
         createdBy: command.createdBy,
@@ -10539,6 +10696,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Delegated child thread ${childThreadId} did not create a run.`,
         });
       }
+      const taskEvent = {
+        threadId: command.parentThreadId,
+        runId: parentRun.id,
+        nodeId: taskNodeId,
+        driver: targetAdapter.driver,
+        providerInstanceId: childRun.providerInstanceId,
+        occurredAt: now,
+      };
+      yield* emitEvent({ type: "node.updated", ...taskEvent, payload: taskNode });
+      yield* emitEvent({
+        type: "subagent.updated",
+        ...taskEvent,
+        payload: {
+          ...task,
+          providerInstanceId: childRun.providerInstanceId,
+          model: childRun.modelSelection.model,
+          modelSelection: childRun.modelSelection,
+        },
+      });
+      yield* emitEvent({
+        type: "turn-item.updated",
+        ...taskEvent,
+        payload: { ...taskTurnItem, providerInstanceId: childRun.providerInstanceId },
+      });
       const spawnTransferId = yield* mapDispatchError(command)(
         idAllocator.allocate.contextTransfer({
           sourceThreadId: command.parentThreadId,
@@ -10557,7 +10738,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         basePoint: null,
         sourceProviderInstanceId: parentRun.providerInstanceId,
-        targetProviderInstanceId: command.modelSelection.instanceId,
+        targetProviderInstanceId: childRun.providerInstanceId,
         targetRunId: childRun.id,
         status: "consumed",
         resolution: null,
@@ -10571,7 +10752,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "context-transfer.created",
         threadId: childThreadId,
         runId: childRun.id,
-        providerInstanceId: command.modelSelection.instanceId,
+        providerInstanceId: childRun.providerInstanceId,
         occurredAt: now,
         payload: spawnTransfer,
       });
@@ -13117,38 +13298,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const protect =
         usageProtection !== undefined &&
         (yield* usageProtection.enabled(state.run.providerInstanceId));
-      const resolvedRuntimePolicy = yield* runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
-        .pipe(mapDispatchError(command));
-      const checkpointScope = yield* checkpointService
-        .prepareRootRunScope({
+      const modelSelection =
+        !protect && state.providerThread.driver === "codex"
+          ? yield* selectCodexQuotaPoolAccount(
+              yield* serverSettings.getSettings.pipe(mapDispatchError(command)),
+              projection.thread,
+              state.run.modelSelection,
+            ).pipe(mapDispatchError(command))
+          : state.run.modelSelection;
+      const switchForQuota = modelSelection.instanceId !== state.run.providerInstanceId;
+      const emitEvent = emit(events, command);
+      if (!switchForQuota) {
+        const resolvedRuntimePolicy = yield* runtimePolicy
+          .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
+          .pipe(mapDispatchError(command));
+        const checkpointScope = yield* checkpointService
+          .prepareRootRunScope({
+            threadId: command.threadId,
+            runId: state.run.id,
+            rootNodeId: state.rootNode.id,
+            providerThreadId: state.providerThread.id,
+            cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
+            createdAt: now,
+          })
+          .pipe(mapDispatchError(command));
+        yield* emitEvent({
+          type: "checkpoint-scope.created",
           threadId: command.threadId,
           runId: state.run.id,
-          rootNodeId: state.rootNode.id,
-          providerThreadId: state.providerThread.id,
-          cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
-          createdAt: now,
-        })
-        .pipe(mapDispatchError(command));
-      const emitEvent = emit(events, command);
-      yield* emitEvent({
-        type: "checkpoint-scope.created",
-        threadId: command.threadId,
-        runId: state.run.id,
-        nodeId: state.rootNode.id,
-        providerInstanceId: state.run.providerInstanceId,
-        occurredAt: now,
-        payload: checkpointScope,
-      });
-      yield* emitEvent({
-        type: "node.updated",
-        threadId: command.threadId,
-        runId: state.run.id,
-        nodeId: state.rootNode.id,
-        providerInstanceId: state.run.providerInstanceId,
-        occurredAt: now,
-        payload: { ...state.rootNode, checkpointScopeId: checkpointScope.id },
-      });
+          nodeId: state.rootNode.id,
+          providerInstanceId: state.run.providerInstanceId,
+          occurredAt: now,
+          payload: checkpointScope,
+        });
+        yield* emitEvent({
+          type: "node.updated",
+          threadId: command.threadId,
+          runId: state.run.id,
+          nodeId: state.rootNode.id,
+          providerInstanceId: state.run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...state.rootNode, checkpointScopeId: checkpointScope.id },
+        });
+      }
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -13166,20 +13358,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      const queuesRun = protect || switchForQuota;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
         runId: state.run.id,
         nodeId: state.rootNode.id,
+        ...(switchForQuota ? { driver: state.providerThread.driver } : {}),
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
         payload: {
           ...state.run,
-          status: protect ? "queued" : "starting",
-          ...(protect ? { queuePosition: state.run.ordinal, startedAt: null } : {}),
+          status: queuesRun ? "queued" : "starting",
+          ...(queuesRun ? { queuePosition: state.run.ordinal, startedAt: null } : {}),
         },
       });
-      if (protect) return;
+      if (queuesRun) return;
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -15668,11 +15862,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : undefined
           : delegatedTaskResultRun(taskRuns);
       if (childRun === undefined) return;
+      const quotaPoolSelection =
+        childRun.codexQuotaPoolFromInstanceId === undefined ? undefined : childRun.modelSelection;
+      const taskSelection =
+        quotaPoolSelection === undefined
+          ? {}
+          : {
+              providerInstanceId: quotaPoolSelection.instanceId,
+              modelSelection: quotaPoolSelection,
+              model: quotaPoolSelection.model,
+            };
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
       if (terminalStatus === null) {
         if (childRun.delegatedTaskId === undefined || childRun.id !== options.syncRunId) return;
-        const task = options.task;
+        const task = { ...options.task, ...taskSelection };
         const status: OrchestrationV2Subagent["status"] =
           childRun.status === "queued"
             ? childRun.queueHeld === true
@@ -15681,7 +15885,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : childRun.status === "waiting"
               ? "waiting"
               : "running";
-        if (task.result !== null || task.status === status) return;
+        if (
+          task.result !== null ||
+          (task.status === status && task.providerInstanceId === options.task.providerInstanceId)
+        )
+          return;
         const parent = yield* projectionStore.getThreadRecords(
           childControls.thread.lineage.parentThreadId,
           ["nodes", "turnItems"],
@@ -15720,7 +15928,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 {
                   ...scope,
                   type: "turn-item.updated" as const,
-                  payload: { ...item, status, completedAt: null, updatedAt: now },
+                  payload: {
+                    ...item,
+                    ...(quotaPoolSelection === undefined
+                      ? {}
+                      : { providerInstanceId: quotaPoolSelection.instanceId }),
+                    status,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
                 },
               ]),
         ]);
@@ -15851,6 +16067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
+        ...taskSelection,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
@@ -15945,6 +16162,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 occurredAt: now,
                 payload: {
                   ...parentTurnItem,
+                  ...(quotaPoolSelection === undefined
+                    ? {}
+                    : { providerInstanceId: quotaPoolSelection.instanceId }),
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,
@@ -16641,19 +16861,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
-        if (
-          usageLimitHoldsQueue(
-            projection,
-            nextRun === undefined
-              ? projection.thread.providerInstanceId
-              : queuedRunModelSelection(projection, nextRun).instanceId,
-          )
-        ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "Continue the limited thread before resuming its queue.",
-          });
+        const nextSelection =
+          nextRun === undefined
+            ? projection.thread.modelSelection
+            : queuedRunModelSelection(projection, nextRun);
+        if (usageLimitHoldsQueue(projection, nextSelection.instanceId)) {
+          const message = projection.messages.find((entry) => entry.id === nextRun?.userMessageId);
+          const target =
+            message === undefined || isBufferedProviderNotification(message)
+              ? nextSelection
+              : yield* selectCodexQuotaPoolAccount(
+                  yield* serverSettings.getSettings.pipe(mapDispatchError(command)),
+                  projection.thread,
+                  nextSelection,
+                ).pipe(mapDispatchError(command));
+          if (target.instanceId === nextSelection.instanceId) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Continue the limited thread before resuming its queue.",
+            });
+          }
         }
         if (worktreeSetupPending(projection)) {
           return yield* new OrchestratorDispatchError({
@@ -16771,6 +16999,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  const startReleasedQuotaPoolRun = Effect.fn("Orchestrator.startReleasedQuotaPoolRun")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.release" }>,
+    storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  ) {
+    if (
+      storedEvents.some(
+        ({ event }) =>
+          event.type === "run.updated" &&
+          event.payload.id === command.runId &&
+          event.payload.status === "queued" &&
+          event.driver === "codex",
+      )
+    ) {
+      yield* startNextQueuedRun(command.threadId, { queuedRunId: command.runId }).pipe(
+        mapDispatchError(command),
+      );
+    }
+  });
+
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
@@ -16811,6 +17058,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+    }
+    if (command.type === "prepared-run.release") {
+      yield* startReleasedQuotaPoolRun(command, storedEvents);
     }
     return {
       sequence: receipt.resultSequence,
@@ -17069,6 +17319,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    if (command.type === "prepared-run.release") {
+      yield* startReleasedQuotaPoolRun(command, committed.storedEvents);
+    }
     if (
       command.type === "notification.delivery.accept" ||
       // A steer restart that settled a wake can reserve the next one for its siblings.
@@ -17123,19 +17376,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     const dispatchCommand = dispatchWithReceiptEffect(command);
-    // A browser auto-switch can arrive before the terminal event reaction has the lock.
-    // Give the configured chain first choice, then let the continuation validate the latest run.
-    const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
-      command.type === "message.dispatch" &&
-        command.preferProviderFallback &&
-        command.manualContinuationOfRunId !== undefined &&
-        command.dispatchMode.type === "start_immediately"
-        ? tryStartProviderFallback(command.threadId, command.manualContinuationOfRunId).pipe(
-            Effect.andThen(dispatchCommand),
-          )
-        : dispatchCommand,
-    );
+    const dispatch = threadDispatch.withLock(commandThreadId(command), dispatchCommand);
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
     // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
@@ -17192,7 +17433,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     sourceRunId: RunId,
   ) {
     const settings = yield* serverSettings.getSettings;
-    if (!settings.providerFallbackEnabled) return false;
+    if (!settings.providerFallbackEnabled && !settings.codexQuotaPoolEnabled) return false;
     const projection = yield* readCommandProjection(threadId);
     if (projection.runs.some((run) => run.providerFallbackOfRunId === sourceRunId)) return true;
     const source = projection.runs.find((run) => run.id === sourceRunId);
@@ -17200,8 +17441,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       source?.status !== "failed" ||
       latestExecutedRun(projection.runs)?.id !== source.id ||
       latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
-      projection.thread.providerInstanceId !== source.providerInstanceId ||
-      !modelSelectionsEqual(projection.thread.modelSelection, source.modelSelection) ||
+      !fallbackMatchesThreadSelection(projection.thread, source) ||
       projection.thread.archivedAt !== null ||
       projection.thread.deletedAt !== null ||
       projection.thread.settledOverride === "settled" ||
@@ -17210,25 +17450,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return false;
     const message = projection.messages.find((message) => message.id === source.userMessageId);
-    if (
-      message === undefined ||
-      message.notification !== undefined ||
-      message.idleCompaction !== undefined
-    )
-      return false;
-    const baseCandidates = providerFallbackCandidates(settings, source, projection.runs);
-    if (baseCandidates.length === 0) return false;
+    if (message === undefined) return false;
+    const rankedCandidates = yield* fallbackCandidatesForRun(settings, projection, source, message);
+    if (rankedCandidates.length === 0) return false;
     const sourceAdapter = yield* providerAdapters.get(source.providerInstanceId);
-    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-    const liveProviders = Option.isSome(providerRegistry)
-      ? yield* providerRegistry.value.getProviders
-      : [];
-    const rankedCandidates = rankCodexFallbackCandidates({
-      sourceInstanceId: source.providerInstanceId,
-      candidates: baseCandidates,
-      providers: liveProviders,
-      now: DateTime.toEpochMillis(yield* DateTime.now),
-    });
     for (const instanceId of rankedCandidates) {
       if (!resolveProjectProviderInstanceEnabled(settings, projection.thread.projectId, instanceId))
         continue;
@@ -17252,11 +17477,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "message.dispatch",
         commandId: CommandId.make(`command:provider-fallback:${source.id}`),
         threadId,
-        messageId: MessageId.make(`message:provider-fallback:${source.id}`),
+        messageId:
+          message.delegatedCompletion === undefined
+            ? MessageId.make(`message:provider-fallback:${source.id}`)
+            : message.id,
         providerFallbackOfRunId: source.id,
         modelSelection,
         text: message.text,
         ...(message.context === undefined ? {} : { context: message.context }),
+        ...(message.notification === undefined ? {} : { notification: message.notification }),
+        ...(message.delegatedCompletion === undefined
+          ? {}
+          : { delegatedCompletion: message.delegatedCompletion }),
+        ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
+        ...(message.scheduledTaskId === undefined
+          ? {}
+          : { scheduledTaskId: message.scheduledTaskId }),
         attachments: message.attachments,
         createdBy: message.createdBy,
         creationSource: "server",

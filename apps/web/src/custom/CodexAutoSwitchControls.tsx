@@ -1,38 +1,46 @@
 import {
-  resolveProviderInstanceEnabled,
-  type ProviderInstanceConfig,
+  AuthSettingsWriteScope,
+  isProviderAvailable,
+  type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
+  type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { ArrowRightLeftIcon, LockIcon, UnlockIcon } from "lucide-react";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { ArrowRightLeftIcon } from "lucide-react";
 
 import { FoldedSettingsSection } from "../components/settings/FoldedSettingsSection";
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
-import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
+import { useEnvironmentScope } from "../state/session";
 import {
-  CODEX_AUTO_SWITCH_THRESHOLDS,
-  evaluateCodexAccountHealth,
-  isCodexInstanceInPool,
-  setCodexAutoSwitchEnabled,
-  setCodexAutoSwitchPoolInstanceIds,
-  setCodexAutoSwitchStrategy,
-  setCodexAutoSwitchThreshold,
-  toggleCodexAutoSwitchLocked,
-  toggleCodexAutoSwitchPoolInstance,
-  useCodexAutoSwitchConfig,
-  useCodexAutoSwitchThreadLocked,
-  type CodexAccountQuotaHealth,
-  type CodexAutoSwitchStrategy,
-  type CodexWindowQuota,
-} from "./codexAutoSwitch";
-import { useCodexSwitchText, type CodexSwitchCopyKey } from "./i18n/codexSwitchText";
+  codexQuotaBlockCopy,
+  useCodexSwitchText,
+  type CodexSwitchCopyKey,
+} from "./i18n/codexSwitchText";
+
+const QUOTA_THRESHOLDS = [80, 85, 90, 95, 100];
+
+type CodexQuotaPoolSettings = Pick<
+  ServerSettings,
+  "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold"
+>;
 
 function formatResetDuration(
   ms: number,
@@ -52,55 +60,74 @@ function formatResetDuration(
   return t("{minutes}m", { minutes });
 }
 
-function quotaFillClass(window: CodexWindowQuota, thresholdPercent: number): string {
-  if (window.exhausted || window.usedPercent >= 95) return "bg-destructive";
-  if (window.usedPercent >= thresholdPercent) return "bg-warning";
-  return "bg-primary";
+function quotaWindow(window: ServerProviderUsageWindow, now: number) {
+  const resetAt = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
+  return {
+    id: window.id,
+    kind: window.kind,
+    label: window.label,
+    percent: resetAt <= now ? 100 : remainingPercent(window),
+    exhausted: !(resetAt <= now) && window.usedPercent === 100,
+    resetsInMs: resetAt > now ? resetAt - now : null,
+  };
+}
+
+function accountQuota(provider: ServerProvider, now: number) {
+  const available =
+    provider.installed && provider.auth.status === "authenticated" && isProviderAvailable(provider);
+  const limits = provider.usageLimits;
+  const reportedWindows = limits?.unavailable === undefined ? (limits?.windows ?? []) : [];
+  const planWindows = reportedWindows.filter(({ kind }) => kind === "session" || kind === "weekly");
+  const windows =
+    planWindows.length > 0 ? planWindows : reportedWindows.filter(({ id }) => id !== "individual");
+  const readings = windows.map((window) => quotaWindow(window, now));
+  const planExhausted = readings.some((window) => window.exhausted);
+  const usingCredits = planExhausted && limits?.canUseCredits === true;
+  const exhausted = limits?.zeroSpendCap === true || (planExhausted && !usingCredits);
+  const percent =
+    limits?.zeroSpendCap === true
+      ? 0
+      : readings.length === 0
+        ? null
+        : Math.min(...readings.map((window) => window.percent));
+  return { available, windows, percent, exhausted, usingCredits };
 }
 
 export function QuotaWindowMeter({
-  label,
-  window,
-  thresholdPercent,
+  window: usageWindow,
+  threshold,
+  now,
 }: {
-  readonly label: string;
-  readonly window: CodexWindowQuota | null;
-  readonly thresholdPercent: number;
+  readonly window: ServerProviderUsageWindow;
+  readonly threshold: number;
+  readonly now: number;
 }) {
   const t = useCodexSwitchText();
-  if (window === null) return null;
-  const resetHint =
-    window.resetsInMs !== null
-      ? t("Resets in {duration}", { duration: formatResetDuration(window.resetsInMs, t) })
-      : null;
+  const window = quotaWindow(usageWindow, now);
+  const used = 100 - window.percent;
+  const label =
+    window.kind === "session" ? t("5h") : window.kind === "weekly" ? t("Weekly") : window.label;
 
   return (
     <div className="flex flex-col gap-0.5">
       <div className="flex items-center justify-between gap-2 text-2xs tabular-nums">
         <span className="text-muted-foreground">
           {label}
-          {resetHint ? <span className="ml-1 opacity-75">· {resetHint}</span> : null}
+          {window.resetsInMs !== null ? (
+            <span className="ml-1 opacity-75">
+              · {t("Resets in {duration}", { duration: formatResetDuration(window.resetsInMs, t) })}
+            </span>
+          ) : null}
         </span>
-        <span
-          className={cn(
-            "font-medium",
-            window.exhausted
-              ? "text-destructive-foreground"
-              : window.usedPercent >= thresholdPercent
-                ? "text-warning-foreground"
-                : "text-foreground",
-          )}
-        >
-          {window.remainingPercent}%
-        </span>
+        <span className="font-medium text-foreground">{window.percent}%</span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
           className={cn(
-            "h-full rounded-full transition-[width,background-color] duration-200 motion-reduce:transition-none",
-            quotaFillClass(window, thresholdPercent),
+            "h-full rounded-full",
+            used >= 95 ? "bg-destructive" : used >= threshold ? "bg-warning" : "bg-primary",
           )}
-          style={{ width: `${window.remainingPercent}%` }}
+          style={{ width: `${window.percent}%` }}
         />
       </div>
     </div>
@@ -108,78 +135,65 @@ export function QuotaWindowMeter({
 }
 
 function CodexAccountPoolList({
-  accounts,
+  providers,
   activeInstanceId,
-  poolInstanceIds,
-  thresholdPercent,
-  allEnabledCodexIds,
+  threshold,
 }: {
-  readonly accounts: ReadonlyArray<CodexAccountQuotaHealth>;
+  readonly providers: ReadonlyArray<ServerProvider>;
   readonly activeInstanceId?: ProviderInstanceId | null;
-  readonly poolInstanceIds: readonly string[];
-  readonly thresholdPercent: number;
-  readonly allEnabledCodexIds: readonly string[];
+  readonly threshold: number;
 }) {
   const t = useCodexSwitchText();
-  if (accounts.length === 0) {
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  if (providers.length === 0) {
     return <p className="text-xs text-muted-foreground">{t("No enabled Codex accounts found.")}</p>;
   }
 
   return (
     <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-0.5">
-      {accounts.map((account) => {
-        const checked = isCodexInstanceInPool(account.instanceId, poolInstanceIds);
-        const isActive = activeInstanceId === account.instanceId;
+      {providers.map((provider) => {
+        const { available, windows, percent, exhausted, usingCredits } = accountQuota(
+          provider,
+          now,
+        );
+        const blocked = codexQuotaBlockCopy(provider.usageLimits);
         return (
           <li
-            key={account.instanceId}
+            key={provider.instanceId}
             className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/25 px-2 py-1.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                <Checkbox
-                  checked={checked}
-                  onCheckedChange={() =>
-                    toggleCodexAutoSwitchPoolInstance(account.instanceId, allEnabledCodexIds)
-                  }
-                />
-                <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                  {account.label}
-                </span>
-              </label>
+              <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                {provider.displayName ?? provider.instanceId}
+              </span>
               <div className="flex shrink-0 items-center gap-1">
-                {isActive ? (
+                {activeInstanceId === provider.instanceId ? (
                   <Badge size="sm" variant="secondary">
                     {t("Active")}
                   </Badge>
                 ) : null}
-                {account.exhausted ? (
-                  <Badge size="sm" variant="error">
-                    {t("Exhausted")}
-                  </Badge>
-                ) : !account.available ? (
+                {!available ? (
                   <Badge size="sm" variant="warning">
                     {t("Unavailable")}
+                  </Badge>
+                ) : blocked || exhausted ? (
+                  <Badge size="sm" variant="error">
+                    {t(blocked ?? "Exhausted")}
+                  </Badge>
+                ) : usingCredits ? (
+                  <Badge size="sm" variant="secondary">
+                    {t("Using workspace credits")}
                   </Badge>
                 ) : null}
               </div>
             </div>
-            {account.session !== null || account.weekly !== null ? (
-              <div className="grid grid-cols-1 gap-1.5 pl-6">
-                <QuotaWindowMeter
-                  label={t("5h")}
-                  window={account.session}
-                  thresholdPercent={thresholdPercent}
-                />
-                <QuotaWindowMeter
-                  label={t("Weekly")}
-                  window={account.weekly}
-                  thresholdPercent={thresholdPercent}
-                />
-              </div>
-            ) : (
-              <p className="pl-6 text-2xs text-muted-foreground">{t("No quota data")}</p>
-            )}
+            {!blocked &&
+              windows.map((window) => (
+                <QuotaWindowMeter key={window.id} window={window} threshold={threshold} now={now} />
+              ))}
+            {available && !blocked && percent === null ? (
+              <p className="text-2xs text-muted-foreground">{t("No quota data")}</p>
+            ) : null}
           </li>
         );
       })}
@@ -187,50 +201,85 @@ function CodexAccountPoolList({
   );
 }
 
+type QuotaPoolControls = {
+  readonly settings: CodexQuotaPoolSettings;
+  readonly canWriteSettings: boolean;
+  readonly onUpdate: (patch: ServerSettingsPatch) => void;
+};
+
+function QuotaPoolSwitch({ settings, canWriteSettings, onUpdate }: QuotaPoolControls) {
+  const t = useCodexSwitchText();
+  return (
+    <Switch
+      aria-label={t("Enable Codex smart switching")}
+      checked={settings.codexQuotaPoolEnabled}
+      disabled={!canWriteSettings}
+      onCheckedChange={(codexQuotaPoolEnabled) => onUpdate({ codexQuotaPoolEnabled })}
+    />
+  );
+}
+
+function QuotaThresholdSelect({ settings, canWriteSettings, onUpdate }: QuotaPoolControls) {
+  const t = useCodexSwitchText();
+  const threshold = settings.codexQuotaPoolThreshold;
+  const thresholds = QUOTA_THRESHOLDS.includes(threshold)
+    ? QUOTA_THRESHOLDS
+    : [...QUOTA_THRESHOLDS, threshold].sort((left, right) => left - right);
+  const items = thresholds.map((value) => ({
+    value: String(value),
+    label: value === 100 ? t("When quota runs out") : `${value}%`,
+  }));
+  return (
+    <Select
+      value={String(threshold)}
+      items={items}
+      disabled={!canWriteSettings || !settings.codexQuotaPoolEnabled}
+      onValueChange={(value) => {
+        if (value !== null) onUpdate({ codexQuotaPoolThreshold: Number(value) });
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={t("Switch threshold")}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup>
+        {items.map(({ value, label }) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
 export function CodexAutoSwitchCapsule({
+  environmentId,
   providers,
   activeInstanceId,
-  threadKey,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly activeInstanceId: ProviderInstanceId | null;
-  readonly threadKey: string;
 }) {
   const t = useCodexSwitchText();
-  const config = useCodexAutoSwitchConfig();
-  const locked = useCodexAutoSwitchThreadLocked(threadKey);
+  const settings = useEnvironmentSettings(environmentId);
+  const onUpdate = useUpdateEnvironmentSettings(environmentId);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const codexProviders = providers.filter(({ driver, enabled }) => driver === "codex" && enabled);
+  if (codexProviders.length < 2) return null;
 
-  const codexProviders = providers.filter(
-    (provider) => provider.driver === "codex" && provider.enabled,
-  );
-  // Stay invisible on single-account setups to keep the composer distraction-free.
-  if (codexProviders.length < 2) {
-    return null;
-  }
-
-  const accounts = codexProviders.map((provider) =>
-    evaluateCodexAccountHealth(provider, config.switchThresholdPercent),
-  );
-  const allEnabledCodexIds = codexProviders.map((provider) => provider.instanceId);
-  const activeAccount =
-    activeInstanceId === null
-      ? null
-      : (accounts.find((entry) => entry.instanceId === activeInstanceId) ?? null);
-  const selectedPoolCount =
-    config.poolInstanceIds.length === 0
-      ? allEnabledCodexIds.length
-      : allEnabledCodexIds.filter((id) => config.poolInstanceIds.includes(id)).length;
-
-  const statusText = locked
-    ? t("Locked")
-    : !config.enabled
-      ? t("Off")
-      : activeAccount?.bottleneckRemainingPercent !== null &&
-          activeAccount?.bottleneckRemainingPercent !== undefined
-        ? `${activeAccount.bottleneckRemainingPercent}%`
+  const active = codexProviders.find(({ instanceId }) => instanceId === activeInstanceId);
+  const blocked = codexQuotaBlockCopy(active?.usageLimits);
+  const activeQuota = active && accountQuota(active, now);
+  const status = !settings.codexQuotaPoolEnabled
+    ? t("Off")
+    : blocked
+      ? t(blocked)
+      : activeQuota?.available && activeQuota.percent !== null
+        ? `${activeQuota.percent}%`
         : t("Auto");
-
-  const remainingTrigger = 100 - config.switchThresholdPercent;
+  const controls = { settings, canWriteSettings, onUpdate };
 
   return (
     <Popover>
@@ -238,146 +287,32 @@ export function CodexAutoSwitchCapsule({
         render={
           <Button
             size="micro"
-            variant={locked ? "warning-outline" : config.enabled ? "outline" : "ghost-muted"}
+            variant={settings.codexQuotaPoolEnabled ? "outline" : "ghost-muted"}
             aria-label={t("Codex auto-switch")}
             title={t("Codex auto-switch")}
           >
-            {locked ? <LockIcon /> : <ArrowRightLeftIcon />}
+            <ArrowRightLeftIcon />
             <span className="hidden sm:inline">{t("Smart switch")}</span>
-            <span className="tabular-nums opacity-80">{statusText}</span>
+            <span className="tabular-nums opacity-80">{status}</span>
           </Button>
         }
       />
       <PopoverPopup side="top" align="start" width="md" padding="compact">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <PopoverTitle>{t("Codex auto-switch")}</PopoverTitle>
-            <Badge size="sm" variant={config.enabled ? "secondary" : "outline"}>
-              {config.enabled ? t("On") : t("Off")}
-            </Badge>
-          </div>
-          <Switch
-            aria-label={t("Enable Codex smart switching")}
-            checked={config.enabled}
-            onCheckedChange={setCodexAutoSwitchEnabled}
-          />
+          <PopoverTitle>{t("Codex auto-switch")}</PopoverTitle>
+          <QuotaPoolSwitch {...controls} />
         </div>
-
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-foreground">
-              {locked ? t("Unlock current thread") : t("Lock current thread")}
-            </div>
-            <p className="text-2xs text-muted-foreground">
-              {locked
-                ? t("Auto-switch is paused for this conversation.")
-                : t("Skip automatic switching for this conversation until unlocked.")}
-            </p>
-          </div>
-          <Button
-            size="xs"
-            variant={locked ? "warning-outline" : "outline"}
-            onClick={() => toggleCodexAutoSwitchLocked(threadKey)}
-          >
-            {locked ? <UnlockIcon /> : <LockIcon />}
-            <span>{locked ? t("Unlock") : t("Lock")}</span>
-          </Button>
-        </div>
-
         <Separator className="my-2" />
-
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">{t("Switch strategy")}</span>
-              <ToggleGroup
-                value={[config.strategy]}
-                onValueChange={(values) => {
-                  const next = values[0];
-                  if (next === "threshold" || next === "healthiest") {
-                    setCodexAutoSwitchStrategy(next);
-                  }
-                }}
-              >
-                <Toggle value="threshold">{t("Threshold")}</Toggle>
-                <Toggle value="healthiest">{t("Healthiest")}</Toggle>
-              </ToggleGroup>
-            </div>
-            <p className="text-2xs text-muted-foreground">
-              {config.strategy === "threshold"
-                ? t(
-                    "Keep the current Codex account while both 5h and weekly windows stay below the threshold.",
-                  )
-                : t(
-                    "Pick the Codex account with the most remaining quota headroom before every message.",
-                  )}
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">{t("Switch threshold")}</span>
-              <ToggleGroup
-                value={[String(config.switchThresholdPercent)]}
-                onValueChange={(values) => {
-                  const parsed = Number(values[0]);
-                  if (Number.isFinite(parsed)) {
-                    setCodexAutoSwitchThreshold(parsed);
-                  }
-                }}
-              >
-                {CODEX_AUTO_SWITCH_THRESHOLDS.map((value) => (
-                  <Toggle key={value} value={String(value)}>
-                    {value}%
-                  </Toggle>
-                ))}
-              </ToggleGroup>
-            </div>
-            <p className="text-2xs text-muted-foreground">
-              {t(
-                "Switch when 5h or weekly usage reaches {threshold}% ({remaining}% or less left).",
-                {
-                  threshold: config.switchThresholdPercent,
-                  remaining: remainingTrigger,
-                },
-              )}
-            </p>
-          </div>
-
-          <Separator />
-
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">{t("Account pool")}</span>
-              <div className="flex items-center gap-1.5">
-                <span className="text-2xs text-muted-foreground">
-                  {config.poolInstanceIds.length === 0
-                    ? t("All enabled Codex accounts")
-                    : t("{selected} of {total} selected", {
-                        selected: selectedPoolCount,
-                        total: allEnabledCodexIds.length,
-                      })}
-                </span>
-                {config.poolInstanceIds.length > 0 ? (
-                  <Button
-                    size="micro"
-                    variant="ghost"
-                    onClick={() => setCodexAutoSwitchPoolInstanceIds([])}
-                  >
-                    {t("Select all")}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-            <CodexAccountPoolList
-              accounts={accounts}
-              activeInstanceId={activeInstanceId}
-              poolInstanceIds={config.poolInstanceIds}
-              thresholdPercent={config.switchThresholdPercent}
-              allEnabledCodexIds={allEnabledCodexIds}
-            />
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-foreground">{t("Switch threshold")}</span>
+          <QuotaThresholdSelect {...controls} />
         </div>
+        <Separator className="my-2" />
+        <CodexAccountPoolList
+          providers={codexProviders}
+          activeInstanceId={activeInstanceId}
+          threshold={settings.codexQuotaPoolThreshold}
+        />
       </PopoverPopup>
     </Popover>
   );
@@ -385,172 +320,36 @@ export function CodexAutoSwitchCapsule({
 
 export function CodexAutoSwitchSettingsCard({
   providers,
-  configuredInstances,
-}: {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly configuredInstances: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly label: string;
-    readonly instance: ProviderInstanceConfig;
-  }>;
-}) {
+  ...controls
+}: QuotaPoolControls & { readonly providers: ReadonlyArray<ServerProvider> }) {
   const t = useCodexSwitchText();
-  const config = useCodexAutoSwitchConfig();
-
-  const liveById = new Map(providers.map((provider) => [provider.instanceId, provider]));
-  const codexConfigured = configuredInstances.filter(
-    ({ instance }) => instance.driver === "codex" && resolveProviderInstanceEnabled(instance),
-  );
-
-  const accounts: CodexAccountQuotaHealth[] = [];
-  const seenIds = new Set<string>();
-  for (const entry of codexConfigured) {
-    seenIds.add(entry.instanceId);
-    const live = liveById.get(entry.instanceId);
-    if (live) {
-      accounts.push(evaluateCodexAccountHealth(live, config.switchThresholdPercent));
-    } else {
-      accounts.push({
-        instanceId: entry.instanceId,
-        label: entry.label,
-        available: true,
-        quotaKnown: false,
-        quotaUnavailableReason: null,
-        exhausted: false,
-        session: null,
-        weekly: null,
-        bottleneckRemainingPercent: null,
-        soonestResetMs: null,
-        healthyForThreshold: false,
-      });
-    }
-  }
-  for (const live of providers) {
-    if (live.driver !== "codex" || !live.enabled || seenIds.has(live.instanceId)) continue;
-    seenIds.add(live.instanceId);
-    accounts.push(evaluateCodexAccountHealth(live, config.switchThresholdPercent));
-  }
-
-  const allEnabledCodexIds = accounts.map((account) => account.instanceId);
-  const selectedPoolCount =
-    config.poolInstanceIds.length === 0
-      ? allEnabledCodexIds.length
-      : allEnabledCodexIds.filter((id) => config.poolInstanceIds.includes(id)).length;
-  const remainingTrigger = 100 - config.switchThresholdPercent;
-
-  const summaryText = config.enabled
-    ? config.strategy === "threshold"
-      ? `${t("On")} · ${t("Threshold")} ${config.switchThresholdPercent}%`
-      : `${t("On")} · ${t("Healthiest")}`
-    : t("Off");
-
+  const { settings } = controls;
+  const codexProviders = providers.filter(({ driver, enabled }) => driver === "codex" && enabled);
   return (
     <FoldedSettingsSection
       id="codex-smart-switch"
-      title={t("Codex smart quota switching")}
-      summary={summaryText}
-      control={
-        <Switch
-          aria-label={t("Enable Codex smart switching")}
-          checked={config.enabled}
-          onCheckedChange={setCodexAutoSwitchEnabled}
-        />
-      }
+      title={t("Codex auto-switch")}
+      summary={settings.codexQuotaPoolEnabled ? t("On") : t("Off")}
+      control={<QuotaPoolSwitch {...controls} />}
     >
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
         {t(
-          "Automatically select a healthier Codex account before sending or when a usage limit is reached.",
+          "When a Codex account runs out of quota, another account with more quota can continue the same conversation, including background tasks.",
         )}
       </p>
-
-      <SettingsRow
-        title={t("Switch strategy")}
-        description={
-          config.strategy === "threshold"
-            ? t(
-                "Keep the current Codex account while both 5h and weekly windows stay below the threshold.",
-              )
-            : t(
-                "Pick the Codex account with the most remaining quota headroom before every message.",
-              )
-        }
-      >
-        <ToggleGroup
-          value={[config.strategy]}
-          onValueChange={(values) => {
-            const next = values[0] as CodexAutoSwitchStrategy | undefined;
-            if (next === "threshold" || next === "healthiest") {
-              setCodexAutoSwitchStrategy(next);
-            }
-          }}
-        >
-          <Toggle value="threshold">{t("Threshold")}</Toggle>
-          <Toggle value="healthiest">{t("Healthiest")}</Toggle>
-        </ToggleGroup>
-      </SettingsRow>
-
       <SettingsRow
         title={t("Switch threshold")}
         description={t(
-          "Switch when 5h or weekly usage reaches {threshold}% ({remaining}% or less left).",
-          {
-            threshold: config.switchThresholdPercent,
-            remaining: remainingTrigger,
-          },
+          "Before starting new work, switch if the current account's usage reaches this limit.",
         )}
       >
-        <ToggleGroup
-          value={[String(config.switchThresholdPercent)]}
-          onValueChange={(values) => {
-            const parsed = Number(values[0]);
-            if (Number.isFinite(parsed)) {
-              setCodexAutoSwitchThreshold(parsed);
-            }
-          }}
-        >
-          {CODEX_AUTO_SWITCH_THRESHOLDS.map((value) => (
-            <Toggle key={value} value={String(value)}>
-              {value}%
-            </Toggle>
-          ))}
-        </ToggleGroup>
+        <QuotaThresholdSelect {...controls} />
       </SettingsRow>
-
       <div className="flex flex-col gap-2 px-3 py-3 sm:px-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-medium text-foreground">{t("Account pool")}</div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {config.poolInstanceIds.length === 0
-                ? t("All enabled Codex accounts")
-                : t("{selected} of {total} selected", {
-                    selected: selectedPoolCount,
-                    total: allEnabledCodexIds.length,
-                  })}
-            </span>
-            {config.poolInstanceIds.length > 0 ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setCodexAutoSwitchPoolInstanceIds([])}
-              >
-                {t("Select all")}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        {accounts.length < 2 ? (
-          <p className="text-xs text-muted-foreground">
-            {t(
-              "Add another Codex account above to enable automatic quota rotation across accounts.",
-            )}
-          </p>
-        ) : null}
+        <div className="text-sm font-medium text-foreground">{t("Codex accounts")}</div>
         <CodexAccountPoolList
-          accounts={accounts}
-          poolInstanceIds={config.poolInstanceIds}
-          thresholdPercent={config.switchThresholdPercent}
-          allEnabledCodexIds={allEnabledCodexIds}
+          providers={codexProviders}
+          threshold={settings.codexQuotaPoolThreshold}
         />
       </div>
     </FoldedSettingsSection>

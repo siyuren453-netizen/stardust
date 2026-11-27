@@ -28,6 +28,7 @@ import {
   codexDefaultReasoningEffortOverride,
 } from "../../provider/CodexProvider.ts";
 import {
+  codexAccountRateLimitSnapshot,
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
   codexMessageResetAt,
@@ -5486,10 +5487,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
+        const publishCodexRateLimits = Effect.fn("CodexAdapterV2.publishCodexRateLimits")(
+          function* (
+            snapshot: CodexRateLimitSnapshot,
+            previous: CodexRateLimitSnapshot | undefined,
+          ) {
+            if (!adapterOptions.onUsageLimits) return;
+            const update = codexRateLimitsToUpdate(snapshot, previous);
+            if (!update) return;
+            const checkedAt = DateTime.formatIso(yield* DateTime.now);
+            yield* adapterOptions.onUsageLimits({
+              ...update,
+              checkedAt,
+              ...(update.access === undefined ? {} : { verified: true }),
+            });
+          },
+        );
+
         yield* client.handleServerNotification("account/rateLimits/updated", (payload) =>
           Effect.gen(function* () {
+            const incoming = codexAccountRateLimitSnapshot(payload);
             const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (previous) =>
-              mergeCodexRateLimits(previous, payload.rateLimits),
+              mergeCodexRateLimits(previous, incoming),
             );
             const snapshot = yield* Ref.get(rateLimitSnapshot);
             for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
@@ -5509,11 +5528,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: updated,
               });
             }
-            const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
-            if (update && adapterOptions.onUsageLimits) {
-              const checkedAt = DateTime.formatIso(yield* DateTime.now);
-              yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
-            }
+            yield* publishCodexRateLimits(incoming, previous);
           }).pipe(Effect.orDie),
         );
 
@@ -5523,11 +5538,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const response = yield* client
             .request("account/rateLimits/read", null)
             .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
+          const read = codexAccountRateLimitSnapshot(response);
           // A notification that landed during the read is newer than it.
-          yield* Ref.update(rateLimitSnapshot, (current) =>
+          const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (current) =>
             current === sent ? mergeCodexRateLimits(current, read) : current,
           );
+          if (previous === sent) yield* publishCodexRateLimits(read, previous);
         }).pipe(
           // The terminal waits on this read, so no failure may skip it; interruption ends both.
           Effect.catchCauseIf(

@@ -84,11 +84,6 @@ import { hasRuntimeModelCatalog } from "../../providerModels";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useCustomApiText } from "../../custom/i18n/customApiText";
 import {
-  selectOptimalCodexInstance,
-  useCodexAutoSwitchConfig,
-  useCodexAutoSwitchThreadLocked,
-} from "../../custom/codexAutoSwitch";
-import {
   getRememberedModelEffort,
   mergeRememberedEffortIntoOptions,
   publishCascadingEffortPick,
@@ -570,7 +565,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
-  codexPoolThreadKey?: string;
+  groupCodexAccounts?: boolean;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
@@ -616,8 +611,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
-  const codexConfig = useCodexAutoSwitchConfig();
-  const codexLocked = useCodexAutoSwitchThreadLocked(props.codexPoolThreadKey ?? null);
   const lockedProvider = props.lockedProvider;
   const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
   const matchesLockedProvider = (
@@ -627,19 +620,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     (entry.driverKind === lockedProvider &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey));
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const codexEntries =
-    props.codexPoolThreadKey === undefined
-      ? []
-      : instanceEntries.filter(
-          (entry) => entry.driverKind === "codex" && isProviderInstancePickerVisible(entry),
-        );
-  const codexEntriesInContext = codexEntries.filter(
-    (entry) =>
-      matchesLockedProvider(entry) &&
-      (!codexLocked ||
-        activeEntry?.driverKind !== "codex" ||
-        entry.instanceId === props.activeInstanceId),
-  );
+  const codexEntries = props.groupCodexAccounts
+    ? instanceEntries.filter(
+        (entry) => entry.driverKind === "codex" && isProviderInstancePickerVisible(entry),
+      )
+    : [];
+  const codexEntriesInContext = codexEntries.filter(matchesLockedProvider);
   const codexTabEntry =
     codexEntriesInContext.find(
       (entry) =>
@@ -904,25 +890,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         selectedModelKeySet.has(modelPickerModelKey(item.instanceId, item.slug)),
       );
       const current = usable.find((item) => item.instanceId === props.activeInstanceId);
-      const target =
-        !selected && usable.length > 1
-          ? selectOptimalCodexInstance({
-              providers: usable.map(
-                ({ instanceId }) => entryByInstanceId.get(instanceId)!.snapshot,
-              ),
-              config: codexConfig,
-              currentInstanceId: current?.instanceId ?? null,
-              forceSwitch: current === undefined,
-              locked: codexLocked,
-              now: nowMs,
-            }).targetInstanceId
-          : null;
-      const item =
-        selected ??
-        usable.find((candidate) => candidate.instanceId === target) ??
-        current ??
-        usable[0] ??
-        candidates[0]!;
+      const item = selected ?? current ?? usable[0] ?? candidates[0]!;
       pickerModels.push({ ...item, instanceDisplayName: "Codex", instanceAccentColor: undefined });
       if (favoriteCodexBySlug.has(item.slug)) {
         favoritesSet.add(providerModelKey(item.instanceId, item.slug));
