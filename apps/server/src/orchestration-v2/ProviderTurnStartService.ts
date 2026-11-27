@@ -1226,13 +1226,18 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const assistantThread =
+        run.respondingAssistant === undefined &&
+        projection.thread.assistantConversationOf !== undefined
+          ? yield* projectionStore.getThread(projection.thread.assistantConversationOf)
+          : projection.thread;
       const assistant =
         run.respondingAssistant ??
-        (projection.thread.assistantProfile === undefined
+        (assistantThread.assistantProfile === undefined
           ? undefined
           : {
-              name: projection.thread.title,
-              profile: projection.thread.assistantProfile,
+              name: assistantThread.title,
+              profile: assistantThread.assistantProfile,
             });
       const isButler = assistant?.profile.kind === "butler";
       const specialists = isButler ? yield* projectionStore.listAssistantThreads() : [];

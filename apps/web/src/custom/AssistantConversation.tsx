@@ -1,0 +1,217 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type { ThreadId } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { BookOpenIcon, HistoryIcon, PencilIcon, PlusIcon } from "lucide-react";
+import { useRef, useState } from "react";
+
+import { ThreadRouteView } from "../components/ThreadRouteView";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { toastManager } from "../components/ui/toast";
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import { newThreadId } from "../lib/utils";
+import { threadEnvironment, threadFamilies } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { formatDateTimeTimestamp } from "../timestampFormat";
+import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
+import { useAssistantText } from "./i18n/assistantText";
+
+export function AssistantConversation({
+  assistant,
+  history,
+  selectedId,
+  isDefault,
+  supported,
+  canOperate,
+  onSelect,
+}: {
+  assistant: EnvironmentThreadShell;
+  history: ReadonlyArray<EnvironmentThreadShell>;
+  selectedId?: string | undefined;
+  isDefault: boolean;
+  supported: boolean;
+  canOperate: boolean;
+  onSelect: (id: ThreadId) => void;
+}) {
+  const t = useAssistantText();
+  const timestampFormat = useEnvironmentSettings(
+    assistant.environmentId,
+    (settings) => settings.timestampFormat,
+  );
+  const family = useAtomValue(threadFamilies.familyAtom(assistant.environmentId, assistant.id));
+  const familyStatus = threadFamilyRead(family);
+  const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
+  const [dialog, setDialog] = useState<"materials" | "settings" | null>(null);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const profile = assistant.assistantProfile;
+  const preset = profile?.kind === "butler" ? "butler" : profile?.preset;
+  const requested = history.find((item) => item.id === selectedId);
+  const active = requested ?? history[0] ?? assistant;
+  const threadRef = scopeThreadRef(active.environmentId, active.id);
+  const openNew = async () => {
+    if (!canOperate || !supported || creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    const threadId = newThreadId();
+    const result = await create({
+      environmentId: assistant.environmentId,
+      input: {
+        threadId,
+        projectId: assistant.projectId,
+        title: assistant.title,
+        assistantConversationOf: assistant.id,
+        modelSelection: assistant.modelSelection,
+        runtimeMode: assistant.runtimeMode,
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      },
+    });
+    creatingRef.current = false;
+    setCreating(false);
+    if (result._tag === "Success") {
+      onSelect(threadId);
+    } else {
+      toastManager.add({
+        type: "error",
+        title: t("Could not start a conversation"),
+        description: String(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  if (!profile) return null;
+  const historyItems = history.map((item) => ({
+    value: item.id,
+    label: `${item.id === assistant.id ? t("First conversation") : item.title} · ${formatDateTimeTimestamp(item.createdAt, timestampFormat)}`,
+  }));
+  const header = (
+    <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/45 px-3 py-2 sm:px-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <AssistantAvatar preset={preset} />
+        <h2 className="min-w-0 truncate text-sm font-semibold">{assistant.title}</h2>
+        <Badge variant="info" size="sm">
+          {t("Ask me")}
+        </Badge>
+        <span
+          className="max-w-40 truncate rounded-md bg-background px-2 py-1 text-xs text-muted-foreground"
+          title={active.modelSelection.model}
+        >
+          {formatModelSlugName(active.modelSelection.model)}
+        </span>
+        {isDefault && (
+          <Badge variant="secondary" size="sm">
+            {t("Default")}
+          </Badge>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
+        <Button size="xs" variant="ghost-muted" onClick={() => setDialog("materials")}>
+          <BookOpenIcon />
+          {t("Materials and rules")}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={!canOperate || !supported}
+          onClick={() => setDialog("settings")}
+        >
+          <PencilIcon />
+          {t("Edit settings")}
+        </Button>
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={creating || !canOperate || !supported}
+          onClick={() => void openNew()}
+        >
+          <PlusIcon />
+          {t("New conversation")}
+        </Button>
+        {history.length > 1 && (
+          <Select
+            value={active.id}
+            items={historyItems}
+            onValueChange={(id) => {
+              if (id !== null) onSelect(id);
+            }}
+          >
+            <SelectTrigger size="compact" aria-label={t("Conversation history")}>
+              <HistoryIcon className="size-3.5" />
+              <SelectValue>{t("Conversation history")}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {historyItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )}
+      </div>
+      {(!supported || familyStatus === "failed") && (
+        <p className="basis-full text-xs text-muted-foreground" role="status">
+          {t(
+            !supported
+              ? "Update the environment to enable assistant settings and new conversations."
+              : "Could not load conversation history",
+          )}
+        </p>
+      )}
+    </header>
+  );
+  const greeting = (
+    <div className="mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 gap-3 rounded-xl border bg-card p-3 text-sm sm:w-[calc(100%-2.5rem)]">
+      <AssistantAvatar preset={preset} />
+      <div className="min-w-0 space-y-1">
+        <div className="font-semibold">{assistant.title}</div>
+        <p className="wrap-anywhere text-card-foreground">
+          {t("Hi, I'm {name}. Here's what I can help with: {role}", {
+            name: assistant.title,
+            role: profile.role,
+          })}
+        </p>
+      </div>
+    </div>
+  );
+  return (
+    <>
+      {selectedId !== undefined && !requested && familyStatus === "pending" ? (
+        <>
+          {header}
+          <p className="p-4 text-sm text-muted-foreground" role="status">
+            {t("Loading conversations…")}
+          </p>
+        </>
+      ) : (
+        <ThreadRouteView
+          key={scopedThreadKey(threadRef)}
+          target={{ kind: "server", threadRef }}
+          assistantConversation={{ name: assistant.title, header, greeting }}
+        />
+      )}
+      {dialog && (
+        <AssistantSettingsDialog
+          assistant={assistant}
+          mode={dialog}
+          canSave={canOperate && supported}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </>
+  );
+}

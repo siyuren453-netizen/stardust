@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  type AssistantPreset,
   applyOrchestrationV2ThreadVisit,
   pendingGuestMessageCount,
   OrchestrationV2LatestVisibleMessageSummaryJson,
@@ -659,6 +660,9 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<OrchestrationV2AppThread>,
     ProjectionStoreV2Error
   >;
+  readonly hasActiveAssistantPreset: (
+    preset: AssistantPreset,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Every active thread, or one project's. */
   readonly listActiveThreads: (
     projectId?: ProjectId,
@@ -1986,8 +1990,14 @@ export function threadShellFromProjection(
           assistantSummary: {
             kind: projection.thread.assistantProfile.kind,
             role: projection.thread.assistantProfile.role,
+            ...(projection.thread.assistantProfile.preset === undefined
+              ? {}
+              : { preset: projection.thread.assistantProfile.preset }),
           },
         }),
+    ...(projection.thread.assistantConversationOf === undefined
+      ? {}
+      : { assistantConversationOf: projection.thread.assistantConversationOf }),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -2319,8 +2329,14 @@ function shellFromState(input: {
           assistantSummary: {
             kind: input.state.thread.assistantProfile.kind,
             role: input.state.thread.assistantProfile.role,
+            ...(input.state.thread.assistantProfile.preset === undefined
+              ? {}
+              : { preset: input.state.thread.assistantProfile.preset }),
           },
         }),
+    ...(input.state.thread.assistantConversationOf === undefined
+      ? {}
+      : { assistantConversationOf: input.state.thread.assistantConversationOf }),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
@@ -6159,6 +6175,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
     );
 
+    const hasActiveAssistantPreset = Effect.fn("ProjectionStore.hasActiveAssistantPreset")(
+      function* (preset: AssistantPreset) {
+        const rows = yield* sql`
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND (
+              json_extract(payload_json, '$.assistantProfile.preset') = ${preset}
+              OR (${preset} = 'butler' AND json_extract(payload_json, '$.assistantProfile.kind') = 'butler')
+            )
+          LIMIT 1
+        `;
+        return rows.length > 0;
+      },
+      Effect.mapError((cause) => shellSnapshotReadError(cause)),
+    );
+
     const listAssistantThreads = Effect.fn("ProjectionStore.listAssistantThreads")(
       function* () {
         const rows = yield* sql<PayloadRow>`
@@ -8647,7 +8679,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               t.thread_id,
               t.payload_json,
               t.fork_run_ids_json,
-              CASE WHEN json_type(t.payload_json, '$.assistantProfile') IS NOT NULL THEN (
+              CASE WHEN json_type(t.payload_json, '$.assistantProfile') IS NOT NULL
+                OR json_type(t.payload_json, '$.assistantConversationOf') IS NOT NULL THEN (
                 SELECT json_object(
                   'id', message.message_id,
                   'role', message.role,
@@ -10152,6 +10185,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       listAssistantThreads: readOnReader(listAssistantThreads),
+      hasActiveAssistantPreset: readOnReader(hasActiveAssistantPreset),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),

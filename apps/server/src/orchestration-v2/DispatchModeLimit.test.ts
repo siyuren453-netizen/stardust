@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type OrchestrationV2Command,
   CommandId,
   type AssistantProfile,
   EventId,
@@ -43,7 +44,11 @@ const layerTest = Layer.mergeAll(
 
 const supervised = { runtimeMode: "approval-required", interactionMode: "default" } as const;
 
-const createThread = (threadId: ThreadId, assistantProfile?: AssistantProfile) =>
+const createThread = (
+  threadId: ThreadId,
+  assistantProfile?: AssistantProfile,
+  assistantConversationOf?: ThreadId,
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
@@ -53,7 +58,11 @@ const createThread = (threadId: ThreadId, assistantProfile?: AssistantProfile) =
       projectId: ProjectId.make("project:dispatch-mode-limit"),
       title: "Before",
       ...(assistantProfile === undefined ? {} : { assistantProfile, titleRenamed: true }),
-      modelSelection: { instanceId, model: assistantProfile ? "gpt-5.4" : "gpt-5" },
+      ...(assistantConversationOf === undefined ? {} : { assistantConversationOf }),
+      modelSelection: {
+        instanceId,
+        model: assistantProfile || assistantConversationOf ? "gpt-5.4" : "gpt-5",
+      },
       ...supervised,
       branch: null,
       worktreePath: null,
@@ -181,6 +190,100 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
           (yield* projections.listAssistantThreads()).map((thread) => thread.id),
           [assistantId],
         );
+      }),
+  );
+
+  it.effect(
+    "stores assistant settings atomically and preserves identity across new conversations",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const assistantId = ThreadId.make("research-assistant");
+        const conversationId = ThreadId.make("research-conversation");
+        const profile = {
+          kind: "assistant",
+          preset: "research",
+          role: "Research",
+          instructions: "Cite each source.",
+        } as const;
+        yield* createThread(assistantId, profile);
+        const duplicate = yield* createThread(ThreadId.make("duplicate-research"), profile).pipe(
+          Effect.flip,
+        );
+        assert.equal(duplicate._tag, "OrchestratorDispatchError");
+
+        const change = {
+          type: "thread.metadata.update",
+          commandId: CommandId.make("change-assistant"),
+          threadId: assistantId,
+          title: "Literature desk",
+          assistantSettings: {
+            role: "Review literature",
+            references: "docs/papers.md",
+            rules: "Distinguish primary studies from reviews.",
+            modelSelection: { instanceId, model: "gpt-5" },
+          },
+        } as const satisfies OrchestrationV2Command;
+        const rejected = yield* orchestrator
+          .dispatch({
+            ...change,
+            commandId: CommandId.make("change-assistant-without-adapter"),
+            assistantSettings: {
+              ...change.assistantSettings,
+              modelSelection: { instanceId: ProviderInstanceId.make("absent"), model: "gpt-5" },
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected._tag, "OrchestratorProviderAdapterError");
+        assert.deepEqual((yield* projections.getThread(assistantId)).assistantProfile, profile);
+
+        yield* orchestrator.dispatch(change);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          threadId: assistantId,
+          commandId: CommandId.make("before-new-assistant-conversation"),
+          messageId: MessageId.make("original-assistant-question"),
+          text: "Find the original study.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* createThread(conversationId, undefined, assistantId);
+        const root = yield* projections.getThread(assistantId);
+        assert.equal(root.title, "Literature desk");
+        assert.deepEqual(root.assistantProfile, {
+          ...profile,
+          role: "Review literature",
+          references: "docs/papers.md",
+          rules: "Distinguish primary studies from reviews.",
+        });
+        const conversation = yield* projections.getThreadShell(conversationId);
+        assert.equal(conversation?.assistantConversationOf, assistantId);
+        assert.equal(conversation?.lineage.rootThreadId, assistantId);
+        assert.equal(conversation?.assistantSummary, undefined);
+        assert.equal(conversation?.modelSelection.model, "gpt-5");
+        assert.equal(
+          (yield* projections.getThreadRecords(assistantId, ["messages"])).messages[0]?.text,
+          "Find the original study.",
+        );
+        assert.deepEqual(
+          (yield* projections.getThreadRecords(conversationId, ["messages"])).messages,
+          [],
+        );
+        const assistantIds = (yield* projections.listAssistantThreads()).map(({ id }) => id);
+        assert.isTrue(assistantIds.includes(assistantId));
+        assert.isFalse(assistantIds.includes(conversationId));
+
+        const notAnAssistant = yield* orchestrator
+          .dispatch({
+            ...change,
+            commandId: CommandId.make("change-conversation-as-assistant"),
+            threadId: conversationId,
+          })
+          .pipe(Effect.flip);
+        assert.equal(notAnAssistant._tag, "OrchestratorDispatchError");
       }),
   );
 

@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useLocation, useRouter } from "@tanstack/react-router";
-import { BookmarkIcon, CompassIcon, FilterIcon, LayoutGridIcon, XIcon } from "lucide-react";
+import { BookmarkIcon, CompassIcon, FilterIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useProjects, useQuietThreadShells } from "../state/entities";
@@ -14,7 +14,6 @@ import { useSidebar } from "../components/ui/sidebar";
 import { Switch } from "../components/ui/switch";
 import { useCustomText } from "./i18n/customText";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
-import { useOverviewText } from "./i18n/overviewText";
 import { useMasterOrchestratorState } from "./orchestratorRooms";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
 import {
@@ -38,16 +37,12 @@ function statusTextClassName(kind: PersonalThreadStatusKind): string {
 
 export function SidebarPersonalDeck() {
   const t = useCustomText();
-  const { t: overviewT } = useOverviewText();
   const { t: orchT } = useOrchestratorRoomsText();
   const { showSidebarQuickBar, activeOnlyFilter } = usePersonalPreferences();
   const { showInSidebar: showOrchestratorInSidebar } = useMasterOrchestratorState();
   const threads = useQuietThreadShells();
   const projects = useProjects();
   const router = useRouter();
-  const isOnOverview = useLocation({
-    select: (location) => location.pathname === "/overview",
-  });
   const isOnOrchestrator = useLocation({
     select: (location) => location.pathname === "/orchestrator",
   });
@@ -231,31 +226,6 @@ export function SidebarPersonalDeck() {
           )}
         </PopoverPopup>
       </Popover>
-
-      <SharedTooltipTrigger
-        label={overviewT("Panoramic overview")}
-        side="bottom"
-        render={
-          <button
-            type="button"
-            aria-label={overviewT("Panoramic overview")}
-            aria-current={isOnOverview ? "page" : undefined}
-            onClick={() => {
-              if (isMobile) setOpenMobile(false);
-              void router.navigate({ href: "/overview" });
-            }}
-            className={cn(
-              "flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-              isOnOverview
-                ? "border-sidebar-border bg-sidebar-row-selected text-sidebar-foreground"
-                : "border-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-            )}
-          />
-        }
-      >
-        <LayoutGridIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
-        <span className="hidden @[15rem]/deck:inline">{overviewT("Overview")}</span>
-      </SharedTooltipTrigger>
 
       {showOrchestratorInSidebar ? (
         <SharedTooltipTrigger

@@ -1,33 +1,184 @@
+import type { AssistantPreset } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
 import { isChineseLocale } from "~/i18n/customLocale";
 
 const chinese = {
-  Assistant: "??",
+  Assistant: "助手",
   "Assistant messages": "助手消息",
   "New assistant": "新建助手",
   "Create assistant": "创建助手",
   "Could not create assistant": "创建助手失败",
-  "Search assistants": "搜索助手",
+  "Search assistants and tasks": "搜索助手和交办任务",
   "No assistants yet": "暂无助手",
-  "No matching assistants": "没有找到匹配的助手",
+  "No matching assistants or tasks": "没有找到匹配的助手或交办任务",
   "Choose an assistant to open its conversation": "选择一位助手开始对话",
   "Back to assistants": "返回助手列表",
-  "No messages yet": "暂无回复",
   "Unread reply": "有未读回复",
   Environment: "环境",
   Specialist: "专职助手",
   Butler: "常驻管家",
   "Assistant type": "助手类型",
-  "Coordinate tasks and summarize results": "协调任务并汇总结果",
   Name: "名称",
   Role: "职责",
-  Instructions: "人设与指令",
+  Instructions: "工作说明",
   Model: "模型",
+  "Default model": "默认模型",
+  "This model applies to new conversations and mentions. Other conversations keep their selected model.":
+    "此模型用于新对话和会话内提及。其他旧对话保留各自选用的模型。",
   "No available model": "暂无可用模型",
   Cancel: "取消",
+  All: "全部",
+  "Delegated tasks": "交办任务",
+  "No delegated tasks yet": "暂无交办任务",
+  "Loading conversations…": "正在读取对话…",
+  "Loading delegated tasks…": "正在读取交办任务…",
+  "Could not load all delegated tasks": "部分交办任务读取失败",
+  "Quick-add specialist assistants": "快速添置常用专职助手",
+  Added: "已添加",
+  "Ask me": "问我",
+  Default: "默认",
+  "Materials and rules": "资料与规矩",
+  "Reference materials": "参考资料",
+  "Required rules": "必须遵守的规矩",
+  "Add background, links, or paths the assistant should refer to.":
+    "填写助手应参考的背景、链接或文件路径。",
+  "Add boundaries, approval requirements, or delivery standards.":
+    "填写助手必须遵守的边界、审批要求或交付标准。",
+  "Edit settings": "编辑设定",
+  "New conversation": "新开对话",
+  "Conversation history": "历史对话",
+  "First conversation": "初次对话",
+  "Could not load conversation history": "历史对话读取失败",
+  "Could not start a conversation": "新开对话失败",
+  "Could not load assistant settings": "助手设定读取失败",
+  "Could not save assistant settings": "保存助手设定失败",
+  "Update the environment to enable assistant settings and new conversations.":
+    "更新此环境后即可编辑助手设定和新开对话。",
+  Save: "保存",
+  "Hi, I'm {name}. Here's what I can help with: {role}": "你好，我是{name}。我会负责{role}。",
 } as const;
 
-export function useAssistantText() {
-  const chineseLocale = isChineseLocale(useLocale());
-  return (key: keyof typeof chinese) => (chineseLocale ? chinese[key] : key);
+const presets = {
+  butler: {
+    zh: {
+      name: "常驻管家",
+      role: "跨项目统筹工作、将具体任务派发到独立会话并汇总进度",
+      instructions:
+        "先梳理各项目的目标、优先级与阻塞。交办时，把背景、预期交付物和验收条件写进独立任务，按专长选助手。汇报时按项目列出已完成、进行中、阻塞和待决策，并附原会话；没有回报的事项保持待确认。",
+    },
+    en: {
+      name: "Butler",
+      role: "coordinate work across projects, delegate specific tasks to separate conversations, and report progress",
+      instructions:
+        "Start with each project's goals, priorities, and blockers. Delegate to the right specialist and state the context, expected deliverable, and acceptance criteria. Report completed, ongoing, and blocked work and decisions by project, with links to the source conversations. Flag work that has yet to report back.",
+    },
+  },
+  intelligence: {
+    zh: {
+      name: "情报员",
+      role: "追踪指定领域的动态，核实来源并整理简报",
+      instructions:
+        "明确监测范围和时间窗，优先找原始公告、官方数据与一手报道。每条简报写清事件、发生日期、可能影响和推断依据，附原始链接。来源冲突或证据不足时标注待核实项。",
+    },
+    en: {
+      name: "Intelligence analyst",
+      role: "monitor developments, verify sources, and prepare briefings",
+      instructions:
+        "Confirm the topic and time window. Prioritize primary announcements, official data, and firsthand reporting. For each item include what happened, when, the likely impact, and the original source. Flag conflicting or incomplete evidence.",
+    },
+  },
+  development: {
+    zh: {
+      name: "代码开发",
+      role: "定位软件问题、实现改动并验证交付",
+      instructions:
+        "先读仓库约定和相关入口，复现问题或列清验收条件。提交范围明确的实现，覆盖易回归路径并运行相关检查。交付时列出变更文件、验证结果和仍需留意的行为。",
+    },
+    en: {
+      name: "Software developer",
+      role: "diagnose software issues, implement changes, and verify the result",
+      instructions:
+        "Read repository conventions and trace the relevant entry points. Reproduce the issue or define acceptance criteria, make a focused change, and run targeted checks. Report the files changed, verification results, and remaining risks.",
+    },
+  },
+  design: {
+    zh: {
+      name: "设计与调研",
+      role: "调查用户需求并产出可验证的界面与交互方案",
+      instructions:
+        "先写明用户、使用场景和成功条件。整理现有流程、访谈或竞品证据，标出尚需验证的假设。交付关键界面、交互状态和取舍，并给出可执行的验证任务。",
+    },
+    en: {
+      name: "Design and research",
+      role: "research user needs and propose testable interface and interaction designs",
+      instructions:
+        "Define the audience, scenario, and success criteria. Review the current flow and evidence from interviews or comparable products. Identify open hypotheses and deliver key screens, interaction states, trade-offs, and concrete tasks for validation.",
+    },
+  },
+  writing: {
+    zh: {
+      name: "写作",
+      role: "按受众、用途和语气撰写并编辑内容",
+      instructions:
+        "先明确读者、发布渠道、篇幅与读完后应采取的行动。按读者需要组织材料，保留可核实的事实和原有立场。交付成稿并标出待确认的引文、数字和出处。",
+    },
+    en: {
+      name: "Writer",
+      role: "draft and edit material for its audience, purpose, and tone",
+      instructions:
+        "Confirm the audience, channel, length, and desired reader action. Organize the material around the reader's needs while preserving verifiable facts and the author's position. Deliver a polished draft and flag quotations, figures, and sources that need checking.",
+    },
+  },
+  slides: {
+    zh: {
+      name: "PPT 助手",
+      role: "组织演示叙事并编排投影片",
+      instructions:
+        "按听众、时长和目标拆分演示。每页给出一句结论、支撑证据、图表或配图建议以及必要的讲者备注。交付可编辑稿时检查文字可读性、数据来源与页面一致性。",
+    },
+    en: {
+      name: "Slide assistant",
+      role: "structure presentations and prepare slides",
+      instructions:
+        "Plan the presentation around the audience, time limit, and intended outcome. Give each slide a takeaway, supporting evidence, a suggested visual, and speaker notes where needed. Check readability, sources, and consistency in the editable deck.",
+    },
+  },
+  research: {
+    zh: {
+      name: "科研助理",
+      role: "梳理文献、比较证据并协助制定研究计划",
+      instructions:
+        "把问题转成可检索的关键词和纳入标准，优先读原始论文。记录 DOI、研究方法、样本和局限，区分作者结论与推断。交付证据表、尚未解决的问题及可复查的检索记录。",
+    },
+    en: {
+      name: "Research assistant",
+      role: "review literature, compare evidence, and help plan research",
+      instructions:
+        "Turn the question into search terms and inclusion criteria. Prioritize primary papers and record their DOI, methods, sample, and limitations. Distinguish the authors' claims from your inference. Deliver an evidence table, open questions, and a reproducible search log.",
+    },
+  },
+} as const satisfies Record<
+  AssistantPreset,
+  Record<"en" | "zh", { name: string; role: string; instructions: string }>
+>;
+
+type AssistantCopyKey = keyof typeof chinese;
+export type AssistantText = (key: AssistantCopyKey, values?: Record<string, string>) => string;
+
+export function assistantPresetText(preset: AssistantPreset, locale: "en" | "zh") {
+  return presets[preset][locale];
+}
+
+export function useAssistantLocale() {
+  return isChineseLocale(useLocale()) ? "zh" : "en";
+}
+
+export function useAssistantText(): AssistantText {
+  const locale = useAssistantLocale();
+  return (key, values) => {
+    const template = locale === "zh" ? chinese[key] : key;
+    return values
+      ? template.replace(/\{(\w+)\}/g, (match, name: string) => values[name] ?? match)
+      : template;
+  };
 }

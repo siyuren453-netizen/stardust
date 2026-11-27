@@ -80,6 +80,7 @@ import {
   useOrchestratorRoomsText,
   type OrchestratorQuickTemplate,
 } from "./i18n/orchestratorRoomsText";
+import { useOverviewText } from "./i18n/overviewText";
 import {
   addOrchestratorTemplate,
   buildOrchestratorDispatchPrompt,
@@ -189,6 +190,7 @@ function rankBindableThreads(
 
 export function MasterOrchestratorPage() {
   const { t, locale } = useOrchestratorRoomsText();
+  const { t: overviewText } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const orchestrator = useMasterOrchestratorState();
@@ -644,7 +646,7 @@ export function MasterOrchestratorPage() {
               onClick={() => void navigate({ href: "/overview" })}
             >
               <LayoutGridIcon aria-hidden />
-              <span className="hidden sm:inline">{t("Panoramic overview")}</span>
+              <span className="hidden sm:inline">{overviewText("Panoramic board")}</span>
             </Button>
           </div>
         </WorkspacePageHeader>
