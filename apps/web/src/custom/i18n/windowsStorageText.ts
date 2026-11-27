@@ -38,12 +38,14 @@ const WINDOWS_STORAGE_ZH_CN = {
   "Subagent file count": "{count} 个文件",
   "Subagent age days": "{days} 天未变动",
   "Subagent archived at": "归档于 {time}",
-  "Subagent original exists warning": "原路径已存在同名目录，为防覆盖已禁止直接恢复",
+  "Subagent original exists warning": "原位置已有内容，恢复操作不会覆盖这些文件。",
   "Subagent archive success": "已无损归档「{name}」（{size}），可随时从下方列表恢复。",
   "Subagent restore success": "已将「{name}」无损恢复至原路径。",
   "Subagent load failed": "读取归档清单失败",
   "Subagent archive failed": "归档失败",
   "Subagent restore failed": "恢复失败",
+  "Subagent restore cleanup incomplete":
+    "文件已恢复到原位置，可以继续使用。还有一部分归档副本未清理。如需清理，请先确认恢复的文件齐全，再请微光服务器的管理员处理。",
   "Subagent restore conflict": "原路径已存在内容，为防止数据丢失已拒绝覆盖恢复。",
   "Subagent network error": "网络请求失败",
 } as const satisfies Record<string, string>;
@@ -85,13 +87,15 @@ const WINDOWS_STORAGE_EN: Record<WindowsStorageCopyKey, string> = {
   "Subagent age days": "Idle {days}d",
   "Subagent archived at": "Archived {time}",
   "Subagent original exists warning":
-    "Original path already exists; restore is blocked to prevent overwriting data",
+    "The original location already contains data. Restoring will not overwrite it.",
   "Subagent archive success":
     "Archived “{name}” ({size}) losslessly. You can restore it anytime below.",
   "Subagent restore success": "Restored “{name}” back to its original path.",
   "Subagent load failed": "Could not load subagent archives",
   "Subagent archive failed": "Archive failed",
   "Subagent restore failed": "Restore failed",
+  "Subagent restore cleanup incomplete":
+    "Your files are back in their original location and ready to use. Part of the archive copy remains. To remove it, first check that all your files are there, then ask your Glimmer server administrator to clean up the archive.",
   "Subagent restore conflict":
     "Original path already exists. Restore was refused to avoid overwriting data.",
   "Subagent network error": "Network request failed",

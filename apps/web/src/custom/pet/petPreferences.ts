@@ -7,10 +7,10 @@ import type { SessionPhase, Thread } from "~/types";
 export const ALL_PET_IDS = ["fox", "cat", "owl", "penguin"] as const;
 export type PetId = (typeof ALL_PET_IDS)[number];
 
-export type ActivePetMotionMode = "vivid" | "quiet";
+type ActivePetMotionMode = "vivid" | "quiet";
 export type PetMotionMode = ActivePetMotionMode | "off";
 
-export interface PetPreferences {
+interface PetPreferences {
   readonly mode: PetMotionMode;
   readonly lastActiveMode: ActivePetMotionMode;
   readonly enabledPets: readonly PetId[];
@@ -97,7 +97,7 @@ function normalizeEnabledPets(raw: unknown): readonly PetId[] {
   return Object.freeze(normalized);
 }
 
-export function sanitizePetPreferences(raw: unknown): PetPreferences {
+function sanitizePetPreferences(raw: unknown): PetPreferences {
   if (typeof raw !== "object" || raw === null) {
     return DEFAULT_PET_PREFERENCES;
   }
@@ -114,7 +114,7 @@ export function sanitizePetPreferences(raw: unknown): PetPreferences {
   });
 }
 
-export function parsePetPreferences(raw: string | null): PetPreferences {
+function parsePetPreferences(raw: string | null): PetPreferences {
   if (raw === null || raw.trim().length === 0) {
     return DEFAULT_PET_PREFERENCES;
   }
@@ -228,18 +228,6 @@ export function setPixelPetEnabled(enabled: boolean): PetPreferences {
   });
 }
 
-export function setEnabledPets(petIds: readonly PetId[]): PetPreferences {
-  const current = getPetPreferencesSnapshot();
-  const normalized = normalizeEnabledPets(petIds);
-  if (
-    normalized.length === current.enabledPets.length &&
-    normalized.every((id, index) => current.enabledPets[index] === id)
-  ) {
-    return current;
-  }
-  return commitPetPreferences({ ...current, enabledPets: normalized });
-}
-
 export function togglePetEnabled(petId: PetId): PetPreferences {
   const current = getPetPreferencesSnapshot();
   const alreadyEnabled = current.enabledPets.includes(petId);
@@ -256,15 +244,6 @@ export function togglePetEnabled(petId: PetId): PetPreferences {
   const nextSet = new Set<PetId>([...current.enabledPets, petId]);
   const ordered = ALL_PET_IDS.filter((id) => nextSet.has(id));
   return commitPetPreferences({ ...current, enabledPets: ordered });
-}
-
-export function resetPetPreferences(): PetPreferences {
-  return commitPetPreferences(DEFAULT_PET_PREFERENCES);
-}
-
-export function __resetPetPreferencesCacheForTests(): void {
-  cachedSnapshot = null;
-  cachedRaw = undefined;
 }
 
 export function resolvePetFaction(input: {

@@ -1,18 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  __resetPetPreferencesCacheForTests,
   ALL_PET_IDS,
   DEFAULT_PET_PREFERENCES,
   derivePetSessionActivity,
   getPetPreferencesSnapshot,
-  parsePetPreferences,
   PET_PREFERENCES_STORAGE_KEY,
-  resetPetPreferences,
   resolveOnDutyPetId,
   resolvePetFaction,
-  sanitizePetPreferences,
-  setEnabledPets,
   setPetMotionMode,
   setPixelPetEnabled,
   togglePetEnabled,
@@ -72,7 +67,6 @@ beforeEach(() => {
     configurable: true,
     value: createMemoryStorage(),
   });
-  __resetPetPreferencesCacheForTests();
 });
 
 afterEach(() => {
@@ -80,18 +74,19 @@ afterEach(() => {
     configurable: true,
     value: originalLocalStorage,
   });
-  __resetPetPreferencesCacheForTests();
 });
 
 describe("petPreferences", () => {
   it("returns default preferences when storage is empty or corrupted", () => {
     expect(getPetPreferencesSnapshot()).toEqual(DEFAULT_PET_PREFERENCES);
-    expect(parsePetPreferences(null)).toEqual(DEFAULT_PET_PREFERENCES);
-    expect(parsePetPreferences("")).toEqual(DEFAULT_PET_PREFERENCES);
-    expect(parsePetPreferences("{not-valid-json")).toEqual(DEFAULT_PET_PREFERENCES);
-    expect(
-      parsePetPreferences(JSON.stringify({ mode: "turbo", enabledPets: ["unknown"] })),
-    ).toEqual(DEFAULT_PET_PREFERENCES);
+    for (const raw of [
+      "",
+      "{not-valid-json",
+      JSON.stringify({ mode: "turbo", enabledPets: ["unknown"] }),
+    ]) {
+      localStorage.setItem(PET_PREFERENCES_STORAGE_KEY, raw);
+      expect(getPetPreferencesSnapshot()).toEqual(DEFAULT_PET_PREFERENCES);
+    }
   });
 
   it("remembers lastActiveMode and preserves quiet mode across setPixelPetEnabled toggles", () => {
@@ -136,40 +131,42 @@ describe("petPreferences", () => {
   });
 
   it("migrates legacy pet IDs (crab/dragon/whale) smoothly and deduplicates entries", () => {
-    expect(
-      sanitizePetPreferences({
+    localStorage.setItem(
+      PET_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
         mode: "lively",
         enabledPets: ["crab", "cat", "dragon", "whale"],
       }),
-    ).toEqual({
+    );
+    expect(getPetPreferencesSnapshot()).toEqual({
       mode: "vivid",
       lastActiveMode: "vivid",
       enabledPets: ["fox", "cat", "owl", "penguin"],
     });
 
-    expect(
-      parsePetPreferences(
-        JSON.stringify({
-          mode: "off",
-          lastActiveMode: "quiet",
-          enabledPets: ["crab", "fox", "whale", "penguin", "dragon"],
-        }),
-      ),
-    ).toEqual({
+    localStorage.setItem(
+      PET_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        mode: "off",
+        lastActiveMode: "quiet",
+        enabledPets: ["crab", "fox", "whale", "penguin", "dragon"],
+      }),
+    );
+    expect(getPetPreferencesSnapshot()).toEqual({
       mode: "off",
       lastActiveMode: "quiet",
       enabledPets: ["fox", "penguin", "owl"],
     });
 
     // Legacy stored data without lastActiveMode derives it from active quiet mode.
-    expect(
-      parsePetPreferences(
-        JSON.stringify({
-          mode: "quiet",
-          enabledPets: ["dragon"],
-        }),
-      ),
-    ).toEqual({
+    localStorage.setItem(
+      PET_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        mode: "quiet",
+        enabledPets: ["dragon"],
+      }),
+    );
+    expect(getPetPreferencesSnapshot()).toEqual({
       mode: "quiet",
       lastActiveMode: "quiet",
       enabledPets: ["owl"],
@@ -188,13 +185,8 @@ describe("petPreferences", () => {
 
     // Re-enabling preserves canonical ordering.
     togglePetEnabled("penguin");
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["fox", "penguin"]);
-
-    setEnabledPets(["cat", "cat", "owl"]);
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["cat", "owl"]);
-
-    resetPetPreferences();
-    expect(getPetPreferencesSnapshot()).toEqual(DEFAULT_PET_PREFERENCES);
+    togglePetEnabled("cat");
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["fox", "cat", "penguin"]);
   });
 });
 

@@ -498,6 +498,83 @@ describe("subagentArchiveRoute", () => {
     }
   });
 
+  it("recognizes a cross-volume restore when archive cleanup fails midway", async () => {
+    const stateDir = await makeTempDir("subagent-restore-cleanup-fail-");
+    const archiveRoot = NodePath.join(stateDir, "subagent-archives");
+    const staleScratch = NodePath.join(stateDir, "scratch", "cross-volume-restore");
+    await writeAgedFile(NodePath.join(staleScratch, "a.txt"), "file-a", 12);
+    await writeAgedFile(NodePath.join(staleScratch, "b.txt"), "file-b", 12);
+    await ageTree(staleScratch, 12);
+
+    const duringRestore = Promise.withResolvers<SubagentArchivesResponse>();
+    const harness = makeHarness({
+      auth: "full",
+      scanRoots: [stateDir],
+      archiveRoot,
+      movePath: async (source, destination) => {
+        if (destination !== staleScratch) {
+          await movePathSafely(source, destination);
+          return;
+        }
+        duringRestore.resolve(await fetchInventory());
+        await NodeFSP.cp(source, destination, { recursive: true });
+        await NodeFSP.rm(NodePath.join(source, "a.txt"));
+        throw new MoveSourceCleanupError(destination, new Error("EBUSY: b.txt is locked"));
+      },
+    });
+
+    async function fetchInventory(): Promise<SubagentArchivesResponse> {
+      const response = await harness.handler(
+        new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`),
+      );
+      return (await response.json()) as SubagentArchivesResponse;
+    }
+
+    const restore = (archiveId: string) =>
+      harness.handler(
+        new Request(`http://127.0.0.1:3773${SUBAGENT_RESTORE_ACTION_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ archiveId }),
+        }),
+      );
+
+    try {
+      const { candidates } = await fetchInventory();
+      const archiveRes = await harness.handler(
+        new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVE_ACTION_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ candidateId: candidates[0]!.id }),
+        }),
+      );
+      expect(archiveRes.status).toBe(200);
+      const { archive } = (await archiveRes.json()) as { archive: SubagentArchiveEntry };
+      const failedRestore = await restore(archive.id);
+      const afterFailure = await fetchInventory();
+      const retry = await restore(archive.id);
+      expect(retry.status).toBe(409);
+      expect(await retry.json()).toMatchObject({ code: "restore_cleanup_incomplete" });
+      expect(failedRestore.status).toBe(409);
+      expect(await failedRestore.json()).toMatchObject({ code: "restore_cleanup_incomplete" });
+      expect((await duringRestore.promise).archives).toMatchObject([{ originalExists: false }]);
+      expect(afterFailure.archives).toMatchObject([{ originalExists: true }]);
+
+      const payload = NodePath.join(archiveRoot, archive.id, "payload");
+      expect(await NodeFSP.readdir(payload)).toEqual(["b.txt"]);
+      expect(await NodeFSP.readFile(NodePath.join(staleScratch, "a.txt"), "utf8")).toBe("file-a");
+      expect(await NodeFSP.readFile(NodePath.join(staleScratch, "b.txt"), "utf8")).toBe("file-b");
+
+      await NodeFSP.writeFile(NodePath.join(staleScratch, "a.txt"), "edited");
+      const conflict = await restore(archive.id);
+      expect(conflict.status).toBe(409);
+      expect(await conflict.json()).toMatchObject({ code: "target_exists" });
+      expect(await NodeFSP.readFile(NodePath.join(staleScratch, "a.txt"), "utf8")).toBe("edited");
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   it("restores original directory and removes empty archive dir only when rollback fully succeeds", async () => {
     const stateDir = await makeTempDir("subagent-rollback-ok-");
     const archiveRoot = NodePath.join(stateDir, "subagent-archives");
@@ -590,16 +667,27 @@ describe("subagentArchiveRoute", () => {
     await ageTree(firstScratch, 12);
 
     let now = BASE_NOW_MS;
+    const duringArchive = Promise.withResolvers<SubagentArchivesResponse>();
     const harness = makeHarness({
       auth: "full",
       scanRoots: [stateDir],
       archiveRoot,
       nowMs: () => now,
+      movePath: async (source, destination) => {
+        duringArchive.resolve(await fetchInventory());
+        await movePathSafely(source, destination);
+      },
     });
+
+    async function fetchInventory(): Promise<SubagentArchivesResponse> {
+      const response = await harness.handler(
+        new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`),
+      );
+      return (await response.json()) as SubagentArchivesResponse;
+    }
+
     try {
-      const firstList = (await (
-        await harness.handler(new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`))
-      ).json()) as SubagentArchivesResponse;
+      const firstList = await fetchInventory();
       expect(firstList.candidates.map((c) => c.name)).toEqual(["first-old"]);
 
       // New candidate created within 5s is served from cache until TTL expires or mutation invalidates.
@@ -607,12 +695,9 @@ describe("subagentArchiveRoute", () => {
       await writeAgedFile(NodePath.join(secondScratch, "b.txt"), "two", 12);
       await ageTree(secondScratch, 12);
       now += 2_000;
-      const cachedList = (await (
-        await harness.handler(new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`))
-      ).json()) as SubagentArchivesResponse;
+      const cachedList = await fetchInventory();
       expect(cachedList.candidates.map((c) => c.name)).toEqual(["first-old"]);
 
-      // Archiving invalidates cache immediately so next GET sees fresh state.
       const archiveRes = await harness.handler(
         new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVE_ACTION_PATH}`, {
           method: "POST",
@@ -621,9 +706,9 @@ describe("subagentArchiveRoute", () => {
         }),
       );
       expect(archiveRes.status).toBe(200);
-      const afterMutationList = (await (
-        await harness.handler(new Request(`http://127.0.0.1:3773${SUBAGENT_ARCHIVES_PATH}`))
-      ).json()) as SubagentArchivesResponse;
+      const inProgressList = await duringArchive.promise;
+      expect(inProgressList.candidates.map((c) => c.name)).toEqual(["first-old", "second-old"]);
+      const afterMutationList = await fetchInventory();
       expect(afterMutationList.candidates.map((c) => c.name)).toEqual(["second-old"]);
       expect(afterMutationList.archives).toHaveLength(1);
     } finally {
