@@ -5719,6 +5719,119 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    "before acknowledgement",
+    "after acknowledgement",
+    "after a lost close",
+  ] as const)(
+    "releases the native writer during account handover with a previous unsubscribe (%s)",
+    (when) =>
+      Effect.gen(function* () {
+        const params = { threadId: "pending-handover-thread" };
+        const awaitingAck = yield* Deferred.make<void>();
+        const allowAck = yield* Deferred.make<void>();
+        const awaitingClose = yield* Deferred.make<void>();
+        const allowClose = yield* Deferred.make<void>();
+        const requests: string[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `pending-handover-${when}`,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId: params.threadId,
+                nativeTurnId: "unused",
+                prompt: "unused",
+              }).slice(0, 5),
+              { type: "expect_outbound", frame: { id: 3, method: "thread/unsubscribe", params } },
+              {
+                type: "emit_inbound",
+                label: "ack",
+                frame: { id: 3, result: { status: "unsubscribed" } },
+              },
+              ...(when === "after a lost close"
+                ? [
+                    {
+                      type: "expect_outbound" as const,
+                      frame: { id: 4, method: "thread/loaded/list", params: {} },
+                    },
+                    { type: "emit_inbound" as const, frame: { id: 4, result: { data: [] } } },
+                  ]
+                : [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "closed",
+                      frame: { method: "thread/closed", params },
+                    },
+                  ]),
+            ],
+          }),
+          undefined,
+          (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+          undefined,
+          (entry) => {
+            if (entry.label === "ack")
+              return Deferred.succeed(awaitingAck, undefined).pipe(
+                Effect.andThen(Deferred.await(allowAck)),
+              );
+            if (entry.label === "closed")
+              return Deferred.succeed(awaitingClose, undefined).pipe(
+                Effect.andThen(Deferred.await(allowClose)),
+              );
+            return Effect.void;
+          },
+        );
+        requests.length = 0;
+        const unload = yield* harness.runtime.unloadThread!({
+          providerThread: harness.providerThread,
+        }).pipe(Effect.forkChild);
+        yield* Deferred.await(awaitingAck);
+        if (when !== "before acknowledgement") {
+          yield* Deferred.succeed(allowAck, undefined);
+          yield* Fiber.join(unload);
+        }
+        const released = yield* Deferred.make<void>();
+        assert.exists(harness.runtime.threadWriter);
+        const handover = yield* harness.runtime.threadWriter
+          .release(harness.providerThread, false)
+          .pipe(
+            Effect.tap(() => Deferred.succeed(released, undefined)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        if (when === "before acknowledgement") {
+          yield* TestClock.adjust(0);
+          assert.deepEqual(requests, ["thread/unsubscribe"]);
+          yield* Deferred.succeed(allowAck, undefined);
+          yield* Fiber.join(unload);
+        }
+        if (when === "after a lost close") {
+          yield* TestClock.adjust(0);
+          assert.isFalse(yield* Deferred.isDone(released));
+          yield* Fiber.interrupt(handover);
+          assert.isTrue(yield* harness.runtime.threadWriter.release(harness.providerThread, false));
+          assert.deepEqual(requests, ["thread/unsubscribe", "thread/loaded/list"]);
+          return;
+        }
+        yield* Deferred.await(awaitingClose);
+        yield* TestClock.adjust(0);
+        assert.isFalse(yield* Deferred.isDone(released));
+        assert.deepEqual(requests, ["thread/unsubscribe"]);
+        yield* Deferred.succeed(allowClose, undefined);
+        assert.isTrue(yield* Fiber.join(handover));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect.each([
     { name: "waits for thread/closed after a closing error", closedFirst: false },
@@ -9042,6 +9155,144 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       { type: "runtime_exit", status: "success" },
     ],
   });
+
+  it.effect.each(["unsubscribed", "notLoaded", "notSubscribed"] as const)(
+    "releases the native writer during account handover when unsubscribe returns %s",
+    (status) =>
+      Effect.gen(function* () {
+        const params = { threadId: INTERRUPT_NATIVE_THREAD };
+        const terminal = yield* Deferred.make<void>();
+        const allowTerminal = yield* Deferred.make<void>();
+        const unsubscribing = yield* Deferred.make<void>();
+        const closed = yield* Deferred.make<void>();
+        const allowClose = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const firstInterrupt = interruptSubagentCommandTranscript.entries.findIndex(
+          (entry) => entry.type === "expect_outbound" && entry.label === "turn/interrupt/root",
+        );
+        const entries: Array<CodexReplay.CodexAppServerReplayEntry> = [
+          ...interruptSubagentCommandTranscript.entries.slice(0, firstInterrupt),
+          { type: "expect_outbound", frame: { id: 4, method: "thread/loaded/list", params: {} } },
+          {
+            type: "emit_inbound",
+            frame: {
+              id: 4,
+              result: { data: [INTERRUPT_NATIVE_THREAD, INTERRUPT_CHILD_NATIVE_THREAD] },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              id: 5,
+              method: "turn/interrupt",
+              params: { ...params, turnId: INTERRUPT_NATIVE_TURN },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 5, result: {} } },
+          {
+            type: "emit_inbound",
+            label: "root terminal",
+            frame: {
+              method: "turn/completed",
+              params: {
+                ...params,
+                turn: makeCodexReplayTurn({ id: INTERRUPT_NATIVE_TURN, status: "interrupted" }),
+              },
+            },
+          },
+          { type: "expect_outbound", frame: { id: 6, method: "thread/unsubscribe", params } },
+          { type: "emit_inbound", frame: { id: 6, result: { status } } },
+        ];
+        if (status === "unsubscribed") {
+          entries.push({
+            type: "emit_inbound",
+            label: "closed",
+            frame: { method: "thread/closed", params },
+          });
+        } else if (status === "notSubscribed") {
+          entries.push(
+            { type: "expect_outbound", frame: { id: 7, method: "thread/loaded/list", params: {} } },
+            {
+              type: "emit_inbound",
+              frame: { id: 7, result: { data: [INTERRUPT_CHILD_NATIVE_THREAD] } },
+            },
+          );
+        }
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: `handover-${status}`, entries }),
+          undefined,
+          (method) =>
+            method === "thread/unsubscribe"
+              ? Deferred.succeed(unsubscribing, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          undefined,
+          (entry) => {
+            if (entry.label === "root terminal")
+              return Deferred.succeed(terminal, undefined).pipe(
+                Effect.andThen(Deferred.await(allowTerminal)),
+              );
+            if (entry.label === "closed")
+              return Deferred.succeed(closed, undefined).pipe(
+                Effect.andThen(Deferred.await(allowClose)),
+              );
+            return Effect.void;
+          },
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("handover-attempt"),
+            text: INTERRUPT_PROMPT,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === INTERRUPT_CHILD_COMMAND_ITEM &&
+              event.turnItem.status === "running",
+          ),
+        );
+        assert.exists(harness.runtime.threadWriter);
+        const handover = yield* harness.runtime.threadWriter
+          .release(harness.providerThread, false)
+          .pipe(
+            Effect.tap(() => Deferred.succeed(released, undefined)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+        const expectPendingAt = (signal: Deferred.Deferred<void>) =>
+          Effect.raceFirst(
+            Deferred.await(signal),
+            Fiber.join(handover).pipe(
+              Effect.andThen(Effect.die("Handover finished before the native notification.")),
+            ),
+          );
+        yield* expectPendingAt(terminal);
+        yield* TestClock.adjust(0);
+        assert.isFalse(yield* Deferred.isDone(unsubscribing));
+        yield* Deferred.succeed(allowTerminal, undefined);
+        if (status === "unsubscribed") {
+          yield* expectPendingAt(closed);
+          yield* TestClock.adjust(0);
+          assert.isFalse(yield* Deferred.isDone(released));
+          yield* Deferred.succeed(allowClose, undefined);
+        }
+        assert.isTrue(yield* Fiber.join(handover));
+        assert.equal(harness.subagentUpdates().at(-1)?.subagent.status, "running");
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   const assertChildProviderTerminalBeforeRoot = (
     events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
