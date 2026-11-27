@@ -27,7 +27,9 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
+import { QuotaTopbar } from "../components/usage/QuotaTopbar";
 import { isElectron } from "../env";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { cn } from "../lib/utils";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
@@ -93,7 +95,7 @@ function requestSwarmBoards(input: {
 }
 
 export function PanoramicOverviewPage() {
-  const { t } = useOverviewText();
+  const { t, locale } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const threads = useQuietThreadShells();
@@ -182,9 +184,13 @@ export function PanoramicOverviewPage() {
     };
   }, [activeTab, swarmAutoRefresh]);
 
+  const noProjectTitle = t("No project");
   const dashboard = buildPanoramicDashboard({
     threads,
-    projects,
+    projects: projects.map((project) => {
+      const title = getProjectDisplayTitle(project, noProjectTitle);
+      return title === project.title ? project : { ...project, title };
+    }),
     query,
     projectKey: selectedProjectKey === ALL_PROJECTS_VALUE ? null : selectedProjectKey,
     viewMode,
@@ -229,14 +235,11 @@ export function PanoramicOverviewPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* Top bar */}
-        <WorkspacePageHeader electron={isElectron} className="border-b">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <h1
-              className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground"
-              title={t("Panoramic board")}
-            >
-              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary sm:block" />
-              <span className="truncate">{t("Panoramic board")}</span>
+        <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
+          <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
+            <h1 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary @min-[24rem]/quota-header:block" />
+              {t("Panoramic board")}
             </h1>
 
             {/* Dual view switch */}
@@ -261,7 +264,7 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <LayersIcon className="size-3.5 shrink-0" />
-                <span>{t("Threads")}</span>
+                <span className="@max-[17rem]/quota-header:sr-only">{t("Threads")}</span>
                 <Badge size="sm" variant={activeThreadCount > 0 ? "info" : "secondary"}>
                   {dashboard.totalVisibleThreads}
                 </Badge>
@@ -283,11 +286,24 @@ export function PanoramicOverviewPage() {
                 )}
               >
                 <UsersIcon className="size-3.5 shrink-0" />
-                <span className="sr-only sm:not-sr-only">{t("Swarm collaboration")}</span>
+                <span
+                  className={
+                    locale === "zh-CN"
+                      ? "@max-[19.5rem]/quota-header:sr-only"
+                      : "@max-[24rem]/quota-header:sr-only"
+                  }
+                >
+                  {t("Swarm collaboration")}
+                </span>
                 <Badge size="sm" variant={swarmCount > 0 ? "success" : "secondary"}>
                   {swarmCount}
                 </Badge>
               </button>
+            </div>
+          </div>
+          <div className="@container/quota-header flex min-w-0 flex-1 justify-end">
+            <div className="hidden min-w-0 max-w-full @min-[9rem]/quota-header:block">
+              <QuotaTopbar />
             </div>
           </div>
         </WorkspacePageHeader>

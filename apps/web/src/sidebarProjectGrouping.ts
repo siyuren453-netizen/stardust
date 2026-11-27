@@ -15,6 +15,7 @@ import {
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { getProjectDisplayTitle } from "./i18n/projectTitle";
 import { buildWorkspaceCollections, isWorkspaceCollectionKey } from "./workspaceCollections";
 import type { Project } from "./types";
 
@@ -179,17 +180,20 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
   return mapping;
 }
 
-export function buildSidebarProjectSnapshots(input: {
-  projects: ReadonlyArray<Project>;
-  settings: ProjectGroupingSettings;
-  groupScratchProjects?: boolean;
-  primaryEnvironmentId: EnvironmentId | null;
-  resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
-  workspaceCollections?: boolean;
-  legacyCategoryRules?: Parameters<typeof buildWorkspaceCollections>[0]["legacyCategoryRules"];
-  isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
-  isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
-}, _resolve?: unknown): SidebarProjectSnapshot[] {
+export function buildSidebarProjectSnapshots(
+  input: {
+    projects: ReadonlyArray<Project>;
+    settings: ProjectGroupingSettings;
+    groupScratchProjects?: boolean;
+    primaryEnvironmentId: EnvironmentId | null;
+    resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
+    workspaceCollections?: boolean;
+    legacyCategoryRules?: Parameters<typeof buildWorkspaceCollections>[0]["legacyCategoryRules"];
+    isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
+    isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
+  },
+  noProjectTitle?: string,
+): SidebarProjectSnapshot[] {
   const buildGroups =
     input.workspaceCollections === true ? buildWorkspaceCollections : buildProjectGroups;
   return buildGroups({
@@ -239,7 +243,12 @@ export function buildSidebarProjectSnapshots(input: {
       ...representative,
       ...(input.workspaceCollections === true ? { title: group.label } : {}),
       projectKey: group.key,
-      displayName: group.label,
+      displayName:
+        input.workspaceCollections !== true &&
+        representative.isScratch &&
+        noProjectTitle !== undefined
+          ? getProjectDisplayTitle({ isScratch: true, title: group.label }, noProjectTitle)
+          : group.label,
       groupedProjectCount: members.length,
       environmentPresence:
         hasLocal && hasRemote ? "mixed" : hasRemote ? "remote-only" : "local-only",
