@@ -43,8 +43,7 @@ function latestProviderCheckedAt(
   );
 }
 
-export function SidebarProviderUpdatePill() {
-  const gt = useGT();
+export function useSidebarProviderUpdatePill() {
   const messages = useMessages();
   const navigate = useNavigate();
   const providers = useAtomValue(primaryServerProvidersAtom);
@@ -143,9 +142,31 @@ export function SidebarProviderUpdatePill() {
     return () => window.clearTimeout(timeoutId);
   }, [dismissAfterVisibleMs, exitingKey, viewKey]);
 
+  return {
+    displayedView,
+    exitingKey,
+    showDismissProgress,
+    openProviderSettings,
+    dismiss: (key: string, dismissKeys?: ReadonlyArray<string>) =>
+      startExit(key, null, dismissKeys),
+  };
+}
+
+export type SidebarProviderUpdatePillState = ReturnType<typeof useSidebarProviderUpdatePill>;
+
+export function SidebarProviderUpdatePillView({
+  pill,
+  onOpenSettings,
+}: {
+  readonly pill: SidebarProviderUpdatePillState;
+  readonly onOpenSettings?: () => void;
+}) {
+  const gt = useGT();
+  const { displayedView, exitingKey, showDismissProgress, openProviderSettings, dismiss } = pill;
   if (!displayedView) {
     return null;
   }
+  const dismissAfterVisibleMs = displayedView.dismissAfterVisibleMs;
 
   return (
     <div
@@ -157,7 +178,7 @@ export function SidebarProviderUpdatePill() {
           : "translate-y-0 opacity-100"
       }`}
     >
-      {showDismissProgress ? (
+      {showDismissProgress && displayedView.tone !== "loading" ? (
         <div
           key={displayedView.key}
           aria-hidden="true"
@@ -179,7 +200,10 @@ export function SidebarProviderUpdatePill() {
             aria-label={displayedView.description}
             data-provider-update-main
             className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-            onClick={openProviderSettings}
+            onClick={() => {
+              onOpenSettings?.();
+              openProviderSettings();
+            }}
           >
             {displayedView.tone === "loading" ? (
               <Spinner size="sm" className="shrink-0" />
@@ -202,7 +226,7 @@ export function SidebarProviderUpdatePill() {
               type="button"
               aria-label={gt("Dismiss provider update notice")}
               className="relative z-[1] mr-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-70 outline-none hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
+              onClick={() => dismiss(displayedView.key, displayedView.dismissKeys)}
             >
               <XIcon className="size-3.5 shrink-0" />
             </button>
@@ -216,4 +240,9 @@ export function SidebarProviderUpdatePill() {
       )}
     </div>
   );
+}
+
+export function SidebarProviderUpdatePill() {
+  const pill = useSidebarProviderUpdatePill();
+  return <SidebarProviderUpdatePillView pill={pill} />;
 }

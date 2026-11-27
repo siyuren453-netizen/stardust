@@ -59,9 +59,20 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { HistorySyncButton } from "./HistorySyncButton";
-import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
+import {
+  SidebarProviderUpdatePillView,
+  useSidebarProviderUpdatePill,
+  type SidebarProviderUpdatePillState,
+} from "./SidebarProviderUpdatePill";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
+import {
+  SidebarUpdateArchitectureWarning,
+  SidebarUpdateCompactNotice,
+  SidebarUpdateEverythingDialog,
+  SidebarUpdatePillItem,
+  useSidebarUpdateControl,
+  type SidebarUpdateControlState,
+} from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -276,9 +287,13 @@ function SidebarUtilityItem({
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   archiveSlot,
   stickyProjectsSlot,
+  providerUpdatePill,
+  updateControl,
 }: {
   archiveSlot?: ReactNode;
   stickyProjectsSlot?: ReactNode;
+  providerUpdatePill: SidebarProviderUpdatePillState;
+  updateControl: SidebarUpdateControlState;
 }) {
   const uiText = useUiText();
   const customT = useCustomText();
@@ -299,6 +314,24 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
   const issuesSupported = useIssuesSupported();
+
+  const hasUpdateNotice = updateControl.hasActiveNotice;
+  const hasProviderNotice = providerUpdatePill.displayedView !== null;
+  const hasArchWarning = updateControl.hasArchitectureWarning;
+  const hasCompactNotices = hasUpdateNotice || hasProviderNotice || hasArchWarning;
+  const showCompactNoticeDot = compactSidebar && hasCompactNotices;
+  const hasCompactErrorNotice =
+    providerUpdatePill.displayedView?.tone === "error" || updateControl.hasFailure;
+  const hasCompactWarningNotice =
+    hasArchWarning || providerUpdatePill.displayedView?.tone === "warning";
+  const compactNoticeDotClassName = hasCompactErrorNotice
+    ? "bg-destructive"
+    : hasCompactWarningNotice
+      ? "bg-warning"
+      : "bg-update";
+  const moreButtonLabel = showCompactNoticeDot
+    ? customT("More actions (updates available)")
+    : uiText("More actions");
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -410,17 +443,39 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger
             render={
-              <SidebarMenuButton
-                aria-label={uiText("More actions")}
-                title={uiText("More actions")}
-                size="icon"
-              />
+              <SidebarMenuButton aria-label={moreButtonLabel} title={moreButtonLabel} size="icon" />
             }
           >
             <EllipsisIcon />
           </PopoverTrigger>
           <PopoverPopup side="top" align="start" width="sm" padding="compact">
             <PopoverTitle>{customT("More tools")}</PopoverTitle>
+            {showCompactNoticeDot ? (
+              <>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <span className="px-1 text-2xs font-medium text-muted-foreground">
+                    {customT("Updates & notices")}
+                  </span>
+                  {hasUpdateNotice ? (
+                    <SidebarUpdateCompactNotice
+                      control={updateControl}
+                      onBeforeOpenModal={() => setMoreOpen(false)}
+                    />
+                  ) : null}
+                  {hasProviderNotice ? (
+                    <SidebarProviderUpdatePillView
+                      pill={providerUpdatePill}
+                      onOpenSettings={() => {
+                        setMoreOpen(false);
+                        closeMobileSidebar();
+                      }}
+                    />
+                  ) : null}
+                  {hasArchWarning ? <SidebarUpdateArchitectureWarning /> : null}
+                </div>
+                <Separator className="my-2" />
+              </>
+            ) : null}
             <div className="mt-2 flex flex-col gap-0.5">
               <Button
                 size="sm"
@@ -582,8 +637,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             </div>
           </PopoverPopup>
         </Popover>
+        {showCompactNoticeDot ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute top-1 right-1 size-2 rounded-full ring-2 ring-sidebar",
+              compactNoticeDotClassName,
+            )}
+          />
+        ) : null}
       </SidebarMenuItem>
-      {!compactSidebar ? <SidebarUpdatePill /> : null}
+      {!compactSidebar ? <SidebarUpdatePillItem control={updateControl} /> : null}
     </SidebarMenu>
   );
 });
@@ -596,15 +660,23 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   stickyProjectsSlot?: ReactNode;
 }) {
   const { compactSidebar } = usePersonalPreferences();
+  const providerUpdatePill = useSidebarProviderUpdatePill();
+  const updateControl = useSidebarUpdateControl();
   return (
     <SidebarFooter>
       {!compactSidebar ? (
         <>
-          <SidebarProviderUpdatePill />
+          <SidebarProviderUpdatePillView pill={providerUpdatePill} />
           <SidebarUpdateArchitectureWarning />
         </>
       ) : null}
-      <SidebarUtilityMenu archiveSlot={archiveSlot} stickyProjectsSlot={stickyProjectsSlot} />
+      <SidebarUtilityMenu
+        archiveSlot={archiveSlot}
+        stickyProjectsSlot={stickyProjectsSlot}
+        providerUpdatePill={providerUpdatePill}
+        updateControl={updateControl}
+      />
+      <SidebarUpdateEverythingDialog control={updateControl} />
     </SidebarFooter>
   );
 });
