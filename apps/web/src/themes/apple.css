@@ -574,10 +574,9 @@ html:not(:is([data-theme-id="apple"], [data-theme-id="stardust"])) [data-layout-
   }
 }
 
-/* V9 Plan A quiet topbar mode: healthy accounts (>20%) show thin ring + short name only; <=20% reveals amber percentage. */
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-quota-topbar]
-  [data-quota-id]:not([data-low]):not([data-stale])
+  [data-quota-id]:not([data-quota-driver="claudeAgent"]):not([data-low]):not([data-stale])
   [class*="quota-chip-value"] {
   display: none;
 }

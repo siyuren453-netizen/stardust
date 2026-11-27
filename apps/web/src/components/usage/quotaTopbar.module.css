@@ -425,6 +425,13 @@
   color: var(--foreground);
   font-weight: 600;
 }
+.codex-pool-chip-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.codex-pool-chip-value[data-compact-only] {
+  display: none;
+}
 .quota-topbar > button {
   border-radius: 999px;
 }
@@ -441,7 +448,17 @@
 }
 @container quota-header (max-width: 540px) {
   .quota-chip-name {
+    max-width: 10ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .codex-pool-values[data-hide-when-compact],
+  .quota-chip-window,
+  .quota-stale-note {
     display: none;
+  }
+  .codex-pool-chip-value[data-compact-only] {
+    display: inline;
   }
 }
 @container quota-header (max-width: 740px) {
@@ -452,7 +469,7 @@
     display: none;
   }
 }
-@container quota-header (max-width: 420px) {
+@container quota-header (max-width: 280px) {
   .quota-chips {
     display: none;
   }

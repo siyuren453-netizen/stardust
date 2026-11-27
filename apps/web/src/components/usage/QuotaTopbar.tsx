@@ -289,10 +289,19 @@ function poolRemaining(account: QuotaAccount, kind: "session" | "weekly") {
   return window ? `${100 - window.usedPercent}%` : "–";
 }
 
-function CodexPoolValues({ account }: { readonly account: QuotaAccount }) {
+function CodexPoolValues({
+  account,
+  hideWhenCompact = false,
+}: {
+  readonly account: QuotaAccount;
+  readonly hideWhenCompact?: boolean;
+}) {
   const t = useCodexSwitchText();
   return (
-    <span className={styles["codex-pool-values"]}>
+    <span
+      className={styles["codex-pool-values"]}
+      data-hide-when-compact={hideWhenCompact || undefined}
+    >
       <span>
         {t("5h")} <b>{poolRemaining(account, "session")}</b>
       </span>
@@ -446,13 +455,13 @@ export function QuotaTopbarView({
     ? []
     : view === "all"
       ? sortQuotaAccounts(accounts, preferences, now, shown.followedId)
-      : selected;
+      : codexPool && !selected.some((account) => account.id === CODEX_QUOTA_POOL_ID)
+        ? [...selected, codexPool.account]
+        : selected;
   const quotaStamp = latestStamp(
     displayAccounts.filter((account) => account.id !== CODEX_QUOTA_POOL_ID),
   );
-  const selectedWindows = selected
-    .filter((account) => account.id !== CODEX_QUOTA_POOL_ID)
-    .map((account) => quotaWindow(account, preferences));
+  const selectedWindows = selected.map((account) => quotaWindow(account, preferences));
   const windowLabels = [
     ...new Set(selectedWindows.flatMap((window) => (window ? [windowName(window)] : []))),
   ];
@@ -477,8 +486,11 @@ export function QuotaTopbarView({
       </button>
       <div className={styles["quota-chips"]}>
         {selected.map((account) => {
+          const window = quotaWindow(account, preferences),
+            status = quotaState(account, window, now);
           if (account.id === CODEX_QUOTA_POOL_ID) {
             const label = `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(account, "session")} · ${t("This week")} ${poolRemaining(account, "weekly")}`;
+            const showBoth = preferences.windows[account.id] === undefined;
             return (
               <Tooltip key={account.id}>
                 <TooltipTrigger
@@ -503,16 +515,25 @@ export function QuotaTopbarView({
                     className="size-4 shrink-0"
                   />
                   {preferences.showNames ? (
-                    <span className={styles["quota-chip-name"]}>Codex</span>
+                    <span className={styles["quota-chip-name"]} data-quota-name="">
+                      Codex
+                    </span>
                   ) : null}
-                  <CodexPoolValues account={account} />
+                  {showBoth ? <CodexPoolValues account={account} hideWhenCompact /> : null}
+                  <span
+                    className={styles["codex-pool-chip-value"]}
+                    data-compact-only={showBoth || undefined}
+                  >
+                    {status.remaining === null ? "–" : `${status.remaining}%`}
+                  </span>
+                  {!sharedWindow && window && !showBoth ? (
+                    <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
+                  ) : null}
                 </TooltipTrigger>
                 <TooltipPopup side="bottom">{label}</TooltipPopup>
               </Tooltip>
             );
           }
-          const window = quotaWindow(account, preferences),
-            status = quotaState(account, window, now);
           const blocked = codexQuotaBlockCopy(account.limits);
           const checkedAt = Date.parse(account.limits?.checkedAt ?? "");
           const readTime =
@@ -541,6 +562,7 @@ export function QuotaTopbarView({
                     type="button"
                     className={styles["quota-chip"]}
                     data-quota-id={account.id}
+                    data-quota-driver={account.driver}
                     data-current={account.id === shown.followedId || undefined}
                     data-low={
                       (status.state === "current" && (status.remaining ?? 100) <= 20) || undefined
@@ -738,12 +760,11 @@ export function QuotaTopbarView({
                             </label>
                             {blocked ? (
                               <small>{t(blocked)}</small>
-                            ) : checked &&
-                              account.id !== CODEX_QUOTA_POOL_ID &&
-                              account.limits?.windows.length ? (
+                            ) : checked && account.limits?.windows.length ? (
                               <UsageSegments
                                 aria-label={
-                                  copy("Quota window ") + account.title + " · " + account.alias
+                                  copy("Quota window ") +
+                                  (account.alias ? `${account.title} · ${account.alias}` : account.title)
                                 }
                                 value={window ? [`${window.kind}:${window.id}`] : []}
                                 onValueChange={(values) => {
@@ -852,16 +873,23 @@ export function QuotaTopbarView({
                 <div className={styles["quota-list"]}>
                   {showCodexPool ? <CodexPoolDetails pool={codexPool} now={now} /> : null}
                   {displayAccounts.map((account) => {
-                    if (account.id === CODEX_QUOTA_POOL_ID) {
+                    if (account.id === CODEX_QUOTA_POOL_ID && codexPool) {
                       return (
-                        <Button
+                        <div
                           key={account.id}
-                          variant="ghost-muted"
-                          size="sm"
-                          onClick={(event) => show(account.id, event.currentTarget)}
+                          className={styles["quota-account"]}
+                          role="group"
+                          aria-label={t("Codex smart account pool")}
                         >
-                          {t("Codex smart account pool")}
-                        </Button>
+                          <Button
+                            variant="ghost-muted"
+                            size="sm"
+                            onClick={(event) => show(account.id, event.currentTarget)}
+                          >
+                            {t("Codex smart account pool")}
+                          </Button>
+                          <CodexPoolDetails pool={codexPool} now={now} />
+                        </div>
                       );
                     }
                     const window = quotaWindow(account, preferences),

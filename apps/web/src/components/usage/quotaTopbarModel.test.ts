@@ -20,6 +20,7 @@ import {
   quotaState,
   quotaWindow,
   sortQuotaAccounts,
+  type QuotaPreferences,
 } from "./quotaTopbarModel";
 
 const now = Date.parse("2026-10-24T12:00:00Z");
@@ -164,6 +165,68 @@ describe("quota topbar data", () => {
     expect(
       codexQuotaPool(present([expired]), null, undefined, now)?.account.limits,
     ).toBeUndefined();
+  });
+
+  it("keeps legacy Codex and Claude pins with nine Codex logins, four out of quota", () => {
+    const codex = Array.from({ length: 9 }, (_, index) =>
+      provider({
+        instanceId: ProviderInstanceId.make(`codex-${index}`),
+        auth: { status: "authenticated", email: `codex-${index}@example.invalid` },
+      }),
+    );
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+    });
+    const [legacyFirst, legacySecond] = quotaAccounts(present(codex));
+    const [legacyClaude] = quotaAccounts(present([claude]));
+    const legacy = {
+      pinsEdited: true,
+      pins: [legacyFirst!.id, legacyClaude!.id, legacySecond!.id],
+      windows: { [legacyFirst!.id]: "session:primary", [legacyClaude!.id]: "weekly:secondary" },
+      showNames: true,
+      followSession: false,
+      sortByRemaining: false,
+    } satisfies QuotaPreferences;
+    const blockedStatuses = ["creditsDepleted", "spendLimitReached", "rateLimitReached"] as const;
+    const presentations = present([
+      ...codex.map((login, index) => {
+        const limits = login.usageLimits!;
+        const status = blockedStatuses[index];
+        return {
+          ...login,
+          usageLimits: {
+            ...limits,
+            ...(status ? { access: { status, checkedAt: limits.checkedAt } } : {}),
+            windows: limits.windows.map((window) => ({
+              ...window,
+              usedPercent: index < 3 ? 5 : index === 3 ? 100 : window.usedPercent,
+            })),
+          },
+        };
+      }),
+      claude,
+    ]);
+    const pool = codexQuotaPool(presentations, null, undefined, now)!;
+    const raw = quotaAccounts(presentations);
+    const visible = [pool.account, raw.find((account) => account.driver === "claudeAgent")!];
+    const preferences = mergeCodexQuotaPins(legacy, raw);
+    expect(quotaShownIds(preferences, visible, null).ids).toEqual([
+      CODEX_QUOTA_POOL_ID,
+      legacyClaude!.id,
+    ]);
+    expect(visible.map((account) => quotaWindow(account, preferences)?.kind)).toEqual([
+      "session",
+      "weekly",
+    ]);
+    expect(pool.account.limits?.windows.map((window) => window.usedPercent)).toEqual([28, 38]);
+    expect(pool.accounts.map(({ windows }) => windows.length)).toEqual([0, 0, 0, 0, 2, 2, 2, 2, 2]);
+    expect(pool.accounts.slice(0, 3).map(({ blocked }) => blocked)).toEqual([
+      "Credits exhausted",
+      "Spending limit reached",
+      "Rate limit reached",
+    ]);
+    expect(pool.accounts[3]?.exhausted).toBe(true);
   });
 
   it.each([true, false])(
@@ -316,6 +379,13 @@ describe("quota topbar data", () => {
         a,
       ),
     ).toEqual(["gone", "a", "b", "c"]);
+  });
+  it("shows automatic quotas when every saved pin is missing while preserving the saved choices", () => {
+    const accounts = quotaAccounts(present([provider()]));
+    const missing = { ...DEFAULT_QUOTA_PREFERENCES, pinsEdited: true, pins: ["gone"] };
+    expect(quotaPins(missing, accounts)).toEqual(["gone"]);
+    expect(quotaShownIds(missing, accounts, null).ids).toEqual([accounts[0]!.id]);
+    expect(quotaShownIds({ ...missing, pins: [] }, accounts, null).ids).toEqual([]);
   });
   it("includes unreadable enabled channels and excludes disabled ones", () => {
     const accounts = quotaAccounts(

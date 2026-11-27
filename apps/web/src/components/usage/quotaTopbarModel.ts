@@ -89,13 +89,14 @@ export function codexQuotaPool(
         : [];
     const planExhausted = windows.some((window) => window.usedPercent >= 100);
     const usingCredits = planExhausted && limits?.canUseCredits === true;
+    const exhausted = limits?.zeroSpendCap === true || (planExhausted && !usingCredits);
     return {
       provider,
       available,
       blocked,
-      windows,
+      windows: exhausted ? [] : windows,
       usingCredits,
-      exhausted: limits?.zeroSpendCap === true || (planExhausted && !usingCredits),
+      exhausted,
       resetCredits: fresh ? limits?.resetCredits?.availableCount : undefined,
       inPool:
         active === undefined ||
@@ -151,14 +152,24 @@ export function mergeCodexQuotaPins(
   preferences: QuotaPreferences,
   accounts: readonly QuotaAccount[],
 ): QuotaPreferences {
-  if (preferences.pins === null) return preferences;
   const codexIds = new Set(
-    accounts.filter((account) => account.driver === "codex").map(({ id }) => id),
+    accounts
+      .filter((account) => account.driver === "codex" && account.id !== CODEX_QUOTA_POOL_ID)
+      .map(({ id }) => id),
   );
-  const pins = [
-    ...new Set(preferences.pins.map((id) => (codexIds.has(id) ? CODEX_QUOTA_POOL_ID : id))),
-  ];
-  return { ...preferences, pins };
+  const pins =
+    preferences.pins && [
+      ...new Set(preferences.pins.map((id) => (codexIds.has(id) ? CODEX_QUOTA_POOL_ID : id))),
+    ];
+  const legacyKind = [...(preferences.pins ?? []), ...codexIds]
+    .filter((id) => codexIds.has(id))
+    .map((id) => preferences.windows[id]?.split(":", 1)[0])
+    .find((kind) => kind === "session" || kind === "weekly");
+  const windows =
+    preferences.windows[CODEX_QUOTA_POOL_ID] === undefined && legacyKind
+      ? { ...preferences.windows, [CODEX_QUOTA_POOL_ID]: `${legacyKind}:${legacyKind}` }
+      : preferences.windows;
+  return { ...preferences, pins, windows };
 }
 export const QuotaPreferencesSchema = Schema.Struct({
   pins: Schema.NullOr(Schema.Array(Schema.String)),
@@ -237,7 +248,11 @@ export function quotaShownIds(
   accounts: readonly QuotaAccount[],
   current: { readonly environmentId: string; readonly instanceId: string } | null,
 ): { readonly ids: readonly string[]; readonly followedId: string | null } {
-  const pins = quotaPins(preferences, accounts);
+  const savedPins = quotaPins(preferences, accounts);
+  const pins =
+    savedPins.length > 0 && !accounts.some(({ id }) => savedPins.includes(id))
+      ? quotaPins(DEFAULT_QUOTA_PREFERENCES, accounts)
+      : savedPins;
   const followed =
     preferences.followSession === false ? null : followedQuotaAccount(accounts, current);
   if (followed === null) return { ids: pins, followedId: null };
