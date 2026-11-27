@@ -8,6 +8,7 @@ import {
   ERROR_BURST_DURATION_MS,
   IDLE_SLEEP_MS,
   MAX_STACK_LAYERS,
+  PET_HEIGHT_PX,
   PixelPetEngine,
   resolveEffectiveMotionMode,
   STROLL_MAX_DURATION_MS,
@@ -232,7 +233,7 @@ describe("PixelPetEngine interactions, stacking order, and bubble clamping", () 
     expect(engine.getStackDepth("owl")).toBe(3);
     expect(engine.getStackDepth("penguin")).toBe(MAX_STACK_LAYERS);
 
-    const hitboxes = engine.getHitboxRects();
+    const hitboxes = engine.getHitboxRects(5_100);
     expect(hitboxes.map((rect) => rect.id)).toEqual(["fox", "cat", "owl", "penguin"]);
     expect(hitboxes.map((rect) => rect.stackLevel)).toEqual([0, 1, 2, 3]);
     expect(hitboxes.map((rect) => rect.zIndex)).toEqual([10, 11, 12, 13]);
@@ -240,12 +241,21 @@ describe("PixelPetEngine interactions, stacking order, and bubble clamping", () 
     // Dragging a pet lifts its zIndex above every stacked layer.
     engine.startDrag("fox", 6_000);
     expect(engine.getActor("cat")?.stackedOnId).toBeNull();
-    const draggingHitboxes = engine.getHitboxRects();
+    const draggingHitboxes = engine.getHitboxRects(6_000);
     const foxRect = draggingHitboxes.at(-1)!;
     expect(foxRect.id).toBe("fox");
     expect(foxRect.dragging).toBe(true);
     expect(foxRect.zIndex).toBeGreaterThan(13);
     engine.endDrag("fox", 6_100);
+  });
+
+  it("moves the hitbox with the sprite on each frame of a reaction", () => {
+    const engine = new PixelPetEngine(1_000);
+    engine.sync(makeSyncInput({ enabledPets: ["fox"] }), 1_000);
+    engine.pokePet("fox", 1_200);
+    const baseline = engine.getActor("fox")!.y - PET_HEIGHT_PX;
+    expect(engine.getHitboxRects(1_200)[0]!.y).toBe(baseline - 4);
+    expect(engine.getHitboxRects(1_350)[0]!.y).toBe(baseline - 1);
   });
 
   it("clamps bubble horizontal position within the stage for edge pets and narrow widths", () => {
