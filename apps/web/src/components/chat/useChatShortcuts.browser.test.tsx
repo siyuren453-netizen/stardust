@@ -223,11 +223,13 @@ function SideChat(props: {
   stops: string[];
   finds?: string[];
   findCloses?: string[];
+  splitId?: string;
 }) {
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   useChatShortcuts({
     enabled: false,
     embedded: true,
+    splitPane: props.splitId !== undefined,
     composerElement,
     keybindings: sideChatKeybindings,
     scriptKeybindings: [],
@@ -248,7 +250,7 @@ function SideChat(props: {
   });
   return (
     <>
-      <div data-preview-panel-mode="inline">
+      <div data-preview-panel-mode="inline" data-split-chat-pane={props.splitId}>
         <div data-side-chat-pane>
           <input aria-label="Side chat find" />
           <div tabIndex={0} aria-label="Side chat timeline">
@@ -276,6 +278,24 @@ it("runs a side chat's composer chords only from its composer, and never thread 
 
   expect(toggles).toEqual(["model"]);
   expect(stops).toEqual([]);
+});
+
+it("dispatches split chat commands only in the focused split pane", async () => {
+  const first = { toggles: [] as string[], stops: [] as string[] };
+  const second = { toggles: [] as string[], stops: [] as string[] };
+  await using screen = await render(
+    <>
+      <SideChat {...first} splitId="pane-1" />
+      <SideChat {...second} splitId="pane-2" />
+    </>,
+    options,
+  );
+
+  await userEvent.click(screen.getByLabelText("Side chat composer").nth(1));
+  await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}{/Control}");
+
+  expect(first).toEqual({ toggles: [], stops: [] });
+  expect(second).toEqual({ toggles: ["model"], stops: ["stop"] });
 });
 
 it("opens the side chat's own find for mod+F anywhere in its pane, not the main chat's", async () => {

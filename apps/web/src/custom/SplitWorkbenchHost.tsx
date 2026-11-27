@@ -4,9 +4,11 @@ import { useRouter } from "@tanstack/react-router";
 import { Minimize2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { RightPanelResizeHandle } from "../components/preview/RightPanelResizeHandle";
 import { Button } from "../components/ui/button";
 import { useSidebarVisibility } from "../components/ui/sidebar";
 import { useIsMobile } from "../hooks/useMediaQuery";
+import { useResizeDrag } from "../hooks/useResizeDrag";
 import { cn } from "../lib/utils";
 import { useQuietThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
@@ -17,38 +19,115 @@ import {
   clearSecondaryPane,
   closeSecondaryPane,
   getVisibleSecondaryPanes,
+  MAX_SPLIT_PERCENT,
+  MIN_SPLIT_PERCENT,
   openInSplitPane,
   promoteSecondaryPaneToPrimary,
   restoreSplitLayout,
   setActiveSplitPane,
+  setSplitPercent,
   swapSecondaryPanes,
   toggleMaximizePane,
   useSplitWorkbench,
   type SplitMaximizedPane,
   type SplitPaneTarget,
+  type SplitResizeAxis,
   type SplitWorkbenchLayout,
 } from "./splitWorkbench";
 
-function resolveHostGridClassName(
-  layout: SplitWorkbenchLayout,
-  maximizedPane: SplitMaximizedPane,
-): string {
-  if (layout === "single") {
-    return "flex";
-  }
-  if (maximizedPane !== null) {
-    return "grid grid-cols-1 grid-rows-1 bg-muted/20 p-1.5";
-  }
-  switch (layout) {
-    case "two-col":
-      return "grid grid-cols-2 grid-rows-1 gap-1.5 bg-muted/20 p-1.5";
-    case "two-row":
-      return "grid grid-cols-1 grid-rows-2 gap-1.5 bg-muted/20 p-1.5";
-    case "three-pane":
-      return "grid grid-cols-2 grid-rows-2 gap-1.5 bg-muted/20 p-1.5";
-    case "grid-2x2":
-      return "grid grid-cols-2 grid-rows-2 gap-1.5 bg-muted/20 p-1.5";
-  }
+const SPLIT_PANE_POSITIONS = {
+  single: [],
+  "two-col": ["col-start-3 row-start-1"],
+  "two-row": ["col-start-1 row-start-3"],
+  "three-pane": ["col-start-3 row-start-1", "col-start-3 row-start-3"],
+  "grid-2x2": ["col-start-3 row-start-1", "col-start-1 row-start-3", "col-start-3 row-start-3"],
+} as const;
+
+const SPLIT_GUTTER = 8;
+
+function splitTracks(percent: number): string {
+  return `minmax(0, ${percent}fr) ${SPLIT_GUTTER}px minmax(0, ${100 - percent}fr)`;
+}
+
+function WorkbenchResizeHandle({
+  axis,
+  percent,
+  className,
+}: {
+  readonly axis: SplitResizeAxis;
+  readonly percent: number;
+  readonly className: string;
+}) {
+  const { t } = useSplitWorkbenchText();
+  const columns = axis === "columns";
+  const property = `--split-drag-${axis}`;
+  const drag = useResizeDrag<HTMLElement>((event) => {
+    const host = event.currentTarget.parentElement;
+    if (!host) return null;
+    const style = getComputedStyle(host);
+    const padding = columns
+      ? parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      : parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const size = (columns ? host.clientWidth : host.clientHeight) - SPLIT_GUTTER - padding;
+    if (size <= 0) return null;
+    event.currentTarget.focus({ preventScroll: true });
+    return {
+      axis: columns ? "x" : "y",
+      width: (percent / 100) * size,
+      edge: "right",
+      bounds: { min: (MIN_SPLIT_PERCENT / 100) * size, max: (MAX_SPLIT_PERCENT / 100) * size },
+      cancelOnInterrupt: true,
+      resize(width) {
+        host.style.setProperty(property, splitTracks((width / size) * 100));
+        return width;
+      },
+      cleanup() {
+        host.style.removeProperty(property);
+      },
+      finish(width, moved) {
+        if (moved) setSplitPercent(axis, (width / size) * 100);
+      },
+    };
+  });
+
+  return (
+    <RightPanelResizeHandle
+      inGrid
+      orientation={columns ? "vertical" : "horizontal"}
+      label={t(columns ? "Resize split columns" : "Resize split rows")}
+      className={className}
+      tabIndex={0}
+      aria-valuemin={MIN_SPLIT_PERCENT}
+      aria-valuemax={MAX_SPLIT_PERCENT}
+      aria-valuenow={percent}
+      handlers={{
+        ref: drag.ref,
+        onPointerDown: drag.onPointerDown,
+        onPointerMove: drag.onPointerMove,
+        onPointerUp: drag.onPointerUp,
+        onPointerCancel: drag.onPointerCancel,
+        onLostPointerCapture: drag.onLostPointerCapture,
+      }}
+      onKeyDown={(event) => {
+        const decreaseKey = columns ? "ArrowLeft" : "ArrowUp";
+        const increaseKey = columns ? "ArrowRight" : "ArrowDown";
+        const next =
+          event.key === decreaseKey
+            ? percent - 5
+            : event.key === increaseKey
+              ? percent + 5
+              : event.key === "Home"
+                ? MIN_SPLIT_PERCENT
+                : event.key === "End"
+                  ? MAX_SPLIT_PERCENT
+                  : null;
+        if (next === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setSplitPercent(axis, next);
+      }}
+    />
+  );
 }
 
 function secondaryPaneOccupiesTopRight(
@@ -90,9 +169,10 @@ export function SplitWorkbenchHost({
   const effectiveLayout: SplitWorkbenchLayout = suspended || isMobile ? "single" : state.layout;
   const isSplitActive = effectiveLayout !== "single";
   const maximizedPane = isSplitActive ? state.maximizedPane : null;
-  const visibleSecondaryPanes = isSplitActive
-    ? getVisibleSecondaryPanes({ ...state, layout: effectiveLayout })
-    : [];
+  const visibleSecondaryPanes = isSplitActive ? getVisibleSecondaryPanes(state) : [];
+  const showDividers = isSplitActive && maximizedPane === null;
+  const splitColumns = showDividers && effectiveLayout !== "two-row";
+  const splitRows = showDividers && effectiveLayout !== "two-col";
 
   const primaryGlowTone = resolveSemanticEdgeGlowTone(primaryShell);
   const primarySplitTarget: SplitPaneTarget | null =
@@ -126,8 +206,20 @@ export function SplitWorkbenchHost({
       data-split-layout={effectiveLayout}
       className={cn(
         "relative h-svh min-h-0 min-w-0 flex-1 overflow-hidden md:h-dvh",
-        resolveHostGridClassName(effectiveLayout, maximizedPane),
+        isSplitActive ? "grid bg-muted/20 p-1.5" : "flex",
       )}
+      style={
+        isSplitActive
+          ? {
+              gridTemplateColumns: splitColumns
+                ? `var(--split-drag-columns, ${splitTracks(state.splitPercent.columns)})`
+                : "minmax(0, 1fr)",
+              gridTemplateRows: splitRows
+                ? `var(--split-drag-rows, ${splitTracks(state.splitPercent.rows)})`
+                : "minmax(0, 1fr)",
+            }
+          : undefined
+      }
     >
       {/* Keep primary route subtree in one stable tree slot so draft promotion and ChatView never unmount. */}
       <SemanticEdgeGlow
@@ -138,14 +230,21 @@ export function SplitWorkbenchHost({
           "min-h-0 min-w-0",
           !isSplitActive && "flex-1",
           isSplitActive &&
+            state.activePaneId === null &&
+            (!state.edgeGlowEnabled || primaryGlowTone === "none") &&
+            "border-foreground/25",
+          showDividers && "col-start-1 row-start-1",
+          isSplitActive &&
             effectiveLayout === "three-pane" &&
             maximizedPane === null &&
-            "row-span-2",
+            "row-span-3",
           primaryHiddenByMaximize && "hidden",
         )}
       >
         <div
           inert={primaryHiddenByMaximize}
+          onPointerDownCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
+          onFocusCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
           className="flex min-h-0 min-w-0 flex-1 flex-col [&>[data-slot=sidebar-inset]]:h-full"
         >
           {children}
@@ -160,48 +259,69 @@ export function SplitWorkbenchHost({
         ) : null}
       </SemanticEdgeGlow>
 
-      {isSplitActive
-        ? visibleSecondaryPanes.map((slot, index) => {
-            const hiddenByMaximize = maximizedPane !== null && maximizedPane !== slot.id;
-            const siblingPanes = visibleSecondaryPanes
-              .map((candidate, candidateIndex) => ({
-                id: candidate.id,
-                index: candidateIndex + 1,
-                title: candidate.target?.title ?? null,
-              }))
-              .filter((candidate) => candidate.id !== slot.id);
+      {visibleSecondaryPanes.map((slot, index) => {
+        const hidden = maximizedPane !== null && maximizedPane !== slot.id;
+        const siblingPanes = visibleSecondaryPanes
+          .map((candidate, candidateIndex) => ({
+            id: candidate.id,
+            index: candidateIndex + 1,
+            title: candidate.target?.title ?? null,
+          }))
+          .filter((candidate) => candidate.id !== slot.id);
 
-            return (
-              <SplitPaneCard
-                key={slot.id}
-                slot={slot}
-                paneIndex={index + 1}
-                isActive={state.activePaneId === slot.id}
-                isMaximized={maximizedPane === slot.id}
-                hidden={hiddenByMaximize}
-                inert={hiddenByMaximize}
-                edgeGlowEnabled={state.edgeGlowEnabled}
-                primaryTarget={primarySplitTarget}
-                allSecondarySlots={visibleSecondaryPanes}
-                siblingPanes={siblingPanes}
-                reserveTitlebarControlsRight={secondaryPaneOccupiesTopRight(
-                  effectiveLayout,
-                  maximizedPane,
-                  slot.id,
-                  index,
-                )}
-                reserveSidebarControlLeft={maximizedPane === slot.id && !sidebarVisible}
-                onFocusPane={(slotId) => setActiveSplitPane(slotId)}
-                onSelectThread={(slotId, target) => openInSplitPane(target, slotId)}
-                onClearPane={(slotId) => clearSecondaryPane(slotId)}
-                onPromoteToPrimary={handlePromoteToPrimary}
-                onSwapWithPane={(slotId, otherSlotId) => swapSecondaryPanes(slotId, otherSlotId)}
-                onToggleMaximize={(slotId) => toggleMaximizePane(slotId)}
-                onClosePane={(slotId) => closeSecondaryPane(slotId)}
-              />
-            );
-          })
-        : null}
+        return (
+          <SplitPaneCard
+            key={slot.id}
+            slot={slot}
+            paneIndex={index + 1}
+            isActive={state.activePaneId === slot.id}
+            isMaximized={maximizedPane === slot.id}
+            hidden={hidden}
+            positionClassName={
+              showDividers ? SPLIT_PANE_POSITIONS[effectiveLayout][index] : undefined
+            }
+            edgeGlowEnabled={state.edgeGlowEnabled}
+            primaryTarget={primarySplitTarget}
+            allSecondarySlots={visibleSecondaryPanes}
+            siblingPanes={siblingPanes}
+            reserveTitlebarControlsRight={secondaryPaneOccupiesTopRight(
+              effectiveLayout,
+              maximizedPane,
+              slot.id,
+              index,
+            )}
+            reserveSidebarControlLeft={maximizedPane === slot.id && !sidebarVisible}
+            onFocusPane={(slotId) => setActiveSplitPane(slotId)}
+            onSelectThread={(slotId, target) => openInSplitPane(target, slotId)}
+            onClearPane={(slotId) => clearSecondaryPane(slotId)}
+            onPromoteToPrimary={handlePromoteToPrimary}
+            onSwapWithPane={(slotId, otherSlotId) => swapSecondaryPanes(slotId, otherSlotId)}
+            onToggleMaximize={(slotId) => toggleMaximizePane(slotId)}
+            onClosePane={(slotId) => closeSecondaryPane(slotId)}
+          />
+        );
+      })}
+      {splitColumns ? (
+        <WorkbenchResizeHandle
+          axis="columns"
+          percent={state.splitPercent.columns}
+          className={cn("col-start-2 row-start-1", splitRows && "row-span-3")}
+        />
+      ) : null}
+      {splitRows ? (
+        <WorkbenchResizeHandle
+          axis="rows"
+          percent={state.splitPercent.rows}
+          className={cn(
+            "row-start-2",
+            effectiveLayout === "three-pane"
+              ? "col-start-3"
+              : splitColumns
+                ? "col-span-3 col-start-1"
+                : "col-start-1",
+          )}
+        />
+      ) : null}
     </div>
   );
 }

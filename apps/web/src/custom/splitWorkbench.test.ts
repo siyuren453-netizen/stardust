@@ -16,12 +16,14 @@ import {
   OPEN_IN_SPLIT_EVENT_NAME,
   openInSplitPane,
   promoteSecondaryPaneToPrimary,
+  reopenSplitWorkbench,
   reloadSplitWorkbenchFromStorage,
   restoreSplitLayout,
   setActiveSplitPane,
   setEdgeGlowEnabled,
   setShowCrossModelFooter,
   setSplitLayout,
+  setSplitPercent,
   SPLIT_WORKBENCH_STORAGE_KEY,
   subscribeSplitWorkbench,
   swapSecondaryPanes,
@@ -205,6 +207,7 @@ describe("splitWorkbench", () => {
     expect(afterCloseFirst.secondaryPanes[1]?.target?.threadId).toBe("t-3");
     // Maximized pane shifted from pane-3 to pane-2.
     expect(afterCloseFirst.maximizedPane).toBe("pane-2");
+    expect(afterCloseFirst.activePaneId).toBe("pane-2");
 
     const afterCloseMax = closeSecondaryPane("pane-2");
     expect(afterCloseMax.layout).toBe("two-col");
@@ -213,6 +216,25 @@ describe("splitWorkbench", () => {
 
     const backToSingle = closeSecondaryPane("pane-1");
     expect(backToSingle.layout).toBe("single");
+    expect(reopenSplitWorkbench().layout).toBe("single");
+  });
+
+  it("reopens the saved layout, threads, and split sizes after exiting and reloading", () => {
+    setSplitLayout("two-row");
+    const target = { environmentId: "env-1", threadId: "t-1" };
+    openInSplitPane(target);
+    setSplitPercent("columns", 68);
+    setSplitPercent("rows", 10);
+    toggleMaximizePane("pane-1");
+    expect(restoreSplitLayout().splitPercent).toEqual({ columns: 68, rows: 30 });
+    closeSplitWorkbench();
+    expect(reloadSplitWorkbenchFromStorage().layout).toBe("single");
+    expect(reopenSplitWorkbench()).toMatchObject({
+      layout: "two-row",
+      maximizedPane: null,
+      splitPercent: { columns: 68, rows: 30 },
+      secondaryPanes: [{ target }, { target: null }, { target: null }],
+    });
   });
 
   it("supports promoting to primary (with and without swap), swapping panes, maximizing, and one-click close", () => {
