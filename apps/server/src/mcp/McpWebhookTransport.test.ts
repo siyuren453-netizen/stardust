@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 
+import { isGloballyRoutable } from "../egress.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 
 it.each([
@@ -25,7 +26,7 @@ it.each([
   ["8.8.8.8", true],
   ["2606:4700:4700::1111", true],
 ])("treats %s as globally routable: %s", (address, routable) => {
-  expect(McpWebhookTransport.isGloballyRoutable(address)).toBe(routable);
+  expect(isGloballyRoutable(address)).toBe(routable);
 });
 
 it.effect("refuses private callbacks unless allowlisted, and the client never reaches them", () =>

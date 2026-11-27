@@ -478,7 +478,7 @@ describe("CustomApiClient security & protocol parsing", () => {
     );
   });
 
-  it("blocks DNS rebinding targets to private, loopback, or cloud metadata IPs before fetching", async () => {
+  it("blocks model discovery and chat if any DNS result is non-public", async () => {
     const spyFetch = vi.fn<typeof fetch>();
     for (const badIp of [
       "127.0.0.1",
@@ -489,18 +489,29 @@ describe("CustomApiClient security & protocol parsing", () => {
       "::1",
       "fd00:ec2::254",
       "::ffff:127.0.0.1",
+      "198.51.100.1",
     ]) {
+      const request = {
+        protocol: "openai-compatible" as const,
+        baseUrl: "https://api.example./v1",
+        apiKey: "sk-test",
+        dnsLookup: vi.fn<CustomApiDnsLookup>(async () => [
+          { address: "93.184.216.34", family: 4 },
+          { address: badIp, family: badIp.includes(":") ? 6 : 4 },
+        ]),
+        fetchImpl: spyFetch,
+      };
+      const error = {
+        code: "ssrf_blocked",
+        status: 400,
+        retryable: false,
+        message: "目标域名（api.example）解析到了内网、回环或云元数据 IP，出于安全已拦截。",
+      };
+      await expect(scanCustomApiModels(request)).rejects.toMatchObject(error);
       await expect(
-        scanCustomApiModels({
-          protocol: "openai-compatible",
-          baseUrl: "https://rebind.attacker.example/v1",
-          apiKey: "sk-test",
-          dnsLookup: async () => [{ address: badIp, family: badIp.includes(":") ? 6 : 4 }],
-          fetchImpl: spyFetch,
-        }),
-      ).rejects.toSatisfy(
-        (err: unknown) => isCustomApiClientError(err) && err.code === "ssrf_blocked",
-      );
+        streamCustomApiChat({ ...request, model: "test", messages: [] }),
+      ).rejects.toMatchObject(error);
+      expect(request.dnsLookup.mock.calls).toEqual([["api.example."], ["api.example."]]);
     }
     expect(spyFetch).not.toHaveBeenCalled();
   });

@@ -158,14 +158,23 @@ describe("thoughtTranslateRoute authentication & SSRF protection", () => {
     }
   });
 
-  it("blocks hostnames whose DNS resolves to cloud metadata or RFC1918 IPs", async () => {
-    const dnsLookup: DnsLookupFn = async () => [{ address: "169.254.169.254", family: 4 }];
-    const result = await validateUpstreamTargetUrl("https://rebind.attacker.example/v1", dnsLookup);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.errorCode).toBe("ssrf_blocked");
-    }
-  });
+  it.each(["169.254.169.254", "198.51.100.1"])(
+    "rejects a DNS result containing %s",
+    async (address) => {
+      const dnsLookup = vi.fn<DnsLookupFn>(async () => [
+        { address: "93.184.216.34", family: 4 },
+        { address, family: 4 },
+      ]);
+      await expect(
+        validateUpstreamTargetUrl("https://api.example./v1", dnsLookup),
+      ).resolves.toMatchObject({
+        ok: false,
+        errorCode: "ssrf_blocked",
+        message: "Blocked endpoint resolving to private or metadata IP (api.example).",
+      });
+      expect(dnsLookup).toHaveBeenCalledWith("api.example.");
+    },
+  );
 
   it("allows local localhost and 127.0.0.1 Ollama endpoints without an API key", async () => {
     const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {

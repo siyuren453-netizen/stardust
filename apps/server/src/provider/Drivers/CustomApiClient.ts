@@ -1,8 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- DNS SSRF validation requires node:dns/promises lookup and node:net IP classification.
-import * as NodeDnsPromises from "node:dns/promises";
-import * as NodeNet from "node:net";
 import type { CustomApiProtocol } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+import { checkEndpointDns, classifyEndpointHost, type EgressDnsLookup } from "../../egress.ts";
 
 const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 const DEFAULT_SCAN_TIMEOUT_MS = 15_000;
@@ -11,28 +10,7 @@ const MAX_SCANNED_MODELS = 500;
 const ANTHROPIC_API_VERSION = "2023-06-01";
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 8_192;
 
-const ALLOWED_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
-
-const BLOCKED_METADATA_HOSTS = new Set([
-  "metadata",
-  "metadata.google.internal",
-  "metadata.goog",
-  "metadata.azure.com",
-  "metadata.nic.internal",
-  "instance-data",
-  "instance-data.ec2.internal",
-  "169.254.169.254",
-  "169.254.170.2",
-  "100.100.100.200",
-  "fd00:ec2::254",
-]);
-
-export type CustomApiDnsLookup = (
-  hostname: string,
-) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>;
-
-const defaultCustomApiDnsLookup: CustomApiDnsLookup = async (hostname) =>
-  NodeDnsPromises.lookup(hostname, { all: true, verbatim: true });
+export type CustomApiDnsLookup = EgressDnsLookup;
 
 export interface CustomApiUrlValidationOk {
   readonly ok: true;
@@ -148,131 +126,6 @@ export function toCustomApiClientError(
   });
 }
 
-function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
-  const parts = host.split(".");
-  if (parts.length !== 4) return null;
-  const nums: number[] = [];
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) return null;
-    const n = Number(part);
-    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
-    nums.push(n);
-  }
-  return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
-}
-
-function isBlockedIpv4(octets: readonly [number, number, number, number]): boolean {
-  const [a, b] = octets;
-  if (a === 0) return true;
-  if (a === 10) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && (b === 0 || b === 168)) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function isBlockedIpv6(host: string): boolean {
-  const groups = parseIpv6Groups(host);
-  if (!groups) return true;
-
-  if (groups.every((g) => g === 0)) return true;
-
-  const isLoopback =
-    groups[0] === 0 &&
-    groups[1] === 0 &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0 &&
-    groups[5] === 0 &&
-    groups[6] === 0 &&
-    groups[7] === 1;
-  if (isLoopback) return true;
-
-  // IPv4-mapped IPv6 ::ffff:0:0/96
-  const isIpv4Mapped =
-    groups[0] === 0 &&
-    groups[1] === 0 &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0 &&
-    groups[5] === 0xffff;
-  if (isIpv4Mapped) {
-    const g6 = groups[6]!;
-    const g7 = groups[7]!;
-    return isBlockedIpv4([(g6 >>> 8) & 0xff, g6 & 0xff, (g7 >>> 8) & 0xff, g7 & 0xff]);
-  }
-
-  const first = groups[0]!;
-  // fe80::/10 (link-local), fec0::/10 (site-local), fc00::/7 (ULA incl. fd00:ec2::254), ff00::/8 (multicast)
-  if ((first & 0xffc0) === 0xfe80) return true;
-  if ((first & 0xffc0) === 0xfec0) return true;
-  if ((first & 0xfe00) === 0xfc00) return true;
-  if ((first & 0xff00) === 0xff00) return true;
-  // 64:ff9b::/96 (NAT64)
-  if (first === 0x0064 && groups[1] === 0xff9b) return true;
-
-  return false;
-}
-
-function isBlockedIpAddress(ip: string): boolean {
-  const version = NodeNet.isIP(ip);
-  if (version === 4) {
-    const octets = parseIpv4Octets(ip);
-    return octets === null || isBlockedIpv4(octets);
-  }
-  if (version === 6) {
-    return isBlockedIpv6(ip);
-  }
-  return true;
-}
-
-function normalizeUrlHost(parsed: URL): string {
-  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
-  return rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
-}
-
-function parseIpv6Groups(rawHost: string): ReadonlyArray<number> | null {
-  if (!rawHost.includes(":")) return null;
-  const zoneIndex = rawHost.indexOf("%");
-  const withoutZone = zoneIndex === -1 ? rawHost : rawHost.slice(0, zoneIndex);
-  const parts = withoutZone.split("::");
-  if (parts.length > 2) return null;
-
-  const parseSegment = (segment: string): number[] | null => {
-    if (segment === "") return [];
-    const tokens = segment.split(":");
-    const out: number[] = [];
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]!;
-      if (token.includes(".")) {
-        if (i !== tokens.length - 1) return null;
-        const ipv4 = parseIpv4Octets(token);
-        if (!ipv4) return null;
-        out.push(((ipv4[0] << 8) | ipv4[1]) >>> 0, ((ipv4[2] << 8) | ipv4[3]) >>> 0);
-      } else {
-        if (!/^[0-9a-f]{1,4}$/i.test(token)) return null;
-        out.push(Number.parseInt(token, 16));
-      }
-    }
-    return out;
-  };
-
-  const left = parseSegment(parts[0]!);
-  if (!left) return null;
-  if (parts.length === 1) {
-    return left.length === 8 ? left : null;
-  }
-  const right = parseSegment(parts[1]!);
-  if (!right) return null;
-  const missing = 8 - (left.length + right.length);
-  if (missing < 1) return null;
-  return [...left, ...Array<number>(missing).fill(0), ...right];
-}
-
 export function resolveEffectiveCustomApiBaseUrl(
   protocol: CustomApiProtocol,
   baseUrl: string | undefined,
@@ -307,29 +160,19 @@ export function validateCustomApiBaseUrl(rawUrl: string): CustomApiUrlValidation
     return { ok: false, error: "Base URL must not include query parameters or fragments." };
   }
 
-  const unwrappedHost = normalizeUrlHost(parsed);
-  if (!unwrappedHost) {
+  const { kind } = classifyEndpointHost(parsed);
+  if (kind === "missing") {
     return { ok: false, error: "Base URL must include a valid hostname." };
   }
-
-  const isLoopback = ALLOWED_LOOPBACK_HOSTS.has(unwrappedHost);
-  if (!isLoopback) {
-    if (
-      BLOCKED_METADATA_HOSTS.has(unwrappedHost) ||
-      unwrappedHost.endsWith(".internal") ||
-      unwrappedHost.endsWith(".local") ||
-      unwrappedHost.endsWith(".localhost")
-    ) {
-      return { ok: false, error: "Private or cloud metadata endpoints are blocked for security." };
-    }
-
-    if (NodeNet.isIP(unwrappedHost) !== 0 && isBlockedIpAddress(unwrappedHost)) {
-      return {
-        ok: false,
-        error:
-          "Private, loopback, link-local, and cloud metadata IP addresses are blocked for security.",
-      };
-    }
+  if (kind === "blocked_host") {
+    return { ok: false, error: "Private or cloud metadata endpoints are blocked for security." };
+  }
+  if (kind === "blocked_ip") {
+    return {
+      ok: false,
+      error:
+        "Private, loopback, link-local, and cloud metadata IP addresses are blocked for security.",
+    };
   }
 
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
@@ -338,59 +181,32 @@ export function validateCustomApiBaseUrl(rawUrl: string): CustomApiUrlValidation
     ok: true,
     normalizedUrl,
     origin: parsed.origin,
-    isLoopback,
+    isLoopback: kind === "loopback",
   };
 }
 
 async function verifyCustomApiDnsTarget(
   normalizedUrl: string,
-  dnsLookup: CustomApiDnsLookup = defaultCustomApiDnsLookup,
+  dnsLookup?: CustomApiDnsLookup,
 ): Promise<void> {
-  const parsed = new URL(normalizedUrl);
-  const host = normalizeUrlHost(parsed);
-  if (ALLOWED_LOOPBACK_HOSTS.has(host)) {
-    return;
-  }
-  if (NodeNet.isIP(host) !== 0) {
-    if (isBlockedIpAddress(host)) {
-      throw new CustomApiClientError({
-        message: "目标地址指向内网、回环或云元数据 IP，出于安全已拦截。",
-        code: "ssrf_blocked",
-        status: 400,
-        retryable: false,
-      });
-    }
-    return;
-  }
-  let resolved: ReadonlyArray<{ readonly address: string; readonly family: number }>;
-  try {
-    resolved = await dnsLookup(host);
-  } catch {
-    throw new CustomApiClientError({
-      message: `无法安全校验目标域名 DNS 解析结果（${host}），已拦截请求。`,
-      code: "ssrf_blocked",
-      status: 400,
-      retryable: false,
-    });
-  }
-  if (resolved.length === 0) {
-    throw new CustomApiClientError({
-      message: `无法解析目标域名（${host}），已拦截请求。`,
-      code: "ssrf_blocked",
-      status: 400,
-      retryable: false,
-    });
-  }
-  for (const record of resolved) {
-    if (isBlockedIpAddress(record.address)) {
-      throw new CustomApiClientError({
-        message: `目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截。`,
-        code: "ssrf_blocked",
-        status: 400,
-        retryable: false,
-      });
-    }
-  }
+  const url = new URL(normalizedUrl);
+  const { host, kind } = classifyEndpointHost(url);
+  if (kind !== "dns") return;
+
+  const result = await checkEndpointDns(url.hostname, dnsLookup);
+  if (result === "allowed") return;
+
+  const messages = {
+    failed: `无法安全校验目标域名 DNS 解析结果（${host}），已拦截请求。`,
+    empty: `无法解析目标域名（${host}），已拦截请求。`,
+    blocked: `目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截。`,
+  };
+  throw new CustomApiClientError({
+    message: messages[result],
+    code: "ssrf_blocked",
+    status: 400,
+    retryable: false,
+  });
 }
 
 function stripTrailingSlash(url: string): string {

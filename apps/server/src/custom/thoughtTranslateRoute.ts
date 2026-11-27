@@ -1,12 +1,15 @@
-import * as NodeDnsPromises from "node:dns/promises";
-import * as NodeNet from "node:net";
-
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import {
+  checkEndpointDns,
+  classifyEndpointHost,
+  lookupEgressAddresses,
+  type EgressDnsLookup,
+} from "../egress.ts";
 import { authenticateRawRouteWithScope } from "../http.ts";
 
 export type ThoughtTranslateMode = "machine" | "llm";
@@ -42,9 +45,7 @@ export interface UpstreamTargetValidationFailure {
   readonly message: string;
 }
 
-export type DnsLookupFn = (
-  hostname: string,
-) => Promise<ReadonlyArray<{ readonly address: string; readonly family: number }>>;
+export type DnsLookupFn = EgressDnsLookup;
 
 export interface ThoughtTranslateRouteOptions {
   readonly fetchImpl?: typeof fetch | undefined;
@@ -64,134 +65,9 @@ const MACHINE_CHUNK_LIMIT = 1_400;
 const DEFAULT_TARGET_LANG = "zh-CN";
 const MACHINE_TRANSLATE_ENDPOINT = "https://translate.googleapis.com/translate_a/single";
 
-const ALLOWED_LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
-
-const BLOCKED_METADATA_HOSTS = new Set([
-  "metadata",
-  "metadata.google.internal",
-  "metadata.goog",
-  "instance-data",
-  "instance-data.ec2.internal",
-  "metadata.azure.com",
-  "metadata.nic.internal",
-  "169.254.169.254",
-  "169.254.170.2",
-  "100.100.100.200",
-  "fd00:ec2::254",
-]);
-
-function normalizeHostname(rawHostname: string): string {
-  return rawHostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, "$1")
-    .replace(/\.+$/, "");
-}
-
-function parseIpv4Octets(ip: string): readonly [number, number, number, number] | null {
-  const parts = ip.split(".");
-  if (parts.length !== 4) return null;
-  const octets: number[] = [];
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) return null;
-    const value = Number(part);
-    if (!Number.isInteger(value) || value < 0 || value > 255) return null;
-    octets.push(value);
-  }
-  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
-}
-
-function isBlockedIpv4(ip: string, allowExactLoopback: boolean): boolean {
-  if (allowExactLoopback && ip === "127.0.0.1") {
-    return false;
-  }
-  const octets = parseIpv4Octets(ip);
-  if (!octets) return true;
-  const [a, b] = octets;
-
-  // 0.0.0.0/8 (unspecified / "this host")
-  if (a === 0) return true;
-  // 10.0.0.0/8 (RFC1918 private)
-  if (a === 10) return true;
-  // 100.64.0.0/10 (CGNAT + Alibaba Cloud metadata 100.100.100.200)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  // 127.0.0.0/8 (loopback range other than allowed exact 127.0.0.1)
-  if (a === 127) return true;
-  // 169.254.0.0/16 (link-local + AWS/GCP/Azure cloud metadata 169.254.169.254)
-  if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12 (RFC1918 private)
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.0.0.0/24 & 192.0.2.0/24 & 192.168.0.0/16
-  if (a === 192 && (b === 0 || b === 168)) return true;
-  // 198.18.0.0/15 (benchmarking / internal)
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  // 224.0.0.0/4 (multicast) & 240.0.0.0/4 (reserved/broadcast)
-  if (a >= 224) return true;
-
-  return false;
-}
-
-function extractMappedIpv4FromIpv6(ip: string): string | null {
-  const lower = ip.toLowerCase();
-  if (!lower.startsWith("::ffff:")) return null;
-  const tail = lower.slice("::ffff:".length);
-  if (NodeNet.isIPv4(tail)) {
-    return tail;
-  }
-  const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-  if (!hexMatch) return null;
-  const hi = Number.parseInt(hexMatch[1]!, 16);
-  const lo = Number.parseInt(hexMatch[2]!, 16);
-  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-}
-
-function isBlockedIpv6(ip: string, allowExactLoopback: boolean): boolean {
-  const normalized = ip.toLowerCase().split("%")[0] ?? "";
-  if (allowExactLoopback && normalized === "::1") {
-    return false;
-  }
-  if (normalized === "::" || normalized === "0:0:0:0:0:0:0:0") return true;
-  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
-
-  const mappedV4 = extractMappedIpv4FromIpv6(normalized);
-  if (mappedV4 !== null) {
-    return isBlockedIpv4(mappedV4, false);
-  }
-
-  const firstSegment = normalized.split(":")[0] ?? "";
-  const firstHextet = firstSegment.length > 0 ? Number.parseInt(firstSegment, 16) : 0;
-  if (!Number.isFinite(firstHextet)) return true;
-
-  // fe80::/10 (link-local), fec0::/10 (site-local), fc00::/7 (ULA incl. fd00:ec2::254), ff00::/8 (multicast)
-  if ((firstHextet & 0xffc0) === 0xfe80) return true;
-  if ((firstHextet & 0xffc0) === 0xfec0) return true;
-  if ((firstHextet & 0xfe00) === 0xfc00) return true;
-  if ((firstHextet & 0xff00) === 0xff00) return true;
-  // 64:ff9b::/96 (NAT64)
-  if (normalized.startsWith("64:ff9b:")) return true;
-
-  return false;
-}
-
-function isBlockedIpAddress(ip: string, allowExactLoopback: boolean): boolean {
-  const ipVersion = NodeNet.isIP(ip);
-  if (ipVersion === 4) {
-    return isBlockedIpv4(ip, allowExactLoopback);
-  }
-  if (ipVersion === 6) {
-    return isBlockedIpv6(ip, allowExactLoopback);
-  }
-  return true;
-}
-
-const defaultDnsLookup: DnsLookupFn = async (hostname) => {
-  const results = await NodeDnsPromises.lookup(hostname, { all: true, verbatim: true });
-  return results;
-};
-
 export async function validateUpstreamTargetUrl(
   rawUrl: string,
-  dnsLookup: DnsLookupFn = defaultDnsLookup,
+  dnsLookup: DnsLookupFn = lookupEgressAddresses,
 ): Promise<UpstreamTargetValidationResult | UpstreamTargetValidationFailure> {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
@@ -229,71 +105,41 @@ export async function validateUpstreamTargetUrl(
     };
   }
 
-  const host = normalizeHostname(parsed.hostname);
-  if (host.length === 0) {
-    return {
-      ok: false,
-      errorCode: "invalid_url",
-      message: "Translation endpoint hostname is missing.",
-    };
-  }
-
-  if (ALLOWED_LOOPBACK_HOSTS.has(host)) {
-    return { ok: true, url: parsed, isLoopback: true };
-  }
-
-  if (
-    BLOCKED_METADATA_HOSTS.has(host) ||
-    host.endsWith(".internal") ||
-    host.endsWith(".local") ||
-    host.endsWith(".localhost")
-  ) {
-    return {
-      ok: false,
-      errorCode: "ssrf_blocked",
-      message: `Blocked private or metadata endpoint host: ${host}`,
-    };
-  }
-
-  const literalIpVersion = NodeNet.isIP(host);
-  if (literalIpVersion !== 0) {
-    if (isBlockedIpAddress(host, false)) {
+  const { host, kind } = classifyEndpointHost(parsed);
+  switch (kind) {
+    case "missing":
+      return {
+        ok: false,
+        errorCode: "invalid_url",
+        message: "Translation endpoint hostname is missing.",
+      };
+    case "loopback":
+      return { ok: true, url: parsed, isLoopback: true };
+    case "public_ip":
+      return { ok: true, url: parsed, isLoopback: false };
+    case "blocked_host":
+      return {
+        ok: false,
+        errorCode: "ssrf_blocked",
+        message: `Blocked private or metadata endpoint host: ${host}`,
+      };
+    case "blocked_ip":
       return {
         ok: false,
         errorCode: "ssrf_blocked",
         message: `Blocked internal or reserved IP target: ${host}`,
       };
-    }
-    return { ok: true, url: parsed, isLoopback: false };
-  }
-
-  try {
-    const resolved = await dnsLookup(host);
-    if (resolved.length === 0) {
-      return {
-        ok: false,
-        errorCode: "ssrf_blocked",
-        message: `Could not resolve endpoint host safely: ${host}`,
+    case "dns": {
+      const result = await checkEndpointDns(parsed.hostname, dnsLookup);
+      if (result === "allowed") return { ok: true, url: parsed, isLoopback: false };
+      const messages = {
+        empty: `Could not resolve endpoint host safely: ${host}`,
+        blocked: `Blocked endpoint resolving to private or metadata IP (${host}).`,
+        failed: `Unable to verify endpoint DNS target safely: ${host}`,
       };
+      return { ok: false, errorCode: "ssrf_blocked", message: messages[result] };
     }
-    for (const record of resolved) {
-      if (isBlockedIpAddress(record.address, false)) {
-        return {
-          ok: false,
-          errorCode: "ssrf_blocked",
-          message: `Blocked endpoint resolving to private or metadata IP (${host}).`,
-        };
-      }
-    }
-  } catch {
-    return {
-      ok: false,
-      errorCode: "ssrf_blocked",
-      message: `Unable to verify endpoint DNS target safely: ${host}`,
-    };
   }
-
-  return { ok: true, url: parsed, isLoopback: false };
 }
 
 export function normalizeLlmEndpointUrl(baseUrl: string): {
@@ -858,7 +704,7 @@ function jsonNoStore(body: unknown, status = 200) {
 
 export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const dnsLookup = options.dnsLookup ?? defaultDnsLookup;
+  const dnsLookup = options.dnsLookup ?? lookupEgressAddresses;
   const maxConcurrency = Math.max(1, options.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY);
   const maxQueue = Math.max(0, options.maxQueue ?? DEFAULT_MAX_QUEUE);
   const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
