@@ -29,6 +29,7 @@ const makeDiscovery = (credential: GitHubRest.GitHubRest["Service"]["credential"
       Layer.mergeAll(
         Layer.mock(GitHubRest.GitHubRest)({ credential }),
         Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+        Layer.mock(GitHubCredentials.GitHubCredentials)({}),
         TestSourceControlHost.layer(),
         FileSystem.layerNoop({}),
       ),
@@ -157,6 +158,7 @@ it.effect.each([
             },
           }),
           Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          Layer.mock(GitHubCredentials.GitHubCredentials)({}),
           FileSystem.layerNoop({}),
           Layer.effect(
             SourceControlHost.SourceControlHost,

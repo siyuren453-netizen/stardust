@@ -25,7 +25,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -215,6 +215,7 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
 // `gh auth status` may not know environment tokens; check the API.
 export const makeDiscovery = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
+  const credentials = yield* GitHubCredentials.GitHubCredentials;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = yield* makeGhProcess;
   const environment = yield* HostProcess.Environment;
@@ -238,10 +239,25 @@ export const makeDiscovery = Effect.gen(function* () {
       const cli = yield* probeSourceControlProvider({
         cwd,
         process: {
-          run: (input) => process.run({ ...input, concurrency: GH_PROCESS_CONCURRENCY }),
+          run: (input) =>
+            process.run({ ...input, concurrency: GitHubCredentials.GH_PROCESS_CONCURRENCY }),
         },
         spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
       });
+      const signedInHosts = new Set<string>();
+      for (const account of cli.auth.accounts ?? []) {
+        if (
+          account.authenticated &&
+          (account.active || settings.hosts[account.host]?.account === account.account)
+        ) {
+          signedInHosts.add(account.host);
+        }
+      }
+      yield* Effect.forEach(
+        signedInHosts,
+        (host) => credentials.invalidate(host, { onlyIfNotSignedIn: true }),
+        { discard: true },
+      );
       const saved = yield* Effect.result(
         requireSettingsSecretLiteral(settings.tokens["github.com"], current?.secretProviders ?? {}),
       );

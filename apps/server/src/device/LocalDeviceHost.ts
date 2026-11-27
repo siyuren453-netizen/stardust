@@ -347,8 +347,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       .readFileString(hubStatePath())
       .pipe(Effect.flatMap(decodeHubStateFile), Effect.option);
     if (previous._tag === "None") return;
-    const alive = yield* isProcessAlive(previous.value.pid);
-    if (alive) {
+    if (hostPlatform !== "win32" && (yield* isProcessAlive(previous.value.pid))) {
       const commandLine = yield* runner
         .run({
           command: "ps",
