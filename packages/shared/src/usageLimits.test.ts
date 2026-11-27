@@ -133,6 +133,11 @@ describe("new thread model fallback", () => {
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "gemini-4-neon", false, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "gpt-5.4", true, undefined, undefined],
+    ["antigravity", ["gemini-5h"], "gemini-4-neon", true, undefined, undefined],
+    ["antigravity", ["gemini-5h"], "claude-opus-5-5", false, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],
     ["opencode", ["budget_model"], "opencode/limited", true, ["opencode/limited"], undefined],
     [

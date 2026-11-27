@@ -140,16 +140,24 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly usageLimits?: ServerProvider["usageLimits"];
+    readonly enableUsageLimits?: boolean;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
+  const usageCalls = yield* Ref.make(0);
+  const usageCacheClears = yield* Ref.make(0);
   const probe = yield* Ref.make<Effect.Effect<EffectAcpSchema.InitializeResponse, ProbeError>>(
     Deferred.await(initialProbe),
   );
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
+  const usageLimits = yield* Ref.make<Effect.Effect<ServerProvider["usageLimits"]>>(
+    Effect.succeed(options.usageLimits),
+  );
+  const trackUsage = options.enableUsageLimits === true || options.usageLimits !== undefined;
   const provider = yield* makeAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
@@ -167,6 +175,15 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
       ),
+      ...(trackUsage
+        ? {
+            checkUsageLimits: Ref.update(usageCalls, (count) => count + 1).pipe(
+              Effect.andThen(Ref.get(usageLimits)),
+              Effect.flatten,
+            ),
+            clearUsageLimitsCache: Ref.update(usageCacheClears, (count) => count + 1),
+          }
+        : {}),
     },
   );
   const initialUpdate = yield* Stream.toPull(
@@ -189,6 +206,9 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     probeCalls,
     safety,
     safetyCalls,
+    usageLimits,
+    usageCalls,
+    usageCacheClears,
     initialProbe,
     initialUpdate,
     initialize,
@@ -1061,6 +1081,68 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(snapshot.slashCommands).toEqual(expectedCommands);
       expect(yield* Ref.get(harness.probeCalls)).toBe(1);
     }),
+  );
+
+  it.effect(
+    "populates usage limits on check, preserves last good reading, refreshes after sign-in, and clears on sign-out",
+    () =>
+      Effect.gen(function* () {
+        const unsupported = {
+          checkedAt: "2026-11-27T08:00:00.000Z",
+          windows: [],
+          unavailable: {
+            reason: "unsupported" as const,
+            message: "Sign in with Google to see Antigravity limits.",
+          },
+        };
+        const healthy = {
+          checkedAt: "2026-11-27T08:01:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              label: "Gemini · 5-hour",
+              kind: "session" as const,
+              usedPercent: 12,
+              windowDurationMins: 300,
+            },
+          ],
+        };
+        const failed = {
+          checkedAt: "2026-11-27T08:02:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" as const },
+        };
+        const harness = yield* makeHarness({ usageLimits: unsupported });
+        yield* harness.initialize;
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(unsupported);
+
+        yield* Ref.set(harness.usageLimits, Effect.succeed(healthy));
+        const waitForHealthy = yield* harness.nextPublish(
+          (snapshot) =>
+            snapshot.auth.status === "authenticated" &&
+            snapshot.usageLimits?.windows[0]?.id === "gemini-5h",
+        );
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        const authenticated = yield* waitForHealthy;
+        expect(authenticated?.usageLimits).toEqual(healthy);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(healthy);
+
+        // Transient probe failure preserves the last good limits.
+        yield* Ref.set(harness.usageLimits, Effect.succeed(failed));
+        const refreshed = yield* harness.provider.snapshot.refresh;
+        expect(refreshed.usageLimits).toEqual(healthy);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(healthy);
+
+        // Signing out clears both cache and published limits without stale enrichment restoring them.
+        const waitForSignedOut = yield* harness.nextPublish(
+          (snapshot) => snapshot.auth.status === "unauthenticated",
+        );
+        yield* harness.provider.onSignedOut;
+        const signedOut = yield* waitForSignedOut;
+        expect(signedOut?.usageLimits).toBeUndefined();
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect(yield* Ref.get(harness.usageCacheClears)).toBeGreaterThanOrEqual(2);
+      }),
   );
 });
 

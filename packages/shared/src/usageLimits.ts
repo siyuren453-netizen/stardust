@@ -60,6 +60,18 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "antigravity":
+      if (model.startsWith("claude-")) {
+        return exhausted.find(
+          (window) => window.id.startsWith("3p-") || window.id.startsWith("claude-"),
+        );
+      }
+      if (model.startsWith("gpt-")) {
+        return exhausted.find(
+          (window) => window.id.startsWith("3p-") || window.id.startsWith("gpt-"),
+        );
+      }
+      return exhausted.find((window) => window.id.startsWith("gemini-"));
     default:
       return exhausted[0];
   }
