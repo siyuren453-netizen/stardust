@@ -7,6 +7,12 @@ const CODEX_SWITCH_ZH_CN = {
   // Capsule & status
   "Codex auto-switch": "Codex 智能切号",
   "Codex smart switching": "Codex 智能切号",
+  "Codex smart account pool": "Codex 智能账号池",
+  "Primary account": "当前主用",
+  "Standby account": "备用",
+  "Outside the pool": "未参与轮换",
+  "5 hours": "5 小时",
+  "This week": "本周",
   "Smart switch": "智能切号",
   Auto: "自动",
   Locked: "已锁定",

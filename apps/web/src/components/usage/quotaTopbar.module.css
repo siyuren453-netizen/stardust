@@ -413,6 +413,18 @@
 .quota-chip-value {
   font-size: 12px;
 }
+.codex-pool-values {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.codex-pool-values b {
+  color: var(--foreground);
+  font-weight: 600;
+}
 .quota-topbar > button {
   border-radius: 999px;
 }
@@ -584,11 +596,7 @@
     );
   }
   .quota-ring[data-remaining][data-apple-low] {
-    background: conic-gradient(
-      from 0deg,
-      #ff9500 var(--quota-progress),
-      var(--apple-fill-hover) 0
-    );
+    background: conic-gradient(from 0deg, #ff9500 var(--quota-progress), var(--apple-fill-hover) 0);
   }
   .quota-panel-heading {
     margin-bottom: 10px;
@@ -787,6 +795,14 @@
 
 :global(html:is([data-theme-id="apple"], [data-theme-id="stardust"])) .quota-topbar-host {
   margin-right: 0;
+}
+
+@container quota-header (max-width: 420px) {
+  :global(html:is([data-theme-id="apple"], [data-theme-id="stardust"]))
+    .quota-topbar[data-has-chips]
+    > button[data-slot="popover-trigger"] {
+    display: inline-flex;
+  }
 }
 
 /* C78: every window's reset time, one per line, without countdowns. */

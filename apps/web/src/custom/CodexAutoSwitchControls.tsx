@@ -58,7 +58,7 @@ function quotaFillClass(window: CodexWindowQuota, thresholdPercent: number): str
   return "bg-primary";
 }
 
-function QuotaWindowMeter({
+export function QuotaWindowMeter({
   label,
   window,
   thresholdPercent,

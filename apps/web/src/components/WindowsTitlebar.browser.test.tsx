@@ -6,6 +6,8 @@ import { render } from "../../test/render";
 import "../index.css";
 
 import { syncDocumentWindowControlsOverlayClass } from "../lib/windowControlsOverlay";
+import { cn } from "../lib/utils";
+import { TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS } from "../workspaceTitlebar";
 import { PanelLayoutControls, WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 
 // Windows 11 draws three 46px caption buttons in the 40px strip DesktopWindow.ts reserves.
@@ -60,10 +62,21 @@ function windowsDesktop(themeId: string, initial: Geometry = "right") {
   };
 }
 
-function Titlebar(props: { readonly rightPanelOpen: boolean; readonly label?: string }) {
+function Titlebar(props: {
+  readonly rightPanelOpen: boolean;
+  readonly label?: string;
+  readonly reserveLayoutControls?: boolean;
+}) {
   return (
     <header
-      className="drag-region flex items-center"
+      className={cn(
+        "drag-region flex items-center",
+        props.reserveLayoutControls &&
+          cn(
+            "justify-end wco:pr-(--workspace-native-controls-inset)",
+            TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS,
+          ),
+      )}
       style={{ height: "var(--workspace-topbar-height)" }}
     >
       <div data-quota-topbar="" className="flex items-center">
@@ -123,6 +136,19 @@ function expectClearOfRightCaption() {
 }
 
 describe("Windows titlebar", () => {
+  it.each(["stardust", "t3-chat"])(
+    "leaves room for quota before the layout and caption buttons (%s)",
+    async (themeId) => {
+      await page.viewport(720, 600);
+      using _windows = windowsDesktop(themeId);
+      await using _screen = await render(<Titlebar rightPanelOpen={false} reserveLayoutControls />);
+      expect(rect("[data-quota-topbar]").right).toBeLessThan(
+        rect("[data-workspace-titlebar-controls]").left,
+      );
+      expectClearOfRightCaption();
+    },
+  );
+
   it.each(["stardust", "apple", "t3-chat"])(
     "keeps the app controls inside the 40px caption strip and clear of the caption buttons (%s)",
     async (themeId) => {

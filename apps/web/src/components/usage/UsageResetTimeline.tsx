@@ -17,6 +17,24 @@ const LABEL_BELOW_BASE_OFFSET = 20;
 const LABEL_TIER_STEP = 16;
 const DEFAULT_NON_V9_ROW_HEIGHT = 78;
 const DEFAULT_NON_V9_CENTER_OFFSET = 39;
+const RESET_POINT_SPACING = 15;
+
+function groupResetPoints<T extends { readonly at: number }>(
+  events: readonly T[],
+  x: (at: number) => number,
+  spacing = RESET_POINT_SPACING,
+): T[][] {
+  const points: T[][] = [];
+  for (const event of events) {
+    const last = points.at(-1);
+    if (last && x(event.at) - x(last.at(-1)!.at) < spacing) {
+      last.push(event);
+    } else {
+      points.push([event]);
+    }
+  }
+  return points;
+}
 
 function estimateTimelineLabelWidth(text: string): number {
   let width = 14;
@@ -230,6 +248,7 @@ export function UsageResetTimeline({
                 kind: member.window.kind,
                 label: quotaWindowLabel(group.label, readUiLocale() === "zh-CN"),
                 remaining: group.remainingPercent,
+                account: member.account,
                 runOut: quotaReadingStale(member.account.limits, now)
                   ? null
                   : quotaForecast(member.window, now).runOutAt,
@@ -256,11 +275,17 @@ export function UsageResetTimeline({
     const title =
       v9 && lane.pool.driver !== "antigravity" ? `${lane.name} · ${anchor.label}` : lane.name;
     const laneId = limitPoolId(lane.pool);
+    const points = groupResetPoints(lane.events, x).map((events) => ({
+      ...events[0]!,
+      at: events.includes(anchor) ? anchor.at : events[0]!.at,
+      label: [...new Set(events.map((event) => event.label))].join(" / "),
+    }));
 
     if (v9) {
       const y = v9FirstRow + index * v9RowHeight;
       return {
         ...lane,
+        points,
         laneId,
         y,
         rowTop: y - v9RowHeight / 2,
@@ -276,7 +301,7 @@ export function UsageResetTimeline({
     }
 
     const labelLayout = layoutResetTimelineLabels(
-      lane.events.map((event) => ({
+      points.map((event) => ({
         key: event.key,
         eventX: x(event.at),
         text: `${stamp(event.at)} · ${event.label}`,
@@ -288,6 +313,7 @@ export function UsageResetTimeline({
     const laneRowHeight = DEFAULT_NON_V9_ROW_HEIGHT + extraAbove + extraBelow;
     return {
       ...lane,
+      points,
       laneId,
       y: 0,
       rowTop: 0,
@@ -332,7 +358,7 @@ export function UsageResetTimeline({
       "data-timeline-lane": lane.laneId,
       role: "button",
       tabIndex: 0,
-      "aria-label": `${lane.name} · ${lane.events.map((event) => stamp(event.at)).join(" · ")}`,
+      "aria-label": `${lane.name} · ${[...new Set(lane.events.map((event) => stamp(event.at)))].join(" · ")}`,
       "aria-expanded": expanded,
       "aria-controls": expanded ? detailId : undefined,
       onClick: (event: MouseEvent<SVGGElement>) => toggle(event.currentTarget),
@@ -362,21 +388,37 @@ export function UsageResetTimeline({
       }}
     >
       <h4>{selected.title}</h4>
-      {selected.events.map((event) => (
-        <div key={event.key} className="usage-timeline-detail-event">
-          <i
-            aria-hidden="true"
-            data-gap={(selected.hasGap && event === selected.gap) || undefined}
-          />
-          <span>
-            {text("{percent}% remaining · {window} · resets {time}", {
-              window: event.label,
-              percent: Math.round(event.remaining),
-              time: stamp(event.at),
-            })}
-          </span>
-        </div>
-      ))}
+      {groupResetPoints(selected.events, (at) => Math.floor(at / 60_000), 1).map((events) => {
+        const labels = [...new Set(events.map((event) => event.label))].join(" / ");
+        const accounts = [...new Map(events.map(({ account }) => [account.key, account])).values()];
+        const names = accounts.map(
+          (account) =>
+            account.displayName ??
+            `${selected.name} ${selected.pool.accounts.indexOf(account) + 1}`,
+        );
+        const event = events[0]!;
+        return (
+          <div key={event.at} className="usage-timeline-detail-event">
+            <i
+              aria-hidden="true"
+              data-gap={
+                (selected.hasGap && selected.gap !== undefined && events.includes(selected.gap)) ||
+                undefined
+              }
+            />
+            <span>
+              {text("{percent}% remaining · {window} · resets {time}", {
+                window: labels,
+                percent: Math.round(Math.min(...events.map((entry) => entry.remaining))),
+                time: stamp(event.at),
+              })}
+              {selected.pool.accounts.length > 1 ? (
+                <small className="block text-muted-foreground">{names.join(" · ")}</small>
+              ) : null}
+            </span>
+          </div>
+        );
+      })}
       {selected.hasGap && selected.gap?.runOut != null ? (
         <div className="usage-timeline-detail-gap">
           {gapLabel(selected.gap.at - selected.gap.runOut)}
@@ -657,16 +699,19 @@ export function UsageResetTimeline({
                     fill={laneCol}
                     opacity="0.22"
                   />
-                  <circle
-                    data-reset-point
-                    data-reset-at={main.at}
-                    cx={resX}
-                    cy={y}
-                    r={6}
-                    fill="var(--surface, var(--card))"
-                    stroke={laneCol}
-                    strokeWidth="2.5"
-                  />
+                  {(lane.pool.driver === "codex" ? lane.points : [main]).map((point) => (
+                    <circle
+                      key={point.key}
+                      data-reset-point
+                      data-reset-at={point.at}
+                      cx={x(point.at)}
+                      cy={y}
+                      r={6}
+                      fill="var(--surface, var(--card))"
+                      stroke={laneCol}
+                      strokeWidth="2.5"
+                    />
+                  ))}
                 </g>
               );
             })}
@@ -782,7 +827,7 @@ export function UsageResetTimeline({
             {rows.map((lane) => {
               const { laneId, y: cy, gap: early, labelLayout } = lane;
               const placedLabels = labelLayout?.items ?? [];
-              const placedEvents = lane.events.map((event, index) => ({
+              const placedEvents = lane.points.map((event, index) => ({
                 event,
                 placement: placedLabels[index]!,
               }));

@@ -62,7 +62,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
     );
   };
   const preventBackgroundWheel = (event: WheelEvent) => {
-    if (shouldAllowOverlayScroll(event.target)) {
+    if (event.ctrlKey || shouldAllowOverlayScroll(event.target)) {
       return;
     }
     event.preventDefault();
@@ -96,6 +96,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
+  codexPoolThreadKey?: string;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
@@ -326,6 +327,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
       activeInstanceId={activeInstanceId}
+      {...(props.codexPoolThreadKey !== undefined
+        ? { codexPoolThreadKey: props.codexPoolThreadKey }
+        : {})}
       model={props.model}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
       {...(props.onToggleModel

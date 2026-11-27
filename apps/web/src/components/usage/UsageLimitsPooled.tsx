@@ -711,6 +711,7 @@ function PoolResetButton({
   const choices = credits ? resetCreditChoices(credits, account.redeem.input, now) : [];
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
+      <AccountName account={account} className="min-w-0 truncate font-medium" />
       <TicketIcon className="size-3.5" />
       <span>
         {uiText("{count} reset credits available", { count: credits?.availableCount ?? 0 })}
@@ -737,7 +738,9 @@ function PoolResetButton({
         onChoice={redeem.confirm}
         credits={credits}
         windows={account.limits.windows}
-        provider={providerClients.get(account.driver)?.label ?? account.driver}
+        provider={
+          account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver
+        }
         now={now}
         onConfirm={() => void redeem.redeem()}
         disabled={redeem.busy || !redeem.canManageProviders}
@@ -1229,7 +1232,12 @@ function PoolSection({
         ) : null}
       </h2>
       {pool.accounts.map((account) =>
-        account.redeem && (account.limits.resetCredits?.availableCount ?? 0) > 0 ? (
+        account.redeem &&
+        (account.limits.resetCredits?.availableCount ?? 0) > 0 &&
+        (pool.driver !== "codex" ||
+          !windows.some((window) =>
+            window.members.some((member) => member.account === account),
+          )) ? (
           <PoolResetButton
             key={account.key}
             account={{ ...account, redeem: account.redeem }}
@@ -1391,6 +1399,7 @@ export function UsageLimitsPooled({
     [],
   );
   const [openResetPoolId, setOpenResetPoolId] = useState<string | null>(null);
+  const [selectedResetAccountKey, setSelectedResetAccountKey] = useState<string | null>(null);
   const [selectedResetChoiceKey, setSelectedResetChoiceKey] = useState<string | null>(null);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
@@ -1430,14 +1439,20 @@ export function UsageLimitsPooled({
   const activeResetPool = apple
     ? (pools.find((p) => limitPoolId(p) === openResetPoolId) ?? null)
     : null;
-  const activeResetHealth = activeResetPool
-    ? healthById.get(limitPoolId(activeResetPool))
-    : undefined;
-  const activeResetAccount =
-    activeResetPool?.accounts.find(
+  const resetAccounts =
+    activeResetPool?.accounts.filter(
       (account): account is LimitAccount & { redeem: NonNullable<LimitAccount["redeem"]> } =>
         Boolean(account.redeem) && (account.limits.resetCredits?.availableCount ?? 0) > 0,
-    ) ?? null;
+    ) ?? [];
+  const activeResetAccount =
+    resetAccounts.find((account) => account.key === selectedResetAccountKey) ??
+    resetAccounts[0] ??
+    null;
+  const resetAccountPool =
+    activeResetPool && activeResetPool.accounts.length > 1 && activeResetAccount
+      ? collectLimitPools([activeResetAccount], now)[0]
+      : activeResetPool;
+  const activeResetHealth = resetAccountPool ? healthOf(resetAccountPool) : undefined;
   const activeResetChoices =
     activeResetAccount && activeResetAccount.limits.resetCredits
       ? resetCreditChoices(
@@ -1486,11 +1501,14 @@ export function UsageLimitsPooled({
         )
       : [];
   const previewAffectedWindowIds =
-    activeResetPool && activeResetAffected.length > 0
+    activeResetPool === resetAccountPool && activeResetAffected.length > 0
       ? new Set(activeResetAffected.map((w) => w.id))
       : undefined;
   const resetPreview =
-    activeResetPool && activeResetAccount && activeResetChoice
+    activeResetPool &&
+    activeResetPool === resetAccountPool &&
+    activeResetAccount &&
+    activeResetChoice
       ? (() => {
           const option = activeResetAccount.limits.resetCredits?.options?.find(
             (o) => o.creditId === activeResetChoice.key,
@@ -1683,6 +1701,7 @@ export function UsageLimitsPooled({
                         flashHighlighted={flashPoolId === poolId}
                         resetTrayOpen={isResetOpen}
                         onToggleResetTray={() => {
+                          setSelectedResetAccountKey(null);
                           setSelectedResetChoiceKey(null);
                           setOpenResetPoolId((cur) => (cur === poolId ? null : poolId));
                         }}
@@ -1772,11 +1791,37 @@ export function UsageLimitsPooled({
           data-open={trayOpen || undefined}
         >
           <div data-lv9="rc-tray-clip">
+            {resetAccounts.length > 1 ? (
+              <div className="flex flex-wrap gap-1 px-3 py-2">
+                {resetAccounts.map((account) => (
+                  <Button
+                    key={account.key}
+                    size="xs"
+                    variant={activeResetAccount === account ? "outline" : "ghost-muted"}
+                    aria-pressed={activeResetAccount === account}
+                    onClick={() => {
+                      setSelectedResetAccountKey(account.key);
+                      setSelectedResetChoiceKey(null);
+                    }}
+                  >
+                    <AccountName account={account} className="min-w-0 truncate" />
+                    {uiText("Reset ×{count}", {
+                      count: account.limits.resetCredits?.availableCount ?? 0,
+                    })}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
             {activeResetPool && activeResetAccount ? (
               <PoolResetTray
+                key={activeResetAccount.key}
                 pool={activeResetPool}
                 health={activeResetHealth}
-                title={titles.get(limitPoolId(activeResetPool)) ?? String(activeResetPool.driver)}
+                title={
+                  (resetAccounts.length > 1 ? activeResetAccount.displayName : null) ??
+                  titles.get(limitPoolId(activeResetPool)) ??
+                  String(activeResetPool.driver)
+                }
                 account={activeResetAccount}
                 now={now}
                 selectedKey={activeResetChoice?.key ?? null}
@@ -1796,6 +1841,7 @@ export function UsageLimitsPooled({
           v9
           resetPreview={resetPreview}
           onOpenResetPool={(poolId) => {
+            setSelectedResetAccountKey(null);
             setSelectedResetChoiceKey(null);
             setOpenResetPoolId(poolId);
           }}

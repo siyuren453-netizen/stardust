@@ -37,7 +37,7 @@ import {
   QUOTA_TOPBAR_FRESH_MS,
   QUOTA_TOPBAR_REFRESH_MS,
   QuotaPreferencesSchema,
-  createQuotaAccountsSelector,
+  createQuotaTopbarSelector,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -49,6 +49,21 @@ import {
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { quotaPlanLabel, quotaWindowLabel } from "./usageQuotaPresentation";
+import {
+  useCodexAutoSwitchConfig,
+  useCodexAutoSwitchThreadLocked,
+} from "../../custom/codexAutoSwitch";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { QuotaWindowMeter } from "../../custom/CodexAutoSwitchControls";
+import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
+import { Badge } from "../ui/badge";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import {
+  CODEX_QUOTA_POOL_ID,
+  codexQuotaPool,
+  mergeCodexQuotaPins,
+  type CodexQuotaPool,
+} from "./quotaTopbarModel";
 
 function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact = false) {
   if (window.id === "3p-weekly") return copy("Claude/GPT shared · wk");
@@ -173,6 +188,105 @@ function QuotaIcon({
 }
 /** The popup's open spring (apple.css, 360ms) plus a frame; deferred work starts after it settles. */
 const QUOTA_OPEN_SETTLE_MS = 380;
+
+function CodexPoolDetails({
+  pool,
+  activeInstanceId,
+  thresholdPercent,
+}: {
+  readonly pool: CodexQuotaPool;
+  readonly activeInstanceId: string | undefined;
+  readonly thresholdPercent: number;
+}) {
+  const t = useCodexSwitchText();
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {pool.accounts
+        .filter(({ inPool, health }) => inPool || health.instanceId === activeInstanceId)
+        .toSorted(
+          (a, b) =>
+            Number(b.health.instanceId === activeInstanceId) -
+            Number(a.health.instanceId === activeInstanceId),
+        )
+        .map(({ health, resetCredits, inPool, needsRefresh }) => {
+          const active = health.instanceId === activeInstanceId;
+          const unavailable =
+            !pool.account.connected || !health.available || health.quotaUnavailableReason !== null;
+          return (
+            <li
+              key={health.instanceId}
+              className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/25 px-2 py-1.5"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="me-auto min-w-0 truncate font-medium">{health.label}</span>
+                {active ? (
+                  <Badge size="sm" variant="secondary">
+                    {t("Primary account")}
+                  </Badge>
+                ) : null}
+                {!inPool ? (
+                  <Badge size="sm" variant="outline">
+                    {t("Outside the pool")}
+                  </Badge>
+                ) : null}
+                {unavailable ? (
+                  <Badge size="sm" variant="warning">
+                    {t("Unavailable")}
+                  </Badge>
+                ) : health.exhausted ? (
+                  <Badge size="sm" variant="error">
+                    {t("Exhausted")}
+                  </Badge>
+                ) : !active && inPool && health.quotaKnown && !needsRefresh ? (
+                  <Badge size="sm" variant="outline">
+                    {t("Standby account")}
+                  </Badge>
+                ) : null}
+              </div>
+              <QuotaWindowMeter
+                label={t("5 hours")}
+                window={health.session}
+                thresholdPercent={thresholdPercent}
+              />
+              <QuotaWindowMeter
+                label={t("This week")}
+                window={health.weekly}
+                thresholdPercent={thresholdPercent}
+              />
+              {!unavailable && needsRefresh ? <small>{copy("Refresh due")}</small> : null}
+              {!unavailable && !health.quotaKnown && !needsRefresh ? (
+                <small>{t("No quota data")}</small>
+              ) : null}
+              {resetCredits ? (
+                <small className="text-muted-foreground">
+                  {copy("Reset ×{count}", { count: resetCredits })}
+                </small>
+              ) : null}
+            </li>
+          );
+        })}
+    </ul>
+  );
+}
+
+function poolRemaining(account: QuotaAccount, kind: "session" | "weekly") {
+  const window = account.limits?.windows.find((window) => window.kind === kind);
+  return window ? `${100 - window.usedPercent}%` : "–";
+}
+
+function CodexPoolValues({ account }: { readonly account: QuotaAccount }) {
+  const t = useCodexSwitchText();
+  return (
+    <span className={styles["codex-pool-values"]}>
+      <span>
+        {t("5h")} <b>{poolRemaining(account, "session")}</b>
+      </span>
+      <span>
+        {t("This week")} <b>{poolRemaining(account, "weekly")}</b>
+      </span>
+    </span>
+  );
+}
 function placeQuotaPopupOrigin(
   popup: HTMLElement | null,
   host: HTMLElement | null,
@@ -202,6 +316,8 @@ export function QuotaTopbarView({
   onUsage,
   onOpenChange,
   current = null,
+  codexPool = null,
+  codexThreadLocked = false,
 }: {
   readonly accounts: readonly QuotaAccount[];
   readonly now: number;
@@ -213,7 +329,11 @@ export function QuotaTopbarView({
   readonly onOpenChange?: (open: boolean) => void;
   /** The open thread's provider instance, whose login is shown first while following is on. */
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
+  readonly codexPool?: CodexQuotaPool | null;
+  readonly codexThreadLocked?: boolean;
 }) {
+  const t = useCodexSwitchText();
+  const config = useCodexAutoSwitchConfig();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
   // Which top-bar chip opened the panel (for aria-expanded); rows no longer collapse.
@@ -287,7 +407,7 @@ export function QuotaTopbarView({
   };
   const show = (id: string | null, from: HTMLElement | null) => {
     originRef.current = from;
-    if (open && expanded === id) {
+    if (open && expanded === id && view === "overview") {
       applyTransformOrigin(from);
       setOpen(false);
       onOpenChange?.(false);
@@ -308,9 +428,19 @@ export function QuotaTopbarView({
     }, QUOTA_OPEN_SETTLE_MS);
   };
   const title = copy("Quotas");
-  const displayAccounts =
-    view === "all" ? sortQuotaAccounts(accounts, preferences, now, shown.followedId) : selected;
-  const selectedWindows = selected.map((account) => quotaWindow(account, preferences));
+  const showCodexPool =
+    codexPool !== null && view === "overview" && expanded === CODEX_QUOTA_POOL_ID;
+  const displayAccounts = showCodexPool
+    ? []
+    : view === "all"
+      ? sortQuotaAccounts(accounts, preferences, now, shown.followedId)
+      : selected;
+  const quotaStamp = latestStamp(
+    displayAccounts.filter((account) => account.id !== CODEX_QUOTA_POOL_ID),
+  );
+  const selectedWindows = selected
+    .filter((account) => account.id !== CODEX_QUOTA_POOL_ID)
+    .map((account) => quotaWindow(account, preferences));
   const windowLabels = [
     ...new Set(selectedWindows.flatMap((window) => (window ? [windowName(window)] : []))),
   ];
@@ -335,6 +465,40 @@ export function QuotaTopbarView({
       </button>
       <div className={styles["quota-chips"]}>
         {selected.map((account) => {
+          if (account.id === CODEX_QUOTA_POOL_ID) {
+            const label = `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(account, "session")} · ${t("This week")} ${poolRemaining(account, "weekly")}`;
+            return (
+              <Tooltip key={account.id}>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      className={styles["quota-chip"]}
+                      data-quota-id={account.id}
+                      data-current={account.id === shown.followedId || undefined}
+                      aria-label={label}
+                      aria-expanded={open && expanded === account.id}
+                      onPointerDown={(event) => {
+                        if (open) event.stopPropagation();
+                      }}
+                      onClick={(event) => show(account.id, event.currentTarget)}
+                    />
+                  }
+                >
+                  <ProviderInstanceIcon
+                    driverKind={account.driver}
+                    displayName="Codex"
+                    className="size-4 shrink-0"
+                  />
+                  {preferences.showNames ? (
+                    <span className={styles["quota-chip-name"]}>Codex</span>
+                  ) : null}
+                  <CodexPoolValues account={account} />
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{label}</TooltipPopup>
+              </Tooltip>
+            );
+          }
           const window = quotaWindow(account, preferences),
             status = quotaState(account, window, now);
           const checkedAt = Date.parse(account.limits?.checkedAt ?? "");
@@ -423,6 +587,7 @@ export function QuotaTopbarView({
           onOpenChange?.(next);
           if (next) {
             setView("overview");
+            setExpanded(null);
             setFeedback("");
             onRefresh(true);
           }
@@ -477,12 +642,21 @@ export function QuotaTopbarView({
                     ? copy("Pinned quotas")
                     : view === "all"
                       ? copy("All quotas")
-                      : title}
+                      : showCodexPool
+                        ? t("Codex smart account pool")
+                        : title}
                 </PopoverTitle>
                 <p>
-                  {view === "settings"
-                    ? copy("Choose accounts, windows and order")
-                    : copy("Remaining · resets")}
+                  {view === "settings" ? (
+                    copy("Choose accounts, windows and order")
+                  ) : showCodexPool ? (
+                    <>
+                      <CodexPoolValues account={codexPool.account} /> ·{" "}
+                      {t(codexThreadLocked ? "Locked" : config.enabled ? "On" : "Off")}
+                    </>
+                  ) : (
+                    copy("Remaining · resets")
+                  )}
                 </p>
               </div>
               {view === "settings" ? (
@@ -515,81 +689,93 @@ export function QuotaTopbarView({
             {view === "settings" ? (
               <>
                 <div className={styles["quota-list"]}>
-                  {[...selected, ...accounts.filter((a) => !pins.includes(a.id))].map((account) => {
-                    const checked = pins.includes(account.id),
-                      index = pins.indexOf(account.id),
-                      window = quotaWindow(account, preferences);
-                    return (
-                      <div className={styles["quota-pick"]} key={account.id}>
-                        <Checkbox
-                          id={`quota-pin-${account.id}`}
-                          checked={checked}
-                          onCheckedChange={(value) => choose(account.id, value)}
-                        />
-                        <div className={styles["quota-pick-content"]}>
-                          <label htmlFor={`quota-pin-${account.id}`}>
-                            <span className="sr-only">{copy("Pin ")}</span>
-                            <QuotaIcon account={account} remaining={null} />
-                            <span>
-                              <NameTip account={account} />
-                              <small>
-                                {copy("Account ")}
-                                {quotaPlanLabel(account.alias)}
-                              </small>
-                            </span>
-                          </label>
-                          {checked && account.limits?.windows.length ? (
-                            <UsageSegments
-                              aria-label={
-                                copy("Quota window ") + account.title + " · " + account.alias
-                              }
-                              value={window ? [`${window.kind}:${window.id}`] : []}
-                              onValueChange={(values) => {
-                                if (values[0])
-                                  update({
-                                    windows: { ...preferences.windows, [account.id]: values[0] },
-                                  });
-                              }}
-                            >
-                              {account.limits.windows.map((w) => (
-                                <Toggle
-                                  key={`${w.kind}:${w.id}`}
-                                  value={`${w.kind}:${w.id}`}
-                                  aria-pressed={window === w}
-                                >
-                                  {windowName(w)} · {Math.round(100 - w.usedPercent)}%
-                                </Toggle>
-                              ))}
-                            </UsageSegments>
+                  {[...selected, ...accounts.filter((a) => !shown.ids.includes(a.id))].map(
+                    (account) => {
+                      const checked = pins.includes(account.id),
+                        index = pins.indexOf(account.id),
+                        window = quotaWindow(account, preferences);
+                      return (
+                        <div className={styles["quota-pick"]} key={account.id}>
+                          <Checkbox
+                            id={`quota-pin-${account.id}`}
+                            checked={checked}
+                            onCheckedChange={(value) => choose(account.id, value)}
+                          />
+                          <div className={styles["quota-pick-content"]}>
+                            <label htmlFor={`quota-pin-${account.id}`}>
+                              <span className="sr-only">{copy("Pin ")}</span>
+                              <QuotaIcon account={account} remaining={null} />
+                              <span>
+                                {account.id === CODEX_QUOTA_POOL_ID ? (
+                                  <strong>{t("Codex smart account pool")}</strong>
+                                ) : (
+                                  <NameTip account={account} />
+                                )}
+                                {account.id !== CODEX_QUOTA_POOL_ID ? (
+                                  <small>
+                                    {copy("Account ")}
+                                    {quotaPlanLabel(account.alias)}
+                                  </small>
+                                ) : null}
+                              </span>
+                            </label>
+                            {checked &&
+                            account.id !== CODEX_QUOTA_POOL_ID &&
+                            account.limits?.windows.length ? (
+                              <UsageSegments
+                                aria-label={
+                                  copy("Quota window ") + account.title + " · " + account.alias
+                                }
+                                value={window ? [`${window.kind}:${window.id}`] : []}
+                                onValueChange={(values) => {
+                                  if (values[0])
+                                    update({
+                                      windows: { ...preferences.windows, [account.id]: values[0] },
+                                    });
+                                }}
+                              >
+                                {account.limits.windows.map((w) => (
+                                  <Toggle
+                                    key={`${w.kind}:${w.id}`}
+                                    value={`${w.kind}:${w.id}`}
+                                    aria-pressed={window === w}
+                                  >
+                                    {windowName(w)} · {Math.round(100 - w.usedPercent)}%
+                                  </Toggle>
+                                ))}
+                              </UsageSegments>
+                            ) : null}
+                          </div>
+                          {checked ? (
+                            <div className={styles["quota-order"]}>
+                              <Button
+                                variant="ghost-muted"
+                                size="icon-xs"
+                                disabled={index === 0}
+                                aria-label={
+                                  copy("Move up ") + account.title + " · " + account.alias
+                                }
+                                onClick={() => move(account.id, -1)}
+                              >
+                                <ArrowUpIcon />
+                              </Button>
+                              <Button
+                                variant="ghost-muted"
+                                size="icon-xs"
+                                disabled={index === pins.length - 1}
+                                aria-label={
+                                  copy("Move down ") + account.title + " · " + account.alias
+                                }
+                                onClick={() => move(account.id, 1)}
+                              >
+                                <ArrowDownIcon />
+                              </Button>
+                            </div>
                           ) : null}
                         </div>
-                        {checked ? (
-                          <div className={styles["quota-order"]}>
-                            <Button
-                              variant="ghost-muted"
-                              size="icon-xs"
-                              disabled={index === 0}
-                              aria-label={copy("Move up ") + account.title + " · " + account.alias}
-                              onClick={() => move(account.id, -1)}
-                            >
-                              <ArrowUpIcon />
-                            </Button>
-                            <Button
-                              variant="ghost-muted"
-                              size="icon-xs"
-                              disabled={index === pins.length - 1}
-                              aria-label={
-                                copy("Move down ") + account.title + " · " + account.alias
-                              }
-                              onClick={() => move(account.id, 1)}
-                            >
-                              <ArrowDownIcon />
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+                      );
+                    },
+                  )}
                   {pins
                     .filter((id) => !accounts.some((a) => a.id === id))
                     .map((id) => (
@@ -645,7 +831,30 @@ export function QuotaTopbarView({
             ) : (
               <>
                 <div className={styles["quota-list"]}>
+                  {showCodexPool ? (
+                    <CodexPoolDetails
+                      pool={codexPool}
+                      activeInstanceId={
+                        current?.environmentId === codexPool.environmentId
+                          ? current.instanceId
+                          : undefined
+                      }
+                      thresholdPercent={config.switchThresholdPercent}
+                    />
+                  ) : null}
                   {displayAccounts.map((account) => {
+                    if (account.id === CODEX_QUOTA_POOL_ID) {
+                      return (
+                        <Button
+                          key={account.id}
+                          variant="ghost-muted"
+                          size="sm"
+                          onClick={(event) => show(account.id, event.currentTarget)}
+                        >
+                          {t("Codex smart account pool")}
+                        </Button>
+                      );
+                    }
                     const window = quotaWindow(account, preferences),
                       status = quotaState(account, window, now);
                     const windows =
@@ -754,7 +963,7 @@ export function QuotaTopbarView({
                       </div>
                     );
                   })}
-                  {!displayAccounts.length ? (
+                  {!showCodexPool && !displayAccounts.length ? (
                     <p className={styles["quota-empty"]}>
                       {accounts.length
                         ? copy("Choose pinned accounts in settings.")
@@ -762,10 +971,10 @@ export function QuotaTopbarView({
                     </p>
                   ) : null}
                 </div>
-                {latestStamp(displayAccounts) ? (
+                {quotaStamp ? (
                   <p className={styles["quota-stamp"]}>
                     {copy("Updated ")}
-                    {latestStamp(displayAccounts)}
+                    {quotaStamp}
                   </p>
                 ) : null}
                 <div className={styles["quota-panel-footer"]}>
@@ -809,11 +1018,12 @@ export function QuotaTopbarView({
 }
 export function QuotaTopbar() {
   useLocale();
-  const [selectAccounts] = useState(createQuotaAccountsSelector);
-  const accounts = useAtomValue(
+  const [selectTopbar] = useState(createQuotaTopbarSelector);
+  const { accounts, presentations } = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
-    selectAccounts,
+    selectTopbar,
   );
+  const codexConfig = useCodexAutoSwitchConfig();
   const [preferences, setPreferences] = useLocalStorage(
     QUOTA_PREFERENCES_KEY,
     DEFAULT_QUOTA_PREFERENCES,
@@ -829,6 +1039,9 @@ export function QuotaTopbar() {
   const navigate = useNavigate();
   const params = useParams({ strict: false });
   const routeThread = resolveThreadRouteRef(params);
+  const codexThreadLocked = useCodexAutoSwitchThreadLocked(
+    routeThread ? scopedThreadKey(routeThread) : null,
+  );
   const threadShell = useQuietThreadShell(routeThread);
   const current =
     routeThread && threadShell
@@ -837,6 +1050,13 @@ export function QuotaTopbar() {
           instanceId: resolveThreadProviderStack(threadShell).at(-1)!,
         }
       : null;
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const codexPool = codexQuotaPool(
+    presentations,
+    routeThread?.environmentId ?? primaryEnvironmentId,
+    codexConfig,
+    now,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
   useEffect(() => {
     if (!panelOpen) return;
@@ -856,7 +1076,12 @@ export function QuotaTopbar() {
     if (panelOpen) return;
     const time = Math.max(now, Date.now());
     const expiries = accounts
-      .map((account) => Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1)
+      .flatMap((account) => [
+        Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1,
+        ...(account.driver === "codex"
+          ? (account.limits?.windows ?? []).map((window) => Date.parse(window.resetsAt ?? ""))
+          : []),
+      ])
       .filter((at) => Number.isFinite(at) && at > time);
     if (!expiries.length) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
@@ -910,7 +1135,12 @@ export function QuotaTopbar() {
   }, [autoRefresh]);
   // Until some login reports a quota (fresh install, nothing signed in, or no readable limits),
   // an empty "Remaining quota" pill is only clutter.
-  if (!accounts.some((account) => (account.limits?.windows.length ?? 0) > 0)) return null;
+  if (!codexPool && !accounts.some((account) => (account.limits?.windows.length ?? 0) > 0))
+    return null;
+  const visibleAccounts = [
+    ...(codexPool ? [codexPool.account] : []),
+    ...accounts.filter((account) => account.driver !== "codex"),
+  ];
   return (
     <div className={styles["quota-topbar-host"]}>
       <QuotaTopbarView
@@ -918,10 +1148,12 @@ export function QuotaTopbar() {
           setPanelOpen(value);
           if (value) setNow(Date.now());
         }}
-        accounts={accounts}
+        accounts={visibleAccounts}
+        codexPool={codexPool}
+        codexThreadLocked={codexThreadLocked}
         current={current}
         now={now}
-        preferences={preferences}
+        preferences={codexPool ? mergeCodexQuotaPins(preferences, accounts) : preferences}
         onPreferences={setPreferences}
         onRefresh={(automatic) => void refresh(automatic)}
         refreshing={refreshing}

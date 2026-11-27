@@ -67,6 +67,7 @@ import {
 import {
   useEnvironmentModelPreferences,
   useToggleEnvironmentModelFavorite,
+  useUpdateEnvironmentModelPreferences,
 } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
@@ -82,6 +83,11 @@ import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useCustomApiText } from "../../custom/i18n/customApiText";
+import {
+  selectOptimalCodexInstance,
+  useCodexAutoSwitchConfig,
+  useCodexAutoSwitchThreadLocked,
+} from "../../custom/codexAutoSwitch";
 import {
   getRememberedModelEffort,
   mergeRememberedEffortIntoOptions,
@@ -564,6 +570,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
+  codexPoolThreadKey?: string;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
@@ -609,6 +616,40 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
+  const codexConfig = useCodexAutoSwitchConfig();
+  const codexLocked = useCodexAutoSwitchThreadLocked(props.codexPoolThreadKey ?? null);
+  const lockedProvider = props.lockedProvider;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean =>
+    lockedProvider === null ||
+    (entry.driverKind === lockedProvider &&
+      (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey));
+  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  const codexEntries =
+    props.codexPoolThreadKey === undefined
+      ? []
+      : instanceEntries.filter(
+          (entry) => entry.driverKind === "codex" && isProviderInstancePickerVisible(entry),
+        );
+  const codexEntriesInContext = codexEntries.filter(
+    (entry) =>
+      matchesLockedProvider(entry) &&
+      (!codexLocked ||
+        activeEntry?.driverKind !== "codex" ||
+        entry.instanceId === props.activeInstanceId),
+  );
+  const codexTabEntry =
+    codexEntriesInContext.find(
+      (entry) =>
+        entry.instanceId === props.activeInstanceId && isProviderInstancePickerReady(entry),
+    ) ??
+    codexEntriesInContext.find(isProviderInstancePickerReady) ??
+    codexEntriesInContext.find((entry) => entry.instanceId === props.activeInstanceId) ??
+    codexEntriesInContext[0] ??
+    codexEntries[0];
+  const codexTabId = codexTabEntry?.instanceId;
   const activeModel = resolveModelPickerSelectedModel({
     driverKind: activeEntry?.driverKind,
     model: props.model,
@@ -649,7 +690,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ModelPickerTabId>(() => {
+  const [storedSelectedInstanceId, setSelectedInstanceId] = useState<ModelPickerTabId>(() => {
     if (
       props.lockedProvider !== null ||
       activeInstanceHasSelectableUnavailableModel ||
@@ -675,6 +716,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     });
     return hasPickableFavorite ? "favorites" : props.activeInstanceId;
   });
+  const selectedInstanceId =
+    codexTabId && codexEntries.some((entry) => entry.instanceId === storedSelectedInstanceId)
+      ? codexTabId
+      : storedSelectedInstanceId;
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
@@ -683,19 +728,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         ? undefined
         : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const savedFavorites = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
         activeModel?.isLegacy &&
-          !favoritesSet.has(providerModelKey(props.activeInstanceId, activeModelSlug))
-          ? [props.activeInstanceId]
+          !savedFavorites.has(providerModelKey(props.activeInstanceId, activeModelSlug))
+          ? [
+              activeEntry?.driverKind === "codex" && codexTabId
+                ? codexTabId
+                : props.activeInstanceId,
+            ]
           : [],
       ),
   );
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  const saveModelPreferences = useUpdateEnvironmentModelPreferences(props.environmentId);
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -759,19 +809,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
-
-  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
 
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
@@ -838,6 +876,70 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const isLocked = lockedProvider !== null;
   const isSearching = searchQuery.trim().length > 0;
   const [nowMs] = useState(() => Date.now());
+  const codexContextIds = new Set(codexEntriesInContext.map((entry) => entry.instanceId));
+  const favoriteCodexBySlug = new Map<string, ProviderInstanceId[]>();
+  for (const { provider, model } of favorites) {
+    if (!codexContextIds.has(provider)) continue;
+    const saved = favoriteCodexBySlug.get(model);
+    if (saved) saved.push(provider);
+    else favoriteCodexBySlug.set(model, [provider]);
+  }
+  const { pickerModels, favoritesSet } = (() => {
+    if (codexTabEntry === undefined)
+      return { pickerModels: flatModels, favoritesSet: savedFavorites };
+    const pickerModels = flatModels.filter((item) => item.driverKind !== "codex");
+    const codexCandidatesBySlug = new Map<string, ModelPickerItem[]>();
+    for (const item of flatModels) {
+      if (!codexContextIds.has(item.instanceId)) continue;
+      const candidates = codexCandidatesBySlug.get(item.slug);
+      if (candidates) candidates.push(item);
+      else codexCandidatesBySlug.set(item.slug, [item]);
+    }
+    const favoritesSet = new Set(savedFavorites);
+    for (const candidates of codexCandidatesBySlug.values()) {
+      const usable = candidates.filter(
+        (model) => !model.isUnavailable && !getModelDisabledReason?.(model.instanceId, model.slug),
+      );
+      const selected = candidates.find((item) =>
+        selectedModelKeySet.has(modelPickerModelKey(item.instanceId, item.slug)),
+      );
+      const current = usable.find((item) => item.instanceId === props.activeInstanceId);
+      const target =
+        !selected && usable.length > 1
+          ? selectOptimalCodexInstance({
+              providers: usable.map(
+                ({ instanceId }) => entryByInstanceId.get(instanceId)!.snapshot,
+              ),
+              config: codexConfig,
+              currentInstanceId: current?.instanceId ?? null,
+              forceSwitch: current === undefined,
+              locked: codexLocked,
+              now: nowMs,
+            }).targetInstanceId
+          : null;
+      const item =
+        selected ??
+        usable.find((candidate) => candidate.instanceId === target) ??
+        current ??
+        usable[0] ??
+        candidates[0]!;
+      pickerModels.push({ ...item, instanceDisplayName: "Codex", instanceAccentColor: undefined });
+      if (favoriteCodexBySlug.has(item.slug)) {
+        favoritesSet.add(providerModelKey(item.instanceId, item.slug));
+      }
+    }
+    return { pickerModels, favoritesSet };
+  })();
+  const togglePickerFavorite = (instanceId: ProviderInstanceId, slug: string) => {
+    const saved = codexContextIds.has(instanceId) ? favoriteCodexBySlug.get(slug) : undefined;
+    if (saved && saved.length > 1) {
+      void saveModelPreferences({
+        setModelFavorites: saved.map((provider) => ({ provider, model: slug, favorite: false })),
+      });
+      return;
+    }
+    void toggleFavorite(saved?.[0] ?? instanceId, slug);
+  };
   // Day-stable 30d window shares the default UsagePage cache (60s staleTimeMs) so opening the picker never rescans.
   const [usageWindow] = useState(() => makeWindow(30));
   const usageEnvironmentIds = props.environmentId
@@ -871,7 +973,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = instanceEntries
+      .filter(isProviderInstancePickerVisible)
+      .flatMap((entry) => {
+        if (!codexTabEntry || entry.driverKind !== "codex") return [entry];
+        return entry.instanceId === codexTabEntry.instanceId
+          ? [{ ...entry, displayName: "Codex", accentColor: undefined }]
+          : [];
+      });
     if (!isLocked) {
       return enabledEntries;
     }
@@ -890,7 +999,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
   const filteredModels = (() => {
-    let result = flatModels;
+    let result = pickerModels;
 
     if (searchQuery.trim()) {
       const candidates =
@@ -906,17 +1015,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else if (selectedInstanceId !== "all") {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
+    if (lockedProvider !== null) result = result.filter(matchesLockedProvider);
+    if (selectedInstanceId === "favorites") {
       result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
     } else if (selectedInstanceId !== "all") {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
+      result = result.filter((m) =>
+        selectedInstanceId === codexTabId
+          ? m.driverKind === "codex"
+          : m.instanceId === selectedInstanceId,
+      );
     }
 
     return sortProviderModelItems(result, {
@@ -1103,7 +1210,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const badgedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .filter(
+        (entry) =>
+          (!codexTabEntry || entry.driverKind !== "codex") &&
+          shouldShowInstanceBadge(entry, instanceEntries),
+      )
       .map((entry) => entry.instanceId),
   );
   const modelListExtraData = {
@@ -1421,7 +1532,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         quotaLabel={rowMeta?.label ?? null}
                         quotaLow={rowMeta?.low ?? false}
                         disabledReason={disabledReason}
-                        onToggleFavorite={toggleFavorite}
+                        onToggleFavorite={togglePickerFavorite}
                       />
                     );
                   }}

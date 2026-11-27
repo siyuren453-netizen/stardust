@@ -15,6 +15,31 @@ import {
 
 export type ModelPickerTabId = ProviderInstanceId | "favorites" | "all";
 
+function scrollProviderTabsWithWheel(tabs: HTMLElement | null) {
+  if (!tabs) return;
+  const scroll = (event: WheelEvent) => {
+    if (
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.deltaX !== 0 ||
+      event.deltaY === 0 ||
+      tabs.scrollWidth <= tabs.clientWidth
+    )
+      return;
+
+    const scale =
+      event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+        ? tabs.clientWidth
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : 1;
+    event.preventDefault();
+    tabs.scrollLeft += event.deltaY * scale * (getComputedStyle(tabs).direction === "rtl" ? -1 : 1);
+  };
+  tabs.addEventListener("wheel", scroll, { passive: false });
+  return () => tabs.removeEventListener("wheel", scroll);
+}
+
 function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
   const label = entry.displayName;
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
@@ -50,6 +75,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   return (
     <Toolbar.Root
+      ref={scrollProviderTabsWithWheel}
       data-model-picker-sidebar="true"
       data-v9-mp-tabs
       aria-label={uiText("Providers")}
