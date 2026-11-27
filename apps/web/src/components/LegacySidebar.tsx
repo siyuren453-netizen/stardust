@@ -238,6 +238,10 @@ import {
 } from "./LegacySidebar.logic";
 import { sortThreads, getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { collectPersonalActiveThreadKeys } from "../custom/activeThreadStatus";
+import { useCustomText } from "../custom/i18n/customText";
+import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
+import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useIsMobile } from "~/hooks/useMediaQuery";
@@ -1222,6 +1226,7 @@ interface SidebarProjectThreadListProps {
   shouldShowThreadPanel: boolean;
   isThreadListExpanded: boolean;
   activeRouteThreadKey: string | null;
+  activeThreadKeys: ReadonlySet<string> | null;
   openPullRequestsInRightPanel: boolean;
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   appSettingsConfirmThreadArchive: boolean;
@@ -1281,6 +1286,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     shouldShowThreadPanel,
     isThreadListExpanded,
     activeRouteThreadKey,
+    activeThreadKeys,
     openPullRequestsInRightPanel,
     threadJumpLabelByKey,
     appSettingsConfirmThreadArchive,
@@ -1315,6 +1321,15 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     effectiveExpandedSubtasks.add(subtaskThreadKey(activeParent));
     activeParent = tree.parentByKey.get(subtaskThreadKey(activeParent));
   }
+  if (activeThreadKeys !== null) {
+    for (const key of activeThreadKeys) {
+      let activeAncestor = tree.parentByKey.get(key);
+      while (activeAncestor) {
+        effectiveExpandedSubtasks.add(subtaskThreadKey(activeAncestor));
+        activeAncestor = tree.parentByKey.get(subtaskThreadKey(activeAncestor));
+      }
+    }
+  }
   const rows: {
     thread: SidebarThreadSummary;
     depth: number;
@@ -1323,7 +1338,11 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     rows.push({ thread, depth });
     if (effectiveExpandedSubtasks.has(subtaskThreadKey(thread)))
       for (const child of tree.children.get(subtaskThreadKey(thread)) ?? [])
-        if (tree.needed.has(subtaskThreadKey(child))) append(child, depth + 1);
+        if (
+          tree.needed.has(subtaskThreadKey(child)) &&
+          (activeThreadKeys === null || activeThreadKeys.has(subtaskThreadKey(child)))
+        )
+          append(child, depth + 1);
   };
   for (const thread of renderedThreads) append(thread, 0);
   const showMoreButtonRender = (() => <button type="button" />)();
@@ -1567,6 +1586,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     sidebarThreadByKeyRef.current = sidebarThreadByKey;
   });
   const acknowledgedErrors = useWorkbenchInboxStore((state) => state.acknowledgedErrors);
+  const { activeOnlyFilter } = usePersonalPreferences();
+  const activeThreadKeys = activeOnlyFilter
+    ? collectPersonalActiveThreadKeys(sidebarThreads)
+    : null;
   const projectThreads = (() =>
     project.providerThreadKeys
       ? sidebarThreads.filter((thread) =>
@@ -1663,6 +1686,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         threadSortOrder,
       ).filter(
         (thread) =>
+          (activeThreadKeys === null || activeThreadKeys.has(subtaskThreadKey(thread))) &&
           !subtaskTree.parentByKey.has(subtaskThreadKey(thread)) &&
           subtaskTree.needed.has(subtaskThreadKey(thread)),
       ),
@@ -2904,6 +2928,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         shouldShowThreadPanel={shouldShowThreadPanel}
         isThreadListExpanded={isThreadListExpanded}
         activeRouteThreadKey={activeRouteThreadKey}
+        activeThreadKeys={activeThreadKeys}
         openPullRequestsInRightPanel={openPullRequestsInRightPanel}
         threadJumpLabelByKey={threadJumpLabelByKey}
         appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
@@ -3371,6 +3396,8 @@ interface SidebarProjectsContentProps {
   activeProjectKey: string | null;
   navigateToThread: (threadRef: ScopedThreadRef) => void;
   handleLocateProject: (projectKey: string, expandAllThreads?: boolean) => void;
+  activeOnlyFilter: boolean;
+  activeOnlyEmpty: boolean;
   isMobile: boolean;
 }
 function ProviderProjectSection({
@@ -3621,8 +3648,11 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
     activeProjectKey,
     navigateToThread,
     handleLocateProject,
+    activeOnlyFilter,
+    activeOnlyEmpty,
     isMobile,
   } = props;
+  const customT = useCustomText();
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
   const [introSeen, setIntroSeen] = useLocalStorage(
     "t3code:sidebar-category-intro-seen:v1",
@@ -3695,6 +3725,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
+          <SidebarPersonalDeck />
         </SidebarGroup>
       }
     >
@@ -3807,136 +3838,161 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
             />
           }
         />
-        <DndContext
-          sensors={projectDnDSensors}
-          collisionDetection={projectCollisionDetection}
-          modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-          onDragStart={handleProjectDragStart}
-          onDragEnd={handleProjectDragEnd}
-          onDragCancel={handleProjectDragCancel}
-        >
-          {categorySections ? (
-            <div ref={observeSidebarList}>
-              {categorySections.map((section) => (
-                <ProjectListSection
-                  key={section.group}
-                  label={
-                    section.projects.length === 1 &&
-                    section.projects[0]!.displayName === section.group
-                      ? ""
-                      : section.group
-                  }
-                  projects={section.projects}
-                >
-                  <SidebarMenu ref={observeSidebarList}>
-                    {section.projects.map((project) => renderProjectItem(project, true))}
-                  </SidebarMenu>
-                </ProjectListSection>
-              ))}
-              {emptyCategories.length ? (
-                <ul
-                  className="space-y-1 px-2 py-1 text-xs text-sidebar-muted-foreground/75"
-                  aria-label={uiText("Empty categories")}
-                >
-                  {emptyCategories.map((category) => (
-                    <li key={category.id} className="flex min-h-6 items-center gap-2">
-                      <span aria-hidden className="size-2 shrink-0 rounded-sm bg-current/30" />
-                      <span className="truncate">{category.label}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {emptyCategories.length > 0 && !introSeen ? (
-                <aside className="m-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <b>{uiText("Categories grow with you")}</b>
-                    <button
-                      type="button"
-                      onClick={() => setIntroSeen(true)}
-                      className="text-muted-foreground"
-                    >
-                      {uiText("Dismiss")}
-                    </button>
-                  </div>
-                  <p className="text-muted-foreground">
-                    {uiText(
-                      "New threads are filed by title. Right-click a thread to change its category.",
-                    )}
-                  </p>
-                  <Link
-                    to="/settings/threads"
-                    hash="sidebar-categories"
-                    onClick={() => setIntroSeen(true)}
-                    className="text-primary"
+        {activeOnlyEmpty ? (
+          <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/70">
+            <span>{customT("No active or pending threads right now")}</span>
+            <button
+              type="button"
+              onClick={() => setActiveOnlyFilter(false)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            >
+              {customT("Show all threads")}
+            </button>
+          </div>
+        ) : (
+          <DndContext
+            sensors={projectDnDSensors}
+            collisionDetection={projectCollisionDetection}
+            modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
+            onDragStart={handleProjectDragStart}
+            onDragEnd={handleProjectDragEnd}
+            onDragCancel={handleProjectDragCancel}
+          >
+            {categorySections ? (
+              <div ref={observeSidebarList}>
+                {categorySections.map((section) => (
+                  <ProjectListSection
+                    key={section.group}
+                    label={
+                      section.projects.length === 1 &&
+                      section.projects[0]!.displayName === section.group
+                        ? ""
+                        : section.group
+                    }
+                    projects={section.projects}
                   >
-                    {uiText("Sidebar categories")}
-                  </Link>
-                </aside>
-              ) : null}
-            </div>
-          ) : projectSections ? (
-            <>
-              {projectSections.pinned.length > 0 ? (
-                <ProjectListSection label={uiText("Pinned")} projects={projectSections.pinned}>
-                  <SidebarMenu ref={attachProjectListAutoAnimateRef}>
-                    {projectSections.pinned.map((project) => renderProjectItem(project, true))}
-                  </SidebarMenu>
-                </ProjectListSection>
-              ) : null}
-              <ProjectListSection label={uiText("Latest")} projects={projectSections.recent}>
-                <SidebarMenu ref={attachProjectListAutoAnimateRef}>
-                  {projectSections.recent.map((project) => renderProjectItem(project, true))}
-                </SidebarMenu>
-              </ProjectListSection>
-              {projectSections.more.length > 0 ? (
-                <MoreProjectsSection
-                  projects={projectSections.more}
-                  routeThreadKey={routeThreadKey}
-                >
-                  <SidebarMenu>
-                    {projectSections.more.map((project) => renderProjectItem(project, true))}
-                  </SidebarMenu>
-                </MoreProjectsSection>
-              ) : null}
-            </>
-          ) : (
-            [
-              ...new Set([
-                "Codex",
-                "Claude",
-                ...sortedProjects.map((project) => project.providerLabel ?? uiText("Other")),
-              ]),
-            ].map((provider) => {
-              const providerProjects = sortedProjects.filter(
-                (project) => project.providerLabel === provider,
-              );
-              return (
-                <ProviderProjectSection
-                  key={provider}
-                  provider={provider}
-                  projectCount={providerProjects.length}
-                  threadKeys={
-                    new Set(
-                      providerProjects.flatMap((project) => [
-                        ...(project.providerThreadKeys ?? []),
-                      ]),
-                    )
-                  }
-                >
-                  <SidebarMenu ref={attachProjectListAutoAnimateRef}>
-                    <SortableContext
-                      items={providerProjects.map((project) => project.projectKey)}
-                      strategy={verticalListSortingStrategy}
+                    <SidebarMenu ref={observeSidebarList}>
+                      {section.projects.map((project) => renderProjectItem(project, true))}
+                    </SidebarMenu>
+                  </ProjectListSection>
+                ))}
+                {emptyCategories.length ? (
+                  <ul
+                    className="space-y-1 px-2 py-1 text-xs text-sidebar-muted-foreground/75"
+                    aria-label={uiText("Empty categories")}
+                  >
+                    {emptyCategories.map((category) => (
+                      <li key={category.id} className="flex min-h-6 items-center gap-2">
+                        <span aria-hidden className="size-2 shrink-0 rounded-sm bg-current/30" />
+                        <span className="truncate">{category.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {emptyCategories.length > 0 && !introSeen ? (
+                  <aside className="m-2 space-y-2 rounded-xl border bg-card p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <b>{uiText("Categories grow with you")}</b>
+                      <button
+                        type="button"
+                        onClick={() => setIntroSeen(true)}
+                        className="text-muted-foreground"
+                      >
+                        {uiText("Dismiss")}
+                      </button>
+                    </div>
+                    <p className="text-muted-foreground">
+                      {uiText(
+                        "New threads are filed by title. Right-click a thread to change its category.",
+                      )}
+                    </p>
+                    <Link
+                      to="/settings/threads"
+                      hash="sidebar-categories"
+                      onClick={() => setIntroSeen(true)}
+                      className="text-primary"
                     >
-                      {providerProjects.map((project) => renderProjectItem(project, false))}
-                    </SortableContext>
-                  </SidebarMenu>
-                </ProviderProjectSection>
-              );
-            })
-          )}
-        </DndContext>
-        {projectsLength === 0 && !categorySections && (
+                      {uiText("Sidebar categories")}
+                    </Link>
+                  </aside>
+                ) : null}
+              </div>
+            ) : projectSections ? (
+              <>
+                {projectSections.pinned.length > 0 ? (
+                  <ProjectListSection label={uiText("Pinned")} projects={projectSections.pinned}>
+                    <SidebarMenu ref={attachProjectListAutoAnimateRef}>
+                      {projectSections.pinned.map((project) => renderProjectItem(project, true))}
+                    </SidebarMenu>
+                  </ProjectListSection>
+                ) : null}
+                {projectSections.recent.length > 0 || !activeOnlyFilter ? (
+                  <ProjectListSection label={uiText("Latest")} projects={projectSections.recent}>
+                    <SidebarMenu ref={attachProjectListAutoAnimateRef}>
+                      {projectSections.recent.map((project) => renderProjectItem(project, true))}
+                    </SidebarMenu>
+                  </ProjectListSection>
+                ) : null}
+                {projectSections.more.length > 0 ? (
+                  <MoreProjectsSection
+                    projects={projectSections.more}
+                    routeThreadKey={routeThreadKey}
+                  >
+                    <SidebarMenu>
+                      {projectSections.more.map((project) => renderProjectItem(project, true))}
+                    </SidebarMenu>
+                  </MoreProjectsSection>
+                ) : null}
+              </>
+            ) : (
+              (activeOnlyFilter
+                ? [
+                    ...new Set(
+                      sortedProjects.map((project) => project.providerLabel ?? uiText("Other")),
+                    ),
+                  ]
+                : [
+                    ...new Set([
+                      "Codex",
+                      "Claude",
+                      ...sortedProjects.map((project) => project.providerLabel ?? uiText("Other")),
+                    ]),
+                  ]
+              ).map((provider) => {
+                const providerProjects = sortedProjects.filter(
+                  (project) => project.providerLabel === provider,
+                );
+                if (activeOnlyFilter && providerProjects.length === 0) {
+                  return null;
+                }
+                return (
+                  <ProviderProjectSection
+                    key={provider}
+                    provider={provider}
+                    projectCount={providerProjects.length}
+                    threadKeys={
+                      new Set(
+                        providerProjects.flatMap((project) => [
+                          ...(project.providerThreadKeys ?? []),
+                        ]),
+                      )
+                    }
+                  >
+                    <SidebarMenu ref={attachProjectListAutoAnimateRef}>
+                      <SortableContext
+                        items={providerProjects.map((project) => project.projectKey)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        {providerProjects.map((project) => renderProjectItem(project, false))}
+                      </SortableContext>
+                    </SidebarMenu>
+                  </ProviderProjectSection>
+                );
+              })
+            )}
+          </DndContext>
+        )}
+        {!activeOnlyEmpty && projectsLength === 0 && !categorySections && (
           <div className="px-2 pt-4 text-center text-secondary-label text-xs">
             {uiText("No projects yet")}
           </div>
@@ -3962,6 +4018,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     categories,
     groups,
   } = useSidebarCategories();
+  const { activeOnlyFilter } = usePersonalPreferences();
   const liveSidebarThreads = useThreadShells();
   const archiveEnvironmentIds = (() => [
     ...new Set(liveSidebarThreads.map((thread) => thread.environmentId)),
@@ -3979,6 +4036,12 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     for (const thread of liveSidebarThreads) all.set(subtaskThreadKey(thread), thread);
     return [...all.values()];
   })();
+  const activeThreadKeys = activeOnlyFilter
+    ? collectPersonalActiveThreadKeys(sidebarThreads)
+    : null;
+  const activeFilteredThreads = activeOnlyFilter
+    ? sidebarThreads.filter((thread) => activeThreadKeys!.has(subtaskThreadKey(thread)))
+    : sidebarThreads;
   const subtaskTree = (() => buildSubtaskTree(sidebarThreads))();
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
@@ -4230,7 +4293,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   // Group labels depend on settings; quota/status probes must not rebuild the archived sidebar.
   const providerConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const placements = useThreadPlacementStore((state) => state.placements);
-  const providerSortedProjects = (() =>
+  const allProviderSortedProjects = (() =>
     groupSidebarWithSubtasks(
       ungroupedSortedProjects,
       sidebarThreads,
@@ -4238,6 +4301,15 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       placements,
       categorySettings.legacyRules,
     ))();
+  const providerSortedProjects = activeOnlyFilter
+    ? groupSidebarWithSubtasks(
+        ungroupedSortedProjects,
+        activeFilteredThreads,
+        providerConfigs,
+        placements,
+        categorySettings.legacyRules,
+      ).filter((project) => (project.providerThreadKeys?.size ?? 0) > 0)
+    : allProviderSortedProjects;
   const storedGrouping = useSidebarGrouping();
   const sidebarGrouping =
     categorySettings.preset === "project" && storedGrouping === "category"
@@ -4287,7 +4359,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     sidebarGrouping === "category" && projectSections
       ? buildCategorySections(
           [...projectSections.pinned, ...projectSections.recent, ...projectSections.more],
-          sidebarThreads,
+          activeFilteredThreads,
           subtaskTree.parentByKey,
           categoryOverrides,
           categorySettings,
@@ -4301,7 +4373,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       categorySettings.preset === "general"
       ? sortCategorySections(
           unsortedCategorySections,
-          sidebarThreads,
+          activeFilteredThreads,
           pinnedProjects,
           categoryAcknowledged,
           categoryVisits,
@@ -4313,7 +4385,9 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     categorySections?.flatMap((section) => section.projects.map((project) => project.projectKey)),
   );
   const emptyCategories =
-    categorySections && !(categorySettings.legacyRules && categorySettings.preset === "general")
+    !activeOnlyFilter &&
+    categorySections &&
+    !(categorySettings.legacyRules && categorySettings.preset === "general")
       ? categories.filter(
           (category) => !occupied.has(`${CATEGORY_PROJECT_KEY_PREFIX}${category.id}`),
         )
@@ -4377,13 +4451,15 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       const projectThreads = prioritizeUserThreads(
         sortThreads(
           (project.providerThreadKeys
-            ? sidebarThreads
+            ? activeFilteredThreads
             : (threadsByProjectKey.get(project.sourceProjectKey ?? project.projectKey) ?? [])
           ).filter(
             (thread) =>
-              project.providerThreadKeys?.has(
+              (activeThreadKeys === null || activeThreadKeys.has(subtaskThreadKey(thread))) &&
+              (project.providerThreadKeys?.has(
                 scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-              ) ?? thread.archivedAt === null,
+              ) ??
+                thread.archivedAt === null),
           ),
           sidebarThreadSortOrder,
         ).filter((thread) => !subtaskTree.parentByKey.has(subtaskThreadKey(thread))),
@@ -4797,7 +4873,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
               workbenchInbox={
                 <WorkbenchInbox
                   threads={sidebarThreads}
-                  projects={providerSortedProjects}
+                  projects={allProviderSortedProjects}
                   activeKey={routeThreadKey}
                   navigate={navigateFromOverview}
                 />
@@ -4857,6 +4933,11 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
               activeProjectKey={activeProjectKey}
               navigateToThread={navigateToThread}
               handleLocateProject={handleLocateProject}
+              activeOnlyFilter={activeOnlyFilter}
+              activeOnlyEmpty={
+                activeOnlyFilter &&
+                (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
+              }
               isMobile={isMobile}
             />
           </ThreadProviderLabelContext.Provider>
@@ -4877,6 +4958,16 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                 isMobile={isMobile}
               />
             }
+          />
+        }
+        stickyProjectsSlot={
+          <StickyProjectsTrigger
+            sidebarProjects={sidebarProjects}
+            threadsByProjectKey={threadsByProjectKey}
+            activeProjectKey={activeProjectKey}
+            onSelectThread={navigateToThread}
+            onLocateProject={handleLocateProject}
+            isMobile={isMobile}
           />
         }
       />

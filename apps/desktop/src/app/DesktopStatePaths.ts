@@ -11,6 +11,18 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
   return trimmed.length > 0 ? Option.some(trimmed) : Option.none();
 }
 
+export function resolveConfiguredDesktopHome(input: {
+  readonly isPackaged: boolean;
+  readonly customHome: Option.Option<string>;
+  readonly t3Home: Option.Option<string>;
+}): Option.Option<string> {
+  const customHome = normalizeConfiguredBaseDir(input.customHome);
+  if (input.isPackaged) {
+    return customHome;
+  }
+  return Option.orElse(customHome, () => normalizeConfiguredBaseDir(input.t3Home));
+}
+
 export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;

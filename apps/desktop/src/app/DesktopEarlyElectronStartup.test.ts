@@ -52,6 +52,46 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "auto");
   });
 
+  it("ignores T3CODE_HOME when packaged and prefers STARDUST_CUSTOM_HOME", () => {
+    const seenPaths: string[] = [];
+    resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "/host/t3" },
+      homeDirectory: "/home/user",
+      isPackaged: true,
+      joinPath,
+      readFileString: (path) => {
+        seenPaths.push(path);
+        return JSON.stringify({ linuxPasswordStore: "basic" });
+      },
+    });
+    resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "/host/t3", STARDUST_CUSTOM_HOME: "/custom/packaged" },
+      homeDirectory: "/home/user",
+      isPackaged: true,
+      joinPath,
+      readFileString: (path) => {
+        seenPaths.push(path);
+        return JSON.stringify({ linuxPasswordStore: "basic" });
+      },
+    });
+    resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "/host/t3", STARDUST_CUSTOM_HOME: "/custom/dev" },
+      homeDirectory: "/home/user",
+      isPackaged: false,
+      joinPath,
+      readFileString: (path) => {
+        seenPaths.push(path);
+        return JSON.stringify({ linuxPasswordStore: "basic" });
+      },
+    });
+
+    assert.deepEqual(seenPaths, [
+      "/home/user/.stardust-custom/userdata/desktop-settings.json",
+      "/custom/packaged/userdata/desktop-settings.json",
+      "/custom/dev/userdata/desktop-settings.json",
+    ]);
+  });
+
   describe("resolveLinuxDisableFeaturesSwitch", () => {
     const hyprland = { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" };
     const releaseCommits: Record<string, string> = {

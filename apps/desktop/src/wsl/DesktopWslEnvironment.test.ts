@@ -104,6 +104,14 @@ describe("WSL runtime cache", () => {
     const script = buildScript(runtimeId);
     expect(script).toContain("/1.2.3_x64__touch__tmp_nope");
     expect(script).not.toContain(runtimeId);
+    expect(script).toContain('runtime_parent="$HOME/.stardust-custom/wsl-runtime"');
+  });
+
+  it("isolates the default WSL runtime probe under STARDUST_CUSTOM_HOME or $HOME/.stardust-custom", () => {
+    const script = buildWslRuntimeProbeScript();
+    expect(script).toContain("STARDUST_CUSTOM_HOME");
+    expect(script).toContain(".stardust-custom");
+    expect(script).not.toContain("T3CODE_HOME");
   });
 });
 
@@ -149,9 +157,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.t3/wsl-runtime`,
-      runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      runtimeParent: `${work}/home/.stardust-custom/wsl-runtime`,
+      runtimeRoot: `${work}/home/.stardust-custom/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.stardust-custom/wsl-runtime/${runtimeId}/t3`,
       installScript,
       install: (archive?: string, sha?: string, t3Home?: string | null) =>
         runShell(installScript(archive, sha, t3Home)),
@@ -200,22 +208,35 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(provider.stdout).toBe("linux-node-provider\n");
   });
 
-  it("stages the runtime under the login shell's T3CODE_HOME and reports it to the launcher", () => {
+  it("stages the runtime under STARDUST_CUSTOM_HOME and defaults to $HOME/.stardust-custom while ignoring T3CODE_HOME", () => {
     const fixture = createFixture();
-    const t3Home = `${fixture.work}/home/.config/t3 home`;
-    const install = fixture.install(undefined, undefined, t3Home);
+    const customHome = `${fixture.work}/home/.config/stardust custom`;
+    const install = fixture.install(undefined, undefined, customHome);
     expect(install.status, install.stderr).toBe(0);
-    expect(parseWslRuntimeRoot(install.stdout)).toBe(`${t3Home}/wsl-runtime/${fixture.runtimeId}`);
+    expect(parseWslRuntimeRoot(install.stdout)).toBe(
+      `${customHome}/wsl-runtime/${fixture.runtimeId}`,
+    );
     expect(runShell(`test ! -e ${sh(`${fixture.work}/home/.t3`)}`).status).toBe(0);
 
-    const probe = runShell(
+    const defaultProbe = runShell(
       [
-        `bash() { ( export T3CODE_HOME=${sh(t3Home)}; eval "$2" ); }`,
+        `export HOME=${sh(`${fixture.work}/home`)}`,
+        `bash() { ( unset STARDUST_CUSTOM_HOME; export T3CODE_HOME=${sh(`${fixture.work}/home/.t3`)}; eval "$2" ); }`,
         buildWslRuntimeProbeScript(),
       ].join("\n"),
     );
-    expect(probe.status, probe.stderr).toBe(0);
-    expect(parseT3Home(probe.stdout)).toBe(t3Home);
+    expect(defaultProbe.status, defaultProbe.stderr).toBe(0);
+    expect(parseT3Home(defaultProbe.stdout)).toBe(`${fixture.work}/home/.stardust-custom`);
+
+    const customProbe = runShell(
+      [
+        `export HOME=${sh(`${fixture.work}/home`)}`,
+        `bash() { ( export T3CODE_HOME=${sh(`${fixture.work}/home/.t3`)}; export STARDUST_CUSTOM_HOME=${sh(customHome)}; eval "$2" ); }`,
+        buildWslRuntimeProbeScript(),
+      ].join("\n"),
+    );
+    expect(customProbe.status, customProbe.stderr).toBe(0);
+    expect(parseT3Home(customProbe.stdout)).toBe(customHome);
   });
 
   it("keeps the inherited PATH when bash is unavailable", () => {
@@ -505,7 +526,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         "work=$(mktemp -d)",
         'home="$work/home"',
-        'runtime_parent="$home/.t3/wsl-runtime"',
+        'runtime_parent="$home/.stardust-custom/wsl-runtime"',
         'mkdir -p "$runtime_parent"',
         'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
         "make_ready sha256-current",

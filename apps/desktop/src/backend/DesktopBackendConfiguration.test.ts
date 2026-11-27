@@ -91,7 +91,8 @@ function layerEnvironment(
         NodeServices.layer,
         NodeCrypto.layer,
         DesktopConfig.layerTest({
-          T3CODE_HOME: baseDir,
+          STARDUST_CUSTOM_HOME: baseDir,
+          T3CODE_HOME: "/host/original-stardust",
           T3CODE_PORT: "9999",
           T3CODE_MODE: "desktop",
           T3CODE_DESKTOP_LAN_HOST: "192.168.1.50",
@@ -248,6 +249,7 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.captureOutput, true);
         assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
         assert.equal(first.env.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
+        assert.isUndefined(first.env.T3CODE_HOME);
         assert.isUndefined(first.env.T3CODE_PORT);
         assert.isUndefined(first.env.T3CODE_MODE);
         assert.isUndefined(first.env.T3CODE_DESKTOP_LAN_HOST);
@@ -547,7 +549,7 @@ describe("DesktopBackendConfiguration", () => {
 
   it.effect("resolveWsl does not stage a runtime when the login-shell probe fails", () => {
     const archiveHash = "c".repeat(64);
-    const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
+    const stagedAppRoot = `/home/test/.stardust-custom/wsl-runtime/sha256-${archiveHash}`;
     let probeCount = 0;
     const observedNodePtyRoots: string[] = [];
     return withPackagedWslHarness(
@@ -590,7 +592,7 @@ describe("DesktopBackendConfiguration", () => {
   });
 
   it.effect("resolveWsl keeps WSL retryable when the mounted fallback fails transiently", () => {
-    const stagedAppRoot = "/home/test/.t3/wsl-runtime/cache";
+    const stagedAppRoot = "/home/test/.stardust-custom/wsl-runtime/cache";
     return withPackagedWslHarness(
       {
         archiveHash: "f".repeat(64),
@@ -1067,4 +1069,75 @@ describe("DesktopBackendConfiguration", () => {
       await runtime.dispose();
     }
   });
+
+  it.effect(
+    "resolvePrimary strips host T3CODE_HOME (case-insensitively) and isolates bootstrap t3Home",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-backend-config-test-",
+        });
+        yield* Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolvePrimary;
+
+          assert.equal(config.bootstrap.t3Home, environment.baseDir);
+          assert.isUndefined(config.env.T3CODE_HOME);
+          assert.isUndefined(config.env.t3code_home);
+          assert.isTrue("t3code_home" in config.env);
+        }).pipe(
+          Effect.provide(
+            layerBackendConfiguration().pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslServerTree.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, {
+            T3CODE_HOME: "D:\\ai\\t3-stardust-app\\data",
+            t3code_home: "D:\\ai\\t3-stardust-app\\data",
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "resolveWsl isolates runtime and server data under ~/.stardust-custom when login shell omits STARDUST_CUSTOM_HOME",
+    () => {
+      const observedPrepareHomes: Array<string | null> = [];
+      return withPackagedWslHarness(
+        {
+          archiveHash: "d".repeat(64),
+          wsl: () => ({
+            getUserHome: () => Option.some("/home/alice"),
+            probeRuntime: () => ({ ok: true, resolvedPath: "/usr/bin:/bin", t3Home: null }),
+            prepareRuntime: (_distro, archive, t3Home) => {
+              observedPrepareHomes.push(t3Home);
+              return { ok: true, linuxAppRoot: `${t3Home}/wsl-runtime/${archive.runtimeId}` };
+            },
+          }),
+        },
+        () =>
+          Effect.gen(function* () {
+            const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+            const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+
+            assert.deepEqual(observedPrepareHomes, ["/home/alice/.stardust-custom"]);
+            assert.include(config.args, "T3CODE_HOME=/home/alice/.stardust-custom");
+            assert.equal(config.wslT3Home, "/home/alice/.stardust-custom");
+            assert.isUndefined(config.env.T3CODE_HOME);
+            assert.isUndefined(config.env.STARDUST_CUSTOM_HOME);
+          }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              T3CODE_HOME: "D:\\ai\\t3-stardust-app\\data",
+              STARDUST_CUSTOM_HOME: "C:\\Users\\alice\\.stardust-custom",
+            }),
+          ),
+      );
+    },
+  );
 });

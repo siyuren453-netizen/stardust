@@ -289,7 +289,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
-import { isPersonalActiveThread } from "../custom/activeThreadStatus";
+import { filterPersonalActiveThreads } from "../custom/activeThreadStatus";
 import { useCustomText } from "../custom/i18n/customText";
 import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
 import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
@@ -377,6 +377,7 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  readonly activeOnlyFilter: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -447,6 +448,7 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Keeps folders with no active threads, so a project the user filtered to or pinned can start one.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly activeOnlyFilter: boolean;
 }) {
   const {
     projectScopeKey,
@@ -460,6 +462,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    activeOnlyFilter,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -509,6 +512,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    activeOnlyFilter,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -647,6 +651,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    activeOnlyFilter,
   } = input;
   const preciseNow = new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
@@ -688,8 +693,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       );
     } else {
       const section = resolveSidebarThreadSection({
-        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: configLoaded && thread.settledOverride === "settled",
+        snoozed: !activeOnlyFilter && configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
+        settled: !activeOnlyFilter && configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
       (section === "snoozed"
@@ -1148,7 +1153,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             : thread,
         );
   const filteredListedThreads = activeOnlyFilter
-    ? listedThreads.filter(isPersonalActiveThread)
+    ? filterPersonalActiveThreads(listedThreads)
     : listedThreads;
   const routeRowThreadKey =
     routeThreadRef === null
@@ -1398,7 +1403,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      !activeOnlyFilter && (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
+    activeOnlyFilter,
   });
 
   // Ranked across environments as the palette ranks them, so one

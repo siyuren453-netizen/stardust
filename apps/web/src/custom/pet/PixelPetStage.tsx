@@ -20,6 +20,8 @@ import {
   type PetCopyKey,
 } from "./i18n/petText";
 import {
+  BUBBLE_MAX_WIDTH_PX,
+  clampBubbleX,
   PET_HEIGHT_PX,
   PET_PIXEL_SIZE,
   PET_STAGE_HEIGHT_PX,
@@ -39,6 +41,7 @@ import {
   togglePetEnabled,
   usePetPreferences,
   type PetId,
+  type PetMotionMode,
   type PetThreadActivityInput,
 } from "./petPreferences";
 import {
@@ -82,6 +85,12 @@ interface ContextMenuState {
   readonly y: number;
 }
 
+interface HitboxLayerItem {
+  readonly id: PetId;
+  readonly stackLevel: number;
+  readonly zIndex: number;
+}
+
 function sameBubble(a: PetBubbleState | null, b: PetBubbleState | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -94,23 +103,28 @@ function sameBubble(a: PetBubbleState | null, b: PetBubbleState | null): boolean
   );
 }
 
-// Keeps imperative canvas, rAF/timer scheduling, and performance.now() outside React render scopes.
+// Keeps imperative canvas, bounded interval scheduling, and performance.now() outside React render scopes.
 class PixelPetStageController {
   private readonly engine: PixelPetEngine;
   private readonly onBubbleChange: (bubble: PetBubbleState | null) => void;
+  private readonly onHitboxLayersChange: (layers: readonly HitboxLayerItem[]) => void;
   private canvas: HTMLCanvasElement | null = null;
   private hitboxes = new Map<PetId, HTMLDivElement>();
-  private rafId: number | null = null;
+  private intervalId: number | null = null;
   private wakeTimer: number | null = null;
   private bubbleSyncTimer: number | null = null;
-  private lastDrawAt = 0;
   private stageWidth = 560;
   private stageVisible = true;
   private lastBubble: PetBubbleState | null = null;
+  private lastHitboxLayerKey = "";
 
-  constructor(onBubbleChange: (bubble: PetBubbleState | null) => void) {
+  constructor(
+    onBubbleChange: (bubble: PetBubbleState | null) => void,
+    onHitboxLayersChange: (layers: readonly HitboxLayerItem[]) => void,
+  ) {
     this.engine = new PixelPetEngine(performance.now());
     this.onBubbleChange = onBubbleChange;
+    this.onHitboxLayersChange = onHitboxLayersChange;
   }
 
   public setCanvas(canvas: HTMLCanvasElement | null): void {
@@ -126,9 +140,9 @@ class PixelPetStageController {
   }
 
   public stopSchedulers(): void {
-    if (this.rafId !== null) {
-      window.cancelAnimationFrame(this.rafId);
-      this.rafId = null;
+    if (this.intervalId !== null) {
+      window.clearInterval(this.intervalId);
+      this.intervalId = null;
     }
     if (this.wakeTimer !== null) {
       window.clearTimeout(this.wakeTimer);
@@ -155,11 +169,26 @@ class PixelPetStageController {
   }
 
   private syncHitboxes(): void {
-    for (const rect of this.engine.getHitboxRects()) {
+    const rects = this.engine.getHitboxRects();
+    for (const rect of rects) {
       const node = this.hitboxes.get(rect.id);
       if (!node) continue;
       node.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
+      node.style.zIndex = String(rect.zIndex);
       node.dataset.dragging = rect.dragging ? "true" : "false";
+      node.dataset.stackLevel = String(rect.stackLevel);
+    }
+
+    const layerKey = rects.map((rect) => `${rect.id}:${rect.stackLevel}:${rect.zIndex}`).join(",");
+    if (layerKey !== this.lastHitboxLayerKey) {
+      this.lastHitboxLayerKey = layerKey;
+      this.onHitboxLayersChange(
+        rects.map((rect) => ({
+          id: rect.id,
+          stackLevel: rect.stackLevel,
+          zIndex: rect.zIndex,
+        })),
+      );
     }
   }
 
@@ -177,8 +206,17 @@ class PixelPetStageController {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     this.engine.render(ctx, now, dpr);
-    this.lastDrawAt = now;
     this.syncHitboxes();
+  }
+
+  private scheduleWakeTimer(now: number): void {
+    const wakeDelay = this.engine.nextWakeDelayMs(now);
+    if (wakeDelay !== null) {
+      this.wakeTimer = window.setTimeout(() => {
+        this.wakeTimer = null;
+        this.schedule(true, true);
+      }, wakeDelay);
+    }
   }
 
   private schedule(forceImmediatePaint: boolean, syncBubbleNow: boolean): void {
@@ -197,41 +235,28 @@ class PixelPetStageController {
       this.publishBubble(now);
     }
 
-    const runLoop = (frameTime: number) => {
-      this.rafId = null;
-      if (!this.stageVisible || (typeof document !== "undefined" && document.hidden)) {
-        return;
-      }
-      if (frameTime - this.lastDrawAt >= VIVID_FRAME_INTERVAL_MS) {
-        this.engine.step(frameTime);
-        this.paintFrame(frameTime);
-        this.publishBubble(frameTime);
-      }
-      if (this.engine.needsAnimationFrame(frameTime)) {
-        this.rafId = window.requestAnimationFrame(runLoop);
-        return;
-      }
-      const wakeDelay = this.engine.nextWakeDelayMs(frameTime);
-      if (wakeDelay !== null) {
-        this.wakeTimer = window.setTimeout(() => {
-          this.wakeTimer = null;
-          this.schedule(true, true);
-        }, wakeDelay);
-      }
-    };
-
-    if (this.engine.needsAnimationFrame(now)) {
-      this.rafId = window.requestAnimationFrame(runLoop);
+    if (this.engine.needsAnimation(now)) {
+      this.intervalId = window.setInterval(() => {
+        if (!this.stageVisible || (typeof document !== "undefined" && document.hidden)) {
+          this.stopSchedulers();
+          return;
+        }
+        const tickNow = performance.now();
+        this.engine.step(tickNow);
+        this.paintFrame(tickNow);
+        this.publishBubble(tickNow);
+        if (!this.engine.needsAnimation(tickNow)) {
+          if (this.intervalId !== null) {
+            window.clearInterval(this.intervalId);
+            this.intervalId = null;
+          }
+          this.scheduleWakeTimer(tickNow);
+        }
+      }, VIVID_FRAME_INTERVAL_MS);
       return;
     }
 
-    const wakeDelay = this.engine.nextWakeDelayMs(now);
-    if (wakeDelay !== null) {
-      this.wakeTimer = window.setTimeout(() => {
-        this.wakeTimer = null;
-        this.schedule(true, true);
-      }, wakeDelay);
-    }
+    this.scheduleWakeTimer(now);
   }
 
   public sync(input: PetEngineSyncInput, stageVisible: boolean): void {
@@ -242,6 +267,10 @@ class PixelPetStageController {
 
     if (!stageVisible) {
       this.stopSchedulers();
+      if (this.lastBubble !== null) {
+        this.lastBubble = null;
+        this.onBubbleChange(null);
+      }
       return;
     }
 
@@ -281,7 +310,7 @@ class PixelPetStageController {
   public startDrag(petId: PetId): void {
     const now = performance.now();
     this.engine.startDrag(petId, now);
-    this.paintFrame(now);
+    this.schedule(true, true);
   }
 
   public moveDrag(petId: PetId, stageX: number, stageY: number): void {
@@ -378,8 +407,9 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   const preferences = usePetPreferences();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
+  const isOff = preferences.mode === "off";
   const effectiveMode = resolveEffectiveMotionMode(preferences.mode, reducedMotion);
-  const stageVisible = preferences.mode !== "off" && !props.obscured;
+  const stageVisible = !isOff && !props.obscured;
 
   const factionPetId = resolvePetFaction({
     provider: props.provider,
@@ -407,9 +437,11 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [bubble, setBubble] = useState<PetBubbleState | null>(null);
+  const [hitboxLayers, setHitboxLayers] = useState<readonly HitboxLayerItem[]>([]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks composer width via the shared ResizeObserver so pet anchors stay within the stage
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks composer width via the shared ResizeObserver whenever the stage is mounted
   useLayoutEffect(() => {
+    if (isOff) return;
     const node = stageRef.current;
     if (!node) return;
     const updateWidth = (next: number) => {
@@ -428,11 +460,11 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       if (!entry || entry.contentRect.width <= 0) return;
       updateWidth(entry.contentRect.width);
     });
-  }, []);
+  }, [isOff]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the imperative canvas controller lifecycle and disposes timers/rAF on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the imperative canvas controller lifecycle and disposes timers on unmount
   useEffect(() => {
-    const controller = new PixelPetStageController(setBubble);
+    const controller = new PixelPetStageController(setBubble, setHitboxLayers);
     controller.setCanvas(canvasNodeRef.current);
     for (const petId of ALL_PET_IDS) {
       controller.setHitbox(petId, hitboxNodeMapRef.current[petId] ?? null);
@@ -513,6 +545,18 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [contextMenu]);
+
+  if (isOff) {
+    return null;
+  }
+
+  const handleModeSelect = (modeId: PetMotionMode) => {
+    if (modeId === "off") {
+      setSettingsOpen(false);
+      setContextMenu(null);
+    }
+    setPetMotionMode(modeId);
+  };
 
   const triggerFeed = (petId: PetId, treat: PetTreatKind) => {
     controllerRef.current?.feed(petId, treat);
@@ -627,9 +671,21 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
 
   const activeModeHint = PET_MODE_HINT_KEY[preferences.mode];
 
-  const bubbleLeftPx = bubble ? Math.max(56, Math.min(stageWidth - 56, Math.round(bubble.x))) : 0;
+  const bubbleLeftPx = bubble ? clampBubbleX(bubble.x, stageWidth) : 0;
   const bubbleBottomPx = bubble ? Math.max(24, PET_STAGE_HEIGHT_PX - Math.round(bubble.y)) : 24;
+  const bubbleNarrowMaxWidthPx =
+    stageWidth < BUBBLE_MAX_WIDTH_PX + 16 ? Math.max(80, stageWidth - 16) : undefined;
   const contextMenuBottomPx = contextMenu ? Math.max(26, PET_STAGE_HEIGHT_PX - contextMenu.y) : 26;
+
+  const layerById = new Map<PetId, HitboxLayerItem>();
+  for (const layer of hitboxLayers) {
+    layerById.set(layer.id, layer);
+  }
+  const orderedHitboxPets = [...preferences.enabledPets].sort((left, right) => {
+    const leftZ = layerById.get(left)?.zIndex ?? 10;
+    const rightZ = layerById.get(right)?.zIndex ?? 10;
+    return leftZ - rightZ;
+  });
 
   return (
     <div
@@ -637,7 +693,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       data-pixel-pet-stage="true"
       data-pet-mode={effectiveMode}
       className={cn(
-        "pointer-events-none absolute inset-x-3 bottom-full z-20 h-24 select-none",
+        "pointer-events-none absolute inset-x-3 bottom-full z-20 h-[122px] select-none",
         props.obscured && "hidden",
       )}
     >
@@ -652,11 +708,14 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
             className="pointer-events-none block size-full"
           />
 
-          {preferences.enabledPets.map((petId) => {
+          {orderedHitboxPets.map((petId) => {
             const label = t("Pet action aria", {
               name: t(PET_NAME_COPY_KEY[petId]),
               faction: t(PET_FACTION_COPY_KEY[petId]),
             });
+            const layer = layerById.get(petId);
+            const stackLevel = layer?.stackLevel ?? 0;
+            const zIndex = layer?.zIndex ?? 10 + stackLevel;
             return (
               <div
                 key={petId}
@@ -665,16 +724,18 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                   controllerRef.current?.setHitbox(petId, node);
                 }}
                 role="button"
-                tabIndex={0}
+                tabIndex={-1}
                 aria-label={label}
                 data-pixel-pet-hitbox={petId}
+                data-stack-level={stackLevel}
+                style={{ zIndex }}
                 onPointerDown={(event) => handlePetPointerDown(petId, event)}
                 onPointerMove={(event) => handlePetPointerMove(petId, event)}
                 onPointerUp={(event) => handlePetPointerEnd(petId, event, false)}
                 onPointerCancel={(event) => handlePetPointerEnd(petId, event, true)}
                 onContextMenu={(event) => handlePetContextMenu(petId, event)}
                 onKeyDown={(event) => handlePetKeyDown(petId, event)}
-                className="pointer-events-auto absolute top-0 left-0 h-5 w-8 cursor-grab touch-none rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[dragging=true]:cursor-grabbing"
+                className="pointer-events-auto absolute top-0 left-0 h-[30px] w-[48px] cursor-grab touch-none rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[dragging=true]:cursor-grabbing"
               />
             );
           })}
@@ -682,13 +743,16 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
           {bubble && !contextMenu ? (
             <button
               type="button"
+              tabIndex={-1}
               data-pixel-pet-bubble="true"
               onClick={() => controllerRef.current?.dismissBubble()}
               style={{
                 left: `${bubbleLeftPx}px`,
                 bottom: `${bubbleBottomPx}px`,
+                maxWidth:
+                  bubbleNarrowMaxWidthPx !== undefined ? `${bubbleNarrowMaxWidthPx}px` : undefined,
               }}
-              className="pointer-events-auto absolute z-30 -translate-x-1/2 cursor-pointer whitespace-nowrap rounded-md border border-border bg-popover px-2 py-0.5 text-2xs font-medium text-popover-foreground shadow-sm"
+              className="pointer-events-auto absolute z-30 max-w-[180px] -translate-x-1/2 cursor-pointer truncate rounded-md border border-border bg-popover px-2 py-0.5 text-2xs font-medium text-popover-foreground shadow-sm"
             >
               {renderBubbleText(bubble)}
             </button>
@@ -745,23 +809,14 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
         </>
       ) : null}
 
-      <div
-        className={cn(
-          "pointer-events-auto absolute right-0 bottom-0.5 z-30 transition-opacity duration-150",
-          preferences.mode === "off"
-            ? "opacity-25 hover:opacity-90 focus-within:opacity-100"
-            : "opacity-35 hover:opacity-100 focus-within:opacity-100",
-        )}
-      >
+      <div className="pointer-events-auto absolute right-0 bottom-0.5 z-30 opacity-35 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
         <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
           <PopoverTrigger
             render={
               <Button
                 size="icon-micro"
                 variant="ghost-muted"
-                aria-label={
-                  preferences.mode === "off" ? t("Show pixel pets") : t("Pixel pet settings")
-                }
+                aria-label={t("Pixel pet settings")}
                 data-pixel-pet-settings-trigger="true"
               >
                 <Settings2Icon />
@@ -790,7 +845,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                         size="xs"
                         variant={selected ? "default" : "outline"}
                         aria-pressed={selected}
-                        onClick={() => setPetMotionMode(modeId)}
+                        onClick={() => handleModeSelect(modeId)}
                       >
                         <span>{t(PET_MODE_LABEL_KEY[modeId])}</span>
                       </Button>
@@ -866,34 +921,30 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                 ) : null}
               </div>
 
-              {preferences.mode !== "off" ? (
-                <>
-                  <Separator />
-                  <div className="flex flex-col gap-1.5">
-                    <span className="text-2xs font-medium text-muted-foreground">
-                      {t("Quick treats")}
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => triggerFeed(onDutyPetId, "donut")}
-                      >
-                        <MicroSpriteIcon kind="donut" />
-                        <span>{t("Feed donut")}</span>
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => triggerFeed(onDutyPetId, "coffee")}
-                      >
-                        <MicroSpriteIcon kind="coffee" />
-                        <span>{t("Feed coffee")}</span>
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : null}
+              <Separator />
+              <div className="flex flex-col gap-1.5">
+                <span className="text-2xs font-medium text-muted-foreground">
+                  {t("Quick treats")}
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => triggerFeed(onDutyPetId, "donut")}
+                  >
+                    <MicroSpriteIcon kind="donut" />
+                    <span>{t("Feed donut")}</span>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => triggerFeed(onDutyPetId, "coffee")}
+                  >
+                    <MicroSpriteIcon kind="coffee" />
+                    <span>{t("Feed coffee")}</span>
+                  </Button>
+                </div>
+              </div>
 
               <p className="text-2xs text-muted-foreground">{t("Pet controls hint")}</p>
             </div>

@@ -1,4 +1,5 @@
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -10,6 +11,7 @@ import {
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
 import {
+  resolveConfiguredDesktopHome,
   resolveDesktopBaseDir,
   resolveDesktopStateDir,
   type JoinPath,
@@ -18,6 +20,7 @@ import {
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
+  readonly isPackaged?: boolean;
   readonly joinPath: JoinPath;
   readonly readFileString: (path: string) => string;
 }
@@ -51,19 +54,24 @@ const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
 function resolveEarlyDesktopSettingsPath(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDirectory: string;
+  readonly isPackaged?: boolean;
   readonly joinPath: JoinPath;
 }): string {
-  const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
+  const configuredHome = resolveConfiguredDesktopHome({
+    isPackaged: input.isPackaged ?? false,
+    customHome: Option.fromUndefinedOr(input.env[STARDUST_WINDOWS_BRAND.homeEnvVar]),
+    t3Home: Option.fromUndefinedOr(input.env.T3CODE_HOME),
+  });
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
-    t3Home,
+    t3Home: configuredHome,
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
     joinPath: input.joinPath,
-    t3Home,
+    t3Home: configuredHome,
   });
   return input.joinPath(stateDir, "desktop-settings.json");
 }

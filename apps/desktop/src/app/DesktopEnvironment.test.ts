@@ -85,4 +85,45 @@ describe("DesktopEnvironment", () => {
       assert.equal(development.appUserModelId, "com.siyuren.stardust.custom.dev");
     }),
   );
+
+  it.effect(
+    "ignores host T3CODE_HOME when packaged and honors STARDUST_CUSTOM_HOME with precedence",
+    () =>
+      Effect.gen(function* () {
+        const packagedWithHostT3Home = yield* makeEnvironment(
+          { isPackaged: true },
+          { T3CODE_HOME: "/host/original-stardust" },
+        );
+        const packagedWithCustomHome = yield* makeEnvironment(
+          { isPackaged: true },
+          {
+            T3CODE_HOME: "/host/original-stardust",
+            STARDUST_CUSTOM_HOME: "/isolated/custom-home",
+          },
+        );
+        const unpackagedPrecedence = yield* makeEnvironment(
+          { isPackaged: false },
+          {
+            T3CODE_HOME: "/host/original-stardust",
+            STARDUST_CUSTOM_HOME: "/isolated/dev-custom",
+          },
+        );
+        const unpackagedFallback = yield* makeEnvironment(
+          { isPackaged: false },
+          {
+            T3CODE_HOME: "/host/dev-t3",
+            STARDUST_CUSTOM_HOME: "   ",
+          },
+        );
+
+        assert.equal(packagedWithHostT3Home.baseDir, "/Users/alice/.stardust-custom");
+        assert.equal(packagedWithHostT3Home.stateDir, "/Users/alice/.stardust-custom/userdata");
+        assert.equal(packagedWithCustomHome.baseDir, "/isolated/custom-home");
+        assert.equal(packagedWithCustomHome.stateDir, "/isolated/custom-home/userdata");
+        assert.equal(unpackagedPrecedence.baseDir, "/isolated/dev-custom");
+        assert.equal(unpackagedPrecedence.stateDir, "/isolated/dev-custom/userdata");
+        assert.equal(unpackagedFallback.baseDir, "/host/dev-t3");
+        assert.equal(unpackagedFallback.stateDir, "/host/dev-t3/userdata");
+      }),
+  );
 });

@@ -5,9 +5,10 @@ import {
   RotateCcwIcon,
   SearchIcon,
   Trash2Icon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -27,15 +28,24 @@ import {
   appendPromptText,
   deleteQuickPrompt,
   resetQuickPrompts,
+  restoreQuickPrompts,
   updateQuickPrompt,
   usePersonalPreferences,
   type QuickPromptItem,
 } from "./personalPreferences";
 
+const RESET_CONFIRM_TIMEOUT_MS = 3500;
+
 type EditorState =
   | { readonly mode: "create" }
   | { readonly mode: "edit"; readonly id: string }
   | null;
+
+interface UndoPromptChange {
+  readonly label: string;
+  readonly toastId: ReturnType<typeof toastManager.add>;
+  readonly applyUndo: () => void;
+}
 
 export function QuickPromptsPopover({
   trigger,
@@ -58,6 +68,22 @@ export function QuickPromptsPopover({
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTag, setDraftTag] = useState("");
   const [draftContent, setDraftContent] = useState("");
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [undoChange, setUndoChange] = useState<UndoPromptChange | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Auto-cancel the two-step reset confirmation after a brief window.
+  useEffect(() => {
+    if (!confirmingReset) return;
+    const timer = window.setTimeout(() => setConfirmingReset(false), RESET_CONFIRM_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [confirmingReset]);
+
+  const clearPendingUndo = (closeToast: boolean) => {
+    if (closeToast && undoChange !== null) {
+      toastManager.close(undoChange.toastId);
+    }
+    setUndoChange(null);
+  };
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredPrompts =
@@ -82,10 +108,13 @@ export function QuickPromptsPopover({
     if (!nextOpen) {
       resetEditor();
       setQuery("");
+      setConfirmingReset(false);
+      setUndoChange(null);
     }
   };
 
   const startCreate = () => {
+    setConfirmingReset(false);
     setEditor({ mode: "create" });
     setDraftTitle("");
     setDraftTag("");
@@ -93,6 +122,7 @@ export function QuickPromptsPopover({
   };
 
   const startEdit = (item: QuickPromptItem) => {
+    setConfirmingReset(false);
     setEditor({ mode: "edit", id: item.id });
     setDraftTitle(item.title);
     setDraftTag(item.tag);
@@ -101,6 +131,7 @@ export function QuickPromptsPopover({
 
   const handleSaveEditor = () => {
     if (!editor) return;
+    clearPendingUndo(true);
     if (editor.mode === "create") {
       const created = addQuickPrompt({
         title: draftTitle,
@@ -131,33 +162,67 @@ export function QuickPromptsPopover({
     resetEditor();
   };
 
-  const handleDelete = (item: QuickPromptItem) => {
-    if (!deleteQuickPrompt(item.id)) return;
-    if (editor?.mode === "edit" && editor.id === item.id) {
-      resetEditor();
-    }
-    toastManager.add({
+  const registerUndoAction = (
+    title: string,
+    description: string | undefined,
+    previousPrompts: readonly QuickPromptItem[],
+  ) => {
+    clearPendingUndo(true);
+    let undone = false;
+    let toastId: ReturnType<typeof toastManager.add> | null = null;
+    const applyUndo = () => {
+      if (undone) return;
+      undone = true;
+      restoreQuickPrompts(previousPrompts);
+      if (toastId !== null) {
+        toastManager.close(toastId);
+      }
+      setUndoChange((current) => (current?.toastId === toastId ? null : current));
+      toastManager.add({
+        type: "success",
+        title: t("Changes undone"),
+      });
+    };
+    toastId = toastManager.add({
       type: "info",
-      title: t("Prompt deleted"),
-      description: item.title,
+      title,
+      ...(description !== undefined ? { description } : {}),
+      data: { actionVariant: "outline" },
+      actionProps: {
+        children: t("Undo"),
+        onClick: applyUndo,
+      },
+    });
+    setUndoChange({
+      label: description ? `${title} · ${description}` : title,
+      toastId,
+      applyUndo,
     });
   };
 
+  const handleDelete = (item: QuickPromptItem) => {
+    const previousPrompts = quickPrompts.map((entry) => ({ ...entry }));
+    if (!deleteQuickPrompt(item.id)) return;
+    setConfirmingReset(false);
+    if (editor?.mode === "edit" && editor.id === item.id) {
+      resetEditor();
+    }
+    registerUndoAction(t("Prompt deleted"), item.title, previousPrompts);
+  };
+
   const handleResetDefaults = () => {
+    const previousPrompts = quickPrompts.map((entry) => ({ ...entry }));
     resetQuickPrompts();
+    setConfirmingReset(false);
     resetEditor();
     setQuery("");
-    toastManager.add({
-      type: "info",
-      title: t("Default prompts restored"),
-    });
+    registerUndoAction(t("Default prompts restored"), undefined, previousPrompts);
   };
 
   const applyPrompt = async (item: QuickPromptItem) => {
     const store = useComposerDraftStore.getState();
     if (routeTarget !== null) {
-      const target =
-        routeTarget.kind === "server" ? routeTarget.threadRef : routeTarget.draftId;
+      const target = routeTarget.kind === "server" ? routeTarget.threadRef : routeTarget.draftId;
       const existingPrompt = store.getComposerDraft(target)?.prompt ?? "";
       store.setPrompt(target, appendPromptText(existingPrompt, item.content));
       setOpen(false);
@@ -218,23 +283,59 @@ export function QuickPromptsPopover({
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {editor === null ? (
-              <Button size="xs" variant="ghost" onClick={startCreate}>
-                <PlusIcon />
-                <span>{t("Add")}</span>
-              </Button>
-            ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={t("Reset default prompts")}
-              title={t("Reset default prompts")}
-              onClick={handleResetDefaults}
-            >
-              <RotateCcwIcon />
-            </Button>
+            {confirmingReset ? (
+              <>
+                <Button size="xs" variant="ghost" onClick={() => setConfirmingReset(false)}>
+                  {t("Cancel")}
+                </Button>
+                <Button size="xs" variant="destructive" onClick={handleResetDefaults}>
+                  {t("Confirm reset?")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {editor === null ? (
+                  <Button size="xs" variant="ghost" onClick={startCreate}>
+                    <PlusIcon />
+                    <span>{t("Add")}</span>
+                  </Button>
+                ) : null}
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("Reset default prompts")}
+                  title={t("Reset default prompts")}
+                  onClick={() => setConfirmingReset(true)}
+                >
+                  <RotateCcwIcon />
+                </Button>
+              </>
+            )}
           </div>
         </div>
+
+        {undoChange !== null ? (
+          <div
+            role="status"
+            className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-foreground"
+          >
+            <span className="min-w-0 truncate">{undoChange.label}</span>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button size="xs" variant="outline" onClick={undoChange.applyUndo}>
+                <Undo2Icon />
+                <span>{t("Undo")}</span>
+              </Button>
+              <Button
+                size="icon-micro"
+                variant="ghost-muted"
+                aria-label={t("Cancel")}
+                onClick={() => clearPendingUndo(false)}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {editor !== null ? (
           <div className="mt-2.5 flex flex-col gap-2">

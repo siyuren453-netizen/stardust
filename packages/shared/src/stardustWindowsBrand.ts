@@ -9,4 +9,5 @@ export const STARDUST_WINDOWS_BRAND = {
   userDataDirName: "stardust-custom",
   devUserDataDirName: "stardust-custom-dev",
   homeDirName: ".stardust-custom",
+  homeEnvVar: "STARDUST_CUSTOM_HOME",
 } as const;

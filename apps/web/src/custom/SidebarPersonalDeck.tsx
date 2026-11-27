@@ -112,7 +112,7 @@ export function SidebarPersonalDeck() {
                 )}
               />
               <span className="min-w-0 flex-1 truncate text-left">
-                {activeOnlyFilter ? t("Active only") : t("Active overview")}
+                {activeOnlyFilter ? t("Active only") : t("Active")}
               </span>
               <span className="shrink-0 text-2xs tabular-nums">{summary.totalCount}</span>
             </button>

@@ -78,6 +78,9 @@ const SLOW_SERVER = [
 
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+const hasCmd = NodeChildProcess.spawnSync("cmd.exe", ["/d", "/c", "exit 0"]).status === 0;
+// Windows cannot spawn POSIX #!/bin/sh scripts directly without a shell wrapper.
+const isPosixHost = NodePath.sep === "/";
 
 const lines = (stream: NodeJS.ReadableStream) => {
   const seen: Array<string> = [];
@@ -149,7 +152,7 @@ describe("renderCliShim", () => {
     },
   );
 
-  it("extracts the AppImage where it cannot be mounted", () => {
+  it.skipIf(!isPosixHost)("extracts the AppImage where it cannot be mounted", () => {
     const { shim } = fakeAppImage(false);
     const result = run(shim, ["--version"], { APPIMAGE_EXTRACT_AND_RUN: "1" });
     expect(result.status).toBe(3);
@@ -159,7 +162,7 @@ describe("renderCliShim", () => {
   });
 
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
-  it("tells the CLI it runs from the mounted AppImage", () => {
+  it.skipIf(!isPosixHost)("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
@@ -168,21 +171,29 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
-  it("keeps the install's T3 home under sudo, unless one is set", () => {
-    const root = tempRoot();
-    writeExecutable(NodePath.join(root, "app"), REPORTER);
-    const shim = writeShim(root, {
-      kind: "direct",
-      executable: NodePath.join(root, "app"),
-      entry: "/bin.mjs",
-    });
-    expect(run(shim, []).stdout).toContain(`home=${root}/home`);
-    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-    const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
-    expect(relative.stdout).toContain(`cli=${shim}`);
-  });
+  it.skipIf(!isPosixHost)(
+    "keeps the install's custom home under sudo and ignores host T3CODE_HOME unless STARDUST_CUSTOM_HOME is set",
+    () => {
+      const root = tempRoot();
+      writeExecutable(NodePath.join(root, "app"), REPORTER);
+      const shim = writeShim(root, {
+        kind: "direct",
+        executable: NodePath.join(root, "app"),
+        entry: "/bin.mjs",
+      });
+      expect(run(shim, []).stdout).toContain(`home=${root}/home`);
+      expect(run(shim, [], { T3CODE_HOME: "/host-original" }).stdout).toContain(
+        `home=${root}/home`,
+      );
+      expect(
+        run(shim, [], { T3CODE_HOME: "/host-original", STARDUST_CUSTOM_HOME: "/elsewhere" }).stdout,
+      ).toContain("home=/elsewhere");
+      const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
+      expect(relative.stdout).toContain(`cli=${shim}`);
+    },
+  );
 
-  it("runs an installed app's server directly", () => {
+  it.skipIf(!isPosixHost)("runs an installed app's server directly", () => {
     const root = tempRoot();
     const executable = NodePath.join(root, "opt", "T3 Code", "t3code");
     writeExecutable(executable, REPORTER);
@@ -217,5 +228,68 @@ describe("renderCliShim", () => {
     );
     expect(bare).toEqual([]);
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
+    expect(lines).toContain('set "T3CODE_HOME=C:\\Users\\José\\.t3"');
+    expect(lines).toContain(
+      'if defined STARDUST_CUSTOM_HOME set "T3CODE_HOME=%STARDUST_CUSTOM_HOME%"',
+    );
+    expect(lines.some((line) => line.includes("if not defined T3CODE_HOME"))).toBe(false);
   });
+
+  it("renders POSIX launchers that isolate T3CODE_HOME behind STARDUST_CUSTOM_HOME", () => {
+    const direct = renderCliShim({
+      target: { kind: "direct", executable: "/opt/stardust/app", entry: "/opt/stardust/bin.mjs" },
+      shimPath: "/home/alice/.stardust-custom/bin/t3",
+      t3Home: "/home/alice/.stardust-custom",
+    });
+    const appImage = renderCliShim({
+      target: {
+        kind: "appimage",
+        appImage: "/Applications/Stardust.AppImage",
+        executableName: "stardust",
+      },
+      shimPath: "/home/alice/.stardust-custom/bin/t3",
+      t3Home: "/home/alice/.stardust-custom",
+    });
+
+    for (const script of [direct, appImage]) {
+      expect(script).toContain('export T3CODE_HOME="${STARDUST_CUSTOM_HOME:-$home}"');
+      expect(script).not.toContain("${T3CODE_HOME:-");
+    }
+  });
+
+  it.skipIf(!hasCmd)(
+    "Windows launcher ignores host T3CODE_HOME and respects STARDUST_CUSTOM_HOME at runtime",
+    () => {
+      const root = tempRoot();
+      const fakeExe = NodePath.join(root, "fake-app.cmd");
+      const shimPath = NodePath.join(root, "bin", "t3.cmd");
+      const defaultHome = NodePath.join(root, "default-home");
+      const customHome = NodePath.join(root, "custom-home");
+      NodeFS.mkdirSync(NodePath.dirname(shimPath), { recursive: true });
+      NodeFS.writeFileSync(fakeExe, "@echo off\r\necho home=%T3CODE_HOME%\r\n", "utf8");
+      NodeFS.writeFileSync(
+        shimPath,
+        renderCliShim({
+          target: { kind: "windows", executable: fakeExe, entry: "entry.mjs" },
+          shimPath,
+          t3Home: defaultHome,
+        }),
+        "utf8",
+      );
+
+      const withHostT3Home = NodeChildProcess.spawnSync("cmd.exe", ["/d", "/c", shimPath], {
+        encoding: "utf8",
+        env: { ...process.env, T3CODE_HOME: "C:\\host-original", STARDUST_CUSTOM_HOME: undefined },
+      });
+      expect(withHostT3Home.status).toBe(0);
+      expect(withHostT3Home.stdout).toContain(`home=${defaultHome}`);
+
+      const withCustomHome = NodeChildProcess.spawnSync("cmd.exe", ["/d", "/c", shimPath], {
+        encoding: "utf8",
+        env: { ...process.env, T3CODE_HOME: "C:\\host-original", STARDUST_CUSTOM_HOME: customHome },
+      });
+      expect(withCustomHome.status).toBe(0);
+      expect(withCustomHome.stdout).toContain(`home=${customHome}`);
+    },
+  );
 });

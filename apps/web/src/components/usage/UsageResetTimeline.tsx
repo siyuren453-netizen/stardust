@@ -11,6 +11,111 @@ import {
   t3LimitWindows,
 } from "./usageQuotaPresentation";
 
+const LABEL_TIER_GAP = 8;
+const LABEL_ABOVE_BASE_OFFSET = 13;
+const LABEL_BELOW_BASE_OFFSET = 20;
+const LABEL_TIER_STEP = 16;
+const DEFAULT_NON_V9_ROW_HEIGHT = 78;
+const DEFAULT_NON_V9_CENTER_OFFSET = 39;
+
+function estimateTimelineLabelWidth(text: string): number {
+  let width = 14;
+  for (const char of text) {
+    width += char.charCodeAt(0) > 0x2e7f ? 11.5 : 6.8;
+  }
+  return Math.max(96, Math.ceil(width));
+}
+
+export interface TimelineLabelPlacementInput {
+  readonly key: string;
+  readonly eventX: number;
+  readonly text: string;
+}
+
+export interface PlacedTimelineLabel {
+  readonly key: string;
+  readonly eventX: number;
+  readonly textX: number;
+  readonly right: boolean;
+  readonly tier: number;
+  readonly side: "above" | "below";
+  readonly level: number;
+  readonly dy: number;
+  readonly spanStart: number;
+  readonly spanEnd: number;
+}
+
+export interface TimelineLabelLayout {
+  readonly items: readonly PlacedTimelineLabel[];
+  readonly aboveLevels: number;
+  readonly belowLevels: number;
+}
+
+export function layoutResetTimelineLabels(
+  events: readonly TimelineLabelPlacementInput[],
+  bounds: { readonly left: number; readonly width: number },
+): TimelineLabelLayout {
+  const rightEdge = bounds.left + bounds.width;
+  const tiers: Array<Array<{ readonly start: number; readonly end: number }>> = [];
+  let aboveLevels = 0;
+  let belowLevels = 0;
+
+  const items = events.map((entry): PlacedTimelineLabel => {
+    const labelWidth = estimateTimelineLabelWidth(entry.text);
+    const fitsRight = entry.eventX + 10 + labelWidth <= rightEdge - 4;
+    const right = !fitsRight;
+    const textX = right ? entry.eventX - 10 : entry.eventX + 10;
+    const spanStart = right ? Math.max(bounds.left + 4, textX - labelWidth) : textX;
+    const spanEnd = right ? textX : Math.min(rightEdge - 4, textX + labelWidth);
+
+    let tier = 0;
+    while (true) {
+      const occupied = tiers[tier];
+      const collides =
+        occupied !== undefined &&
+        occupied.some(
+          (slot) => spanStart < slot.end + LABEL_TIER_GAP && spanEnd + LABEL_TIER_GAP > slot.start,
+        );
+      if (!collides) {
+        if (occupied === undefined) {
+          tiers[tier] = [{ start: spanStart, end: spanEnd }];
+        } else {
+          occupied.push({ start: spanStart, end: spanEnd });
+        }
+        break;
+      }
+      tier += 1;
+    }
+
+    const side = tier % 2 === 0 ? "above" : "below";
+    const level = Math.floor(tier / 2);
+    if (side === "above") {
+      aboveLevels = Math.max(aboveLevels, level + 1);
+    } else {
+      belowLevels = Math.max(belowLevels, level + 1);
+    }
+    const dy =
+      side === "above"
+        ? -(LABEL_ABOVE_BASE_OFFSET + level * LABEL_TIER_STEP)
+        : LABEL_BELOW_BASE_OFFSET + level * LABEL_TIER_STEP;
+
+    return {
+      key: entry.key,
+      eventX: entry.eventX,
+      textX,
+      right,
+      tier,
+      side,
+      level,
+      dy,
+      spanStart,
+      spanEnd,
+    };
+  });
+
+  return { items, aboveLevels, belowLevels };
+}
+
 export function resetTimelineGeometry(now: number, v9 = false) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
@@ -138,10 +243,9 @@ export function UsageResetTimeline({
   if (!lanes.length) return null;
 
   const viewWidth = v9 ? 1040 : 1080;
-  const rowHeight = v9 ? 56 : 78;
-  const firstRow = v9 ? 60 : 80;
-  const height = v9 ? Math.max(140, 72 + lanes.length * rowHeight) : 48 + lanes.length * rowHeight;
-  const rows = lanes.map((lane, index) => {
+  const v9RowHeight = 56;
+  const v9FirstRow = 60;
+  const preliminaryRows = lanes.map((lane, index) => {
     const gaps = lane.events.filter((event) => event.runOut !== null && event.runOut < event.at);
     const gap = v9
       ? gaps.toSorted((a, b) => b.at - b.runOut! - (a.at - a.runOut!))[0]
@@ -149,17 +253,73 @@ export function UsageResetTimeline({
     const primary = lane.events.find((event) => event.kind === "weekly") ?? lane.events.at(-1)!;
     const anchor = gap ?? primary;
     const hasGap = Boolean(gap && (!v9 || gap.at > Math.max(now, gap.runOut!) + 1_800_000));
+    const title =
+      v9 && lane.pool.driver !== "antigravity" ? `${lane.name} · ${anchor.label}` : lane.name;
+    const laneId = limitPoolId(lane.pool);
+
+    if (v9) {
+      const y = v9FirstRow + index * v9RowHeight;
+      return {
+        ...lane,
+        laneId,
+        y,
+        rowTop: y - v9RowHeight / 2,
+        rowHeight: v9RowHeight,
+        rowBottom: y + v9RowHeight / 2,
+        anchor,
+        gap,
+        hasGap,
+        title,
+        labelLayout: null as TimelineLabelLayout | null,
+        extraAbove: 0,
+      };
+    }
+
+    const labelLayout = layoutResetTimelineLabels(
+      lane.events.map((event) => ({
+        key: event.key,
+        eventX: x(event.at),
+        text: `${stamp(event.at)} · ${event.label}`,
+      })),
+      { left, width },
+    );
+    const extraAbove = Math.max(0, labelLayout.aboveLevels - 1) * LABEL_TIER_STEP;
+    const extraBelow = Math.max(0, labelLayout.belowLevels - 1) * LABEL_TIER_STEP;
+    const laneRowHeight = DEFAULT_NON_V9_ROW_HEIGHT + extraAbove + extraBelow;
     return {
       ...lane,
-      laneId: limitPoolId(lane.pool),
-      y: firstRow + index * rowHeight,
+      laneId,
+      y: 0,
+      rowTop: 0,
+      rowHeight: laneRowHeight,
+      rowBottom: laneRowHeight,
       anchor,
       gap,
       hasGap,
-      title:
-        v9 && lane.pool.driver !== "antigravity" ? `${lane.name} · ${anchor.label}` : lane.name,
+      title,
+      labelLayout,
+      extraAbove,
     };
   });
+  let cursorY = 41;
+  const rows: Array<(typeof preliminaryRows)[number]> = [];
+  for (const row of preliminaryRows) {
+    if (v9) {
+      rows.push(row);
+      continue;
+    }
+    const rowTop = cursorY;
+    const y = rowTop + DEFAULT_NON_V9_CENTER_OFFSET + row.extraAbove;
+    const rowBottom = rowTop + row.rowHeight;
+    cursorY = rowBottom;
+    rows.push({
+      ...row,
+      y,
+      rowTop,
+      rowBottom,
+    });
+  }
+  const height = v9 ? Math.max(140, 72 + lanes.length * v9RowHeight) : cursorY + 7;
   const selected = rows.find((row) => row.laneId === selectedId);
 
   const rowProps = (lane: (typeof rows)[number]) => {
@@ -198,7 +358,7 @@ export function UsageResetTimeline({
       aria-label={selected.title}
       style={{
         left: `clamp(var(--timeline-detail-inset), calc(${(x(selected.anchor.at) / viewWidth) * 100}% - 30px), calc(100% - var(--timeline-detail-width) - var(--timeline-detail-inset)))`,
-        top: `${((selected.y + rowHeight / 2 + 1) / height) * 100}%`,
+        top: `${((selected.rowBottom + 1) / height) * 100}%`,
       }}
     >
       <h4>{selected.title}</h4>
@@ -288,7 +448,7 @@ export function UsageResetTimeline({
               x={L}
               y={24}
               width={W / 7}
-              height={rows.length * rowHeight + 14}
+              height={rows.length * v9RowHeight + 14}
               rx={8}
               fill="var(--fg, var(--foreground))"
               opacity="0.04"
@@ -302,7 +462,7 @@ export function UsageResetTimeline({
                     x1={colX}
                     y1={24}
                     x2={colX}
-                    y2={rows.length * rowHeight + 36}
+                    y2={rows.length * v9RowHeight + 36}
                     stroke="var(--hair, var(--border))"
                   />
                   <text
@@ -311,7 +471,11 @@ export function UsageResetTimeline({
                     textAnchor="middle"
                     fontSize="11"
                     fontWeight={i === 0 ? 700 : 500}
-                    fill={i === 0 ? "var(--fg, var(--foreground))" : "var(--fg-3, var(--muted-foreground))"}
+                    fill={
+                      i === 0
+                        ? "var(--fg, var(--foreground))"
+                        : "var(--fg-3, var(--muted-foreground))"
+                    }
                   >
                     {i === 0 ? `${wd}(${text("Today")})` : wd}
                   </text>
@@ -323,7 +487,7 @@ export function UsageResetTimeline({
               x1={nowX}
               y1={24}
               x2={nowX}
-              y2={rows.length * rowHeight + 36}
+              y2={rows.length * v9RowHeight + 36}
               stroke="var(--ac, var(--primary))"
               strokeWidth="1.5"
               strokeDasharray="3 3"
@@ -367,9 +531,9 @@ export function UsageResetTimeline({
                   <rect
                     data-timeline-row-hit
                     x={-6}
-                    y={y - rowHeight / 2}
+                    y={lane.rowTop}
                     width={viewWidth + 12}
-                    height={rowHeight}
+                    height={lane.rowHeight}
                     rx={10}
                   />
                   <text
@@ -382,7 +546,14 @@ export function UsageResetTimeline({
                   >
                     {title}
                   </text>
-                  <rect x={L} y={y - 7} width={W} height={14} rx={7} fill="var(--fill, var(--muted))" />
+                  <rect
+                    x={L}
+                    y={y - 7}
+                    width={W}
+                    height={14}
+                    rx={7}
+                    fill="var(--fill, var(--muted))"
+                  />
                   <rect
                     x={nowX}
                     y={y - 7}
@@ -462,7 +633,12 @@ export function UsageResetTimeline({
                             stroke="var(--warn, var(--warning-foreground))"
                             strokeWidth="2"
                           />
-                          <circle cx={runX} cy={y} r={3} fill="var(--warn, var(--warning-foreground))" />
+                          <circle
+                            cx={runX}
+                            cy={y}
+                            r={3}
+                            fill="var(--warn, var(--warning-foreground))"
+                          />
                           <title>
                             {text("Click to choose a reset credit for {provider}", {
                               provider: lane.name,
@@ -604,18 +780,17 @@ export function UsageResetTimeline({
               })}
             </text>
             {rows.map((lane) => {
-              const { laneId, y: cy, gap: early } = lane;
-              let lastEnd = -Infinity;
-              const placedEvents = lane.events.map((e) => {
-                const eventX = x(e.at);
-                const right = eventX > left + width - 165;
-                const startX = right ? eventX - 165 : eventX + 10;
-                const below = startX < lastEnd + 8;
-                lastEnd = Math.max(lastEnd, right ? eventX - 10 : eventX + 165);
-                return { event: e, eventX, right, below };
-              });
-              const hasBelowEvent = placedEvents.some((item) => item.below);
-              const gapLabelY = hasBelowEvent ? cy + 35 : cy + 25;
+              const { laneId, y: cy, gap: early, labelLayout } = lane;
+              const placedLabels = labelLayout?.items ?? [];
+              const placedEvents = lane.events.map((event, index) => ({
+                event,
+                placement: placedLabels[index]!,
+              }));
+              const belowLevels = labelLayout?.belowLevels ?? 0;
+              const gapLabelY =
+                belowLevels === 0
+                  ? cy + 25
+                  : cy + LABEL_BELOW_BASE_OFFSET + (belowLevels - 1) * LABEL_TIER_STEP + 15;
               const hasResetCredits = lane.pool.accounts.some(
                 (account) =>
                   account.redeem && (account.limits.resetCredits?.availableCount ?? 0) > 0,
@@ -623,8 +798,7 @@ export function UsageResetTimeline({
               const showPreview = Boolean(
                 resetPreview && resetPreview.poolId === laneId && resetPreview.fillsGap && early,
               );
-              const gapStartX =
-                early && early.runOut !== null ? x(Math.max(now, early.runOut)) : 0;
+              const gapStartX = early && early.runOut !== null ? x(Math.max(now, early.runOut)) : 0;
               const gapEndX = early && early.runOut !== null ? x(early.at) : 0;
               const gapLabelX = Math.max(
                 left + 72,
@@ -635,9 +809,9 @@ export function UsageResetTimeline({
                   <rect
                     data-timeline-row-hit
                     x={0}
-                    y={cy - rowHeight / 2}
+                    y={lane.rowTop}
                     width={viewWidth}
-                    height={rowHeight}
+                    height={lane.rowHeight}
                     rx={8}
                   />
                   <g clipPath={`url(#${leftClipId})`}>
@@ -743,31 +917,48 @@ export function UsageResetTimeline({
                       ) : null}
                     </>
                   ) : null}
-                  {placedEvents.map(({ event: e, eventX, right, below }) => (
-                    <g key={e.key}>
-                      <circle
-                        data-reset-point
-                        data-reset-at={e.at}
-                        cx={eventX}
-                        cy={cy}
-                        r={6}
-                        fill="var(--card)"
-                        stroke="var(--primary)"
-                        strokeWidth={2.5}
-                      />
-                      <text
-                        x={eventX + (right ? -10 : 10)}
-                        y={below ? cy + 20 : cy - 13}
-                        textAnchor={right ? "end" : "start"}
-                        fontSize={11}
-                        fontWeight={600}
-                        fill="var(--foreground)"
-                        className="usage-timeline-event"
-                      >
-                        {stamp(e.at)} · {e.label}
-                      </text>
-                    </g>
-                  ))}
+                  {placedEvents.map(({ event: e, placement }) => {
+                    const labelY = cy + placement.dy;
+                    const leaderEndY = labelY - 3;
+                    const leaderStartY = placement.side === "above" ? cy - 7 : cy + 7;
+                    const leaderElbowX = placement.eventX + (placement.right ? -7 : 7);
+                    return (
+                      <g key={e.key}>
+                        {placement.level >= 1 ? (
+                          <path
+                            d={`M ${placement.eventX} ${leaderStartY} V ${leaderEndY} H ${leaderElbowX}`}
+                            fill="none"
+                            stroke="var(--border)"
+                            strokeWidth={1}
+                            strokeDasharray="2 2"
+                            opacity={0.75}
+                          />
+                        ) : null}
+                        <circle
+                          data-reset-point
+                          data-reset-at={e.at}
+                          cx={placement.eventX}
+                          cy={cy}
+                          r={6}
+                          fill="var(--card)"
+                          stroke="var(--primary)"
+                          strokeWidth={2.5}
+                        />
+                        <text
+                          data-timeline-label-tier={placement.tier}
+                          x={placement.textX}
+                          y={labelY}
+                          textAnchor={placement.right ? "end" : "start"}
+                          fontSize={11}
+                          fontWeight={600}
+                          fill="var(--foreground)"
+                          className="usage-timeline-event"
+                        >
+                          {stamp(e.at)} · {e.label}
+                        </text>
+                      </g>
+                    );
+                  })}
                 </g>
               );
             })}

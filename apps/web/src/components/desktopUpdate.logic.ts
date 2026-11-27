@@ -12,7 +12,7 @@ import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
-const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "zds-xiaoxin/xiaoxin-t3code";
+const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "siyuren453-netizen/stardust";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
 function isValidRepositorySegment(value: string | undefined): value is string {
@@ -275,11 +275,15 @@ export function getDesktopUpdateDisabledReason(
     case "Updates are turned off on this machine.":
       return resolve(msg("Updates are turned off on this machine."));
     case "Automatic updates are not available because no update feed is configured.":
-      return resolve(msg("Automatic updates are not available because no update feed is configured."));
+      return resolve(
+        msg("Automatic updates are not available because no update feed is configured."),
+      );
     case "Automatic updates are only available in packaged production builds.":
       return resolve(msg("Automatic updates are only available in packaged production builds."));
     case "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.":
-      return resolve(msg("Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting."));
+      return resolve(
+        msg("Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting."),
+      );
     case "Automatic updates on Linux require the AppImage or the .deb package.":
       return resolve(msg("Automatic updates on Linux require the AppImage or the .deb package."));
     default:

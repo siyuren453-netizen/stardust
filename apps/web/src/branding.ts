@@ -20,6 +20,7 @@ function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
 const injectedDesktopAppBranding = readInjectedDesktopAppBranding();
 export const HOSTED_APP_CHANNEL: "latest" | "nightly" | null = null;
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
+// oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Matches legacy upstream brand names so they normalize to the localized app name.
 const stardustNames = new Set(["Stardust", "星尘", "T3 Stardust", "T3 星尘版", "T3 Code"]);
 export function appBaseName(): string {
   if (platformProfile.isWindowsDesktop) return STARDUST_WINDOWS_BRAND.displayName;
@@ -46,12 +47,13 @@ export function appDisplayName(): string {
     ? stardustNames.has(injected.displayName)
       ? appBaseName()
       : injected.displayName.replace(
+          // oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Matches legacy upstream brand prefixes for display-name normalization.
           /^(?:T3 Stardust|T3 星尘版|T3 Code|Stardust)(?= \(|$)/,
           appBaseName(),
         )
     : formatAppDisplayName({ baseName: appBaseName(), stageLabel: APP_STAGE_LABEL });
 }
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
-export const DESKTOP_DOWNLOAD_URL = "https://github.com/zds-xiaoxin/stardust/releases";
+export const DESKTOP_DOWNLOAD_URL = "https://github.com/siyuren453-netizen/stardust/releases";
 // Redirects to the App Store or Google Play to match the phone that opens it.
-export const MOBILE_APP_URL = "https://github.com/zds-xiaoxin/stardust";
+export const MOBILE_APP_URL = "https://github.com/siyuren453-netizen/stardust";

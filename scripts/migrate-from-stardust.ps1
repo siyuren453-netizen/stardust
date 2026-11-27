@@ -9,6 +9,8 @@
       2. %USERPROFILE%\.t3\userdata
     也可通过 -SourceDir 手动指定源目录。
     支持 -WhatIf 预览，覆盖目标已有文件前自动备份到 ~/.stardust-custom/backups/migrate-<时间戳>。
+    检测到原版星尘/T3 正在运行时默认直接拒绝退出（非 0），仅在显式传入 -Force 时发出强警告并继续。
+    无论是否传入 -Force，严禁将 -TargetDir 指向或重叠到原版目录（~/.t3、~/.t3/userdata、$env:T3CODE_HOME、D:\ai\t3-stardust-app\data）或源目录。
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -18,7 +20,9 @@ param(
 
     [switch]$IncludeSecrets,
 
-    [switch]$IncludeAttachments
+    [switch]$IncludeAttachments,
+
+    [switch]$Force
 )
 
 Set-StrictMode -Version Latest
@@ -26,10 +30,55 @@ $ErrorActionPreference = "Stop"
 
 function Resolve-FullPath {
     param([Parameter(Mandatory = $true)][string]$InputPath)
-    if (Test-Path -LiteralPath $InputPath) {
-        return (Resolve-Path -LiteralPath $InputPath).Path.TrimEnd('\', '/')
+
+    $expanded = $InputPath.Trim()
+    if ($expanded -eq "~") {
+        $expanded = $env:USERPROFILE
+    } elseif ($expanded.StartsWith("~/") -or $expanded.StartsWith("~\")) {
+        $expanded = Join-Path $env:USERPROFILE $expanded.Substring(2)
     }
-    return [System.IO.Path]::GetFullPath($InputPath).TrimEnd('\', '/')
+
+    $full = [System.IO.Path]::GetFullPath($expanded)
+    $remainder = New-Object System.Collections.Generic.List[string]
+    $probe = $full
+
+    while (-not [string]::IsNullOrEmpty($probe) -and -not (Test-Path -LiteralPath $probe)) {
+        $leaf = Split-Path -Path $probe -Leaf
+        $parent = Split-Path -Path $probe -Parent
+        if ([string]::IsNullOrEmpty($parent) -or [string]::Equals($parent, $probe, [System.StringComparison]::OrdinalIgnoreCase)) {
+            break
+        }
+        $remainder.Insert(0, $leaf)
+        $probe = $parent
+    }
+
+    if (-not [string]::IsNullOrEmpty($probe) -and (Test-Path -LiteralPath $probe)) {
+        $resolvedBase = (Resolve-Path -LiteralPath $probe).Path
+        try {
+            $item = Get-Item -LiteralPath $resolvedBase -Force -ErrorAction Stop
+            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and $null -ne $item.Target) {
+                $targetValue = if ($item.Target -is [array]) { $item.Target[0] } else { [string]$item.Target }
+                if (-not [string]::IsNullOrWhiteSpace($targetValue)) {
+                    if ([System.IO.Path]::IsPathRooted($targetValue)) {
+                        $resolvedBase = [System.IO.Path]::GetFullPath($targetValue)
+                    } else {
+                        $baseParent = Split-Path -Path $resolvedBase -Parent
+                        $resolvedBase = [System.IO.Path]::GetFullPath((Join-Path $baseParent $targetValue))
+                    }
+                }
+            }
+        } catch {
+            # 若无权限读取重解析点属性，保留 Resolve-Path 的规范结果
+        }
+
+        $combined = $resolvedBase
+        foreach ($segment in $remainder) {
+            $combined = Join-Path $combined $segment
+        }
+        return [System.IO.Path]::GetFullPath($combined).TrimEnd('\', '/')
+    }
+
+    return $full.TrimEnd('\', '/')
 }
 
 function Test-SameOrNestedPath {
@@ -46,6 +95,45 @@ function Test-SameOrNestedPath {
     $bPrefix = $b + '\'
     return $a.StartsWith($bPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
            $b.StartsWith($aPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Assert-SafeTargetDir {
+    param(
+        [Parameter(Mandatory = $true)][string]$CandidateTarget,
+        [string]$ResolvedSourceDir = ""
+    )
+
+    $protected = New-Object System.Collections.Generic.List[object]
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $t3Root = Resolve-FullPath -InputPath (Join-Path $env:USERPROFILE ".t3")
+        $protected.Add([pscustomobject]@{ Label = "~/.t3"; Path = $t3Root })
+        $protected.Add([pscustomobject]@{
+            Label = "~/.t3/userdata"
+            Path  = (Resolve-FullPath -InputPath (Join-Path $t3Root "userdata"))
+        })
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME)) {
+        $protected.Add([pscustomobject]@{
+            Label = '$env:T3CODE_HOME'
+            Path  = (Resolve-FullPath -InputPath $env:T3CODE_HOME)
+        })
+    }
+    $protected.Add([pscustomobject]@{
+        Label = "D:\ai\t3-stardust-app\data"
+        Path  = (Resolve-FullPath -InputPath "D:\ai\t3-stardust-app\data")
+    })
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedSourceDir)) {
+        $protected.Add([pscustomobject]@{
+            Label = "源目录 (-SourceDir)"
+            Path  = $ResolvedSourceDir
+        })
+    }
+
+    foreach ($entry in $protected) {
+        if (Test-SameOrNestedPath -PathA $CandidateTarget -PathB $entry.Path) {
+            throw "安全拦截：禁止将 -TargetDir（$CandidateTarget）指向或重叠到受保护的原版/源目录 $($entry.Label)（$($entry.Path)）。即使指定 -Force 也不允许覆盖原版目录。"
+        }
+    }
 }
 
 function Get-RunningServerPid {
@@ -70,6 +158,45 @@ function Get-RunningServerPid {
     return $null
 }
 
+function Get-RunningOriginalAppDescriptions {
+    param([Parameter(Mandatory = $true)][string]$ResolvedSourceDir)
+
+    $findings = New-Object System.Collections.Generic.List[string]
+    $sourcePid = Get-RunningServerPid -DataDir $ResolvedSourceDir
+    if ($null -ne $sourcePid) {
+        $findings.Add("原版后端服务（PID $sourcePid，来源：$ResolvedSourceDir\server-runtime.json）")
+    }
+
+    $originalProcessNames = @(
+        "星尘",
+        "Stardust",
+        "T3 Code",
+        "T3 Code (Alpha)",
+        "T3 Code (Beta)",
+        "T3 Code (Nightly)"
+    )
+    $matchedDesktopProcs = @(
+        Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $name = $_.ProcessName
+            if ([string]::Equals($name, "StardustCustom", [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $false
+            }
+            foreach ($expected in $originalProcessNames) {
+                if ([string]::Equals($name, $expected, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $true
+                }
+            }
+            return $false
+        }
+    )
+    if ($matchedDesktopProcs.Count -gt 0) {
+        $sample = ($matchedDesktopProcs | Select-Object -First 3 | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
+        $findings.Add("原版星尘/T3 桌面进程（共 $($matchedDesktopProcs.Count) 个，例如：$sample）")
+    }
+
+    return @($findings)
+}
+
 function Format-ByteSize {
     param([long]$Bytes)
     if ($Bytes -ge 1GB) { return "{0:N2} GB" -f ($Bytes / 1GB) }
@@ -90,6 +217,13 @@ function Get-DirectoryStats {
         TotalBytes = $totalBytes
     }
 }
+
+# 0. 先解析并校验目标目录（在触碰源目录与检测进程前，无条件拦截危险目标）
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+    $TargetDir = Join-Path (Join-Path $env:USERPROFILE ".stardust-custom") "userdata"
+}
+$ResolvedTarget = Resolve-FullPath -InputPath $TargetDir
+Assert-SafeTargetDir -CandidateTarget $ResolvedTarget
 
 # 1. 解析源目录（只读探测）
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {
@@ -122,33 +256,28 @@ if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
     throw "源数据目录不存在：$SourceDir"
 }
 
-if ([string]::IsNullOrWhiteSpace($TargetDir)) {
-    $TargetDir = Join-Path (Join-Path $env:USERPROFILE ".stardust-custom") "userdata"
-}
-
 $ResolvedSource = Resolve-FullPath -InputPath $SourceDir
-$ResolvedTarget = Resolve-FullPath -InputPath $TargetDir
+Assert-SafeTargetDir -CandidateTarget $ResolvedTarget -ResolvedSourceDir $ResolvedSource
 
-if (Test-SameOrNestedPath -PathA $ResolvedSource -PathB $ResolvedTarget) {
-    throw "安全拦截：源目录（$ResolvedSource）与目标目录（$ResolvedTarget）不能相同或互相包含。"
-}
-
-# 2. 检查运行状态（绝不触碰源目录，仅做只读提示与目标保护）
+# 2. 检查运行状态（目标运行一律拒绝；原版运行默认拒绝，仅显式 -Force 强警告放行）
 $TargetPid = Get-RunningServerPid -DataDir $ResolvedTarget
 if ($null -ne $TargetPid) {
     throw "目标目录对应的「星尘自定版」后端仍在运行（PID $TargetPid），请先关闭自定版后再执行迁移。"
 }
 
-$SourcePid = Get-RunningServerPid -DataDir $ResolvedSource
-if ($null -ne $SourcePid) {
-    Write-Warning "检测到原版星尘后端正在运行（PID $SourcePid）。本次迁移只读复制，绝不修改原版文件；但为保证 SQLite 数据库快照完全一致，建议关闭原版星尘后再执行。"
+$RunningOriginal = @(Get-RunningOriginalAppDescriptions -ResolvedSourceDir $ResolvedSource)
+if ($RunningOriginal.Count -gt 0) {
+    $detail = $RunningOriginal -join "；"
+    if (-not $Force) {
+        throw "安全拒绝：检测到原版星尘/T3 正在运行（$detail）。运行中复制 SQLite 可能导致目标库损坏或快照不一致。请先完全退出原版星尘/T3 后重试；如明确知晓风险并执意热复制，请显式传入 -Force。"
+    }
+    Write-Warning "【高风险 -Force 强警告】检测到原版星尘/T3 正在运行（$detail）。本次只读复制不会改动原版目录，但热复制 SQLite 可能导致目标库事务不完整，迁移后请确认自定版启动正常。"
 }
 
-# 3. 整理待复制清单（跳过运行态锁与实例标识，避免与原版冲突）
+# 3. 整理待复制清单（跳过运行态锁、实例标识与 statev2.sqlite-shm，避免索引错配与冲突）
 $FileItems = @(
     "statev2.sqlite",
     "statev2.sqlite-wal",
-    "statev2.sqlite-shm",
     "settings.json",
     "client-settings.json",
     "desktop-settings.json",
@@ -206,16 +335,19 @@ if ($PlannedCopies.Count -eq 0) {
     throw "源目录中未找到任何可迁移的数据文件（$ResolvedSource）。"
 }
 
-# 若源目录只有 statev2.sqlite 而没有 -wal/-shm，需清理目标残留的旧 -wal/-shm（先备份）
+# 不复制 statev2.sqlite-shm（SQLite 启动时会自动重建）；
+# 若迁移了 statev2.sqlite，需清理目标残留的旧 -shm，并在源目录无 -wal 时清理目标旧 -wal（清理前先备份）。
 $StaleTargetWalFiles = New-Object System.Collections.Generic.List[string]
 $HasSourceDb = Test-Path -LiteralPath (Join-Path $ResolvedSource "statev2.sqlite") -PathType Leaf
 if ($HasSourceDb) {
-    foreach ($walName in @("statev2.sqlite-wal", "statev2.sqlite-shm")) {
-        $srcWal = Join-Path $ResolvedSource $walName
-        $dstWal = Join-Path $ResolvedTarget $walName
-        if ((-not (Test-Path -LiteralPath $srcWal -PathType Leaf)) -and (Test-Path -LiteralPath $dstWal -PathType Leaf)) {
-            $StaleTargetWalFiles.Add($walName)
-        }
+    $dstShm = Join-Path $ResolvedTarget "statev2.sqlite-shm"
+    if (Test-Path -LiteralPath $dstShm -PathType Leaf) {
+        $StaleTargetWalFiles.Add("statev2.sqlite-shm")
+    }
+    $srcWal = Join-Path $ResolvedSource "statev2.sqlite-wal"
+    $dstWal = Join-Path $ResolvedTarget "statev2.sqlite-wal"
+    if ((-not (Test-Path -LiteralPath $srcWal -PathType Leaf)) -and (Test-Path -LiteralPath $dstWal -PathType Leaf)) {
+        $StaleTargetWalFiles.Add("statev2.sqlite-wal")
     }
 }
 
@@ -255,7 +387,7 @@ if ($WhatIfPreference) {
     Write-Host "  当前模式：      预览模式（-WhatIf），不会写入任何文件" -ForegroundColor Yellow
 }
 Write-Host ""
-Write-Host "计划迁移项（共 $($PlannedCopies.Count) 项）："
+Write-Host "计划迁移项（共 $($PlannedCopies.Count) 项，已跳过 statev2.sqlite-shm）："
 foreach ($item in $PlannedCopies) {
     $conflictTag = if ($item.TargetExists) { " [目标已存在，将先备份再覆盖]" } else { " [新建]" }
     $typeTag = if ($item.Kind -eq "Directory") { "目录" } else { "文件" }

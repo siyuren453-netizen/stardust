@@ -16,32 +16,44 @@ import {
   type PetPose,
 } from "./petSprites";
 
-export const PET_PIXEL_SIZE = 2;
+export const PET_PIXEL_SIZE = 3;
 const PET_WIDTH_PX = PET_SPRITE_WIDTH * PET_PIXEL_SIZE;
 export const PET_HEIGHT_PX = PET_SPRITE_HEIGHT * PET_PIXEL_SIZE;
-const PET_STACK_STEP_PX = 16;
-export const PET_STAGE_HEIGHT_PX = 96;
+const PET_STACK_STEP_PX = 24;
+export const PET_STAGE_HEIGHT_PX = 122;
 export const MAX_STACK_LAYERS = 4;
+export const BUBBLE_MAX_WIDTH_PX = 180;
 
 export const IDLE_SLEEP_MS = 45_000;
 export const CELEBRATE_DURATION_MS = 2_500;
+export const WORKING_BURST_DURATION_MS = 3_500;
+export const ATTENTION_BURST_DURATION_MS = 3_200;
+export const ERROR_BURST_DURATION_MS = 3_200;
+export const STROLL_MAX_DURATION_MS = 2_800;
+export const VIVID_FRAME_INTERVAL_MS = 62;
+
 const HANDOFF_DURATION_MS = 950;
 const POKE_WINDOW_MS = 8_000;
 const POKE_REACTION_DURATION_MS = 1_100;
 const SULK_DURATION_MS = 18_000;
+const SULK_ANIM_DURATION_MS = 2_400;
+const DRAG_ANIM_DURATION_MS = 1_200;
 const PETTED_DURATION_MS = 1_800;
 const TREAT_DURATION_MS = 2_000;
 const BUBBLE_DURATION_MS = 2_800;
-export const VIVID_FRAME_INTERVAL_MS = 62;
+const BUBBLE_EDGE_PADDING_PX = 8;
+const HITBOX_BASE_Z_INDEX = 10;
+const IDLE_ACTION_MIN_GAP_MS = 6_000;
+const IDLE_ACTION_JITTER_MS = 3_000;
 
 const STAGE_LEFT_PAD_PX = 18;
 const STAGE_RIGHT_GEAR_RESERVE_PX = 34;
-const STACK_SNAP_DISTANCE_PX = 28;
-const STROLL_SPEED_PX_PER_SEC = 26;
+const STACK_SNAP_DISTANCE_PX = 40;
+const STROLL_SPEED_PX_PER_SEC = 28;
 
 export type PetTreatKind = "donut" | "coffee";
 
-export type PetReactionKind =
+type PetReactionKind =
   | "none"
   | "poke1"
   | "poke2"
@@ -54,24 +66,26 @@ export type PetReactionKind =
   | "handoffOut"
   | "stacked";
 
-export interface PetActorState {
+interface PetActorState {
   readonly id: PetId;
   x: number;
   y: number;
   homeX: number;
   targetX: number | null;
+  strollUntil: number;
   facing: 1 | -1;
   stackedOnId: PetId | null;
   reaction: PetReactionKind;
   reactionUntil: number;
+  reactionAnimUntil: number;
   pokeCount: number;
   lastPokeAt: number;
   blinkUntil: number;
-  nextIdleActionAt: number;
   dragging: boolean;
+  dragAnimUntil: number;
 }
 
-export interface PetParticle {
+interface PetParticle {
   readonly kind: MicroEffectKind;
   x: number;
   y: number;
@@ -91,12 +105,14 @@ export interface PetBubbleState {
   readonly expiresAt: number;
 }
 
-export interface PetHitboxRect {
+interface PetHitboxRect {
   readonly id: PetId;
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly stackLevel: number;
+  readonly zIndex: number;
   readonly dragging: boolean;
 }
 
@@ -120,6 +136,30 @@ export function resolveEffectiveMotionMode(
   return "vivid";
 }
 
+function clampNumber(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+export function clampBubbleX(
+  rawX: number,
+  stageWidth: number,
+  bubbleMaxWidth = BUBBLE_MAX_WIDTH_PX,
+): number {
+  const safeWidth = Math.max(0, stageWidth);
+  const halfSpan = Math.min(bubbleMaxWidth / 2 + BUBBLE_EDGE_PADDING_PX, safeWidth / 2);
+  const minX = halfSpan;
+  const maxX = Math.max(minX, safeWidth - halfSpan);
+  return Math.round(clampNumber(rawX, minX, maxX));
+}
+
+function activityBurstDurationMs(activity: PetSessionActivity): number {
+  if (activity === "running") return WORKING_BURST_DURATION_MS;
+  if (activity === "approval") return ATTENTION_BURST_DURATION_MS;
+  if (activity === "error") return ERROR_BURST_DURATION_MS;
+  return 0;
+}
+
 function petNameCopyKey(petId: PetId): PetCopyKey {
   return PET_NAME_COPY_KEY[petId];
 }
@@ -136,15 +176,10 @@ const HOME_ANCHOR_RATIOS: Readonly<Record<number, readonly number[]>> = {
   4: [0.14, 0.29, 0.69, 0.84],
 };
 
-function clampNumber(value: number, min: number, max: number): number {
-  if (max < min) return min;
-  return Math.max(min, Math.min(max, value));
-}
-
 export class PixelPetEngine {
   private actors = new Map<PetId, PetActorState>();
   private enabledPets: readonly PetId[] = ALL_PET_IDS;
-  private onDutyPetId: PetId = "crab";
+  private onDutyPetId: PetId = "fox";
   private sessionActivity: PetSessionActivity = "idle";
   private threadKey = "";
   private mode: PetMotionMode = "vivid";
@@ -154,6 +189,8 @@ export class PixelPetEngine {
   private lastActivityAt: number;
   private lastTickAt: number;
   private celebrateUntil = 0;
+  private activityBurstUntil = 0;
+  private nextIdleActionAt = 0;
   private errorCalmed = false;
   private particles: PetParticle[] = [];
   private bubble: PetBubbleState | null = null;
@@ -164,6 +201,12 @@ export class PixelPetEngine {
   constructor(initialNow = 0) {
     this.lastActivityAt = initialNow;
     this.lastTickAt = initialNow;
+    this.nextIdleActionAt = initialNow + IDLE_ACTION_MIN_GAP_MS;
+  }
+
+  private scheduleNextIdleAction(baseTime: number): void {
+    this.nextIdleActionAt =
+      baseTime + IDLE_ACTION_MIN_GAP_MS + Math.round(this.nextRand() * IDLE_ACTION_JITTER_MS);
   }
 
   private nextRand(): number {
@@ -196,10 +239,6 @@ export class PixelPetEngine {
     return this.onDutyPetId;
   }
 
-  public getSessionActivity(): PetSessionActivity {
-    return this.sessionActivity;
-  }
-
   public isCelebrating(now: number): boolean {
     return this.celebrateUntil > now;
   }
@@ -219,15 +258,6 @@ export class PixelPetEngine {
 
   public getActor(petId: PetId): Readonly<PetActorState> | undefined {
     return this.actors.get(petId);
-  }
-
-  public getEnabledActors(): readonly Readonly<PetActorState>[] {
-    const result: PetActorState[] = [];
-    for (const id of this.enabledPets) {
-      const actor = this.actors.get(id);
-      if (actor) result.push(actor);
-    }
-    return result;
   }
 
   public getStackDepth(petId: PetId): number {
@@ -296,6 +326,7 @@ export class PixelPetEngine {
           actor.x = clampNumber(base.x, minX, maxX);
           actor.y = Math.max(PET_HEIGHT_PX, base.y - PET_STACK_STEP_PX);
           actor.targetX = null;
+          actor.strollUntil = 0;
           continue;
         }
         actor.stackedOnId = null;
@@ -315,6 +346,9 @@ export class PixelPetEngine {
     lifetimeMs: number,
     pixelSize = PET_PIXEL_SIZE,
   ): void {
+    if (this.getEffectiveMode() !== "vivid") {
+      return;
+    }
     if (this.particles.length >= 24) {
       this.particles.shift();
     }
@@ -343,7 +377,7 @@ export class PixelPetEngine {
       petId,
       copyKey,
       values,
-      x: actor.x,
+      x: clampBubbleX(actor.x, this.stageWidth),
       y: Math.max(18, actor.y - PET_HEIGHT_PX - 6),
       expiresAt: now + durationMs,
     };
@@ -363,7 +397,7 @@ export class PixelPetEngine {
     }
     return {
       ...this.bubble,
-      x: actor.x,
+      x: clampBubbleX(actor.x, this.stageWidth),
       y: Math.max(16, actor.y - PET_HEIGHT_PX - 6),
     };
   }
@@ -373,20 +407,27 @@ export class PixelPetEngine {
       const actor = this.actors.get(id);
       if (!actor) continue;
       const topY = actor.y - PET_HEIGHT_PX - 4;
-      if (id === "dragon") {
-        this.spawnParticle("flameA", actor.x + 12, topY + 2, 16, -24, now, 750);
-        this.spawnParticle("flameB", actor.x - 10, topY + 4, -14, -22, now, 700);
-      } else if (id === "whale") {
-        this.spawnParticle("dropletA", actor.x - 4, topY - 4, -12, -32, now, 800);
-        this.spawnParticle("dropletB", actor.x + 4, topY - 4, 12, -32, now, 800);
+      if (id === "owl") {
+        this.spawnParticle("spark", actor.x - 10, topY + 2, -12, -24, now, 750);
+        this.spawnParticle("star", actor.x + 10, topY + 2, 12, -24, now, 850);
+      } else if (id === "penguin") {
+        this.spawnParticle("dropletA", actor.x - 4, topY - 4, -12, -30, now, 800);
+        this.spawnParticle("dropletB", actor.x + 4, topY - 4, 12, -30, now, 800);
       } else if (id === "cat") {
         this.spawnParticle("star", actor.x - 8, topY - 2, -6, -24, now, 850);
         this.spawnParticle("star", actor.x + 8, topY - 4, 8, -26, now, 900);
       } else {
         this.spawnParticle("heart", actor.x, topY - 3, 0, -24, now, 900);
+        this.spawnParticle("spark", actor.x + 9, topY - 2, 8, -20, now, 750);
       }
     }
     this.lastCheerBurstAt = now;
+  }
+
+  private startActivityBurst(activity: PetSessionActivity, now: number): void {
+    const burstMs = activityBurstDurationMs(activity);
+    this.activityBurstUntil =
+      burstMs > 0 && this.getEffectiveMode() === "vivid" ? now + burstMs : 0;
   }
 
   public sync(input: PetEngineSyncInput, now: number): boolean {
@@ -420,15 +461,17 @@ export class PixelPetEngine {
           y: PET_STAGE_HEIGHT_PX,
           homeX,
           targetX: null,
+          strollUntil: 0,
           facing: index >= Math.ceil(count / 2) ? -1 : 1,
           stackedOnId: null,
           reaction: "none",
           reactionUntil: 0,
+          reactionAnimUntil: 0,
           pokeCount: 0,
           lastPokeAt: 0,
           blinkUntil: 0,
-          nextIdleActionAt: now + 3_500 + Math.round(this.nextRand() * 4_000),
           dragging: false,
+          dragAnimUntil: 0,
         });
       } else {
         const previousHomeX = existing.homeX;
@@ -442,24 +485,46 @@ export class PixelPetEngine {
 
     this.syncStackPositions();
 
+    const effectiveMode = this.getEffectiveMode();
+    if (effectiveMode !== "vivid") {
+      this.activityBurstUntil = 0;
+      this.particles = [];
+      for (const id of this.enabledPets) {
+        const actor = this.actors.get(id);
+        if (!actor) continue;
+        actor.targetX = null;
+        actor.strollUntil = 0;
+        actor.blinkUntil = 0;
+      }
+      if (effectiveMode === "off") {
+        this.celebrateUntil = 0;
+        this.bubble = null;
+      }
+    }
+
     const sameThread = this.initialized && prevThreadKey === input.threadKey;
 
     if (!this.initialized) {
       this.initialized = true;
       this.lastActivityAt = now;
       this.lastTickAt = now;
+      this.scheduleNextIdleAction(now);
+      this.startActivityBurst(input.sessionActivity, now);
       return true;
     }
 
     let dirty =
-      widthChanged ||
-      prevMode !== this.getEffectiveMode() ||
-      prevEnabledKey !== this.enabledPets.join(",");
+      widthChanged || prevMode !== effectiveMode || prevEnabledKey !== this.enabledPets.join(",");
+
+    if (prevMode !== "vivid" && effectiveMode === "vivid" && input.sessionActivity !== "idle") {
+      this.startActivityBurst(input.sessionActivity, now);
+    }
 
     if (prevActivity !== input.sessionActivity) {
       dirty = true;
       this.lastActivityAt = now;
       this.errorCalmed = false;
+      this.startActivityBurst(input.sessionActivity, now);
 
       const finishedCleanly =
         sameThread &&
@@ -472,6 +537,7 @@ export class PixelPetEngine {
 
       if (finishedCleanly) {
         this.celebrateUntil = now + CELEBRATE_DURATION_MS;
+        this.scheduleNextIdleAction(this.celebrateUntil);
         this.emitCheerParticles(now);
         this.showBubble(
           this.onDutyPetId,
@@ -486,13 +552,8 @@ export class PixelPetEngine {
         this.showBubble(this.onDutyPetId, "Bubble error", now);
       }
 
-      if (input.sessionActivity === "idle") {
-        for (const id of this.enabledPets) {
-          const actor = this.actors.get(id);
-          if (actor && actor.nextIdleActionAt <= now) {
-            actor.nextIdleActionAt = now + 3_200 + Math.round(this.nextRand() * 3_800);
-          }
-        }
+      if (input.sessionActivity === "idle" && !finishedCleanly) {
+        this.scheduleNextIdleAction(now);
       }
     }
 
@@ -504,10 +565,12 @@ export class PixelPetEngine {
       if (oldActor && this.enabledPets.includes(prevOnDuty)) {
         oldActor.reaction = "handoffOut";
         oldActor.reactionUntil = now + HANDOFF_DURATION_MS;
+        oldActor.reactionAnimUntil = now + HANDOFF_DURATION_MS;
       }
       if (newActor) {
         newActor.reaction = "handoffIn";
         newActor.reactionUntil = now + HANDOFF_DURATION_MS;
+        newActor.reactionAnimUntil = now + HANDOFF_DURATION_MS;
         this.spawnParticle("spark", newActor.x, newActor.y - PET_HEIGHT_PX - 4, 0, -18, now, 750);
         this.showBubble(
           nextOnDuty,
@@ -516,6 +579,12 @@ export class PixelPetEngine {
           { nameKey: petNameCopyKey(nextOnDuty) },
           2_200,
         );
+      }
+      if (
+        this.sessionActivity !== "idle" &&
+        !(this.sessionActivity === "error" && this.errorCalmed)
+      ) {
+        this.startActivityBurst(this.sessionActivity, now);
       }
     }
 
@@ -526,11 +595,14 @@ export class PixelPetEngine {
     const actor = this.actors.get(petId);
     if (!actor || !this.enabledPets.includes(petId)) return;
     this.lastActivityAt = now;
+    this.scheduleNextIdleAction(now);
 
     if (this.sessionActivity === "error" && petId === this.onDutyPetId && !this.errorCalmed) {
       this.errorCalmed = true;
+      this.activityBurstUntil = 0;
       actor.reaction = "petted";
       actor.reactionUntil = now + PETTED_DURATION_MS;
+      actor.reactionAnimUntil = now + PETTED_DURATION_MS;
       actor.pokeCount = 0;
       this.spawnParticle("heart", actor.x, actor.y - PET_HEIGHT_PX - 4, 0, -22, now, 900);
       this.showBubble(petId, "Bubble calmed", now);
@@ -545,6 +617,7 @@ export class PixelPetEngine {
     if (nextCount >= 4) {
       actor.reaction = "angry";
       actor.reactionUntil = now + SULK_DURATION_MS;
+      actor.reactionAnimUntil = now + SULK_ANIM_DURATION_MS;
       this.spawnParticle("anger", actor.x + 8, actor.y - PET_HEIGHT_PX - 4, 4, -14, now, 1_100);
       this.showBubble(petId, "Bubble poke angry", now, undefined, 3_200);
       return;
@@ -553,6 +626,7 @@ export class PixelPetEngine {
     if (nextCount === 1) {
       actor.reaction = "poke1";
       actor.reactionUntil = now + POKE_REACTION_DURATION_MS;
+      actor.reactionAnimUntil = now + POKE_REACTION_DURATION_MS;
       this.spawnParticle(
         petId === "cat" ? "star" : "spark",
         actor.x,
@@ -569,6 +643,7 @@ export class PixelPetEngine {
     if (nextCount === 2) {
       actor.reaction = "poke2";
       actor.reactionUntil = now + POKE_REACTION_DURATION_MS;
+      actor.reactionAnimUntil = now + POKE_REACTION_DURATION_MS;
       this.spawnParticle(
         petId === "cat" ? "star" : "heart",
         actor.x,
@@ -584,6 +659,7 @@ export class PixelPetEngine {
 
     actor.reaction = "poke3";
     actor.reactionUntil = now + POKE_REACTION_DURATION_MS;
+    actor.reactionAnimUntil = now + POKE_REACTION_DURATION_MS;
     this.spawnParticle("spark", actor.x - 6, actor.y - PET_HEIGHT_PX - 4, -8, -18, now, 750);
     this.showBubble(petId, "Bubble poke 3", now);
   }
@@ -592,15 +668,18 @@ export class PixelPetEngine {
     const actor = this.actors.get(petId);
     if (!actor || !this.enabledPets.includes(petId)) return;
     this.lastActivityAt = now;
+    this.scheduleNextIdleAction(now);
     const wasUpset =
       actor.reaction === "angry" ||
       (this.sessionActivity === "error" && petId === this.onDutyPetId && !this.errorCalmed);
     if (this.sessionActivity === "error" && petId === this.onDutyPetId) {
       this.errorCalmed = true;
+      this.activityBurstUntil = 0;
     }
     actor.pokeCount = 0;
     actor.reaction = "petted";
     actor.reactionUntil = now + PETTED_DURATION_MS;
+    actor.reactionAnimUntil = now + PETTED_DURATION_MS;
     this.spawnParticle("heart", actor.x - 5, actor.y - PET_HEIGHT_PX - 4, -6, -22, now, 1_000);
     this.spawnParticle(
       petId === "cat" ? "star" : "heart",
@@ -618,13 +697,16 @@ export class PixelPetEngine {
     const actor = this.actors.get(petId);
     if (!actor || !this.enabledPets.includes(petId)) return;
     this.lastActivityAt = now;
+    this.scheduleNextIdleAction(now);
     const wasAngry = actor.reaction === "angry";
     if (this.sessionActivity === "error" && petId === this.onDutyPetId) {
       this.errorCalmed = true;
+      this.activityBurstUntil = 0;
     }
     actor.pokeCount = 0;
     actor.reaction = treat;
     actor.reactionUntil = now + TREAT_DURATION_MS;
+    actor.reactionAnimUntil = now + TREAT_DURATION_MS;
     this.spawnParticle(treat, actor.x, actor.y - PET_HEIGHT_PX - 12, 0, -10, now, 1_300);
     this.spawnParticle(
       petId === "cat" ? "star" : "heart",
@@ -647,7 +729,9 @@ export class PixelPetEngine {
     if (!actor || !this.enabledPets.includes(petId)) return;
     this.lastActivityAt = now;
     actor.dragging = true;
+    actor.dragAnimUntil = now + DRAG_ANIM_DURATION_MS;
     actor.targetX = null;
+    actor.strollUntil = 0;
     actor.stackedOnId = null;
     // Detach any pet perched directly above so stacks never float in mid-air.
     for (const id of this.enabledPets) {
@@ -671,7 +755,9 @@ export class PixelPetEngine {
     const actor = this.actors.get(petId);
     if (!actor || !actor.dragging) return;
     this.lastActivityAt = now;
+    this.scheduleNextIdleAction(now);
     actor.dragging = false;
+    actor.dragAnimUntil = 0;
 
     let nearest: PetActorState | null = null;
     let nearestDistance = Number.POSITIVE_INFINITY;
@@ -694,6 +780,7 @@ export class PixelPetEngine {
           actor.stackedOnId = topPet.id;
           actor.reaction = "stacked";
           actor.reactionUntil = now + 900;
+          actor.reactionAnimUntil = now + 900;
           this.syncStackPositions();
           this.spawnParticle("spark", actor.x, actor.y - PET_HEIGHT_PX - 4, 0, -20, now, 750);
           this.showBubble(petId, "Bubble stack", now, { count: currentDepth + 1 }, 2_200);
@@ -717,6 +804,10 @@ export class PixelPetEngine {
     const dtMs = Math.max(0, Math.min(250, now - this.lastTickAt));
     const dtSec = dtMs / 1000;
     this.lastTickAt = now;
+
+    if (this.activityBurstUntil > 0 && this.activityBurstUntil <= now) {
+      this.activityBurstUntil = 0;
+    }
 
     if (this.particles.length > 0) {
       const remaining: PetParticle[] = [];
@@ -743,6 +834,7 @@ export class PixelPetEngine {
     }
 
     const asleep = this.isAsleep(now);
+    let anyActiveIdleMotion = false;
 
     for (const id of this.enabledPets) {
       const actor = this.actors.get(id);
@@ -750,6 +842,7 @@ export class PixelPetEngine {
 
       if (actor.reaction !== "none" && actor.reactionUntil <= now) {
         actor.reaction = "none";
+        actor.reactionAnimUntil = 0;
       }
 
       if (actor.dragging) continue;
@@ -761,12 +854,15 @@ export class PixelPetEngine {
         this.celebrateUntil > now
       ) {
         actor.targetX = null;
+        actor.strollUntil = 0;
         continue;
       }
 
       if (actor.targetX !== null) {
-        if (actor.stackedOnId !== null || this.hasRider(actor.id)) {
+        if (actor.stackedOnId !== null || this.hasRider(actor.id) || actor.strollUntil <= now) {
           actor.targetX = null;
+          actor.strollUntil = 0;
+          this.scheduleNextIdleAction(now);
           continue;
         }
         const delta = actor.targetX - actor.x;
@@ -774,7 +870,8 @@ export class PixelPetEngine {
         if (Math.abs(delta) <= Math.max(1, maxMove)) {
           actor.x = actor.targetX;
           actor.targetX = null;
-          actor.nextIdleActionAt = now + 4_500 + Math.round(this.nextRand() * 4_500);
+          actor.strollUntil = 0;
+          this.scheduleNextIdleAction(now);
         } else {
           actor.facing = delta > 0 ? 1 : -1;
           actor.x = clampNumber(
@@ -782,36 +879,61 @@ export class PixelPetEngine {
             this.stageMinX(),
             this.stageMaxX(),
           );
+          anyActiveIdleMotion = true;
         }
         continue;
       }
 
-      if (now >= actor.nextIdleActionAt && actor.reaction === "none") {
+      if (actor.blinkUntil > now || actor.reactionAnimUntil > now) {
+        anyActiveIdleMotion = true;
+      }
+    }
+
+    if (
+      effectiveMode === "vivid" &&
+      !asleep &&
+      this.sessionActivity === "idle" &&
+      this.celebrateUntil <= now &&
+      !anyActiveIdleMotion &&
+      now >= this.nextIdleActionAt &&
+      this.enabledPets.length > 0
+    ) {
+      const eligible = this.enabledPets
+        .map((id) => this.actors.get(id))
+        .filter(
+          (actor): actor is PetActorState =>
+            actor !== undefined && !actor.dragging && actor.reaction === "none",
+        );
+      if (eligible.length > 0) {
+        const chosen = eligible[Math.floor(this.nextRand() * eligible.length)]!;
         const roll = this.nextRand();
-        if (roll < 0.55 || actor.stackedOnId !== null || this.hasRider(actor.id)) {
-          actor.blinkUntil = now + 220;
-          actor.nextIdleActionAt = now + 4_200 + Math.round(this.nextRand() * 4_000);
+        if (roll < 0.45 || chosen.stackedOnId !== null || this.hasRider(chosen.id)) {
+          chosen.blinkUntil = now + 220;
+          this.scheduleNextIdleAction(now + 220);
         } else {
           const roamRadius = Math.min(54, this.stageWidth * 0.12);
           const candidateX = clampNumber(
-            actor.homeX + (this.nextRand() * 2 - 1) * roamRadius,
+            chosen.homeX + (this.nextRand() * 2 - 1) * roamRadius,
             this.stageMinX(),
             this.stageMaxX(),
           );
-          if (Math.abs(candidateX - actor.x) >= 10) {
-            actor.targetX = candidateX;
+          if (Math.abs(candidateX - chosen.x) >= 10) {
+            chosen.targetX = candidateX;
+            chosen.strollUntil = now + STROLL_MAX_DURATION_MS;
           } else {
-            actor.blinkUntil = now + 220;
-            actor.nextIdleActionAt = now + 4_500 + Math.round(this.nextRand() * 3_500);
+            chosen.blinkUntil = now + 220;
+            this.scheduleNextIdleAction(now + 220);
           }
         }
+      } else {
+        this.scheduleNextIdleAction(now);
       }
     }
 
     this.syncStackPositions();
   }
 
-  public needsAnimationFrame(now: number): boolean {
+  public needsAnimation(now: number): boolean {
     if (this.getEffectiveMode() !== "vivid") {
       return false;
     }
@@ -820,11 +942,7 @@ export class PixelPetEngine {
       return true;
     }
 
-    if (this.sessionActivity === "running" || this.sessionActivity === "approval") {
-      return true;
-    }
-
-    if (this.sessionActivity === "error" && !this.errorCalmed) {
+    if (this.activityBurstUntil > now) {
       return true;
     }
 
@@ -835,10 +953,10 @@ export class PixelPetEngine {
     for (const id of this.enabledPets) {
       const actor = this.actors.get(id);
       if (!actor) continue;
-      if (actor.dragging) return true;
-      if (actor.targetX !== null) return true;
+      if (actor.dragging && actor.dragAnimUntil > now) return true;
+      if (actor.targetX !== null && actor.strollUntil > now) return true;
       if (actor.blinkUntil > now) return true;
-      if (actor.reaction !== "none" && actor.reactionUntil > now) return true;
+      if (actor.reaction !== "none" && actor.reactionAnimUntil > now) return true;
     }
 
     return false;
@@ -846,7 +964,7 @@ export class PixelPetEngine {
 
   public nextWakeDelayMs(now: number): number | null {
     const effectiveMode = this.getEffectiveMode();
-    if (effectiveMode === "off" || this.needsAnimationFrame(now)) {
+    if (effectiveMode === "off" || this.needsAnimation(now)) {
       return null;
     }
 
@@ -863,19 +981,26 @@ export class PixelPetEngine {
       consider(particle.expiresAt);
     }
 
+    const asleep = this.isAsleep(now);
+    const sleepAt = this.lastActivityAt + IDLE_SLEEP_MS;
+
     for (const id of this.enabledPets) {
       const actor = this.actors.get(id);
       if (!actor) continue;
       if (actor.reaction !== "none" && actor.reactionUntil > now) {
         consider(actor.reactionUntil);
       }
-      if (effectiveMode === "vivid" && !this.isAsleep(now) && this.sessionActivity === "idle") {
-        consider(actor.nextIdleActionAt > now ? actor.nextIdleActionAt : now + 2_500);
+    }
+
+    if (effectiveMode === "vivid" && !asleep && this.sessionActivity === "idle") {
+      const nextAction = this.nextIdleActionAt > now ? this.nextIdleActionAt : now + 2_500;
+      if (nextAction < sleepAt) {
+        consider(nextAction);
       }
     }
 
-    if (this.sessionActivity === "idle" && !this.isAsleep(now)) {
-      consider(this.lastActivityAt + IDLE_SLEEP_MS);
+    if (this.sessionActivity === "idle" && !asleep) {
+      consider(sleepAt);
     }
 
     if (!Number.isFinite(earliest)) {
@@ -895,13 +1020,15 @@ export class PixelPetEngine {
     readonly showSleepZzz: boolean;
   } {
     const effectiveMode = this.getEffectiveMode();
-    const beat = effectiveMode === "vivid" ? Math.floor(now / 260) : 0;
-    const fastBeat = effectiveMode === "vivid" ? Math.floor(now / 150) : 0;
+    const vivid = effectiveMode === "vivid";
+    const beat = vivid ? Math.floor(now / 260) : 0;
+    const fastBeat = vivid ? Math.floor(now / 150) : 0;
+    const burstActive = vivid && this.activityBurstUntil > now;
 
     if (actor.dragging) {
       return {
         pose: "dragged",
-        jumpPx: effectiveMode === "vivid" ? (fastBeat % 2 === 0 ? 1 : -1) : 0,
+        jumpPx: vivid && actor.dragAnimUntil > now ? (fastBeat % 2 === 0 ? 1 : -1) : 0,
         showQuestionSign: false,
         showAngerMark: false,
         showSleepZzz: false,
@@ -911,7 +1038,7 @@ export class PixelPetEngine {
     if (actor.reaction === "angry" && actor.reactionUntil > now) {
       return {
         pose: "angry",
-        jumpPx: effectiveMode === "vivid" && fastBeat % 4 === 0 ? 1 : 0,
+        jumpPx: vivid && actor.reactionAnimUntil > now && fastBeat % 4 === 0 ? 1 : 0,
         showQuestionSign: false,
         showAngerMark: true,
         showSleepZzz: false,
@@ -924,7 +1051,7 @@ export class PixelPetEngine {
     ) {
       return {
         pose: "petted",
-        jumpPx: effectiveMode === "vivid" && beat % 2 === 0 ? 2 : 0,
+        jumpPx: vivid && actor.reactionAnimUntil > now && beat % 2 === 0 ? 2 : 0,
         showQuestionSign: false,
         showAngerMark: false,
         showSleepZzz: false,
@@ -942,7 +1069,7 @@ export class PixelPetEngine {
     ) {
       return {
         pose: actor.reaction === "poke3" ? "approval" : "cheer",
-        jumpPx: effectiveMode === "vivid" ? (fastBeat % 2 === 0 ? 4 : 1) : 2,
+        jumpPx: vivid && actor.reactionAnimUntil > now ? (fastBeat % 2 === 0 ? 4 : 1) : 2,
         showQuestionSign: false,
         showAngerMark: false,
         showSleepZzz: false,
@@ -952,7 +1079,7 @@ export class PixelPetEngine {
     if (this.celebrateUntil > now) {
       return {
         pose: "cheer",
-        jumpPx: effectiveMode === "vivid" ? (fastBeat % 2 === 0 ? 5 : 1) : 2,
+        jumpPx: vivid ? (fastBeat % 2 === 0 ? 5 : 1) : 2,
         showQuestionSign: false,
         showAngerMark: false,
         showSleepZzz: false,
@@ -964,7 +1091,7 @@ export class PixelPetEngine {
     if (this.sessionActivity === "approval" && isOnDuty) {
       return {
         pose: "approval",
-        jumpPx: effectiveMode === "vivid" && beat % 2 === 0 ? 2 : 0,
+        jumpPx: burstActive && beat % 2 === 0 ? 2 : 0,
         showQuestionSign: true,
         showAngerMark: false,
         showSleepZzz: false,
@@ -974,7 +1101,7 @@ export class PixelPetEngine {
     if (this.sessionActivity === "error" && isOnDuty && !this.errorCalmed) {
       return {
         pose: "angry",
-        jumpPx: effectiveMode === "vivid" && fastBeat % 3 === 0 ? 2 : 0,
+        jumpPx: burstActive && fastBeat % 3 === 0 ? 2 : 0,
         showQuestionSign: false,
         showAngerMark: true,
         showSleepZzz: false,
@@ -984,7 +1111,7 @@ export class PixelPetEngine {
     if (this.sessionActivity === "running") {
       if (isOnDuty) {
         return {
-          pose: beat % 2 === 0 ? "workA" : "workB",
+          pose: burstActive && beat % 2 === 1 ? "workB" : "workA",
           jumpPx: 0,
           showQuestionSign: false,
           showAngerMark: false,
@@ -1010,7 +1137,7 @@ export class PixelPetEngine {
       };
     }
 
-    if (actor.targetX !== null) {
+    if (actor.targetX !== null && actor.strollUntil > now) {
       return {
         pose: fastBeat % 2 === 0 ? "walkA" : "walkB",
         jumpPx: 0,
@@ -1039,17 +1166,31 @@ export class PixelPetEngine {
     };
   }
 
+  private getOrderedPetIds(): readonly PetId[] {
+    return [...this.enabledPets].sort((left, right) => {
+      const a = this.actors.get(left);
+      const b = this.actors.get(right);
+      if (a?.dragging !== b?.dragging) return a?.dragging ? 1 : -1;
+      return this.getStackDepth(left) - this.getStackDepth(right);
+    });
+  }
+
   public getHitboxRects(): readonly PetHitboxRect[] {
     const rects: PetHitboxRect[] = [];
-    for (const id of this.enabledPets) {
+    for (const id of this.getOrderedPetIds()) {
       const actor = this.actors.get(id);
       if (!actor) continue;
+      const stackLevel = this.getStackDepth(id) - 1;
       rects.push({
         id,
         x: Math.round(actor.x - PET_WIDTH_PX / 2),
         y: Math.round(actor.y - PET_HEIGHT_PX),
         width: PET_WIDTH_PX,
         height: PET_HEIGHT_PX,
+        stackLevel,
+        zIndex: actor.dragging
+          ? HITBOX_BASE_Z_INDEX + MAX_STACK_LAYERS + 1
+          : HITBOX_BASE_Z_INDEX + stackLevel,
         dragging: actor.dragging,
       });
     }
@@ -1067,14 +1208,7 @@ export class PixelPetEngine {
       return;
     }
 
-    // Draw lower stack layers first and dragged pets last so stacking overlaps naturally.
-    const ordered = [...this.enabledPets].sort((left, right) => {
-      const a = this.actors.get(left);
-      const b = this.actors.get(right);
-      if (a?.dragging !== b?.dragging) return a?.dragging ? 1 : -1;
-      return this.getStackDepth(left) - this.getStackDepth(right);
-    });
-
+    const ordered = this.getOrderedPetIds();
     const onDutyActor = this.actors.get(this.onDutyPetId);
 
     for (const id of ordered) {

@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
+import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import {
   DESKTOP_READINESS_CHALLENGE_PARAM,
@@ -79,6 +80,7 @@ const emptyBackendObservabilitySettings: BackendObservabilitySettings = {
 };
 
 const DESKTOP_BACKEND_ENV_NAMES = [
+  "T3CODE_HOME",
   "T3CODE_PORT",
   "T3CODE_MODE",
   "T3CODE_NO_BROWSER",
@@ -171,8 +173,6 @@ const logBackendObservabilitySettingsReadFailure = (
     }),
   );
 };
-
-import { STARDUST_WINDOWS_BRAND } from "@t3tools/shared/stardustWindowsBrand";
 
 function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
@@ -433,15 +433,28 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       fatal: true,
     }) as const;
 
+  const resolveWslT3Home = (probedT3Home: string | null) =>
+    probedT3Home !== null
+      ? Effect.succeed(probedT3Home)
+      : wslEnv.getUserHome(runningDistro).pipe(
+          Effect.map(
+            Option.match({
+              onNone: () => null,
+              onSome: (home) => `${home.replace(/\/+$/, "")}/${STARDUST_WINDOWS_BRAND.homeDirName}`,
+            }),
+          ),
+        );
+
   if (input.runtimeArchive !== null) {
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
-    // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
+    // Probe first: the runtime cache lives under the login shell's STARDUST_CUSTOM_HOME or ~/.stardust-custom.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
     if (stagedProbe.ok) {
+      const resolvedT3Home = yield* resolveWslT3Home(stagedProbe.t3Home);
       const runtime = yield* wslEnv.prepareRuntime(
         runningDistro,
         input.runtimeArchive,
-        stagedProbe.t3Home,
+        resolvedT3Home,
       );
       if (runtime.ok) {
         yield* wslServerTree.cleanupLegacy;
@@ -451,7 +464,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           windowsEntryPath: environment.backendEntryPath,
           runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
           resolvedPath: stagedProbe.resolvedPath,
-          t3Home: stagedProbe.t3Home,
+          t3Home: resolvedT3Home,
           runtimeId: input.runtimeArchive.runtimeId,
         } as const;
       }
@@ -488,6 +501,8 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       : failedNodePty(nodePtyResult);
   }
 
+  const resolvedT3Home = yield* resolveWslT3Home(nodePtyResult.t3Home);
+
   return {
     _tag: "Ready",
     runningDistro,
@@ -498,7 +513,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       linuxEntryPath: `${mounted.linuxAppRoot}/apps/server/dist/bin.mjs`,
     },
     resolvedPath: nodePtyResult.resolvedPath,
-    t3Home: nodePtyResult.t3Home,
+    t3Home: resolvedT3Home,
   } as const;
 });
 
@@ -547,6 +562,15 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
+    const hostEnv = yield* HostProcess.Environment;
+    const hostT3HomeRemoval = Object.fromEntries(
+      Object.keys(hostEnv)
+        .filter((key) => key.toUpperCase() === "T3CODE_HOME")
+        .map((key) => [key, undefined] as const),
+    );
+    const preserveExplicitDevHome =
+      environment.isDevelopment &&
+      environment.stateDir !== environment.path.join(environment.baseDir, "dev");
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -584,7 +608,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
+        ...hostT3HomeRemoval,
         ...input.proxyEnv,
+        ...(preserveExplicitDevHome ? { T3CODE_HOME: environment.baseDir } : {}),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
@@ -704,7 +730,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (key === "T3CODE_HOME") continue;
+    const upper = key.toUpperCase();
+    if (upper === "T3CODE_HOME" || upper === STARDUST_WINDOWS_BRAND.homeEnvVar) continue;
     parentEnvWithoutT3Home[key] = value;
   }
   const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);

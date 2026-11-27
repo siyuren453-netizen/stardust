@@ -56,7 +56,9 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { HistorySyncButton } from "./HistorySyncButton";
+import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -67,7 +69,7 @@ import {
   setShowSidebarQuickBar,
   usePersonalPreferences,
 } from "../../custom/personalPreferences";
-import { setPetMotionMode, usePetPreferences } from "../../custom/pet/petPreferences";
+import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPreferences";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -264,8 +266,10 @@ function SidebarUtilityItem({
 }
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   archiveSlot,
+  stickyProjectsSlot,
 }: {
   archiveSlot?: ReactNode;
+  stickyProjectsSlot?: ReactNode;
 }) {
   const uiText = useUiText();
   const customT = useCustomText();
@@ -444,6 +448,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <span>{customT("History sync")}</span>
                 <HistorySyncButton />
               </div>
+              {compactSidebar && stickyProjectsSlot ? (
+                <div className="flex items-center px-1 pt-0.5">{stickyProjectsSlot}</div>
+              ) : null}
             </div>
             <Separator className="my-2" />
             <div className="flex flex-col gap-2 px-1">
@@ -486,25 +493,35 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                   id="sidebar-pixel-pets-toggle"
                   size="sm"
                   checked={petPreferences.mode !== "off"}
-                  onCheckedChange={(checked) => setPetMotionMode(checked ? "vivid" : "off")}
+                  onCheckedChange={setPixelPetEnabled}
                 />
               </div>
             </div>
           </PopoverPopup>
         </Popover>
       </SidebarMenuItem>
+      {!compactSidebar ? <SidebarUpdatePill /> : null}
     </SidebarMenu>
   );
 });
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   archiveSlot,
+  stickyProjectsSlot,
 }: {
   archiveSlot?: ReactNode;
+  stickyProjectsSlot?: ReactNode;
 }) {
+  const { compactSidebar } = usePersonalPreferences();
   return (
     <SidebarFooter>
-      <SidebarUtilityMenu archiveSlot={archiveSlot} />
+      {!compactSidebar ? (
+        <>
+          <SidebarProviderUpdatePill />
+          <SidebarUpdateArchitectureWarning />
+        </>
+      ) : null}
+      <SidebarUtilityMenu archiveSlot={archiveSlot} stickyProjectsSlot={stickyProjectsSlot} />
     </SidebarFooter>
   );
 });

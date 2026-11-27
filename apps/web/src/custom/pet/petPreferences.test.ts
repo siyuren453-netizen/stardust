@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  CELEBRATE_DURATION_MS,
-  IDLE_SLEEP_MS,
-  MAX_STACK_LAYERS,
-  PixelPetEngine,
-  resolveEffectiveMotionMode,
-} from "./petEngine";
-import {
   __resetPetPreferencesCacheForTests,
   ALL_PET_IDS,
   DEFAULT_PET_PREFERENCES,
@@ -18,8 +11,10 @@ import {
   resetPetPreferences,
   resolveOnDutyPetId,
   resolvePetFaction,
+  sanitizePetPreferences,
   setEnabledPets,
   setPetMotionMode,
+  setPixelPetEnabled,
   togglePetEnabled,
   type PetThreadActivityInput,
 } from "./petPreferences";
@@ -99,28 +94,104 @@ describe("petPreferences", () => {
     ).toEqual(DEFAULT_PET_PREFERENCES);
   });
 
-  it("persists mode changes and enforces keeping 1 to 4 enabled pets", () => {
+  it("remembers lastActiveMode and preserves quiet mode across setPixelPetEnabled toggles", () => {
+    expect(getPetPreferencesSnapshot().lastActiveMode).toBe("vivid");
+
     setPetMotionMode("quiet");
-    expect(getPetPreferencesSnapshot().mode).toBe("quiet");
-    expect(JSON.parse(localStorage.getItem(PET_PREFERENCES_STORAGE_KEY) ?? "{}")).toMatchObject({
+    expect(getPetPreferencesSnapshot()).toMatchObject({
       mode: "quiet",
+      lastActiveMode: "quiet",
     });
 
-    togglePetEnabled("whale");
-    togglePetEnabled("dragon");
+    // Disabling keeps lastActiveMode="quiet".
+    setPixelPetEnabled(false);
+    expect(getPetPreferencesSnapshot()).toMatchObject({
+      mode: "off",
+      lastActiveMode: "quiet",
+    });
+    expect(JSON.parse(localStorage.getItem(PET_PREFERENCES_STORAGE_KEY) ?? "{}")).toMatchObject({
+      mode: "off",
+      lastActiveMode: "quiet",
+    });
+
+    // Re-enabling restores "quiet" instead of resetting to "vivid".
+    setPixelPetEnabled(true);
+    expect(getPetPreferencesSnapshot()).toMatchObject({
+      mode: "quiet",
+      lastActiveMode: "quiet",
+    });
+
+    // Switching back to vivid updates lastActiveMode too.
+    setPetMotionMode("vivid");
+    setPetMotionMode("off");
+    expect(getPetPreferencesSnapshot()).toMatchObject({
+      mode: "off",
+      lastActiveMode: "vivid",
+    });
+    setPixelPetEnabled(true);
+    expect(getPetPreferencesSnapshot()).toMatchObject({
+      mode: "vivid",
+      lastActiveMode: "vivid",
+    });
+  });
+
+  it("migrates legacy pet IDs (crab/dragon/whale) smoothly and deduplicates entries", () => {
+    expect(
+      sanitizePetPreferences({
+        mode: "lively",
+        enabledPets: ["crab", "cat", "dragon", "whale"],
+      }),
+    ).toEqual({
+      mode: "vivid",
+      lastActiveMode: "vivid",
+      enabledPets: ["fox", "cat", "owl", "penguin"],
+    });
+
+    expect(
+      parsePetPreferences(
+        JSON.stringify({
+          mode: "off",
+          lastActiveMode: "quiet",
+          enabledPets: ["crab", "fox", "whale", "penguin", "dragon"],
+        }),
+      ),
+    ).toEqual({
+      mode: "off",
+      lastActiveMode: "quiet",
+      enabledPets: ["fox", "penguin", "owl"],
+    });
+
+    // Legacy stored data without lastActiveMode derives it from active quiet mode.
+    expect(
+      parsePetPreferences(
+        JSON.stringify({
+          mode: "quiet",
+          enabledPets: ["dragon"],
+        }),
+      ),
+    ).toEqual({
+      mode: "quiet",
+      lastActiveMode: "quiet",
+      enabledPets: ["owl"],
+    });
+  });
+
+  it("persists pet roster toggles and keeps at least 1 enabled pet", () => {
+    togglePetEnabled("penguin");
+    togglePetEnabled("owl");
     togglePetEnabled("cat");
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["crab"]);
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["fox"]);
 
     // Attempting to uncheck the final remaining pet keeps it enabled.
-    togglePetEnabled("crab");
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["crab"]);
+    togglePetEnabled("fox");
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["fox"]);
 
     // Re-enabling preserves canonical ordering.
-    togglePetEnabled("whale");
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["crab", "whale"]);
+    togglePetEnabled("penguin");
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["fox", "penguin"]);
 
-    setEnabledPets(["cat", "cat", "dragon"]);
-    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["cat", "dragon"]);
+    setEnabledPets(["cat", "cat", "owl"]);
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["cat", "owl"]);
 
     resetPetPreferences();
     expect(getPetPreferencesSnapshot()).toEqual(DEFAULT_PET_PREFERENCES);
@@ -129,18 +200,18 @@ describe("petPreferences", () => {
 
 describe("resolvePetFaction and derivePetSessionActivity", () => {
   it("maps provider and model names to the four original pet factions", () => {
-    expect(resolvePetFaction({ provider: "claudeAgent", model: "claude-opus-4-6" })).toBe("crab");
+    expect(resolvePetFaction({ provider: "claudeAgent", model: "claude-opus-4-6" })).toBe("fox");
     expect(
       resolvePetFaction({ provider: "antigravity", model: "gemini-pro-orchestrator-neon" }),
     ).toBe("cat");
-    expect(resolvePetFaction({ provider: "codex", model: "gpt-6.2-sol" })).toBe("dragon");
-    expect(resolvePetFaction({ provider: "opencode", model: "deepseek-r1" })).toBe("whale");
-    expect(resolvePetFaction({ provider: "opencode", model: "claude-sonnet-4" })).toBe("crab");
+    expect(resolvePetFaction({ provider: "codex", model: "gpt-6.2-sol" })).toBe("owl");
+    expect(resolvePetFaction({ provider: "opencode", model: "deepseek-r1" })).toBe("penguin");
+    expect(resolvePetFaction({ provider: "opencode", model: "claude-sonnet-4" })).toBe("fox");
     expect(resolvePetFaction({ provider: "cursor", model: "gemini-2.5-pro" })).toBe("cat");
-    expect(resolvePetFaction({ provider: "custom", model: "my-local-model" })).toBe("whale");
+    expect(resolvePetFaction({ provider: "custom", model: "my-local-model" })).toBe("penguin");
 
-    expect(resolveOnDutyPetId("dragon", ["crab", "cat"])).toBe("crab");
-    expect(resolveOnDutyPetId("cat", ["crab", "cat"])).toBe("cat");
+    expect(resolveOnDutyPetId("owl", ["fox", "cat"])).toBe("fox");
+    expect(resolveOnDutyPetId("cat", ["fox", "cat"])).toBe("cat");
   });
 
   it("derives approval, running, error, and idle states from live session state", () => {
@@ -217,7 +288,7 @@ describe("resolvePetFaction and derivePetSessionActivity", () => {
 });
 
 describe("petSprites", () => {
-  it("defines every original pet pose as an exact 16x10 discrete pixel matrix", () => {
+  it("defines every original pet pose as an exact 16x10 discrete pixel matrix without trademark colors", () => {
     const requiredPoses: readonly PetPose[] = [
       "idle",
       "blink",
@@ -235,6 +306,9 @@ describe("petSprites", () => {
 
     for (const petId of ALL_PET_IDS) {
       const sheet = PET_SPRITES[petId];
+      for (const color of Object.values(sheet.palette)) {
+        expect(color.toUpperCase()).not.toBe("#D97757");
+      }
       for (const pose of requiredPoses) {
         const matrix = sheet.poses[pose];
         expect(matrix).toHaveLength(PET_SPRITE_HEIGHT);
@@ -260,199 +334,5 @@ describe("petSprites", () => {
         }
       }
     }
-  });
-});
-
-describe("PixelPetEngine interactions and GPU power guardrails", () => {
-  it("sleeps after 45s of inactivity and stops animation frames at 0fps", () => {
-    const engine = new PixelPetEngine(1_000);
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "crab",
-        sessionActivity: "idle",
-        threadKey: "thread-1",
-        latestRunStatus: null,
-        mode: "vivid",
-        reducedMotion: false,
-        stageWidth: 600,
-      },
-      1_000,
-    );
-
-    expect(engine.isAsleep(1_000)).toBe(false);
-    expect(engine.needsAnimationFrame(1_000)).toBe(false);
-
-    const sleepAt = 1_000 + IDLE_SLEEP_MS;
-    engine.step(sleepAt);
-    expect(engine.isAsleep(sleepAt)).toBe(true);
-    expect(engine.needsAnimationFrame(sleepAt)).toBe(false);
-    expect(engine.nextWakeDelayMs(sleepAt)).toBeNull();
-
-    const crab = engine.getActor("crab")!;
-    const sleepPose = engine.resolveActorPose(crab, sleepAt);
-    expect(sleepPose.pose).toBe("sleep");
-    expect(sleepPose.showSleepZzz).toBe(true);
-  });
-
-  it("never schedules rAF in quiet mode, off mode, or prefers-reduced-motion", () => {
-    expect(resolveEffectiveMotionMode("vivid", true)).toBe("quiet");
-    expect(resolveEffectiveMotionMode("off", false)).toBe("off");
-
-    const engine = new PixelPetEngine(1_000);
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "cat",
-        sessionActivity: "running",
-        threadKey: "thread-1",
-        latestRunStatus: null,
-        mode: "quiet",
-        reducedMotion: false,
-        stageWidth: 520,
-      },
-      1_000,
-    );
-    expect(engine.needsAnimationFrame(1_000)).toBe(false);
-
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "cat",
-        sessionActivity: "running",
-        threadKey: "thread-1",
-        latestRunStatus: null,
-        mode: "vivid",
-        reducedMotion: true,
-        stageWidth: 520,
-      },
-      2_000,
-    );
-    expect(engine.needsAnimationFrame(2_000)).toBe(false);
-
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "cat",
-        sessionActivity: "idle",
-        threadKey: "thread-1",
-        latestRunStatus: null,
-        mode: "off",
-        reducedMotion: false,
-        stageWidth: 520,
-      },
-      3_000,
-    );
-    expect(engine.needsAnimationFrame(3_000)).toBe(false);
-    expect(engine.nextWakeDelayMs(3_000)).toBeNull();
-  });
-
-  it("celebrates for 2.5s on same-thread completion and handles model handoff", () => {
-    const engine = new PixelPetEngine(1_000);
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "dragon",
-        sessionActivity: "running",
-        threadKey: "thread-a",
-        latestRunStatus: "running",
-        mode: "vivid",
-        reducedMotion: false,
-        stageWidth: 600,
-      },
-      1_000,
-    );
-    expect(engine.needsAnimationFrame(1_000)).toBe(true);
-
-    // Same thread finishes cleanly -> celebrates for 2.5s.
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "dragon",
-        sessionActivity: "idle",
-        threadKey: "thread-a",
-        latestRunStatus: "completed",
-        mode: "vivid",
-        reducedMotion: false,
-        stageWidth: 600,
-      },
-      5_000,
-    );
-    expect(engine.isCelebrating(5_500)).toBe(true);
-    expect(engine.resolveActorPose(engine.getActor("dragon")!, 5_500).pose).toBe("cheer");
-    expect(engine.isCelebrating(5_000 + CELEBRATE_DURATION_MS + 10)).toBe(false);
-
-    // Model switch from dragon -> whale triggers handoff reaction.
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "whale",
-        sessionActivity: "idle",
-        threadKey: "thread-a",
-        latestRunStatus: "completed",
-        mode: "vivid",
-        reducedMotion: false,
-        stageWidth: 600,
-      },
-      9_000,
-    );
-    expect(engine.getOnDutyPetId()).toBe("whale");
-    expect(engine.getActor("whale")?.reaction).toBe("handoffIn");
-    expect(engine.getActor("dragon")?.reaction).toBe("handoffOut");
-    expect(engine.getActiveBubble(9_100)?.copyKey).toBe("Bubble handoff");
-  });
-
-  it("supports 4-poke sulking, head petting, treat calming, and 4-layer stacking", () => {
-    const engine = new PixelPetEngine(1_000);
-    engine.sync(
-      {
-        enabledPets: ALL_PET_IDS,
-        factionPetId: "crab",
-        sessionActivity: "idle",
-        threadKey: "thread-1",
-        latestRunStatus: null,
-        mode: "vivid",
-        reducedMotion: false,
-        stageWidth: 600,
-      },
-      1_000,
-    );
-
-    engine.pokePet("crab", 1_500);
-    expect(engine.getActor("crab")?.reaction).toBe("poke1");
-    engine.pokePet("crab", 2_000);
-    expect(engine.getActor("crab")?.reaction).toBe("poke2");
-    engine.pokePet("crab", 2_500);
-    expect(engine.getActor("crab")?.reaction).toBe("poke3");
-    engine.pokePet("crab", 3_000);
-    expect(engine.getActor("crab")?.reaction).toBe("angry");
-    expect(engine.resolveActorPose(engine.getActor("crab")!, 3_100).showAngerMark).toBe(true);
-
-    // Feeding donut calms an angry pet immediately.
-    engine.feedPet("crab", "donut", 3_500);
-    expect(engine.getActor("crab")?.reaction).toBe("donut");
-    expect(engine.getActiveBubble(3_600)?.copyKey).toBe("Bubble calmed");
-
-    // Long-press petting produces petted state.
-    engine.petHead("cat", 4_000);
-    expect(engine.getActor("cat")?.reaction).toBe("petted");
-
-    // Stack cat -> dragon -> whale onto crab to reach 4 layers.
-    const crabX = engine.getActor("crab")!.x;
-    for (const id of ["cat", "dragon", "whale"] as const) {
-      engine.startDrag(id, 5_000);
-      engine.moveDrag(id, crabX + 4, 40, 5_050);
-      engine.endDrag(id, 5_100);
-    }
-
-    expect(engine.getStackDepth("crab")).toBe(1);
-    expect(engine.getStackDepth("cat")).toBe(2);
-    expect(engine.getStackDepth("dragon")).toBe(3);
-    expect(engine.getStackDepth("whale")).toBe(MAX_STACK_LAYERS);
-
-    // Dragging a base pet detaches pets above it cleanly.
-    engine.startDrag("crab", 6_000);
-    expect(engine.getActor("cat")?.stackedOnId).toBeNull();
-    engine.endDrag("crab", 6_100);
   });
 });

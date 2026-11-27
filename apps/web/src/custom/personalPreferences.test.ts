@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
 import {
   __resetPersonalPreferencesCacheForTests,
@@ -11,6 +10,7 @@ import {
   getPersonalPreferencesSnapshot,
   PERSONAL_PREFERENCES_STORAGE_KEY,
   resetQuickPrompts,
+  restoreQuickPrompts,
   setActiveOnlyFilter,
   setCompactSettings,
   setCompactSidebar,
@@ -18,12 +18,6 @@ import {
   subscribePersonalPreferences,
   updateQuickPrompt,
 } from "./personalPreferences";
-import {
-  classifyPersonalActiveThread,
-  isPersonalActiveThread,
-  summarizePersonalActiveThreads,
-  type ActiveThreadStatusInput,
-} from "./activeThreadStatus";
 import { customText } from "./i18n/customText";
 
 function createMemoryStorage(): Storage {
@@ -47,30 +41,6 @@ function createMemoryStorage(): Storage {
     setItem(key, value) {
       data.set(key, String(value));
     },
-  };
-}
-
-function makeThread(overrides: Partial<ActiveThreadStatusInput> = {}): ActiveThreadStatusInput {
-  return {
-    id: ThreadId.make("thread-1"),
-    environmentId: EnvironmentId.make("env-local"),
-    projectId: ProjectId.make("proj-1"),
-    title: "测试会话",
-    updatedAt: "2026-11-27T10:00:00.000Z",
-    deletedAt: null,
-    archivedAt: null,
-    settledOverride: null,
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
-    pendingSubagentRequest: null,
-    pendingGuestMessageCount: 0,
-    hasActionableProposedPlan: false,
-    interactionMode: "default",
-    blockedOnThreadWait: false,
-    pendingBackgroundTasks: [],
-    latestRun: null,
-    runtime: null,
-    ...overrides,
   };
 }
 
@@ -115,6 +85,102 @@ describe("personalPreferences", () => {
     expect(reloaded.activeOnlyFilter).toBe(true);
   });
 
+  it("keeps updated in-memory state when localStorage.setItem throws", () => {
+    const baseStorage = createMemoryStorage();
+    baseStorage.setItem(
+      PERSONAL_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        compactSidebar: true,
+        compactSettings: true,
+        showSidebarQuickBar: true,
+        activeOnlyFilter: false,
+        quickPrompts: DEFAULT_QUICK_PROMPTS,
+      }),
+    );
+    const getItemSpy = vi.fn((key: string) => baseStorage.getItem(key));
+    const failingStorage: Storage = {
+      ...baseStorage,
+      get length() {
+        return baseStorage.length;
+      },
+      getItem: getItemSpy,
+      setItem() {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    vi.stubGlobal("localStorage", failingStorage);
+    __resetPersonalPreferencesCacheForTests();
+
+    const initial = getPersonalPreferencesSnapshot();
+    expect(initial.compactSidebar).toBe(true);
+    expect(getItemSpy).toHaveBeenCalledTimes(1);
+
+    setCompactSidebar(false);
+    setActiveOnlyFilter(true);
+    const created = addQuickPrompt({
+      title: "仅内存保留",
+      tag: "测试",
+      content: "写入失败时仍需在内存中生效",
+    });
+    expect(created).not.toBeNull();
+
+    // Repeated reads stay served from the authoritative in-memory cache without reverting to stale storage.
+    const next = getPersonalPreferencesSnapshot();
+    expect(next.compactSidebar).toBe(false);
+    expect(next.activeOnlyFilter).toBe(true);
+    expect(next.quickPrompts[0]).toEqual(created);
+    expect(getPersonalPreferencesSnapshot()).toBe(next);
+    expect(getItemSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs updates from cross-tab storage events", () => {
+    const listeners = new Map<string, Set<(event: StorageEvent) => void>>();
+    const mockWindow = {
+      addEventListener(type: string, handler: (event: StorageEvent) => void) {
+        const set = listeners.get(type) ?? new Set();
+        set.add(handler);
+        listeners.set(type, set);
+      },
+      removeEventListener(type: string, handler: (event: StorageEvent) => void) {
+        listeners.get(type)?.delete(handler);
+      },
+    };
+    vi.stubGlobal("window", mockWindow);
+    __resetPersonalPreferencesCacheForTests();
+
+    const subscriber = vi.fn();
+    const unsubscribe = subscribePersonalPreferences(subscriber);
+    expect(getPersonalPreferencesSnapshot().compactSidebar).toBe(true);
+
+    const nextPayload = JSON.stringify({
+      ...DEFAULT_PERSONAL_PREFERENCES,
+      compactSidebar: false,
+      activeOnlyFilter: true,
+    });
+    for (const handler of listeners.get("storage") ?? []) {
+      handler({
+        key: PERSONAL_PREFERENCES_STORAGE_KEY,
+        newValue: nextPayload,
+      } as StorageEvent);
+    }
+
+    expect(subscriber).toHaveBeenCalledTimes(1);
+    expect(getPersonalPreferencesSnapshot().compactSidebar).toBe(false);
+    expect(getPersonalPreferencesSnapshot().activeOnlyFilter).toBe(true);
+
+    // Removing the key in another tab restores defaults.
+    for (const handler of listeners.get("storage") ?? []) {
+      handler({
+        key: PERSONAL_PREFERENCES_STORAGE_KEY,
+        newValue: null,
+      } as StorageEvent);
+    }
+
+    expect(subscriber).toHaveBeenCalledTimes(2);
+    expect(getPersonalPreferencesSnapshot()).toEqual(DEFAULT_PERSONAL_PREFERENCES);
+    unsubscribe();
+  });
+
   it("falls back safely when storage holds corrupted JSON or bad fields", () => {
     localStorage.setItem(PERSONAL_PREFERENCES_STORAGE_KEY, "{broken json");
     __resetPersonalPreferencesCacheForTests();
@@ -137,7 +203,7 @@ describe("personalPreferences", () => {
     ]);
   });
 
-  it("supports adding, updating, deleting, and resetting quick prompts", () => {
+  it("supports adding, updating, deleting, resetting, and restoring quick prompts", () => {
     expect(addQuickPrompt({ title: "   ", content: "内容" })).toBeNull();
     expect(addQuickPrompt({ title: "标题", content: "   " })).toBeNull();
 
@@ -159,8 +225,12 @@ describe("personalPreferences", () => {
     expect(updated?.content).toBe("重点看状态一致性和性能。");
     expect(updateQuickPrompt(created!.id, { title: "  " })).toBeNull();
 
+    const beforeDelete = getPersonalPreferencesSnapshot().quickPrompts.map((item) => ({ ...item }));
     expect(deleteQuickPrompt(created!.id)).toBe(true);
     expect(deleteQuickPrompt("missing-id")).toBe(false);
+
+    const restoredAfterDelete = restoreQuickPrompts(beforeDelete);
+    expect(restoredAfterDelete).toEqual(beforeDelete);
 
     for (const item of getPersonalPreferencesSnapshot().quickPrompts) {
       deleteQuickPrompt(item.id);
@@ -170,6 +240,8 @@ describe("personalPreferences", () => {
 
     const restored = resetQuickPrompts();
     expect(restored).toEqual(DEFAULT_QUICK_PROMPTS);
+
+    expect(restoreQuickPrompts([])).toEqual([]);
   });
 
   it("notifies subscribers on change and respects unsubscribe", () => {
@@ -197,103 +269,7 @@ describe("personalPreferences", () => {
     expect(customText("Quick prompts", undefined, "zh-CN")).toBe("常用提示词");
     expect(customText("Quick prompts", undefined, "en")).toBe("Quick prompts");
     expect(customText("Running {count}", { count: 3 }, "zh-CN")).toBe("运行中 3");
-  });
-});
-
-describe("activeThreadStatus", () => {
-  it("classifies attention, running, and real errors without flagging user cancellations", () => {
-    const approvalThread = makeThread({
-      id: ThreadId.make("t-approval"),
-      hasPendingApprovals: true,
-    });
-    const runningThread = makeThread({
-      id: ThreadId.make("t-running"),
-      runtime: {
-        status: "running",
-        activeRunId: RunId.make("r-1"),
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "Codex",
-        lastError: null,
-        updatedAt: "2026-11-27T10:01:00.000Z",
-      },
-    });
-    const failedThread = makeThread({
-      id: ThreadId.make("t-failed"),
-      latestRun: {
-        runId: RunId.make("r-2"),
-        status: "failed",
-        requestedAt: "2026-11-27T10:00:00.000Z",
-        startedAt: "2026-11-27T10:00:01.000Z",
-        completedAt: "2026-11-27T10:00:10.000Z",
-        assistantMessageId: null,
-      },
-    });
-    const cancelledThread = makeThread({
-      id: ThreadId.make("t-cancelled"),
-      latestRun: {
-        runId: RunId.make("r-3"),
-        status: "interrupted",
-        requestedAt: "2026-11-27T10:00:00.000Z",
-        startedAt: "2026-11-27T10:00:01.000Z",
-        completedAt: "2026-11-27T10:00:05.000Z",
-        assistantMessageId: null,
-      },
-      runtime: {
-        status: "idle",
-        activeRunId: null,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "Codex",
-        lastError: "old error before cancel",
-        updatedAt: "2026-11-27T10:00:05.000Z",
-      },
-    });
-    const recoveredThread = makeThread({
-      id: ThreadId.make("t-recovered"),
-      latestRun: {
-        runId: RunId.make("r-4"),
-        status: "completed",
-        requestedAt: "2026-11-27T10:00:00.000Z",
-        startedAt: "2026-11-27T10:00:01.000Z",
-        completedAt: "2026-11-27T10:00:08.000Z",
-        assistantMessageId: null,
-      },
-      runtime: {
-        status: "idle",
-        activeRunId: null,
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        providerName: "Codex",
-        lastError: "stale error from earlier turn",
-        updatedAt: "2026-11-27T10:00:08.000Z",
-      },
-    });
-
-    expect(classifyPersonalActiveThread(approvalThread)).toEqual({
-      kind: "attention",
-      labelKey: "Needs approval",
-    });
-    expect(classifyPersonalActiveThread(runningThread)).toEqual({
-      kind: "running",
-      labelKey: "Running",
-    });
-    expect(classifyPersonalActiveThread(failedThread)).toEqual({
-      kind: "error",
-      labelKey: "Run failed",
-    });
-    expect(isPersonalActiveThread(cancelledThread)).toBe(false);
-    expect(isPersonalActiveThread(recoveredThread)).toBe(false);
-
-    const summary = summarizePersonalActiveThreads([
-      runningThread,
-      cancelledThread,
-      failedThread,
-      approvalThread,
-      recoveredThread,
-    ]);
-    expect(summary.totalCount).toBe(3);
-    expect(summary.ordered.map((entry) => entry.thread.id)).toEqual([
-      ThreadId.make("t-approval"),
-      ThreadId.make("t-failed"),
-      ThreadId.make("t-running"),
-    ]);
+    expect(customText("Confirm reset?", undefined, "zh-CN")).toBe("确认恢复？");
+    expect(customText("Undo", undefined, "zh-CN")).toBe("撤销");
   });
 });

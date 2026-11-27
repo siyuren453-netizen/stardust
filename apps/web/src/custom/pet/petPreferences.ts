@@ -4,13 +4,15 @@ import { useSyncExternalStore } from "react";
 
 import type { SessionPhase, Thread } from "~/types";
 
-export const ALL_PET_IDS = ["crab", "cat", "dragon", "whale"] as const;
+export const ALL_PET_IDS = ["fox", "cat", "owl", "penguin"] as const;
 export type PetId = (typeof ALL_PET_IDS)[number];
 
-export type PetMotionMode = "vivid" | "quiet" | "off";
+export type ActivePetMotionMode = "vivid" | "quiet";
+export type PetMotionMode = ActivePetMotionMode | "off";
 
 export interface PetPreferences {
   readonly mode: PetMotionMode;
+  readonly lastActiveMode: ActivePetMotionMode;
   readonly enabledPets: readonly PetId[];
 }
 
@@ -20,21 +22,37 @@ export const PET_PREFERENCES_STORAGE_KEY = "stardust:custom:pixel-pet:v1";
 
 export const DEFAULT_PET_PREFERENCES: PetPreferences = Object.freeze({
   mode: "vivid",
+  lastActiveMode: "vivid",
   enabledPets: Object.freeze([...ALL_PET_IDS]),
 });
 
 const PET_ID_SET: ReadonlySet<string> = new Set(ALL_PET_IDS);
+const LEGACY_PET_ID_MAP: Readonly<Record<string, PetId>> = {
+  crab: "fox",
+  dragon: "owl",
+  whale: "penguin",
+};
+
 const listeners = new Set<() => void>();
 let cachedSnapshot: PetPreferences | null = null;
 let cachedRaw: string | null | undefined;
 let storageListenerAttached = false;
 
-function isPetId(value: unknown): value is PetId {
-  return typeof value === "string" && PET_ID_SET.has(value);
+function normalizePetId(value: unknown): PetId | null {
+  if (typeof value !== "string") return null;
+  if (PET_ID_SET.has(value)) return value as PetId;
+  return LEGACY_PET_ID_MAP[value] ?? null;
 }
 
-function isPetMotionMode(value: unknown): value is PetMotionMode {
-  return value === "vivid" || value === "quiet" || value === "off";
+function normalizeActiveMode(value: unknown): ActivePetMotionMode | null {
+  if (value === "vivid" || value === "lively") return "vivid";
+  if (value === "quiet") return "quiet";
+  return null;
+}
+
+function normalizeMotionMode(value: unknown): PetMotionMode | null {
+  if (value === "off") return "off";
+  return normalizeActiveMode(value);
 }
 
 function readStorageRaw(): string | null {
@@ -48,14 +66,16 @@ function readStorageRaw(): string | null {
   }
 }
 
-function writeStorageRaw(serialized: string): void {
+function writeStorageRaw(serialized: string): boolean {
   if (typeof localStorage === "undefined") {
-    return;
+    return false;
   }
   try {
     localStorage.setItem(PET_PREFERENCES_STORAGE_KEY, serialized);
+    return true;
   } catch {
-    // Ignore storage quota or private browsing restrictions so in-memory state stays usable.
+    // Keep the in-memory snapshot usable when storage quota or private mode blocks writes.
+    return false;
   }
 }
 
@@ -66,14 +86,32 @@ function normalizeEnabledPets(raw: unknown): readonly PetId[] {
   const seen = new Set<PetId>();
   const normalized: PetId[] = [];
   for (const entry of raw) {
-    if (!isPetId(entry) || seen.has(entry)) continue;
-    seen.add(entry);
-    normalized.push(entry);
+    const mapped = normalizePetId(entry);
+    if (!mapped || seen.has(mapped)) continue;
+    seen.add(mapped);
+    normalized.push(mapped);
   }
   if (normalized.length === 0) {
     return DEFAULT_PET_PREFERENCES.enabledPets;
   }
   return Object.freeze(normalized);
+}
+
+export function sanitizePetPreferences(raw: unknown): PetPreferences {
+  if (typeof raw !== "object" || raw === null) {
+    return DEFAULT_PET_PREFERENCES;
+  }
+  const record = raw as Record<string, unknown>;
+  const mode = normalizeMotionMode(record.mode) ?? DEFAULT_PET_PREFERENCES.mode;
+  const storedLastActive = normalizeActiveMode(record.lastActiveMode);
+  const lastActiveMode: ActivePetMotionMode =
+    mode === "off" ? (storedLastActive ?? DEFAULT_PET_PREFERENCES.lastActiveMode) : mode;
+
+  return Object.freeze({
+    mode,
+    lastActiveMode,
+    enabledPets: normalizeEnabledPets(record.enabledPets),
+  });
 }
 
 export function parsePetPreferences(raw: string | null): PetPreferences {
@@ -82,14 +120,7 @@ export function parsePetPreferences(raw: string | null): PetPreferences {
   }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) {
-      return DEFAULT_PET_PREFERENCES;
-    }
-    const record = parsed as Record<string, unknown>;
-    return Object.freeze({
-      mode: isPetMotionMode(record.mode) ? record.mode : DEFAULT_PET_PREFERENCES.mode,
-      enabledPets: normalizeEnabledPets(record.enabledPets),
-    });
+    return sanitizePetPreferences(parsed);
   } catch {
     return DEFAULT_PET_PREFERENCES;
   }
@@ -149,24 +180,52 @@ export function usePetPreferences(): PetPreferences {
 }
 
 function commitPetPreferences(next: PetPreferences): PetPreferences {
+  const lastActiveMode: ActivePetMotionMode = next.mode === "off" ? next.lastActiveMode : next.mode;
   const frozen: PetPreferences = Object.freeze({
     mode: next.mode,
+    lastActiveMode,
     enabledPets: Object.freeze([...next.enabledPets]),
   });
   const serialized = JSON.stringify(frozen);
   cachedSnapshot = frozen;
-  cachedRaw = serialized;
-  writeStorageRaw(serialized);
+  const persisted = writeStorageRaw(serialized);
+  cachedRaw = persisted ? serialized : readStorageRaw();
   emitChange();
   return frozen;
 }
 
 export function setPetMotionMode(mode: PetMotionMode): PetPreferences {
   const current = getPetPreferencesSnapshot();
-  if (current.mode === mode) {
+  const nextLastActiveMode: ActivePetMotionMode = mode === "off" ? current.lastActiveMode : mode;
+  if (current.mode === mode && current.lastActiveMode === nextLastActiveMode) {
     return current;
   }
-  return commitPetPreferences({ ...current, mode });
+  return commitPetPreferences({
+    ...current,
+    mode,
+    lastActiveMode: nextLastActiveMode,
+  });
+}
+
+export function setPixelPetEnabled(enabled: boolean): PetPreferences {
+  const current = getPetPreferencesSnapshot();
+  if (enabled) {
+    if (current.mode !== "off") {
+      return current;
+    }
+    return commitPetPreferences({
+      ...current,
+      mode: current.lastActiveMode,
+    });
+  }
+  if (current.mode === "off") {
+    return current;
+  }
+  return commitPetPreferences({
+    ...current,
+    mode: "off",
+    lastActiveMode: current.mode,
+  });
 }
 
 export function setEnabledPets(petIds: readonly PetId[]): PetPreferences {
@@ -223,7 +282,7 @@ export function resolvePetFaction(input: {
     modelText.includes("opus") ||
     modelText.includes("haiku")
   ) {
-    return "crab";
+    return "fox";
   }
   if (
     modelText.includes("gemini") ||
@@ -246,7 +305,7 @@ export function resolvePetFaction(input: {
     modelText.includes("ollama") ||
     modelText.includes("custom")
   ) {
-    return "whale";
+    return "penguin";
   }
   if (
     modelText.includes("gpt") ||
@@ -255,12 +314,12 @@ export function resolvePetFaction(input: {
     modelText.includes("sol") ||
     /\bo[134](?:[-_.]|$)/.test(modelText)
   ) {
-    return "dragon";
+    return "owl";
   }
 
   const combinedProvider = `${providerText} ${instanceText}`;
   if (combinedProvider.includes("claude")) {
-    return "crab";
+    return "fox";
   }
   if (combinedProvider.includes("antigravity") || combinedProvider.includes("gemini")) {
     return "cat";
@@ -273,7 +332,7 @@ export function resolvePetFaction(input: {
     combinedProvider.includes("pi") ||
     combinedProvider.includes("muse")
   ) {
-    return "whale";
+    return "penguin";
   }
   if (
     combinedProvider.includes("codex") ||
@@ -284,10 +343,10 @@ export function resolvePetFaction(input: {
     combinedProvider.includes("fx") ||
     combinedProvider.includes("devin")
   ) {
-    return "dragon";
+    return "owl";
   }
 
-  return "whale";
+  return "penguin";
 }
 
 export function resolveOnDutyPetId(faction: PetId, enabledPets: readonly PetId[]): PetId {

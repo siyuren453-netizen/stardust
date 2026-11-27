@@ -41,7 +41,10 @@ const withTempHome = <A, E>(
           runningUnderArm64Translation: false,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: home })),
+            Layer.mergeAll(
+              NodeServices.layer,
+              DesktopConfig.layerTest({ STARDUST_CUSTOM_HOME: home }),
+            ),
           ),
         ),
       ),
@@ -78,10 +81,10 @@ describe("DesktopHomeOwner.readLiveHomeOwner", () => {
         owner,
         Option.some({ pid: process.pid, port: 3790, serverVersion: "1.2.3" }),
       );
-      assert.include(
-        DesktopHomeOwner.homeOwnedMessage(owner),
-        `PID ${process.pid}, port 3790, version 1.2.3`,
-      );
+      const message = DesktopHomeOwner.homeOwnedMessage(owner);
+      assert.include(message, `PID ${process.pid}, port 3790, version 1.2.3`);
+      assert.include(message, "STARDUST_CUSTOM_HOME");
+      assert.notInclude(message, "T3CODE_HOME");
     }),
   );
 

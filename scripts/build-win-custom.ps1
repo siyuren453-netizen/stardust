@@ -125,16 +125,24 @@ if ($Launch) {
     }
 
     Write-Host "[星尘自定版] 正在以独立数据目录启动..." -ForegroundColor Cyan
-    Write-Host "  T3CODE_HOME                 = $ResolvedHomeDir"
+    Write-Host "  STARDUST_CUSTOM_HOME         = $ResolvedHomeDir"
+    Write-Host "  T3CODE_HOME                  = <已清空，避免受宿主原版干扰>"
     Write-Host "  T3CODE_DESKTOP_USER_DATA_DIR = $ResolvedUserDataDir"
 
+    $PrevCustomHome = $env:STARDUST_CUSTOM_HOME
     $PrevT3Home = $env:T3CODE_HOME
     $PrevUserDataDir = $env:T3CODE_DESKTOP_USER_DATA_DIR
     try {
-        $env:T3CODE_HOME = $ResolvedHomeDir
+        $env:STARDUST_CUSTOM_HOME = $ResolvedHomeDir
+        Remove-Item Env:T3CODE_HOME -ErrorAction SilentlyContinue
         $env:T3CODE_DESKTOP_USER_DATA_DIR = $ResolvedUserDataDir
         Start-Process -FilePath $PortableExe -WorkingDirectory (Split-Path -Path $PortableExe -Parent)
     } finally {
+        if ($null -eq $PrevCustomHome) {
+            Remove-Item Env:STARDUST_CUSTOM_HOME -ErrorAction SilentlyContinue
+        } else {
+            $env:STARDUST_CUSTOM_HOME = $PrevCustomHome
+        }
         if ($null -eq $PrevT3Home) {
             Remove-Item Env:T3CODE_HOME -ErrorAction SilentlyContinue
         } else {

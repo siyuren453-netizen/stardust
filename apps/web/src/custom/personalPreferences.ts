@@ -23,8 +23,8 @@ export const DEFAULT_PERSONAL_PREFERENCES: PersonalPreferences = Object.freeze({
 });
 
 const listeners = new Set<() => void>();
-let cachedSnapshot: PersonalPreferences | null = null;
-let cachedRaw: string | null | undefined;
+let cachedPreferences: PersonalPreferences | null = null;
+let cachedStorageRaw: string | null | undefined;
 let quickPromptSequence = 0;
 let storageListenerAttached = false;
 
@@ -39,14 +39,16 @@ function readStorageRaw(): string | null {
   }
 }
 
-function writeStorageRaw(serialized: string): void {
+function writeStorageRaw(serialized: string): boolean {
   if (typeof localStorage === "undefined") {
-    return;
+    return false;
   }
   try {
     localStorage.setItem(PERSONAL_PREFERENCES_STORAGE_KEY, serialized);
+    return true;
   } catch {
-    // Ignore storage quota or private browsing errors so UI updates keep working in-memory.
+    // Keep the in-memory preferences authoritative when storage quota or private mode blocks writes.
+    return false;
   }
 }
 
@@ -66,6 +68,18 @@ function sanitizeQuickPrompt(entry: unknown, index: number): QuickPromptItem | n
   return { id, title, tag, content };
 }
 
+function normalizeQuickPrompts(entries: readonly unknown[]): readonly QuickPromptItem[] {
+  const seenIds = new Set<string>();
+  const normalized: QuickPromptItem[] = [];
+  for (const [index, entry] of entries.entries()) {
+    const item = sanitizeQuickPrompt(entry, index);
+    if (!item || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    normalized.push(item);
+  }
+  return normalized;
+}
+
 function parsePersonalPreferences(raw: string | null): PersonalPreferences {
   if (raw === null || raw.trim().length === 0) {
     return DEFAULT_PERSONAL_PREFERENCES;
@@ -76,18 +90,9 @@ function parsePersonalPreferences(raw: string | null): PersonalPreferences {
       return DEFAULT_PERSONAL_PREFERENCES;
     }
     const record = parsed as Record<string, unknown>;
-    let quickPrompts: readonly QuickPromptItem[] = DEFAULT_QUICK_PROMPTS;
-    if (Array.isArray(record.quickPrompts)) {
-      const seenIds = new Set<string>();
-      const normalized: QuickPromptItem[] = [];
-      for (const [index, entry] of record.quickPrompts.entries()) {
-        const item = sanitizeQuickPrompt(entry, index);
-        if (!item || seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-        normalized.push(item);
-      }
-      quickPrompts = normalized;
-    }
+    const quickPrompts: readonly QuickPromptItem[] = Array.isArray(record.quickPrompts)
+      ? normalizeQuickPrompts(record.quickPrompts)
+      : DEFAULT_QUICK_PROMPTS;
     return {
       compactSidebar:
         typeof record.compactSidebar === "boolean"
@@ -122,12 +127,12 @@ function handleStorageEvent(event: StorageEvent): void {
   if (event.key !== null && event.key !== PERSONAL_PREFERENCES_STORAGE_KEY) {
     return;
   }
-  const nextRaw = event.newValue ?? readStorageRaw();
-  if (nextRaw === cachedRaw && cachedSnapshot !== null) {
+  const nextRaw = event.key === null ? readStorageRaw() : event.newValue;
+  if (nextRaw === cachedStorageRaw && cachedPreferences !== null) {
     return;
   }
-  cachedRaw = nextRaw;
-  cachedSnapshot = parsePersonalPreferences(nextRaw);
+  cachedStorageRaw = nextRaw;
+  cachedPreferences = parsePersonalPreferences(nextRaw);
   emitChange();
 }
 
@@ -140,13 +145,13 @@ function ensureStorageListener(): void {
 }
 
 export function getPersonalPreferencesSnapshot(): PersonalPreferences {
-  const raw = readStorageRaw();
-  if (cachedSnapshot !== null && raw === cachedRaw) {
-    return cachedSnapshot;
+  if (cachedPreferences !== null) {
+    return cachedPreferences;
   }
-  cachedRaw = raw;
-  cachedSnapshot = parsePersonalPreferences(raw);
-  return cachedSnapshot;
+  const raw = readStorageRaw();
+  cachedStorageRaw = raw;
+  cachedPreferences = parsePersonalPreferences(raw);
+  return cachedPreferences;
 }
 
 export function subscribePersonalPreferences(listener: () => void): () => void {
@@ -167,9 +172,10 @@ export function usePersonalPreferences(): PersonalPreferences {
 
 function commitPersonalPreferences(next: PersonalPreferences): PersonalPreferences {
   const serialized = JSON.stringify(next);
-  cachedSnapshot = next;
-  cachedRaw = serialized;
-  writeStorageRaw(serialized);
+  cachedPreferences = next;
+  if (writeStorageRaw(serialized)) {
+    cachedStorageRaw = serialized;
+  }
   emitChange();
   return next;
 }
@@ -306,6 +312,17 @@ export function resetQuickPrompts(): readonly QuickPromptItem[] {
   return next.quickPrompts;
 }
 
+export function restoreQuickPrompts(
+  prompts: readonly QuickPromptItem[],
+): readonly QuickPromptItem[] {
+  const current = getPersonalPreferencesSnapshot();
+  const next = commitPersonalPreferences({
+    ...current,
+    quickPrompts: normalizeQuickPrompts(prompts),
+  });
+  return next.quickPrompts;
+}
+
 export function appendPromptText(existing: string, snippet: string): string {
   const normalizedSnippet = snippet.trim();
   if (normalizedSnippet.length === 0) {
@@ -318,6 +335,6 @@ export function appendPromptText(existing: string, snippet: string): string {
 }
 
 export function __resetPersonalPreferencesCacheForTests(): void {
-  cachedSnapshot = null;
-  cachedRaw = undefined;
+  cachedPreferences = null;
+  cachedStorageRaw = undefined;
 }

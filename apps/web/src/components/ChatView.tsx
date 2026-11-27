@@ -4056,15 +4056,15 @@ export default function ChatView(props: ChatViewProps) {
 
                     <div className="relative">
                       {composerMounted && (taskTrail || !isDraftHeroState) ? (
-                        <div
-                          inert={queuedRunEdit.isSaving}
-                          className={
-                            dockedWork
-                              ? "bg-background [html[data-theme-id]_&]:bg-(--app-theme-canvas)"
-                              : undefined
-                          }
-                        >
-                          {dockedWork ? <ThreadNowLine item={dockedWork} /> : null}
+                        <div inert={queuedRunEdit.isSaving}>
+                          {dockedWork ? (
+                            <div
+                              data-docked-work-surface="true"
+                              className="surface-glass mx-auto mb-1.5 w-full max-w-(--chat-content-max-width) rounded-xl border border-border/45 px-2.5 py-1.5 [&_[data-thread-now-line]]:px-0 [&_[data-thread-now-line]]:pb-0"
+                            >
+                              <ThreadNowLine item={dockedWork} />
+                            </div>
+                          ) : null}
                           <ComposerFloatAnchor
                             scrollToEnd={
                               !isDraftHeroState ? (

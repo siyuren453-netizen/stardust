@@ -1,3 +1,4 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -35,7 +36,9 @@ export type ActiveThreadStatusInput = Pick<
   | "runtime"
 >;
 
-export interface ClassifiedActiveThread<T extends ActiveThreadStatusInput = EnvironmentThreadShell> {
+export interface ClassifiedActiveThread<
+  T extends ActiveThreadStatusInput = EnvironmentThreadShell,
+> {
   readonly thread: T;
   readonly status: PersonalThreadStatus;
 }
@@ -110,6 +113,83 @@ export function classifyPersonalActiveThread(
 
 export function isPersonalActiveThread(thread: ActiveThreadStatusInput): boolean {
   return classifyPersonalActiveThread(thread) !== null;
+}
+
+export type ActiveThreadHierarchyInput = ActiveThreadStatusInput & {
+  readonly lineage?:
+    | Pick<
+        EnvironmentThreadShell["lineage"],
+        "relationshipToParent" | "parentThreadId" | "sideChat" | "workflowStep"
+      >
+    | null
+    | undefined;
+  readonly delegatedFrom?:
+    | Pick<NonNullable<EnvironmentThreadShell["delegatedFrom"]>, "environmentId" | "threadId">
+    | null
+    | undefined;
+};
+
+function resolveHiddenParentKey(thread: ActiveThreadHierarchyInput): string | null {
+  const lineage = thread.lineage;
+  if (
+    lineage &&
+    lineage.parentThreadId !== null &&
+    (lineage.relationshipToParent === "subagent" ||
+      lineage.sideChat === true ||
+      lineage.workflowStep === true)
+  ) {
+    return scopedThreadKey(scopeThreadRef(thread.environmentId, lineage.parentThreadId));
+  }
+  if (thread.delegatedFrom != null) {
+    return scopedThreadKey(
+      scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId),
+    );
+  }
+  return null;
+}
+
+/**
+ * Keys of threads that are personally active, plus any non-deleted ancestor chain
+ * hosting an active subagent, side chat, workflow step, or delegated task so
+ * filtering to active threads never hides active child work under an idle parent.
+ */
+export function collectPersonalActiveThreadKeys<T extends ActiveThreadHierarchyInput>(
+  threads: readonly T[],
+): ReadonlySet<string> {
+  const byKey = new Map<string, T>();
+  for (const thread of threads) {
+    if (thread.deletedAt != null) continue;
+    byKey.set(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), thread);
+  }
+
+  const activeKeys = new Set<string>();
+  for (const [key, thread] of byKey) {
+    if (!isPersonalActiveThread(thread)) continue;
+    activeKeys.add(key);
+
+    const visited = new Set<string>([key]);
+    let cursor: T | undefined = thread;
+    while (cursor !== undefined) {
+      const parentKey = resolveHiddenParentKey(cursor);
+      if (parentKey === null || visited.has(parentKey)) break;
+      const parent = byKey.get(parentKey);
+      if (parent === undefined) break;
+      visited.add(parentKey);
+      activeKeys.add(parentKey);
+      cursor = parent;
+    }
+  }
+
+  return activeKeys;
+}
+
+export function filterPersonalActiveThreads<T extends ActiveThreadHierarchyInput>(
+  threads: readonly T[],
+): T[] {
+  const activeKeys = collectPersonalActiveThreadKeys(threads);
+  return threads.filter((thread) =>
+    activeKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+  );
 }
 
 function compareByRecentUpdate<T extends ActiveThreadStatusInput>(

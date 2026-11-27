@@ -6,7 +6,7 @@ const bundledVersion = import.meta.env.APP_VERSION ?? "";
 export const COMMUNITY_BASE_TAG = /^[1-9]\d*\.\d+\.\d+$/.test(bundledVersion)
   ? `v${bundledVersion}`
   : "v1.2.4";
-export const COMMUNITY_REPOSITORY = "zds-xiaoxin/stardust";
+export const COMMUNITY_REPOSITORY = "siyuren453-netizen/stardust";
 export const COMMUNITY_RELEASES_URL = `https://github.com/${COMMUNITY_REPOSITORY}/releases`;
 export const COMMUNITY_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export type CommunityUpdateMode = "standard" | "custom";
