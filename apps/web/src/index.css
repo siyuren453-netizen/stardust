@@ -574,6 +574,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@utility panoramic-graph {
+  background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
+  background-size: calc(var(--spacing) * 5) calc(var(--spacing) * 5);
+}
+
 @utility topbar-scroll-fade {
   -webkit-mask-image:
     linear-gradient(

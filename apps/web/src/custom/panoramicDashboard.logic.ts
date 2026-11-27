@@ -63,13 +63,18 @@ export interface PanoramicThreadNode<T extends PanoramicThreadInput = Environmen
   readonly effectiveUpdatedAtMs: number;
   readonly children: readonly PanoramicThreadNode<T>[];
   readonly descendantCounts: PanoramicDescendantCounts;
-  readonly hasActiveDescendant: boolean;
 }
 
 export interface PanoramicProjectOption {
   readonly key: string;
   readonly title: string;
   readonly count: number;
+}
+
+export interface PanoramicRootGroup<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly key: string;
+  readonly title: string | null;
+  readonly roots: readonly PanoramicThreadNode<T>[];
 }
 
 export interface PanoramicDashboardResult<T extends PanoramicThreadInput = EnvironmentThreadShell> {
@@ -196,11 +201,7 @@ function matchesSingleThread<T extends PanoramicThreadInput>(
     readonly projectTitle: string | null;
   },
   normalizedQuery: string,
-  projectKeyFilter: string | null,
 ): boolean {
-  if (projectKeyFilter !== null && node.projectKey !== projectKeyFilter) {
-    return false;
-  }
   if (normalizedQuery.length === 0) return true;
   const haystacks = [
     node.thread.title,
@@ -311,7 +312,8 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
 
   if (viewMode === "flat") {
     for (const item of visibleByKey.values()) {
-      if (!matchesSingleThread(item, normalizedQuery, projectKeyFilter)) continue;
+      if (projectKeyFilter !== null && item.projectKey !== projectKeyFilter) continue;
+      if (!matchesSingleThread(item, normalizedQuery)) continue;
       const parentItem = item.parentKey ? visibleByKey.get(item.parentKey) : undefined;
       const node: PanoramicThreadNode<T> = {
         key: item.key,
@@ -324,7 +326,6 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
         effectiveUpdatedAtMs: item.updatedAtMs,
         children: [],
         descendantCounts: EMPTY_DESCENDANT_COUNTS,
-        hasActiveDescendant: false,
       };
       columnsMutable[node.effectiveColumn].push(node);
     }
@@ -391,26 +392,22 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
   const buildNode = (
     item: BaseItem,
     parentTitle: string | null,
-    ancestorMatched: boolean,
+    ancestorMatchesQuery: boolean,
   ): PanoramicThreadNode<T> | null => {
-    const selfMatches = matchesSingleThread(item, normalizedQuery, projectKeyFilter);
-    const keepWholeSubtree =
-      (normalizedQuery.length === 0 && projectKeyFilter === null) || ancestorMatched || selfMatches;
+    const branchMatchesQuery = ancestorMatchesQuery || matchesSingleThread(item, normalizedQuery);
+    const keepSelf =
+      branchMatchesQuery && (projectKeyFilter === null || item.projectKey === projectKeyFilter);
 
     const rawChildren = childrenByParent.get(item.key) ?? [];
     const builtChildren: PanoramicThreadNode<T>[] = [];
     for (const child of rawChildren) {
-      const childNode = buildNode(
-        child,
-        item.thread.title.trim() || null,
-        ancestorMatched || selfMatches,
-      );
+      const childNode = buildNode(child, item.thread.title.trim() || null, branchMatchesQuery);
       if (childNode !== null) {
         builtChildren.push(childNode);
       }
     }
 
-    if (!keepWholeSubtree && builtChildren.length === 0) {
+    if (!keepSelf && builtChildren.length === 0) {
       return null;
     }
 
@@ -449,8 +446,6 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
       effectiveUpdatedAtMs: maxUpdatedAtMs,
       children: sortedChildren,
       descendantCounts,
-      hasActiveDescendant:
-        descendantCounts.running > 0 || descendantCounts.needsYou > 0 || descendantCounts.error > 0,
     };
   };
 
@@ -484,6 +479,26 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
     totalFilteredThreads,
     projectOptions,
   };
+}
+
+export function groupPanoramicRoots<T extends PanoramicThreadInput>(
+  columns: PanoramicDashboardResult<T>["columns"],
+): readonly PanoramicRootGroup<T>[] {
+  const groups = new Map<string, PanoramicRootGroup<T> & { roots: PanoramicThreadNode<T>[] }>();
+  for (const column of PANORAMIC_COLUMN_ORDER) {
+    for (const node of columns[column]) {
+      const group = groups.get(node.projectKey);
+      if (group) group.roots.push(node);
+      else {
+        groups.set(node.projectKey, {
+          key: node.projectKey,
+          title: node.projectTitle,
+          roots: [node],
+        });
+      }
+    }
+  }
+  return [...groups.values()];
 }
 
 export type PanoramicQuotaTone = "healthy" | "warning" | "danger";

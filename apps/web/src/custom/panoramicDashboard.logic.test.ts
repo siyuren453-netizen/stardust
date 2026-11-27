@@ -17,6 +17,7 @@ import {
   classifyPanoramicThreadStatus,
   dispatchOpenInSplitEvent,
   formatCompactRelativeTime,
+  groupPanoramicRoots,
   type PanoramicThreadInput,
 } from "./panoramicDashboard.logic";
 
@@ -246,6 +247,84 @@ describe("panoramicDashboard.logic", () => {
       otherProjectThread.id,
     ]);
     expect(projectResult.projectOptions).toHaveLength(2);
+  });
+
+  it("groups three dispatched children under their parent even when that parent is outside the project filter", () => {
+    const parent = makeThread({ id: ThreadId.make("dispatch-parent"), title: "审查问题清单" });
+    const remote = EnvironmentId.make("env-remote");
+    const remoteProject = { ...PROJECTS[1]!, environmentId: remote };
+    const sameIdInRemote = makeThread({ ...parent, environmentId: remote, title: "无关会话" });
+    const localProject = PROJECTS[0]!;
+    const children = ["发版检查", "切号衔接", "修复提示词"].map((title, index) =>
+      makeThread({
+        id: ThreadId.make(`thread:delegated-task:${index}`),
+        title,
+        runtime: makeRuntime("running"),
+        lineage: { parentThreadId: parent.id, relationshipToParent: "subagent" },
+      }),
+    );
+    const linkedChild = makeThread({
+      id: ThreadId.make("linked-task"),
+      environmentId: remote,
+      projectId: remoteProject.id,
+      title: "联机任务",
+      hasPendingApprovals: true,
+      delegatedFrom: { environmentId: parent.environmentId, threadId: parent.id },
+    });
+    const threads = [sameIdInRemote, ...children, linkedChild, parent];
+    const projects = [localProject, { ...localProject, environmentId: remote }, remoteProject];
+    const result = buildPanoramicDashboard({ threads, projects });
+    expect(result.columns.needs_you[0]?.children.map(({ thread }) => thread)).toEqual([
+      linkedChild,
+      ...children,
+    ]);
+    expect(result.columns.done[0]?.thread).toBe(sameIdInRemote);
+    const missingParent = buildPanoramicDashboard({
+      threads: [sameIdInRemote, ...children, linkedChild],
+      projects,
+    });
+    expect(missingParent.columns.running.map(({ thread }) => thread)).toEqual(children);
+    expect(missingParent.columns.needs_you[0]?.thread).toBe(linkedChild);
+    expect(missingParent.columns.done[0]?.children).toEqual([]);
+
+    const statusBoard = buildPanoramicDashboard({ threads, projects, viewMode: "flat" });
+    expect(statusBoard.columns.needs_you[0]).toMatchObject({
+      thread: linkedChild,
+      parentTitle: parent.title,
+      ownStatus: { labelKey: "Needs approval" },
+    });
+    const filtered = buildPanoramicDashboard({
+      threads,
+      projects,
+      query: parent.title,
+      projectKey: `${remote}:${remoteProject.id}`,
+    });
+    expect(filtered.columns.needs_you[0]?.thread).toBe(parent);
+    expect(filtered.columns.needs_you[0]?.children.map(({ thread }) => thread)).toEqual([
+      linkedChild,
+    ]);
+    expect(filtered.totalFilteredThreads).toBe(2);
+    expect(
+      groupPanoramicRoots(result.columns).map(({ roots }) => roots.map(({ thread }) => thread)),
+    ).toEqual([[parent], [sameIdInRemote]]);
+  });
+
+  it("keeps children outside the selected project out of a matching parent's branch", () => {
+    const parent = makeThread({ id: ThreadId.make("parent"), title: "总任务" });
+    const child = makeThread({
+      id: ThreadId.make("child"),
+      projectId: ProjectId.make("proj-beta"),
+      lineage: { parentThreadId: parent.id, relationshipToParent: "subagent" },
+      runtime: makeRuntime("running"),
+    });
+    const result = buildPanoramicDashboard({
+      threads: [parent, child],
+      projects: PROJECTS,
+      projectKey: `${parent.environmentId}:${parent.projectId}`,
+    });
+    expect(result.columns.done[0]?.thread).toBe(parent);
+    expect(result.columns.done[0]?.children).toEqual([]);
+    expect(result.totalFilteredThreads).toBe(1);
   });
 
   it("summarizes multi-account quota windows sorted by tightest remaining percentage", () => {
