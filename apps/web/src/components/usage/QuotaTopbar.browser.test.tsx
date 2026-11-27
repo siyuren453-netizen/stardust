@@ -409,7 +409,7 @@ it("tells two logins of one driver apart, follows the open thread's login and fa
   expect(chips().map((chip) => chip.getAttribute("data-quota-id"))).toEqual(["pro2"]);
 });
 
-it("implements V9 Plan A Apple quiet mode, focused-row switch, and active-chip toggle close", async () => {
+it("keeps Claude's balance visible in Apple mode and switches the focused row", async () => {
   await page.viewport(1280, 720);
   const v9Accounts: readonly QuotaAccount[] = [
     {
@@ -466,7 +466,7 @@ it("implements V9 Plan A Apple quiet mode, focused-row switch, and active-chip t
     const codexVal = codexChip.querySelector<HTMLElement>('[class*="quota-chip-value"]')!;
     const claudeVal = claudeChip.querySelector<HTMLElement>('[class*="quota-chip-value"]')!;
     expect(getComputedStyle(codexVal).display).not.toBe("none");
-    expect(getComputedStyle(claudeVal).display).toBe("none");
+    expect(getComputedStyle(claudeVal).display).not.toBe("none");
 
     codexChip.click();
     const popup = await vi.waitFor(() => {
@@ -569,7 +569,9 @@ it("opens the Codex pool from the two-window chip and keeps the narrow quota ent
   await expect.element(screen.getByText("Standby account", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await screen.rerender(view(320));
+  await expect.element(pool).toBeVisible();
   await screen.getByRole("button", { name: "View quotas" }).click();
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Codex smart account pool", exact: true }).click();
   await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
 });
