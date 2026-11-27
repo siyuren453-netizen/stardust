@@ -284,7 +284,6 @@ import {
 } from "../logicalProject";
 import type { SidebarThreadSummary } from "../types";
 import {
-  buildPhysicalToLogicalProjectKeyMap,
   buildSidebarProjectSnapshots,
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
@@ -3968,7 +3967,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                     ) : null}
                     {projectSections.recent.length > 0 || !activeOnlyFilter ? (
                       <ProjectListSection
-                        label={uiText("Latest")}
+                        label={uiText("Recent projects")}
                         projects={projectSections.recent}
                       >
                         <SidebarMenu ref={attachProjectListAutoAnimateRef}>
@@ -4162,29 +4161,16 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       ],
     });
   })();
-  // Build a mapping from physical project key → logical project key for
-  // cross-environment grouping.  Projects that share a repositoryIdentity
-  // canonicalKey are treated as one logical project in the sidebar.
-  const physicalToLogicalKey = (() => {
-    return buildPhysicalToLogicalProjectKeyMap({
-      projects: orderedProjects,
-      workspaceCollections: true,
-      legacyCategoryRules: categorySettings.legacyRules,
-      settings: projectGroupingSettings,
-      primaryEnvironmentId,
-    });
-  })();
-  const projectPhysicalKeyByScopedRef = (() =>
-    new Map(
-      orderedProjects.map((project) => [
-        scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
-        derivePhysicalProjectKey(project),
-      ]),
-    ))();
+  const storedGrouping = useSidebarGrouping();
+  const sidebarGrouping =
+    categorySettings.preset === "project" && storedGrouping === "category"
+      ? "project"
+      : storedGrouping;
+  const useWorkspaceCollections = sidebarGrouping !== "project";
   const sidebarProjects = (() => {
     return buildSidebarProjectSnapshots({
       projects: orderedProjects,
-      workspaceCollections: true,
+      workspaceCollections: useWorkspaceCollections,
       legacyCategoryRules: categorySettings.legacyRules,
       settings: projectGroupingSettings,
       primaryEnvironmentId,
@@ -4195,6 +4181,12 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   })();
   const sidebarProjectByKey = (() =>
     new Map(sidebarProjects.map((project) => [project.projectKey, project] as const)))();
+  const projectKeyByScopedRef = (() =>
+    new Map(
+      sidebarProjects.flatMap((group) =>
+        group.memberProjectRefs.map((ref) => [scopedProjectKey(ref), group.projectKey] as const),
+      ),
+    ))();
   const sidebarThreadByKey = (() =>
     new Map(
       sidebarThreads.map(
@@ -4207,11 +4199,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   const threadsByProjectKey = (() => {
     const next = new Map<string, SidebarThreadSummary[]>();
     for (const thread of sidebarThreads) {
-      const physicalKey =
-        projectPhysicalKeyByScopedRef.get(
-          scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ) ?? scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
-      const logicalKey = physicalToLogicalKey.get(physicalKey) ?? physicalKey;
+      const refKey = scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
+      const logicalKey = projectKeyByScopedRef.get(refKey) ?? refKey;
       const existing = next.get(logicalKey);
       if (existing) {
         existing.push(thread);
@@ -4318,13 +4307,10 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       id: project.projectKey,
     }));
     const sortableThreads = visibleThreads.map((thread) => {
-      const physicalKey =
-        projectPhysicalKeyByScopedRef.get(
-          scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
-        ) ?? scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
+      const refKey = scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
       return {
         ...thread,
-        projectId: (physicalToLogicalKey.get(physicalKey) ?? physicalKey) as ProjectId,
+        projectId: (projectKeyByScopedRef.get(refKey) ?? refKey) as ProjectId,
       };
     });
     return sortProjectsForSidebar(
@@ -4343,27 +4329,19 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   const providerConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const placements = useThreadPlacementStore((state) => state.placements);
   const allProviderSortedProjects = (() =>
-    groupSidebarWithSubtasks(
-      ungroupedSortedProjects,
-      sidebarThreads,
-      providerConfigs,
-      placements,
-      categorySettings.legacyRules,
-    ))();
+    groupSidebarWithSubtasks(ungroupedSortedProjects, sidebarThreads, providerConfigs, placements, {
+      legacyRules: categorySettings.legacyRules,
+      groupAutomation: useWorkspaceCollections,
+    }))();
   const providerSortedProjects = activeOnlyFilter
     ? groupSidebarWithSubtasks(
         ungroupedSortedProjects,
         activeFilteredThreads,
         providerConfigs,
         placements,
-        categorySettings.legacyRules,
+        { legacyRules: categorySettings.legacyRules, groupAutomation: useWorkspaceCollections },
       ).filter((project) => (project.providerThreadKeys?.size ?? 0) > 0)
     : allProviderSortedProjects;
-  const storedGrouping = useSidebarGrouping();
-  const sidebarGrouping =
-    categorySettings.preset === "project" && storedGrouping === "category"
-      ? "project"
-      : storedGrouping;
   const pinnedProjects = usePinnedProjects();
   const isManualProjectSorting = sidebarProjectSortOrder === "manual";
   // Project rows only age out by the clock, so a slow tick is enough to move one into "more".

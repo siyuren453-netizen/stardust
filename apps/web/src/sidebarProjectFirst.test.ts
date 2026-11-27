@@ -25,10 +25,11 @@ const snap = (displayName: string, extra: Partial<SidebarProjectSnapshot> = {}) 
 const names = (list: SidebarProjectSnapshot[]) => list.map((project) => project.displayName);
 
 describe("preferences", () => {
-  it("defaults to category grouping and keeps explicit project or model choices", () => {
+  it("defaults to project grouping and keeps explicit category or model choices", () => {
     using _locale = testUiLocale("zh-CN");
-    expect(parseSidebarGrouping(null)).toBe("category");
-    expect(parseSidebarGrouping("garbage")).toBe("category");
+    expect(parseSidebarGrouping(null)).toBe("project");
+    expect(parseSidebarGrouping("garbage")).toBe("project");
+    expect(parseSidebarGrouping("category")).toBe("category");
     expect(parseSidebarGrouping("project")).toBe("project");
     expect(parseSidebarGrouping("model")).toBe("model");
   });

@@ -1408,7 +1408,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      !activeOnlyFilter && (scopedProjectGroups.length > 0 || (group.pinned && !group.archived)),
+      !activeOnlyFilter && (scopedProjectGroups.length > 0 || !group.archived),
     activeOnlyFilter,
   });
 

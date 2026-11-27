@@ -105,10 +105,10 @@ export function groupSidebarWithSubtasks(
   threads: readonly SidebarThreadSummary[],
   configs: Parameters<typeof groupSidebarByProvider>[2],
   placements: ThreadPlacements,
-  legacy?: Parameters<typeof groupSidebarByProvider>[4],
+  options?: Parameters<typeof groupSidebarByProvider>[4],
 ) {
   const tree = buildSubtaskTree(threads);
-  return groupSidebarByProvider(projects, tree.roots, configs, placements, legacy).map(
+  return groupSidebarByProvider(projects, tree.roots, configs, placements, options).map(
     (project) => {
       const keys = new Set(project.providerThreadKeys);
       for (const thread of threads)

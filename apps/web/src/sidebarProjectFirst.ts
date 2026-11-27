@@ -9,7 +9,6 @@ export interface PinnedProject {
   readonly at: number;
 }
 
-// v2: the category view became the default; the v1 project/model choice is not carried over.
 const SIDEBAR_GROUPING_STORAGE_KEY = "t3code:sidebar-grouping:v2";
 const SIDEBAR_PINNED_STORAGE_KEY = "t3code:sidebar-pinned-projects:v1";
 /** Marks a merged project row: threads from every model, instead of one model's slice. */
@@ -21,7 +20,7 @@ export function isProjectFirst(project: Pick<SidebarProjectSnapshot, "providerLa
 }
 
 export function parseSidebarGrouping(raw: string | null): SidebarGrouping {
-  return raw === "model" ? "model" : raw === "project" ? "project" : "category";
+  return raw === "model" || raw === "category" ? raw : "project";
 }
 
 export function parsePinnedProjects(raw: string | null): readonly PinnedProject[] {
@@ -181,7 +180,7 @@ export function useSidebarGrouping(): SidebarGrouping {
   return useSyncExternalStore(
     subscribe,
     () => parseSidebarGrouping(readItem(SIDEBAR_GROUPING_STORAGE_KEY)),
-    () => "category",
+    () => parseSidebarGrouping(null),
   );
 }
 export function setSidebarGrouping(grouping: SidebarGrouping) {

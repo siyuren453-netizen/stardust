@@ -4,12 +4,14 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import { buildWorkspaceCollections } from "./workspaceCollections";
 import {
   buildSidebarProjectSnapshots,
+  buildSidebarProjectPickerEntries,
   buildPhysicalToLogicalProjectKeyMap,
   getSidebarProjectSettingsKey,
   resolveSidebarProjectScopeKey,
 } from "./sidebarProjectGrouping";
 import { derivePhysicalProjectKey, deriveLogicalProjectKeyFromSettings } from "./logicalProject";
 import { groupSidebarByProvider } from "./sidebarProviderGrouping";
+import { mergeSnapshotsByProject } from "./sidebarProjectFirst";
 import { recentProjectRecords } from "./recentProjectRecords";
 import type { Project, SidebarThreadSummary } from "./types";
 const env = EnvironmentId.make("local");
@@ -179,6 +181,44 @@ describe("workspace collections and recent projects", () => {
     expect(all).toHaveLength(3);
     expect(new Set(all).size).toBe(3);
     expect(recentProjectRecords(groups, threads).map((r) => r.thread.id)).toEqual(["research"]);
+  });
+  it("keeps independently added projects, empty projects and automation in their real folders", () => {
+    const remote = EnvironmentId.make("remote");
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/stardust",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/stardust.git",
+      },
+    };
+    const localProject = { ...project("stardust", "D:/ai/stardust"), repositoryIdentity };
+    const remoteCopy = { ...project("stardust", "/work/stardust", remote), repositoryIdentity };
+    const empty = project("new-project", "D:/ai/new-project");
+    const projects = buildSidebarProjectSnapshots({
+      projects: [localProject, remoteCopy, empty],
+      settings,
+      primaryEnvironmentId: env,
+      resolveEnvironmentLabel: () => null,
+    });
+    const threads = [
+      thread("work", "stardust", "2026-10-04T00:00:00Z"),
+      {
+        ...thread("review", "stardust", "2026-10-04T00:00:00Z", "自动审批记录"),
+        environmentId: remote,
+      },
+    ];
+    const folders = mergeSnapshotsByProject(
+      groupSidebarByProvider(projects, threads, new Map(), {}, { groupAutomation: false }),
+    );
+    expect(folders.map((folder) => folder.displayName)).toEqual(["stardust", "new-project"]);
+    expect(folders[0]?.environmentPresence).toBe("mixed");
+    expect(folders[0]?.providerThreadKeys?.size).toBe(2);
+    expect(folders[1]?.providerThreadKeys?.size).toBe(0);
+    expect(
+      buildSidebarProjectPickerEntries({ groups: folders, preferredProjectRef: null })[1]
+        ?.targetProject.id,
+    ).toBe(empty.id);
   });
   it("uses actual conversations for recent projects, not rename/import timestamps, with one entry per collection", () => {
     using _locale = testUiLocale("zh-CN");

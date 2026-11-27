@@ -48,8 +48,12 @@ export function groupSidebarByProvider(
     Partial<Pick<SidebarThreadSummary, "title">>)[],
   configs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "settings">>,
   placements: ThreadPlacements = {},
-  legacy?: SidebarCategorySettings["legacyRules"],
+  options?: {
+    legacyRules?: SidebarCategorySettings["legacyRules"];
+    groupAutomation?: boolean;
+  },
 ): SidebarProjectSnapshot[] {
+  const groupAutomation = options?.groupAutomation ?? true;
   const projectByKey = new Map(projects.map((project) => [project.projectKey, project]));
   const placementFor = (thread: (typeof threads)[number]) => {
     const target = projectByKey.get(
@@ -119,17 +123,20 @@ export function groupSidebarByProvider(
         ? target.projectKey === project.projectKey
         : members.has(JSON.stringify([thread.environmentId, thread.projectId]));
     });
+    const isAutomationCollection =
+      groupAutomation && secondaryCollectionRank(project.displayName) === 1;
     const projectThreads = allProjectThreads.filter((thread) => {
       if (
-        secondaryCollectionRank(project.displayName) === 1 ||
-        (!placementFor(thread) && isAutomationThread(thread, legacy))
+        groupAutomation &&
+        (isAutomationCollection ||
+          (!placementFor(thread) && isAutomationThread(thread, options?.legacyRules)))
       ) {
         collectAutomation(project, thread);
         return false;
       }
       return true;
     });
-    if (secondaryCollectionRank(project.displayName) === 1) continue;
+    if (isAutomationCollection) continue;
     const byProvider = new Map<string, Array<(typeof threads)[number]>>();
     for (const thread of projectThreads) {
       const label = resolveLabel(thread.environmentId, thread.modelSelection);
