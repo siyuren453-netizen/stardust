@@ -126,6 +126,35 @@ export function allocatedBytesForStat(st: {
 export const windowsTrashRoot = (stateDir: string): string =>
   NodePath.join(stateDir, "storage-tidy", "trash");
 
+export const WINDOWS_LOCAL_TRASH = ".t3-storage-tidy-trash";
+export const windowsLocalTrashRoot = (path: string): string =>
+  NodePath.join(NodePath.dirname(path), WINDOWS_LOCAL_TRASH);
+
+export async function isCanonicalDirectory(path: string, dev?: number): Promise<boolean> {
+  if (!NodePath.isAbsolute(path)) return false;
+  try {
+    const st = await NodeFSP.lstat(path);
+    return (
+      st.isDirectory() &&
+      !st.isSymbolicLink() &&
+      (dev === undefined || st.dev === dev) &&
+      normalizePathForCompare(await NodeFSP.realpath(path)) === normalizePathForCompare(path)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function ensureTrashDirectory(parent: string, names: string[], dev: number) {
+  if (!(await isCanonicalDirectory(parent, dev))) return null;
+  for (const name of names) {
+    parent = NodePath.join(parent, name);
+    await NodeFSP.mkdir(parent, { mode: 0o700 }).catch(() => undefined);
+    if (!(await isCanonicalDirectory(parent, dev))) return null;
+  }
+  return parent;
+}
+
 export type Measure = {
   bytes: number;
   files: number;
@@ -190,6 +219,8 @@ export async function measureTree(root: string, options: MeasureOptions): Promis
     }
     measure.bytes += allocatedBytesForStat(st);
     const names = await NodeFSP.readdir(current.path);
+    if (names.some((name) => name.toLowerCase() === WINDOWS_LOCAL_TRASH))
+      throw new TidyGuardError("outside-allowed-roots");
     if (names.length + nodes > options.maxNodes) throw new TidyGuardError("scan-budget");
     for (let start = 0; start < names.length; start += 256) {
       const chunk = names.slice(start, start + 256);
@@ -211,7 +242,7 @@ export async function measureTree(root: string, options: MeasureOptions): Promis
 /** Re-checks one path right before it is touched. */
 export async function verifyForRemoval(
   path: string,
-  stamp: { readonly latest: number },
+  stamp: { readonly latest: number; readonly dev: number },
   allowedRoots: ReadonlyArray<string>,
   options: MeasureOptions,
 ): Promise<Measure> {
@@ -222,7 +253,10 @@ export async function verifyForRemoval(
     throw new TidyGuardError("path-invalid");
   if (isProtectedSystemPath(path) || !allowedRoots.some((root) => isInside(path, root)))
     throw new TidyGuardError("outside-allowed-roots");
+  if (path.split(/[\\/]/).some((name) => name.toLowerCase() === WINDOWS_LOCAL_TRASH))
+    throw new TidyGuardError("outside-allowed-roots");
   const measure = await measureTree(path, options);
+  if (measure.dev !== stamp.dev) throw new TidyGuardError("cross-volume");
   if (measure.latest > stamp.latest) throw new TidyGuardError("changed-since-scan");
   if (options.now() - measure.latest < IN_USE_WINDOW_MS) throw new TidyGuardError("in-use");
   return measure;
@@ -236,18 +270,21 @@ export async function trashDirectoryFor(
   path: string,
   home: string,
   uid: number | null,
-  options?: { readonly platform?: NodeJS.Platform; readonly stateDir?: string },
+  options?: {
+    readonly platform?: NodeJS.Platform;
+    readonly stateDir?: string;
+    readonly dev?: number;
+  },
 ): Promise<string> {
   if (options?.platform === "win32") {
-    const candidate = options.stateDir
-      ? windowsTrashRoot(options.stateDir)
-      : NodePath.join(home, ".t3-trash");
-    await NodeFSP.mkdir(candidate, { recursive: true });
-    const st = await NodeFSP.lstat(candidate).catch(() => null);
-    if (!st || !st.isDirectory() || st.isSymbolicLink()) {
-      throw new TidyGuardError("trash-unavailable");
-    }
-    return candidate;
+    const dev = options.dev ?? (await NodeFSP.lstat(path)).dev;
+    const central = options.stateDir
+      ? await ensureTrashDirectory(options.stateDir, ["storage-tidy", "trash"], dev)
+      : null;
+    if (central && !isInside(central, path)) return central;
+    const local = await ensureTrashDirectory(NodePath.dirname(path), [WINDOWS_LOCAL_TRASH], dev);
+    if (!local) throw new TidyGuardError("trash-unavailable");
+    return local;
   }
   const target = await NodeFSP.lstat(path);
   const usable = async (directory: string) => {

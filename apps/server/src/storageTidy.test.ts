@@ -4,11 +4,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as DateTime from "effect/DateTime";
-import { expect, it } from "vite-plus/test";
+import { expect, it, onTestFinished } from "vite-plus/test";
 
 import type { StorageTidyItem } from "@t3tools/contracts";
 import { createStorageTidyEngine, type TidyDeps } from "./storageTidy.ts";
-import { runGit, runTar } from "./storageTidyFs.ts";
+import { runGit, runTar, windowsLocalTrashRoot, windowsTrashRoot } from "./storageTidyFs.ts";
 
 const DAY = 86_400_000;
 const now = () => DateTime.toEpochMillis(DateTime.nowUnsafe());
@@ -41,6 +41,7 @@ async function fixture(
     now?: () => number;
     buildDirectory?: string;
     freeBytes?: () => Promise<number>;
+    platform?: NodeJS.Platform;
   } = {},
 ) {
   const dir = await NodeFSP.realpath(await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "tidy-")));
@@ -63,7 +64,8 @@ async function fixture(
   const engine = createStorageTidyEngine({
     roots,
     now: options.now ?? now,
-    uid: process.getuid!(),
+    uid: process.getuid?.() ?? null,
+    platform: options.platform ?? "darwin",
     git: runGit,
     tar: runTar,
     ...(options.freeBytes ? { freeBytes: options.freeBytes } : {}),
@@ -83,6 +85,95 @@ const itemsOf = async (engine: Awaited<ReturnType<typeof fixture>>["engine"]) =>
 };
 const find = (items: ReadonlyArray<StorageTidyItem>, kind: string, name?: string) =>
   items.find((i) => i.kind === kind && (name === undefined || i.name === name));
+
+async function windowsReviewFixture() {
+  let clock = now();
+  const f = await fixture({ platform: "win32", now: () => clock });
+  onTestFinished(async () => {
+    expect(NodePath.dirname(f.dir)).toBe(await NodeFSP.realpath(NodeOS.tmpdir()));
+    expect(NodePath.basename(f.dir)).toMatch(/^tidy-[a-z0-9]+$/i);
+    await NodeFSP.rm(f.dir, { recursive: true });
+  });
+  const builds = NodePath.join(f.dir, "builds");
+  const original = NodePath.join(builds, "app.js.orig");
+  await write(original, "restore me", 40);
+  await write(NodePath.join(builds, "app.js.bak-pre-next"), "keep me", 2);
+  await f.engine.saveSettings({ buildDirectory: builds, keepNewest: 1 });
+  const execute = async () => {
+    const items = await itemsOf(f.engine);
+    await f.engine.execute([find(items, "backup-file")!.id], false);
+    return (await f.engine.state()).operation!;
+  };
+  return { ...f, original, execute, advance: (days: number) => { clock += days * DAY; } };
+}
+
+it("uses the Windows state trash on the same volume and restores its original manifest format", async () => {
+  const f = await windowsReviewFixture();
+  const op = await f.execute();
+  const batch = NodePath.join(windowsTrashRoot(f.roots.stateDir), `T3 Stardust ${op.id}`);
+  expect(await exists(f.original)).toBe(false);
+  expect(await NodeFSP.readdir(batch)).toContain("0001-app.js.orig");
+  expect(op).toMatchObject({ deletedBytes: 0, freeBefore: 40e9, freeAfter: 40e9 });
+  expect(op.trashedBytes).toBeGreaterThan(0);
+  await f.engine.undo(op.id);
+  expect(await NodeFSP.readFile(f.original, "utf8")).toBe("restore me");
+  expect(await exists(batch)).toBe(false);
+});
+
+it("uses local Windows staging when state trash is blocked and purges only recorded items after seven days", async () => {
+  const f = await windowsReviewFixture();
+  await write(windowsTrashRoot(f.roots.stateDir), "unrelated");
+  const identity = (await NodeFSP.stat(f.original, { bigint: true })).ino;
+  const op = await f.execute();
+  const root = windowsLocalTrashRoot(f.original);
+  const batch = NodePath.join(root, `T3 Stardust ${op.id}`);
+  const trashed = NodePath.join(batch, "0001-app.js.orig");
+  expect((await NodeFSP.stat(trashed, { bigint: true })).ino).toBe(identity);
+  const foreign = NodePath.join(batch, "unrecorded.txt");
+  const sibling = NodePath.join(root, "T3 Stardust op-different", "other.txt");
+  await write(foreign, "leave me");
+  await write(sibling, "keep me");
+  expect(find(await itemsOf(f.engine), "backup-file")).toBeUndefined();
+  f.advance(6);
+  await f.engine.purgeExpired();
+  expect(await exists(trashed)).toBe(true);
+  f.advance(1);
+  await f.engine.purgeExpired();
+  expect(await exists(trashed)).toBe(false);
+  expect(await NodeFSP.readFile(foreign, "utf8")).toBe("leave me");
+  expect(await NodeFSP.readFile(sibling, "utf8")).toBe("keep me");
+  expect((await f.engine.state()).operation?.purged).toBe(true);
+});
+
+it("restores local Windows staging and keeps original data when both staging paths are blocked", async () => {
+  const f = await windowsReviewFixture();
+  await write(windowsTrashRoot(f.roots.stateDir), "unrelated");
+  const op = await f.execute();
+  await f.engine.undo(op.id);
+  expect(await NodeFSP.readFile(f.original, "utf8")).toBe("restore me");
+  const root = windowsLocalTrashRoot(f.original);
+  expect(await exists(root)).toBe(false);
+  await write(root, "keep me");
+  const blocked = await f.execute();
+  expect(blocked.entries[0]).toMatchObject({ outcome: "failed", reason: "trash-unavailable" });
+  expect(blocked.trashedBytes).toBe(0);
+  expect(await NodeFSP.readFile(f.original, "utf8")).toBe("restore me");
+  expect(await NodeFSP.readFile(root, "utf8")).toBe("keep me");
+});
+
+it("keeps rebuildable Windows caches on the immediate deletion path", async () => {
+  const f = await windowsReviewFixture();
+  const cache = NodePath.join(f.roots.tmp, "codex-old");
+  await write(NodePath.join(cache, "cache.bin"), "cache", 5);
+  await age(cache, 5);
+  const items = await itemsOf(f.engine);
+  await f.engine.execute([find(items, "agent-tmp")!.id], false);
+  const operation = (await f.engine.state()).operation!;
+  expect(operation.deletedBytes).toBeGreaterThan(0);
+  expect(operation).toMatchObject({ trashedBytes: 0, recoverableUntil: null });
+  expect(await exists(cache)).toBe(false);
+  expect(await exists(windowsTrashRoot(f.roots.stateDir))).toBe(false);
+});
 
 async function makeWorktree(f: Awaited<ReturnType<typeof fixture>>, name: string, options: { dirty?: boolean; merged?: boolean }) {
   const repo = NodePath.join(f.home, "proj");

@@ -30,7 +30,6 @@ import {
   DAY_MS,
   SESSION_ARCHIVE_AFTER_DAYS,
   TMP_STALE_MS,
-  TRASH_BATCH_PREFIX,
   backupFamily,
   backupFileFamily,
   buildFamily,
@@ -47,9 +46,11 @@ import {
 } from "./storageTidyModel.ts";
 import {
   TidyGuardError,
+  WINDOWS_LOCAL_TRASH,
   allocatedBytesForStat,
   gitDirtyCount,
   guardCode,
+  isCanonicalDirectory,
   isInside,
   isProtectedSystemPath,
   measureTree,
@@ -57,6 +58,7 @@ import {
   normalizePathForCompare,
   trashDirectoryFor,
   verifyForRemoval,
+  windowsLocalTrashRoot,
   windowsTrashRoot,
   type GitRunner,
   type Measure,
@@ -159,9 +161,13 @@ const exists = (path: string) =>
     () => true,
     () => false,
   );
+const samePath = (a: string, b: string) =>
+  normalizePathForCompare(a) === normalizePathForCompare(b);
+const isLocalTrashName = (name: string) => name.toLowerCase() === WINDOWS_LOCAL_TRASH;
 
 export function createStorageTidyEngine(deps: TidyDeps) {
   const { roots } = deps;
+  const windows = (deps.platform ?? process.platform) === "win32";
   const recordsDir = NodePath.join(roots.stateDir, "storage-tidy");
   const settingsPath = NodePath.join(recordsDir, "settings.json");
   const operationsDir = NodePath.join(recordsDir, "operations");
@@ -244,10 +250,19 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const raw = JSON.parse(
         await NodeFSP.readFile(NodePath.join(operationsDir, `${id}.json`), "utf8"),
       );
+      const operation = decodeOperation(raw.operation);
+      if (operation.id !== id) return null;
       return {
-        operation: decodeOperation(raw.operation),
-        moves: Array.isArray(raw.moves) ? raw.moves : [],
-        batches: Array.isArray(raw.batches) ? raw.batches : [],
+        operation,
+        moves: Array.isArray(raw.moves)
+          ? raw.moves.filter(
+              (move: Manifest["moves"][number] | null) =>
+                typeof move?.original === "string" && typeof move.trashed === "string",
+            )
+          : [],
+        batches: Array.isArray(raw.batches)
+          ? raw.batches.filter((batch: unknown) => typeof batch === "string")
+          : [],
       };
     } catch {
       return null;
@@ -266,8 +281,61 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     return null;
   };
 
-  /** Removes the Trash batches this app created once seven days have passed. Nothing else in Trash is touched. */
-  const purgeExpired = async () => {
+  const batchMatchesMove = (batch: string, id: string, move: Manifest["moves"][number]) => {
+    if (
+      !NodePath.isAbsolute(move.original) ||
+      isProtectedSystemPath(move.original) ||
+      !samePath(NodePath.dirname(move.trashed), batch) ||
+      NodePath.basename(batch) !== trashBatchName(id)
+    )
+      return false;
+    const name = NodePath.basename(move.trashed);
+    if (
+      !/^\d{4,}-/.test(name) ||
+      name.replace(/^\d{4,}-/, "") !== slug(NodePath.basename(move.original))
+    )
+      return false;
+    const parent = NodePath.dirname(batch);
+    return windows
+      ? samePath(parent, windowsTrashRoot(roots.stateDir)) ||
+          samePath(parent, windowsLocalTrashRoot(move.original))
+      : samePath(parent, NodePath.join(roots.home, ".Trash")) || /\.Trashes[\\/]\d+$/.test(parent);
+  };
+
+  const removeEmptyBatch = async (batch: string) => {
+    if (!(await isCanonicalDirectory(batch))) return;
+    try {
+      await NodeFSP.rmdir(batch);
+    } catch {
+      return;
+    }
+    const parent = NodePath.dirname(batch);
+    if (
+      windows &&
+      isLocalTrashName(NodePath.basename(parent)) &&
+      (await isCanonicalDirectory(parent))
+    )
+      await NodeFSP.rmdir(parent).catch(() => undefined);
+  };
+
+  const recordedBatches = (manifest: Manifest) => {
+    const listed = new Set(manifest.batches.map(normalizePathForCompare));
+    const batches = new Map<string, Manifest["moves"]>();
+    for (const move of manifest.moves) {
+      const batch = NodePath.dirname(move.trashed);
+      if (
+        !listed.has(normalizePathForCompare(batch)) ||
+        !batchMatchesMove(batch, manifest.operation.id, move)
+      )
+        continue;
+      const moves = batches.get(batch);
+      if (moves) moves.push(move);
+      else batches.set(batch, [move]);
+    }
+    return batches;
+  };
+
+  const purgeExpiredBatches = async () => {
     const names = await NodeFSP.readdir(operationsDir).catch(() => []);
     for (const name of names.filter((n) => n.endsWith(".json"))) {
       const manifest = await readManifest(name.slice(0, -5));
@@ -275,23 +343,36 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const op = manifest.operation;
       if (op.undone || op.purged || op.recoverableUntil === null) continue;
       if (Date.parse(op.recoverableUntil) > deps.now()) continue;
-      for (const batch of manifest.batches) {
-        const parent = NodePath.dirname(batch);
-        const trashes =
-          normalizePathForCompare(parent) ===
-            normalizePathForCompare(NodePath.join(roots.home, ".Trash")) ||
-          normalizePathForCompare(parent) ===
-            normalizePathForCompare(windowsTrashRoot(roots.stateDir)) ||
-          /\.Trashes[\\/]\d+$/.test(parent);
-        if (!trashes || NodePath.basename(batch) !== trashBatchName(op.id)) continue;
-        const st = await NodeFSP.lstat(batch).catch(() => null);
-        if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
-        await NodeFSP.rm(batch, { recursive: true, force: true }).catch(() => undefined);
+      let pending = false;
+      for (const [batch, moves] of recordedBatches(manifest)) {
+        if (!(await exists(batch))) continue;
+        if (!(await isCanonicalDirectory(batch))) {
+          pending = true;
+          continue;
+        }
+        for (const move of moves) {
+          try {
+            await measureTree(move.trashed, measureOptions(deps.now() + 10_000));
+            await NodeFSP.rm(move.trashed, { recursive: true });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") pending = true;
+          }
+        }
+        await removeEmptyBatch(batch);
       }
+      if (pending) continue;
       manifest.operation = { ...op, purged: true, recoverableUntil: null };
       await writeManifest(manifest);
       if (current?.operation.id === op.id) current = manifest;
     }
+  };
+  let purging: Promise<void> | undefined;
+  const purgeExpired = async () => {
+    if (phase !== "idle") return;
+    purging ??= purgeExpiredBatches().finally(() => {
+      purging = undefined;
+    });
+    await purging;
   };
 
   const volumes = async () => {
@@ -307,6 +388,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         const st = await NodeFSP.stat(row.path).catch(() => null);
         if (st?.dev === dev) return row;
       }
+      return undefined;
     }
     return rows.find((row) => row.internal) ?? rows[0];
   };
@@ -502,6 +584,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
           return;
         }
         for (const name of names.toSorted()) {
+          if (isLocalTrashName(name)) continue;
           const path = NodePath.join(dir, name);
           const st = await NodeFSP.lstat(path).catch(() => null);
           if (!st || !st.isDirectory() || st.isSymbolicLink()) continue;
@@ -642,6 +725,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         while (pending.length > 0 && stamps.length < MAX_SESSION_FILES && deps.now() < deadline) {
           const dir = pending.pop()!;
           for (const name of await NodeFSP.readdir(dir).catch(() => [] as string[])) {
+            if (isLocalTrashName(name)) continue;
             const path = NodePath.join(dir, name);
             const st = await NodeFSP.lstat(path).catch(() => null);
             if (!st || st.isSymbolicLink()) continue;
@@ -811,7 +895,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         while (pendingDirs.length > 0 && files.length < 5000 && deps.now() < deadline) {
           const [dir, depth] = pendingDirs.pop()!;
           for (const name of await NodeFSP.readdir(dir).catch(() => [] as string[])) {
-            if (name === "node_modules" || name === ".git") continue;
+            if (name === "node_modules" || name === ".git" || isLocalTrashName(name)) continue;
             const path = NodePath.join(dir, name);
             const st = await NodeFSP.lstat(path).catch(() => null);
             if (!st || st.isSymbolicLink()) continue;
@@ -1085,18 +1169,21 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       };
       const assetBudget = { left: MAX_RESCUE_TOTAL_BYTES };
       const trashBatches = new Map<string, string>();
-      const batchFor = async (path: string) => {
+      const batchFor = async (path: string, dev: number) => {
         const trash = await trashDirectoryFor(path, roots.home, deps.uid, {
-          ...(deps.platform !== undefined ? { platform: deps.platform } : {}),
+          platform: deps.platform ?? process.platform,
           stateDir: roots.stateDir,
+          dev,
         });
         let batch = trashBatches.get(trash);
         if (!batch) {
           batch = NodePath.join(trash, trashBatchName(opId));
-          await NodeFSP.mkdir(batch, { recursive: true, mode: 0o700 });
+          await NodeFSP.mkdir(batch, { mode: 0o700 });
           trashBatches.set(trash, batch);
           batches.push(batch);
         }
+        if (windows && !(await isCanonicalDirectory(batch, dev)))
+          throw new TidyGuardError("trash-unavailable");
         return batch;
       };
 
@@ -1230,12 +1317,19 @@ export function createStorageTidyEngine(deps: TidyDeps) {
               if (item.disposal === "delete") {
                 await NodeFSP.rm(stamp.path, { recursive: true });
               } else {
-                const batch = await batchFor(stamp.path);
+                const batch = await batchFor(stamp.path, measured.dev);
                 const target = NodePath.join(
                   batch,
                   `${String(moves.length + 1).padStart(4, "0")}-${slug(NodePath.basename(stamp.path))}`,
                 );
-                await movePathSafely(stamp.path, target);
+                if (windows) {
+                  await NodeFSP.rename(stamp.path, target).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === "EXDEV") throw new TidyGuardError("trash-unavailable");
+                    throw error;
+                  });
+                } else {
+                  await movePathSafely(stamp.path, target);
+                }
                 moves.push({ original: stamp.path, trashed: target, bytes: measured.bytes });
               }
               done++;
@@ -1272,6 +1366,10 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         };
       }
       writtenBytes += rescueStats.bytes;
+      const usedBatches = new Set(moves.map((move) => NodePath.dirname(move.trashed)));
+      for (const batch of batches) {
+        if (!usedBatches.has(batch)) await removeEmptyBatch(batch);
+      }
       if (rescueDirReady)
         rescueSummary = {
           directory: rescueDirectory,
@@ -1330,40 +1428,57 @@ export function createStorageTidyEngine(deps: TidyDeps) {
   // ── undo ──────────────────────────────────────────────────────────────────
   /** Puts items back from this app's own Trash batch while they are still there. */
   const undo = async (operationId: string) => {
+    await purging;
     if (phase !== "idle") throw new TidyGuardError("busy");
-    const manifest = await readManifest(operationId);
-    if (!manifest) throw new TidyGuardError("operation-missing");
-    const { operation } = manifest;
-    if (operation.undone || operation.purged) throw new TidyGuardError("not-recoverable");
     phase = "executing";
     try {
+      const manifest = await readManifest(operationId);
+      if (!manifest) throw new TidyGuardError("operation-missing");
+      const { operation } = manifest;
+      if (operation.undone || operation.purged) throw new TidyGuardError("not-recoverable");
       let restored = 0;
+      const remaining: Manifest["moves"] = [];
+      const verifiedBatches = recordedBatches(manifest);
       for (const move of manifest.moves.toReversed()) {
         const parent = NodePath.dirname(move.original);
+        const batch = NodePath.dirname(move.trashed);
         const inTrash = await NodeFSP.lstat(move.trashed).catch(() => null);
-        const parentOk = await NodeFSP.lstat(parent).then(
-          (st) => st.isDirectory(),
-          () => false,
-        );
-        if (!inTrash || inTrash.isSymbolicLink() || !parentOk || (await exists(move.original)))
+        if (
+          !verifiedBatches.has(batch) ||
+          !batchMatchesMove(batch, operationId, move) ||
+          !(await isCanonicalDirectory(batch)) ||
+          !inTrash ||
+          inTrash.isSymbolicLink() ||
+          !(await isCanonicalDirectory(parent)) ||
+          (await exists(move.original))
+        ) {
+          remaining.push(move);
           continue;
-        await movePathSafely(move.trashed, move.original);
+        }
+        try {
+          if (windows && samePath(NodePath.dirname(batch), windowsLocalTrashRoot(move.original)))
+            await NodeFSP.rename(move.trashed, move.original);
+          else await movePathSafely(move.trashed, move.original);
+        } catch {
+          remaining.push(move);
+          continue;
+        }
         restored++;
       }
-      for (const batch of manifest.batches) {
-        const left = await NodeFSP.readdir(batch).catch(() => ["?"]);
-        if (left.length === 0 && NodePath.basename(batch).startsWith(TRASH_BATCH_PREFIX))
-          await NodeFSP.rmdir(batch).catch(() => undefined);
-      }
+      for (const batch of verifiedBatches.keys()) await removeEmptyBatch(batch);
+      const undone = remaining.length === 0;
       const updated: Manifest = {
         ...manifest,
+        moves: remaining.reverse(),
         operation: {
           ...operation,
-          undone: true,
-          recoverableUntil: null,
-          entries: operation.entries.map((e) =>
-            e.outcome === "trashed" ? { ...e, reason: "restored" } : e,
-          ),
+          undone,
+          recoverableUntil: undone ? null : operation.recoverableUntil,
+          entries: undone
+            ? operation.entries.map((e) =>
+                e.outcome === "trashed" ? { ...e, reason: "restored" } : e,
+              )
+            : operation.entries,
         },
       };
       if (restored === 0 && manifest.moves.length > 0) throw new TidyGuardError("nothing-restored");

@@ -2418,6 +2418,17 @@ code {
   }
 }
 
+html:not([data-theme-id])
+  [data-user-message-bubble].bg-message
+  .user-message-markdown
+  .chat-markdown-codeblock-header {
+  @variant dark {
+    --code-block-tint: color-mix(in oklab, var(--contrast-input) 32%, transparent);
+    background-color: var(--message-surface);
+    background-image: linear-gradient(var(--code-block-tint), var(--code-block-tint));
+  }
+}
+
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
   color: color-mix(in srgb, var(--contrast-foreground) 72%, transparent);
 }
