@@ -1,5 +1,4 @@
 import {
-  attemptedFallbackInstanceIds,
   providerFallbackCandidates,
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
@@ -17052,9 +17051,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
+    const dispatchCommand = dispatchWithReceiptEffect(command);
+    // A browser auto-switch can arrive before the terminal event reaction has the lock.
+    // Give the configured chain first choice, then let the continuation validate the latest run.
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      dispatchWithReceiptEffect(command),
+      command.type === "message.dispatch" &&
+        command.preferProviderFallback &&
+        command.manualContinuationOfRunId !== undefined &&
+        command.dispatchMode.type === "start_immediately"
+        ? tryStartProviderFallback(command.threadId, command.manualContinuationOfRunId).pipe(
+            Effect.andThen(dispatchCommand),
+          )
+        : dispatchCommand,
     );
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
     // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
@@ -17114,6 +17123,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const settings = yield* serverSettings.getSettings;
     if (!settings.providerFallbackEnabled) return false;
     const projection = yield* readCommandProjection(threadId);
+    if (projection.runs.some((run) => run.providerFallbackOfRunId === sourceRunId)) return true;
     const source = projection.runs.find((run) => run.id === sourceRunId);
     if (
       source?.status !== "failed" ||
@@ -17138,24 +17148,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const baseCandidates = providerFallbackCandidates(settings, source, projection.runs);
     if (baseCandidates.length === 0) return false;
     const sourceAdapter = yield* providerAdapters.get(source.providerInstanceId);
-    const rankedCandidates =
-      sourceAdapter.driver === "codex"
-        ? yield* Effect.gen(function* () {
-            const providerRegistry = Option.getOrUndefined(
-              yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
-            );
-            const liveProviders = providerRegistry ? yield* providerRegistry.getProviders : [];
-            const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const { attempted } = attemptedFallbackInstanceIds(source, projection.runs);
-            return rankCodexFallbackCandidates({
-              sourceInstanceId: source.providerInstanceId,
-              candidates: baseCandidates,
-              providers: liveProviders,
-              attemptedInstanceIds: attempted,
-              now,
-            });
-          })
-        : baseCandidates;
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const liveProviders = Option.isSome(providerRegistry)
+      ? yield* providerRegistry.value.getProviders
+      : [];
+    const rankedCandidates = rankCodexFallbackCandidates({
+      sourceInstanceId: source.providerInstanceId,
+      candidates: baseCandidates,
+      providers: liveProviders,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    });
     for (const instanceId of rankedCandidates) {
       if (!resolveProjectProviderInstanceEnabled(settings, projection.thread.projectId, instanceId))
         continue;
@@ -17193,6 +17195,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return false;
   });
+
+  const tryStartProviderFallback = (threadId: ThreadId, runId: RunId) =>
+    startProviderFallback(threadId, runId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to start quota fallback", { threadId, runId, cause }).pipe(
+          Effect.as(false),
+        ),
+      ),
+    );
 
   const parentTaskSyncRetries = yield* FiberSet.make();
   const syncDelegatedParentTask = Effect.fn("Orchestrator.syncDelegatedParentTask")(function* (
@@ -17251,17 +17262,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
       if (run.status === "failed") {
-        const started = yield* threadDispatch
-          .withLock(threadId, startProviderFallback(threadId, run.id))
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to start quota fallback", {
-                threadId,
-                runId: run.id,
-                cause,
-              }).pipe(Effect.as(false)),
-            ),
-          );
+        const started = yield* threadDispatch.withLock(
+          threadId,
+          tryStartProviderFallback(threadId, run.id),
+        );
         if (started) return;
       }
       // Take parent and child locks sequentially, never nested: delegation holds the parent

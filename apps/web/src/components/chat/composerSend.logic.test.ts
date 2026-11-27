@@ -2,14 +2,19 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
 import { threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   approvalRedirectNotice,
   composerDraftContentChanged,
+  deriveComposerMessageSendState,
   loadBalancingSendWarning,
   multipleModelSendBlock,
+  prepareComposerSendDraft,
   referencedThreadContexts,
 } from "./composerSend.logic";
 
@@ -17,6 +22,50 @@ const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
 const localThread = threadContextRecord(scopeThreadRef(local, ThreadId.make("a")), "Local");
 const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
+
+it("treats a direct annotation sent in the same tick as content rather than a text-only command", () => {
+  const draft = prepareComposerSendDraft({
+    prompt: "/clear",
+    images: [],
+    fileCount: 0,
+    previewAnnotations: [],
+    direct: {
+      annotation: {
+        id: "new-annotation",
+        pageUrl: "http://localhost/",
+        pageTitle: null,
+        comment: "Update this section",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+        createdAt: "2026-10-16T00:00:00.000Z",
+      },
+      image: null,
+    },
+    replyTo: null,
+  });
+  expect(collectInlineContextIds(draft.promptForSend)).toHaveLength(1);
+  const context = {
+    files: [],
+    terminalContexts: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+  };
+  expect(
+    deriveComposerMessageSendState({ ...context, ...draft, prompt: draft.promptForSend }),
+  ).toMatchObject({ trimmedPrompt: "/clear", holdsOnlyText: false, hasSendableContent: true });
+  expect(
+    deriveComposerMessageSendState({
+      ...context,
+      images: [],
+      previewAnnotations: [],
+      prompt: "/clear",
+    }),
+  ).toMatchObject({ trimmedPrompt: "/clear", holdsOnlyText: true, hasSendableContent: true });
+});
 
 it("detects draft edits during upload preparation without treating upload metadata as an edit", () => {
   const draft: ComposerThreadDraftState = {

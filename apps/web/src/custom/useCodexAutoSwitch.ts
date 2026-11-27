@@ -18,7 +18,6 @@ import {
   type PreviewAnnotationPayload,
   type ProviderInstanceId,
   type ProviderInteractionMode,
-  type ResponseContextRecord,
   type RunId,
   type RuntimeMode,
   type ServerProvider,
@@ -30,23 +29,23 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { AlertTriangleIcon, ArrowRightLeftIcon, GaugeIcon } from "lucide-react";
 import { createElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { formatOutgoingPrompt, planComposerTurn } from "../components/ChatView.logic";
 import {
-  deriveComposerSendState,
-  formatOutgoingPrompt,
-  mergeDirectPreviewAnnotation,
-  planComposerTurn,
-} from "../components/ChatView.logic";
-import { fileAttachmentCapabilityBlockReason } from "../components/chat/composerAttachmentFiles";
+  isComposerUsageLimitsCommand,
+  liveAttachmentCapabilities,
+} from "../components/chat/chatViewSend";
+import {
+  deriveComposerMessageSendState,
+  prepareComposerSendDraft,
+} from "../components/chat/composerSend.logic";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { readFreshSessionArm } from "../components/chat/freshSessionArms";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import {
-  composerDraftHasUserContent,
   composerTargetKey,
   useComposerDraftStore,
   type ComposerImageAttachment,
@@ -56,20 +55,9 @@ import {
 } from "../composerDraftStore";
 import type { ComposerHandleRef } from "../composerHandleContext";
 import { useStableCallback } from "../hooks/useStableCallback";
-import {
-  previewAnnotationContextReference,
-  responseContextReference,
-} from "../lib/composerContextRecords";
-import {
-  collectInlineContextIds,
-  ensureInlineContextReferences,
-  formatInlineContextReference,
-} from "../lib/composerContextReferences";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { newMessageId } from "../lib/utils";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useLinkedEnvironments } from "../state/peerLinks";
-import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -147,6 +135,7 @@ export interface UseCodexAutoSwitchInput {
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly supportsProviderSwitchingViaHandoff: boolean;
   readonly providerFallbackEnabled: boolean;
+  readonly coordinatedProviderFallback: boolean;
   readonly canOperateThread: boolean;
   readonly isServerThread: boolean;
   readonly isGitRepo: boolean;
@@ -239,17 +228,6 @@ function filterHandoffCompatibleProviders(input: {
   );
 }
 
-function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null): string {
-  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
-    ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
-    : prompt;
-}
-
-function draftHasNonPromptContent(target: ComposerThreadTarget): boolean {
-  const draft = useComposerDraftStore.getState().getComposerDraft(target);
-  return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
-}
-
 function isSupersededResumeErrorMessage(detail: string | null): boolean {
   return detail !== null && detail.includes("can no longer be resumed from that run");
 }
@@ -292,6 +270,7 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
     providerStatuses,
     supportsProviderSwitchingViaHandoff,
     providerFallbackEnabled,
+    coordinatedProviderFallback,
     canOperateThread,
     isServerThread,
     isGitRepo,
@@ -500,6 +479,7 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
             input: {
               threadId: activeThreadShell.id,
               manualContinuationOfRunId: failedRun.id,
+              ...(coordinatedProviderFallback ? { preferProviderFallback: true } : {}),
               modelSelection: nextModelSelection,
               message: {
                 messageId: newMessageId(),
@@ -576,9 +556,9 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
   }, [routeThreadKey, latestRunStatus]);
 
   const threadSettled = activeThreadShell?.settledOverride === "settled";
+  const runtimeSwitchInFlight = bannerState?.phase === "switching";
 
-  // Trigger automatic failover after a short settle delay so server-side fallback does not race.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- manages a settle timer to start automatic failover on a Codex usage_limit run
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resumes a Codex usage_limit run through the server
   useEffect(() => {
     if (
       !isLimitFailureOnCodex ||
@@ -592,7 +572,8 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       isRevertingCheckpoint ||
       threadDetailLoading ||
       hasPendingRequests ||
-      threadSettled
+      threadSettled ||
+      runtimeSwitchInFlight
     ) {
       return;
     }
@@ -600,6 +581,11 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
     if (incident?.handledRunIds.has(latestRunId)) {
       return;
     }
+    if (coordinatedProviderFallback) {
+      void runRuntimeFailoverStable(latestRunId);
+      return;
+    }
+    // Older remote servers do not arbitrate between the configured chain and the browser.
     const settleMs = providerFallbackEnabled ? 900 : 350;
     const timer = window.setTimeout(() => {
       void runRuntimeFailoverStable(latestRunId);
@@ -620,7 +606,9 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
     threadDetailLoading,
     hasPendingRequests,
     threadSettled,
+    runtimeSwitchInFlight,
     providerFallbackEnabled,
+    coordinatedProviderFallback,
     routeThreadKey,
     runRuntimeFailoverStable,
   ]);
@@ -669,8 +657,10 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       return { switched: false };
     }
 
-    const preparingImages = countPreparingComposerImages(composerTargetKey(composerDraftTarget));
-    if (!directAnnotation && preparingImages > 0) {
+    if (
+      !directAnnotation &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0
+    ) {
       return { switched: false };
     }
 
@@ -678,9 +668,7 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       usageLimitsOffered &&
       usageLimitsKey !== null &&
       !directAnnotation &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      preparingImages === 0 &&
-      isUsageLimitsCommand(prompt)
+      isComposerUsageLimitsCommand(composerDraftTarget, prompt)
     ) {
       return { switched: false };
     }
@@ -697,21 +685,16 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       return { switched: false };
     }
 
-    const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
-      mergeDirectPreviewAnnotation({
-        images: sendCtx.images,
-        fileCount: sendCtx.files.length,
-        previewAnnotations: sendCtx.previewAnnotations,
-        direct: directAnnotation,
-      });
-    const draftPrompt = directAnnotation
-      ? ensureInlineContextReferences(prompt, [
-          previewAnnotationContextReference(directAnnotation.annotation),
-        ])
-      : prompt;
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
-    const promptForSend = withReplyReference(draftPrompt, replyTo);
+    const { images, previewAnnotations, promptForSend } = prepareComposerSendDraft({
+      prompt,
+      images: sendCtx.images,
+      fileCount: sendCtx.files.length,
+      previewAnnotations: sendCtx.previewAnnotations,
+      direct: directAnnotation,
+      replyTo,
+    });
 
     if (
       threadContextsOutsideEnvironment({
@@ -724,36 +707,22 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       return { switched: false };
     }
 
-    const { trimmedPrompt, sendableTerminalContexts, hasSendableContent } = deriveComposerSendState(
-      {
-        prompt: promptForSend,
-        imageCount: composerImages.length + sendCtx.files.length,
-        terminalContexts: sendCtx.terminalContexts,
-        elementContextCount:
-          composerPreviewAnnotations.length +
-          sendCtx.reviewComments.length +
-          sendCtx.threadContexts.length +
-          sendCtx.environmentContexts.length,
-      },
-    );
+    const { trimmedPrompt, holdsOnlyText, hasSendableContent } = deriveComposerMessageSendState({
+      ...sendCtx,
+      prompt: promptForSend,
+      images,
+      previewAnnotations,
+    });
     if (!hasSendableContent) {
       return { switched: false };
     }
 
-    const composerHoldsOnlyTextWithoutReply =
-      composerImages.length === 0 &&
-      sendCtx.files.length === 0 &&
-      sendableTerminalContexts.length === 0 &&
-      composerPreviewAnnotations.length === 0 &&
-      sendCtx.reviewComments.length === 0 &&
-      sendCtx.threadContexts.length === 0 &&
-      sendCtx.environmentContexts.length === 0;
-    if (composerHoldsOnlyTextWithoutReply && parseCodexFeedbackCommand(trimmedPrompt) !== null) {
+    if (holdsOnlyText && parseCodexFeedbackCommand(trimmedPrompt) !== null) {
       return { switched: false };
     }
     if (
       freshSessionAvailable &&
-      composerHoldsOnlyTextWithoutReply &&
+      holdsOnlyText &&
       replyTo === null &&
       isClearComposerCommand(trimmedPrompt)
     ) {
@@ -782,16 +751,7 @@ export function useCodexAutoSwitch(input: UseCodexAutoSwitchInput) {
       return { switched: false };
     }
 
-    const serverConfig =
-      appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
-    const fileBlockReason = fileAttachmentCapabilityBlockReason({
-      files: sendCtx.files,
-      attachmentUploadsCapabilityKnown: serverConfig !== null,
-      supportsAttachmentUploads: serverConfig !== null,
-      maxFileAttachmentBytes:
-        serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
-    });
-    if (fileBlockReason !== null) {
+    if (liveAttachmentCapabilities(environmentId, sendCtx.files).fileBlockReason !== null) {
       return { switched: false };
     }
 

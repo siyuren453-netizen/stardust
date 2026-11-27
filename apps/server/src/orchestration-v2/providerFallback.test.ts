@@ -216,7 +216,6 @@ describe("rankCodexFallbackCandidates", () => {
       candidates: [
         id("codex-exhausted"),
         id("codex-mid"),
-        id("claude-backup"),
         id("codex-healthy-later"),
         id("codex-healthy-sooner"),
       ],
@@ -224,12 +223,21 @@ describe("rankCodexFallbackCandidates", () => {
       now,
     });
 
-    expect(ranked).toEqual([
-      "codex-healthy-sooner",
-      "codex-healthy-later",
-      "codex-mid",
-      "claude-backup",
-    ]);
+    expect(ranked).toEqual(["codex-healthy-sooner", "codex-healthy-later", "codex-mid"]);
+    expect(
+      rankCodexFallbackCandidates({
+        sourceInstanceId: id("codex-a"),
+        candidates: [
+          id("codex-exhausted"),
+          id("codex-mid"),
+          id("claude-backup"),
+          id("codex-healthy-later"),
+          id("codex-healthy-sooner"),
+        ],
+        providers,
+        now,
+      }),
+    ).toEqual(["codex-mid", "claude-backup", "codex-healthy-sooner", "codex-healthy-later"]);
   });
 
   it("stays strictly within explicit providerFallbackChains and never auto-appends unlisted Codex instances", () => {
@@ -362,5 +370,29 @@ describe("rankCodexFallbackCandidates", () => {
         now,
       }),
     ).toEqual(["codex-refreshed"]);
+  });
+
+  it("skips known unavailable providers and leaves missing snapshots for adapter lookup", () => {
+    expect(
+      rankCodexFallbackCandidates({
+        sourceInstanceId: id("codex-a"),
+        candidates: [
+          id("claude-uninstalled"),
+          id("codex-signed-out"),
+          id("other-provider"),
+          id("codex-no-quota-reading"),
+        ],
+        providers: [
+          makeCodexProvider({
+            instanceId: "claude-uninstalled",
+            driver: "claudeAgent",
+            installed: false,
+          }),
+          makeCodexProvider({ instanceId: "codex-signed-out", authenticated: false }),
+          makeCodexProvider({ instanceId: "codex-no-quota-reading" }),
+        ],
+        now,
+      }),
+    ).toEqual(["other-provider", "codex-no-quota-reading"]);
   });
 });

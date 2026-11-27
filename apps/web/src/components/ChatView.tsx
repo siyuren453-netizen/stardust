@@ -3264,6 +3264,8 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     supportsProviderSwitchingViaHandoff,
     providerFallbackEnabled: settings.providerFallbackEnabled,
+    coordinatedProviderFallback:
+      serverConfig?.environment.capabilities.coordinatedProviderFallback === true,
     canOperateThread,
     isServerThread,
     isGitRepo,

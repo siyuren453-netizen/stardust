@@ -87,17 +87,22 @@ function readEffectiveWindow(
   };
 }
 
+function isFallbackProviderAvailable(provider: ServerProvider): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status !== "unauthenticated" &&
+    isProviderAvailable(provider)
+  );
+}
+
 function evaluateCodexFallbackHealth(
   provider: ServerProvider,
   explicitIndex: number,
   providerOrder: number,
   now: number,
 ): CodexFallbackHealth {
-  const available =
-    provider.enabled &&
-    provider.installed &&
-    provider.auth.status !== "unauthenticated" &&
-    isProviderAvailable(provider);
+  const available = isFallbackProviderAvailable(provider);
   const limits = provider.usageLimits;
   if (!available) {
     return {
@@ -262,71 +267,40 @@ export function rankCodexFallbackCandidates(
     providerById.set(provider.instanceId, { provider, order });
   }
 
-  const explicitIndexById = new Map<ProviderInstanceId, number>();
-  for (const [index, instanceId] of input.candidates.entries()) {
-    if (!explicitIndexById.has(instanceId)) {
-      explicitIndexById.set(instanceId, index);
-    }
-  }
-
-  const knownHealthyCodex: CodexFallbackHealth[] = [];
-  const knownTightCodex: CodexFallbackHealth[] = [];
-  const unknownQuotaCodex: Array<{
-    readonly instanceId: ProviderInstanceId;
-    readonly explicitIndex: number;
-    readonly providerOrder: number;
-  }> = [];
-  const nonCodexExplicit: ProviderInstanceId[] = [];
-  const seenNonCodex = new Set<ProviderInstanceId>();
-  const seenCodex = new Set<ProviderInstanceId>();
-
-  const considerCodexProvider = (
-    instanceId: ProviderInstanceId,
-    provider: ServerProvider,
-    order: number,
-  ) => {
-    if (excluded.has(instanceId) || seenCodex.has(instanceId)) return;
-    seenCodex.add(instanceId);
-    const explicitIndex = explicitIndexById.get(instanceId) ?? Number.MAX_SAFE_INTEGER;
-    const health = evaluateCodexFallbackHealth(provider, explicitIndex, order, now);
-    if (!health.available || health.exhausted) return;
-    if (health.quotaKnown) {
-      if (health.healthy) knownHealthyCodex.push(health);
-      else knownTightCodex.push(health);
-      return;
-    }
-    unknownQuotaCodex.push({ instanceId, explicitIndex, providerOrder: order });
+  const ranked: ProviderInstanceId[] = [];
+  const knownHealthy: CodexFallbackHealth[] = [];
+  const knownTight: CodexFallbackHealth[] = [];
+  const unknownQuota: ProviderInstanceId[] = [];
+  const flushCodexSegment = () => {
+    ranked.push(
+      ...orderKnownCodexCandidates(knownHealthy).map((entry) => entry.instanceId),
+      ...orderKnownCodexCandidates(knownTight).map((entry) => entry.instanceId),
+      ...unknownQuota,
+    );
+    knownHealthy.length = 0;
+    knownTight.length = 0;
+    unknownQuota.length = 0;
   };
 
-  for (const instanceId of input.candidates) {
+  for (const [index, instanceId] of input.candidates.entries()) {
     if (excluded.has(instanceId)) continue;
+    excluded.add(instanceId);
     const match = providerById.get(instanceId);
-    if (match === undefined) {
-      if (!seenNonCodex.has(instanceId)) {
-        seenNonCodex.add(instanceId);
-        nonCodexExplicit.push(instanceId);
-      }
+    // Rank only between manual cross-provider steps, including IDs missing from the live snapshot.
+    if (match?.provider.driver !== "codex") {
+      flushCodexSegment();
+      if (match === undefined || isFallbackProviderAvailable(match.provider))
+        ranked.push(instanceId);
       continue;
     }
-    if (match.provider.driver === "codex") {
-      considerCodexProvider(instanceId, match.provider, match.order);
-    } else if (!seenNonCodex.has(instanceId)) {
-      seenNonCodex.add(instanceId);
-      nonCodexExplicit.push(instanceId);
-    }
+    const health = evaluateCodexFallbackHealth(match.provider, index, match.order, now);
+    if (!health.available || health.exhausted) continue;
+    if (!health.quotaKnown) unknownQuota.push(instanceId);
+    else if (health.healthy) knownHealthy.push(health);
+    else knownTight.push(health);
   }
-
-  unknownQuotaCodex.sort(
-    (left, right) =>
-      left.explicitIndex - right.explicitIndex || left.providerOrder - right.providerOrder,
-  );
-
-  return [
-    ...orderKnownCodexCandidates(knownHealthyCodex).map((entry) => entry.instanceId),
-    ...orderKnownCodexCandidates(knownTightCodex).map((entry) => entry.instanceId),
-    ...unknownQuotaCodex.map((entry) => entry.instanceId),
-    ...nonCodexExplicit,
-  ];
+  flushCodexSegment();
+  return ranked;
 }
 
 export function providerFallbackModelSelection(

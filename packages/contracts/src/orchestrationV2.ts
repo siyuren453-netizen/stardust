@@ -3659,6 +3659,7 @@ export const OrchestrationV2Command = Schema.Union([
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     usageProtectionForRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
+    preferProviderFallback: Schema.optional(Schema.Literal(true)),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),

@@ -31,6 +31,8 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  composerDraftHasUserContent,
+  composerTargetKey,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -49,6 +51,38 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
+import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "../../state/server";
+import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import { countPreparingComposerImages } from "./preparingComposerImages";
+
+export function isComposerUsageLimitsCommand(target: ComposerThreadTarget, prompt: string) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(target);
+  return (
+    !(draft && composerDraftHasUserContent({ ...draft, prompt: "" })) &&
+    countPreparingComposerImages(composerTargetKey(target)) === 0 &&
+    isUsageLimitsCommand(prompt)
+  );
+}
+
+export function liveAttachmentCapabilities(
+  environmentId: EnvironmentId,
+  files: ReadonlyArray<ComposerFileAttachment>,
+) {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
+  const supportsAttachmentUploads = config !== null;
+  return {
+    supportsAttachmentUploads,
+    fileBlockReason: fileAttachmentCapabilityBlockReason({
+      files,
+      attachmentUploadsCapabilityKnown: config !== null,
+      supportsAttachmentUploads,
+      maxFileAttachmentBytes:
+        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+    }),
+  };
+}
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

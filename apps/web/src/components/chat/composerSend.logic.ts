@@ -1,8 +1,70 @@
-import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
+import type { EnvironmentId, ResponseContextRecord, ThreadContextRecord } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { collectInlineContextIds } from "../../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "../../lib/composerContextReferences";
+import {
+  previewAnnotationContextReference,
+  responseContextReference,
+} from "../../lib/composerContextRecords";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
+import {
+  deriveComposerSendState,
+  mergeDirectPreviewAnnotation,
+  type ComposerSendContents,
+} from "../ChatView.logic";
+
+// The reply leads the message, so its card sits above the text it is about. Text that
+// already points at that response, from a pasted card, keeps its one reference.
+export function withReplyReference(prompt: string, replyTo: ResponseContextRecord | null) {
+  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
+    ? `${formatInlineContextReference(responseContextReference(replyTo))} ${prompt}`
+    : prompt;
+}
+
+export function prepareComposerSendDraft(
+  input: Parameters<typeof mergeDirectPreviewAnnotation>[0] & {
+    readonly prompt: string;
+    readonly replyTo: ResponseContextRecord | null;
+  },
+) {
+  const attachments = mergeDirectPreviewAnnotation(input);
+  // A direct "send annotation" writes the draft and sends in the same tick; the reference
+  // must be in the text now, not after the next render.
+  const prompt = input.direct
+    ? ensureInlineContextReferences(input.prompt, [
+        previewAnnotationContextReference(input.direct.annotation),
+      ])
+    : input.prompt;
+  return { ...attachments, promptForSend: withReplyReference(prompt, input.replyTo) };
+}
+
+export function deriveComposerMessageSendState(
+  input: Omit<ComposerSendContents, "replyTo" | "sendableTerminalContexts">,
+) {
+  const attachmentCount = input.images.length + input.files.length;
+  const elementContextCount =
+    input.previewAnnotations.length +
+    input.reviewComments.length +
+    input.threadContexts.length +
+    input.environmentContexts.length;
+  const state = deriveComposerSendState({
+    prompt: input.prompt,
+    imageCount: attachmentCount,
+    terminalContexts: input.terminalContexts,
+    elementContextCount,
+  });
+  return {
+    ...state,
+    holdsOnlyText:
+      attachmentCount === 0 &&
+      elementContextCount === 0 &&
+      state.sendableTerminalContexts.length === 0,
+  };
+}
 
 /** Compare immutable user content without copying image bytes or upload metadata. */
 export function composerDraftContentChanged(

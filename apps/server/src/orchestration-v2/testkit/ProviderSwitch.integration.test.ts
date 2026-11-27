@@ -7387,12 +7387,20 @@ describe("orchestration v2 provider switching", () => {
   );
 });
 
-it.live.each([true, false])(
-  "quota fallback honors explicit enablement (%s) and keeps the original message",
-  (enabled) =>
+it.live.each([
+  { enabled: true, chain: "available", clientAutoSwitch: false },
+  { enabled: false, chain: "available", clientAutoSwitch: false },
+  { enabled: true, chain: "available", clientAutoSwitch: true },
+  { enabled: true, chain: "empty", clientAutoSwitch: true },
+  { enabled: true, chain: "unavailable", clientAutoSwitch: true },
+])(
+  "quota fallback with enabled=$enabled, chain=$chain and client auto-switch=$clientAutoSwitch",
+  ({ enabled, chain, clientAutoSwitch }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("quota-fallback");
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const releaseFallbackReaction = yield* Deferred.make<void>();
+      const serverFallback = enabled && chain === "available";
       const target = {
         ...CODEX_MODEL_SELECTION,
         instanceId: ProviderInstanceId.make("codex-fallback-test"),
@@ -7452,22 +7460,54 @@ it.live.each([true, false])(
           creationSource: "web",
           dispatchMode: { type: "start_immediately" },
         });
+        const [failed] = yield* eventSink.stream({ afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.ordinal === 1 &&
+              event.payload.status === "failed",
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        if (clientAutoSwitch) {
+          assert.isTrue(failed?.event.type === "run.updated");
+          if (failed?.event.type !== "run.updated") return;
+          const result = yield* orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("fallback:client-auto-switch"),
+              threadId,
+              messageId: MessageId.make("fallback:client-message"),
+              text: "Continue where you left off.",
+              attachments: [],
+              modelSelection: target,
+              createdBy: "user",
+              creationSource: "web",
+              manualContinuationOfRunId: failed.event.payload.id,
+              preferProviderFallback: true,
+              dispatchMode: { type: "start_immediately" },
+            })
+            .pipe(Effect.result);
+          yield* Deferred.succeed(releaseFallbackReaction, undefined);
+          assert.equal(result._tag, serverFallback ? "Failure" : "Success");
+        }
+        const continues = serverFallback || clientAutoSwitch;
         yield* eventSink.stream({ afterSequence }).pipe(
           Stream.filter(
             ({ event }) =>
               event.type === "run.updated" &&
-              event.payload.ordinal === (enabled ? 2 : 1) &&
-              event.payload.status === (enabled ? "completed" : "failed"),
+              event.payload.ordinal === (continues ? 2 : 1) &&
+              event.payload.status === (continues ? "completed" : "failed"),
           ),
           Stream.take(1),
           Stream.runDrain,
-          Effect.timeout("10 seconds"),
         );
         yield* worker.drain();
         const projection = yield* orchestrator.getThreadProjection(threadId);
         const turns = yield* Ref.get(capturedTurns);
-        assert.equal(projection.runs.length, enabled ? 2 : 1);
-        if (enabled) {
+        assert.equal(projection.runs.length, continues ? 2 : 1);
+        if (serverFallback) {
           assert.equal(projection.runs[1]?.providerFallbackOfRunId, projection.runs[0]?.id);
           assert.equal(projection.runs[1]?.providerInstanceId, target.instanceId);
           assert.equal(
@@ -7476,6 +7516,8 @@ it.live.each([true, false])(
             "Keep these exact constraints",
           );
           assert.isTrue(turns.at(-1)?.text.endsWith("Keep these exact constraints"));
+        } else if (clientAutoSwitch) {
+          assert.equal(projection.runs[1]?.manualContinuationOfRunId, projection.runs[0]?.id);
         }
       }).pipe(
         Effect.provide(
@@ -7492,8 +7534,30 @@ it.live.each([true, false])(
             {
               settingsOverrides: {
                 providerFallbackEnabled: enabled,
-                providerFallbackChains: { [CODEX_MODEL_SELECTION.instanceId]: [target.instanceId] },
+                providerFallbackChains:
+                  chain === "empty"
+                    ? {}
+                    : {
+                        [CODEX_MODEL_SELECTION.instanceId]: [
+                          chain === "available"
+                            ? target.instanceId
+                            : ProviderInstanceId.make("missing-provider"),
+                        ],
+                      },
                 providerInstances: { [target.instanceId]: { driver: "codex", enabled: true } },
+              },
+              wrapEventStream: (stream) => (input) => {
+                const events = stream(input);
+                // Let the browser see the committed failure before the server reaction receives it.
+                return clientAutoSwitch && input?.eventType === "run.updated"
+                  ? events.pipe(
+                      Stream.tap(({ event }) =>
+                        event.type === "run.updated" && event.payload.status === "failed"
+                          ? Deferred.await(releaseFallbackReaction)
+                          : Effect.void,
+                      ),
+                    )
+                  : events;
               },
             },
           ),
