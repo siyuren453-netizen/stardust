@@ -3,14 +3,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ServerProviderUsageWindow, ThreadId } from "@t3tools/contracts";
-import {
-  paceOf,
-  remainingPercent,
-  type LimitPace,
-  type QuotaAccount,
-} from "@t3tools/shared/usageLimits";
-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import type { UiLocale } from "~/i18n";
 
@@ -499,124 +492,6 @@ export function groupPanoramicRoots<T extends PanoramicThreadInput>(
     }
   }
   return [...groups.values()];
-}
-
-export type PanoramicQuotaTone = "healthy" | "warning" | "danger";
-
-export interface PanoramicQuotaWindowItem {
-  readonly id: string;
-  readonly kind: ServerProviderUsageWindow["kind"];
-  readonly label: string;
-  readonly remainingPercent: number;
-  readonly usedPercent: number;
-  readonly resetsAt: string | null;
-  readonly resetsIn: string | null;
-  readonly pace: LimitPace | null;
-  readonly windowDurationMins: number | null;
-}
-
-export interface PanoramicQuotaAccountItem {
-  readonly id: string;
-  readonly driver: QuotaAccount["driver"];
-  readonly title: string;
-  readonly label: string;
-  readonly alias: string;
-  readonly connected: boolean;
-  readonly failed: boolean;
-  readonly lowestRemaining: number;
-  readonly tone: PanoramicQuotaTone;
-  readonly primaryWindow: PanoramicQuotaWindowItem;
-  readonly weeklyWindow: PanoramicQuotaWindowItem | null;
-  readonly windows: readonly PanoramicQuotaWindowItem[];
-}
-
-export interface PanoramicQuotaSummary {
-  readonly accounts: readonly PanoramicQuotaAccountItem[];
-  readonly accountCount: number;
-  readonly lowestRemaining: number | null;
-  readonly tightAccountCount: number;
-  readonly tone: PanoramicQuotaTone;
-}
-
-function quotaToneFromRemaining(remaining: number): PanoramicQuotaTone {
-  if (remaining < 15) return "danger";
-  if (remaining < 35) return "warning";
-  return "healthy";
-}
-
-function windowSortRank(window: ServerProviderUsageWindow): number {
-  if (window.kind === "session" || (window.windowDurationMins ?? 0) <= 360) return 0;
-  if (window.kind === "weekly") return 1;
-  if (window.kind === "monthly") return 2;
-  return 3;
-}
-
-export function buildPanoramicQuotaSummary(
-  accounts: readonly QuotaAccount[],
-  now: number,
-): PanoramicQuotaSummary {
-  const items: PanoramicQuotaAccountItem[] = [];
-
-  for (const account of accounts) {
-    const rawWindows = account.limits?.windows ?? [];
-    if (rawWindows.length === 0 || account.limits?.unavailable?.reason === "unsupported") {
-      continue;
-    }
-
-    const sortedRaw = rawWindows.toSorted(
-      (left, right) => windowSortRank(left) - windowSortRank(right),
-    );
-    const windows: PanoramicQuotaWindowItem[] = sortedRaw.map((window) => {
-      const remaining = remainingPercent(window);
-      const used = Math.max(0, Math.min(100, Math.round(window.usedPercent)));
-      return {
-        id: window.id,
-        kind: window.kind,
-        label: window.label,
-        remainingPercent: remaining,
-        usedPercent: used,
-        resetsAt: window.resetsAt ?? null,
-        resetsIn: formatResetsIn(window, now),
-        pace: paceOf(window, now),
-        windowDurationMins: window.windowDurationMins ?? null,
-      };
-    });
-
-    const primaryWindow = windows[0]!;
-    const weeklyWindow = windows.find((window) => window.kind === "weekly") ?? null;
-    const lowestRemaining = Math.min(...windows.map((window) => window.remainingPercent));
-
-    items.push({
-      id: account.id,
-      driver: account.driver,
-      title: account.title,
-      label: account.label,
-      alias: account.alias,
-      connected: account.connected,
-      failed: account.failed,
-      lowestRemaining,
-      tone: quotaToneFromRemaining(lowestRemaining),
-      primaryWindow,
-      weeklyWindow,
-      windows,
-    });
-  }
-
-  items.sort(
-    (left, right) =>
-      left.lowestRemaining - right.lowestRemaining || left.title.localeCompare(right.title),
-  );
-
-  const lowestRemaining = items.length > 0 ? items[0]!.lowestRemaining : null;
-  const tightAccountCount = items.filter((item) => item.lowestRemaining < 35).length;
-
-  return {
-    accounts: items,
-    accountCount: items.length,
-    lowestRemaining,
-    tightAccountCount,
-    tone: lowestRemaining === null ? "healthy" : quotaToneFromRemaining(lowestRemaining),
-  };
 }
 
 export function formatCompactRelativeTime(

@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -70,7 +71,7 @@ export function codexQuotaPool(
   const settings = serverConfig.settings ?? DEFAULT_SERVER_SETTINGS;
   const accounts = providers.map((provider) => {
     const limits = provider.usageLimits;
-    const blocked = codexQuotaBlockCopy(limits);
+    const blocked = quotaBlockReason(limits);
     const available =
       provider.installed &&
       provider.auth.status === "authenticated" &&
@@ -81,7 +82,7 @@ export function codexQuotaPool(
     const planWindows =
       limits?.windows.filter(({ kind }) => kind === "session" || kind === "weekly") ?? [];
     const windows =
-      available && fresh && !blocked && limits?.zeroSpendCap !== true
+      available && fresh && !blocked
         ? planWindows.filter(
             (window) =>
               Number.isFinite(window.usedPercent) && !(Date.parse(window.resetsAt ?? "") <= now),
@@ -89,7 +90,7 @@ export function codexQuotaPool(
         : [];
     const planExhausted = windows.some((window) => window.usedPercent >= 100);
     const usingCredits = planExhausted && limits?.canUseCredits === true;
-    const exhausted = limits?.zeroSpendCap === true || (planExhausted && !usingCredits);
+    const exhausted = planExhausted && !usingCredits;
     return {
       provider,
       available,
@@ -190,11 +191,18 @@ export const DEFAULT_QUOTA_PREFERENCES: QuotaPreferences = {
   sortByRemaining: true,
 };
 
+export function quotaBlockReason(limits: ServerProviderUsageLimits | undefined) {
+  return (
+    codexQuotaBlockCopy(limits) ??
+    (limits?.zeroSpendCap === true ? "Spending limit reached" : undefined)
+  );
+}
+
 export function hasQuotaDetails(account: QuotaAccount): boolean {
   return (
     account.limits?.unavailable?.reason !== "unsupported" &&
     (account.id === CODEX_QUOTA_POOL_ID ||
-      Boolean(account.limits?.windows.length || codexQuotaBlockCopy(account.limits)))
+      Boolean(account.limits?.windows.length || quotaBlockReason(account.limits)))
   );
 }
 
@@ -206,11 +214,15 @@ export function quotaPins(
     return [...new Set(preferences.pins)].slice(0, 4);
   const drivers = new Set<string>();
   const priority = ["codex", "claudeAgent", "antigravity"];
+  const rank = (account: QuotaAccount) => {
+    const index = priority.indexOf(account.driver);
+    return index < 0 ? priority.length : index;
+  };
   return [...accounts]
     .sort(
       (a, b) =>
-        (priority.indexOf(a.driver) < 0 ? 10 : priority.indexOf(a.driver)) -
-        (priority.indexOf(b.driver) < 0 ? 10 : priority.indexOf(b.driver)),
+        Number(Boolean(quotaBlockReason(a.limits))) - Number(Boolean(quotaBlockReason(b.limits))) ||
+        rank(a) - rank(b),
     )
     .filter((a) => {
       if (!hasQuotaDetails(a) || drivers.has(a.driver)) return false;
@@ -240,7 +252,7 @@ export function followedQuotaAccount(
 }
 
 /**
- * Pinned accounts, plus the open thread's account first when it is not pinned and following is on.
+ * Matching pins and the open thread's account when it can be followed.
  * The extra chip is never saved, so it leaves with the thread.
  */
 export function quotaShownIds(
@@ -248,16 +260,14 @@ export function quotaShownIds(
   accounts: readonly QuotaAccount[],
   current: { readonly environmentId: string; readonly instanceId: string } | null,
 ): { readonly ids: readonly string[]; readonly followedId: string | null } {
-  const savedPins = quotaPins(preferences, accounts);
-  const pins =
-    savedPins.length > 0 && !accounts.some(({ id }) => savedPins.includes(id))
-      ? quotaPins(DEFAULT_QUOTA_PREFERENCES, accounts)
-      : savedPins;
+  const pins = quotaPins(preferences, accounts).filter((id) => accounts.some((a) => a.id === id));
   const followed =
     preferences.followSession === false ? null : followedQuotaAccount(accounts, current);
   if (followed === null) return { ids: pins, followedId: null };
+  if (pins.includes(followed.id)) return { ids: pins, followedId: followed.id };
+  if (quotaBlockReason(followed.limits)) return { ids: pins, followedId: null };
   return {
-    ids: pins.includes(followed.id) ? pins : [followed.id, ...pins].slice(0, 4),
+    ids: [followed.id, ...pins],
     followedId: followed.id,
   };
 }
@@ -265,9 +275,8 @@ export function quotaWindow(
   account: QuotaAccount,
   preferences: QuotaPreferences,
 ): ServerProviderUsageWindow | null {
-  const access = account.limits?.access;
   if (
-    (access && access.status !== "allowed") ||
+    quotaBlockReason(account.limits) ||
     account.limits?.unavailable?.reason === "unsupported"
   )
     return null;
@@ -365,7 +374,7 @@ export function createQuotaTopbarSelector() {
 }
 
 /**
- * The open thread's account first, then the most remaining quota first, unreadable accounts last.
+ * Follow a usable account first, with blocked accounts behind the rest in automatic order.
  * Ties keep their original order.
  */
 export function sortQuotaAccounts(
@@ -374,15 +383,14 @@ export function sortQuotaAccounts(
   now: number,
   followedId: string | null,
 ): QuotaAccount[] {
+  if (preferences.sortByRemaining === false && followedId === null) return [...accounts];
   const rank = (account: QuotaAccount) => {
+    if (quotaBlockReason(account.limits)) return -2;
     if (account.id === followedId) return Number.POSITIVE_INFINITY;
+    if (preferences.sortByRemaining === false) return 0;
     const { remaining } = quotaState(account, quotaWindow(account, preferences), now);
     return remaining ?? -1;
   };
-  if (preferences.sortByRemaining === false) {
-    // Manual order: keep the pinned order, with only the open thread's account moved to the front.
-    return accounts.toSorted((a, b) => Number(b.id === followedId) - Number(a.id === followedId));
-  }
   return accounts
     .map((account, index) => ({ account, index, rank: rank(account) }))
     .toSorted((a, b) => b.rank - a.rank || a.index - b.index)
