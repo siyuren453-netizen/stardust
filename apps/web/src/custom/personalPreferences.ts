@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { DEFAULT_QUICK_PROMPTS, type QuickPromptItem } from "./i18n/customText";
 
-export { DEFAULT_QUICK_PROMPTS, type QuickPromptItem };
+export type { QuickPromptItem };
 
-export interface PersonalPreferences {
+interface PersonalPreferences {
   readonly compactSidebar: boolean;
   readonly compactSettings: boolean;
   readonly showSidebarQuickBar: boolean;
@@ -14,7 +14,7 @@ export interface PersonalPreferences {
 
 export const PERSONAL_PREFERENCES_STORAGE_KEY = "stardust:custom:personal-preferences:v1";
 
-export const DEFAULT_PERSONAL_PREFERENCES: PersonalPreferences = Object.freeze({
+const DEFAULT_PERSONAL_PREFERENCES: PersonalPreferences = Object.freeze({
   compactSidebar: true,
   compactSettings: true,
   showSidebarQuickBar: true,
@@ -331,9 +331,4 @@ export function appendPromptText(existing: string, snippet: string): string {
     return normalizedSnippet;
   }
   return `${existing.replace(/\s+$/, "")}\n\n${normalizedSnippet}`;
-}
-
-export function __resetPersonalPreferencesCacheForTests(): void {
-  cachedPreferences = null;
-  cachedStorageRaw = undefined;
 }

@@ -119,6 +119,12 @@ class SubagentArchiveRouteError {
   }
 }
 
+const restoreCleanupIncomplete = new SubagentArchiveRouteError(
+  409,
+  "restore_cleanup_incomplete",
+  "Files have been restored to their original location, but part of the archive copy remains. You can use the restored files. If you want to remove the leftover copy, first check that your files are all there, then ask your Glimmer server administrator to clean up the archive.",
+);
+
 function jsonError(status: number, error: string, code: string) {
   return HttpServerResponse.jsonUnsafe({ error, code }, { status, headers: JSON_HEADERS });
 }
@@ -834,6 +840,23 @@ async function restoreSubagentArchive(input: {
 
   // Zero-overwrite guarantee: refuse restore whenever anything already exists at originalPath.
   if (await existsPath(manifest.originalPath)) {
+    if (manifest.fileCount > 0) {
+      const target = await inspectCandidateTree({
+        targetPath: manifest.originalPath,
+        allowedContainerReal: matchedRestore.expectedParent,
+        archiveRootReal,
+        computeSha256Sample: true,
+      });
+      if (
+        target.ok &&
+        normalizePathForCompare(target.realPath) === normalizePathForCompare(manifest.originalPath) &&
+        target.fileCount === manifest.fileCount &&
+        target.totalBytes === manifest.totalBytes &&
+        target.sha256Sample === manifest.sha256Sample
+      ) {
+        throw restoreCleanupIncomplete;
+      }
+    }
     throw new SubagentArchiveRouteError(
       409,
       "target_exists",
@@ -893,7 +916,12 @@ async function restoreSubagentArchive(input: {
   }
 
   const movePath = input.movePath ?? movePathSafely;
-  await movePath(payloadReal, manifest.originalPath);
+  try {
+    await movePath(payloadReal, manifest.originalPath);
+  } catch (error) {
+    if (error instanceof MoveSourceCleanupError) throw restoreCleanupIncomplete;
+    throw error;
+  }
   await NodeFSP.rm(manifestPath, { force: true }).catch(() => undefined);
   await NodeFSP.rmdir(archiveDirReal).catch(() => undefined);
 
@@ -914,6 +942,11 @@ export function createSubagentArchiveRouteLayer(options?: {
     string,
     { readonly expiresAtMs: number; readonly response: SubagentArchivesResponse }
   >();
+  let scanCacheGeneration = 0;
+  const invalidateScanCache = () => {
+    scanCacheGeneration += 1;
+    scanCache.clear();
+  };
 
   const resolveRoots = Effect.gen(function* () {
     const configOption = yield* Effect.serviceOption(ServerConfig);
@@ -944,6 +977,7 @@ export function createSubagentArchiveRouteLayer(options?: {
           headers: JSON_HEADERS,
         });
       }
+      const scanGeneration = scanCacheGeneration;
       const payload = yield* Effect.tryPromise({
         try: () =>
           scanSubagentArchives({
@@ -961,10 +995,12 @@ export function createSubagentArchiveRouteLayer(options?: {
                 "Failed to scan subagent archives.",
               ),
       });
-      if (scanCache.size >= MAX_SCAN_CACHE_ENTRIES) {
-        scanCache.clear();
+      if (scanGeneration === scanCacheGeneration) {
+        if (scanCache.size >= MAX_SCAN_CACHE_ENTRIES) {
+          scanCache.clear();
+        }
+        scanCache.set(cacheKey, { expiresAtMs: nowMs + SCAN_CACHE_TTL_MS, response: payload });
       }
-      scanCache.set(cacheKey, { expiresAtMs: nowMs + SCAN_CACHE_TTL_MS, response: payload });
       return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: JSON_HEADERS });
     }).pipe(
       Effect.catchTags({
@@ -1005,7 +1041,7 @@ export function createSubagentArchiveRouteLayer(options?: {
         return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
       }
       const nowMs = options?.nowMs ? options.nowMs() : yield* Clock.currentTimeMillis;
-      scanCache.clear();
+      invalidateScanCache();
       const archive = yield* Effect.tryPromise({
         try: () =>
           archiveSubagentCandidate({
@@ -1016,7 +1052,7 @@ export function createSubagentArchiveRouteLayer(options?: {
             nowMs,
             movePath: options?.movePath,
             writeManifestFile: options?.writeManifestFile,
-          }),
+          }).finally(invalidateScanCache),
         catch: (cause) =>
           cause instanceof SubagentArchiveRouteError
             ? cause
@@ -1061,7 +1097,7 @@ export function createSubagentArchiveRouteLayer(options?: {
       if (archiveRoot === "") {
         return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
       }
-      scanCache.clear();
+      invalidateScanCache();
       const restored = yield* Effect.tryPromise({
         try: () =>
           restoreSubagentArchive({
@@ -1069,7 +1105,7 @@ export function createSubagentArchiveRouteLayer(options?: {
             scanRoots,
             archiveRoot,
             movePath: options?.movePath,
-          }),
+          }).finally(invalidateScanCache),
         catch: (cause) =>
           cause instanceof SubagentArchiveRouteError
             ? cause

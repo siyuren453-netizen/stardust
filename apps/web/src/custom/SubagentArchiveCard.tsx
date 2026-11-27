@@ -96,6 +96,7 @@ type ArchiveCardError =
   | { readonly kind: "load"; readonly detail: string | null }
   | { readonly kind: "archive"; readonly detail: string | null }
   | { readonly kind: "restore"; readonly detail: string | null }
+  | { readonly kind: "restore-cleanup-incomplete" }
   | { readonly kind: "restore-conflict" };
 
 type InventoryFetchResult =
@@ -254,7 +255,9 @@ export function SubagentArchiveCard({
       archiveId: entry.id,
     });
     if (!outcome.ok) {
-      if (outcome.status === 409 || outcome.code === "target_exists") {
+      if (outcome.code === "restore_cleanup_incomplete") {
+        setErrorState({ kind: "restore-cleanup-incomplete" });
+      } else if (outcome.status === 409 || outcome.code === "target_exists") {
         setErrorState({ kind: "restore-conflict" });
       } else {
         setErrorState({ kind: "restore", detail: outcome.detail });
@@ -270,13 +273,15 @@ export function SubagentArchiveCard({
   const errorMessage =
     errorState === null
       ? null
-      : errorState.kind === "restore-conflict"
-        ? t("Subagent restore conflict")
-        : errorState.kind === "load"
-          ? `${t("Subagent load failed")}: ${errorState.detail ?? t("Subagent network error")}`
-          : errorState.kind === "archive"
-            ? `${t("Subagent archive failed")}: ${errorState.detail ?? t("Subagent network error")}`
-            : `${t("Subagent restore failed")}: ${errorState.detail ?? t("Subagent network error")}`;
+      : errorState.kind === "restore-cleanup-incomplete"
+        ? t("Subagent restore cleanup incomplete")
+        : errorState.kind === "restore-conflict"
+          ? t("Subagent restore conflict")
+          : errorState.kind === "load"
+            ? `${t("Subagent load failed")}: ${errorState.detail ?? t("Subagent network error")}`
+            : errorState.kind === "archive"
+              ? `${t("Subagent archive failed")}: ${errorState.detail ?? t("Subagent network error")}`
+              : `${t("Subagent restore failed")}: ${errorState.detail ?? t("Subagent network error")}`;
 
   const staleAfterDays = payload?.staleAfterDays ?? 7;
   const candidates = payload?.candidates ?? [];
@@ -441,7 +446,7 @@ export function SubagentArchiveCard({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={!canWrite || loading || busyId !== null || entry.originalExists}
+                    disabled={!canWrite || loading || busyId !== null}
                     onClick={() => void handleRestore(entry)}
                   >
                     <RotateCcwIcon aria-hidden="true" />
