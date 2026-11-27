@@ -101,6 +101,7 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+export const WRITER_HANDOFF_TIMEOUT_MS = 30_000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -576,6 +577,7 @@ export const layerWithOptions = (
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
       const threadAttachment = yield* KeyedLock.make<string>();
+      const writerTransfers = yield* KeyedLock.make<string>();
       const threadAttachmentKey = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
@@ -2522,6 +2524,166 @@ export const layerWithOptions = (
         },
       );
 
+      const writerHandoffError = (thread: OrchestrationV2ProviderThread, cause: unknown) =>
+        new ProviderAdapter.ProviderAdapterThreadInUseError({
+          driver: thread.driver,
+          providerThreadId: thread.id,
+          detail: "The previous provider session has not released this conversation. Try again.",
+          cause,
+        });
+
+      const withinWriterDeadline = <A, E, R>(
+        deadline: number,
+        effect: Effect.Effect<A, E, R>,
+        error: ProviderAdapter.ProviderAdapterThreadInUseError,
+      ) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            now >= deadline
+              ? Effect.fail(error)
+              : effect.pipe(
+                  Effect.timeoutOrElse({
+                    duration: deadline - now,
+                    orElse: () => Effect.fail(error),
+                  }),
+                ),
+          ),
+        );
+
+      const withWriterLock = Effect.fn("ProviderSessionManager.withWriterLock")(function* <A, E, R>(
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        thread: OrchestrationV2ProviderThread,
+        effect: Effect.Effect<A, E, R>,
+      ) {
+        const nativeId = thread.nativeThreadRef?.nativeId;
+        if (runtime.threadWriter === undefined || nativeId == null) return yield* effect;
+        const key = `${runtime.threadWriter.directory}\u0000${nativeId}`;
+        const locked = writerTransfers.withLock(key, effect);
+        if (!(yield* writerTransfers.activeKeys).includes(key)) return yield* locked;
+        return yield* locked.pipe(
+          Effect.timeoutOrElse({
+            duration: WRITER_HANDOFF_TIMEOUT_MS,
+            orElse: () =>
+              Effect.fail(writerHandoffError(thread, "Concurrent writer handover timed out.")),
+          }),
+        );
+      });
+
+      const forgetWriterLoad = Effect.fn("ProviderSessionManager.forgetWriterLoad")(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        thread: OrchestrationV2ProviderThread,
+        released: boolean,
+      ) {
+        const timers = yield* Ref.modify(sessions, (current) => {
+          const key = sessionKey(runtime.providerSessionId);
+          const entry = current.get(key);
+          const timers: Array<Fiber.Fiber<void, never>> = [];
+          if (entry?.runtime !== runtime) return [timers, current] as const;
+          const loaded = new Map(entry.loadedProviderThreadKeyByThread);
+          const linked = new Map(entry.linkedEnvironmentsByThread);
+          for (const [threadId, loadKey] of loaded) {
+            if (!isLoadKeyFor(loadKey, thread)) continue;
+            loaded.delete(threadId);
+            linked.delete(threadId);
+          }
+          const pending = new Map(entry.idleThreadUnloads);
+          if (released) {
+            for (const [id, unload] of pending) {
+              if (
+                providerThreadRuntimeKey(unload.providerThread) !== providerThreadRuntimeKey(thread)
+              )
+                continue;
+              pending.delete(id);
+              if (unload.fiber !== null) timers.push(unload.fiber);
+            }
+          }
+          return [
+            timers,
+            new Map(current).set(key, {
+              ...entry,
+              loadedProviderThreadKeyByThread: loaded,
+              linkedEnvironmentsByThread: linked,
+              idleThreadUnloads: pending,
+            }),
+          ] as const;
+        });
+        yield* Effect.forEach(timers, cancelIdleFiber, { discard: true });
+      });
+
+      const releaseOtherWriters = Effect.fn("ProviderSessionManager.releaseOtherWriters")(
+        function* (
+          target: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          thread: OrchestrationV2ProviderThread,
+          discover: boolean,
+        ) {
+          const peers = [...(yield* Ref.get(sessions)).values()];
+          const released = yield* Effect.forEach(
+            peers,
+            (peer) => {
+              const writer = peer.runtime.threadWriter;
+              if (
+                peer.runtime === target ||
+                writer === undefined ||
+                writer.directory !== target.threadWriter?.directory
+              ) {
+                return Effect.succeed(false);
+              }
+              return writer.release(thread, discover).pipe(
+                Effect.onExit((exit) => {
+                  const released = Exit.isSuccess(exit) && exit.value;
+                  if (Exit.isSuccess(exit) && !released) {
+                    const loadKey =
+                      thread.appThreadId === null
+                        ? undefined
+                        : peer.loadedProviderThreadKeyByThread.get(thread.appThreadId);
+                    if (loadKey === undefined || !isLoadKeyFor(loadKey, thread)) return Effect.void;
+                  }
+                  return forgetWriterLoad(peer.runtime, thread, released);
+                }),
+              );
+            },
+            { concurrency: "unbounded" },
+          );
+          return released.some(Boolean);
+        },
+      );
+
+      const resumeWithWriterHandoff = Effect.fn("ProviderSessionManager.resumeWithWriterHandoff")(
+        function* (
+          runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]>[0],
+        ) {
+          const resume = runtime.resumeThread(input);
+          const thread = input.providerThread;
+          if (runtime.threadWriter === undefined || thread.nativeThreadRef?.nativeId == null) {
+            return yield* resume;
+          }
+          const deadline = (yield* Clock.currentTimeMillis) + WRITER_HANDOFF_TIMEOUT_MS;
+          const timedOut = writerHandoffError(thread, "Writer handover timed out.");
+          const released = yield* withinWriterDeadline(
+            deadline,
+            releaseOtherWriters(runtime, thread, false).pipe(
+              Effect.mapError((cause) => writerHandoffError(thread, cause)),
+            ),
+            timedOut,
+          );
+          const attempt = released ? withinWriterDeadline(deadline, resume, timedOut) : resume;
+          return yield* attempt.pipe(
+            Effect.catchTags({
+              ProviderAdapterThreadInUseError: (conflict) =>
+                withinWriterDeadline(
+                  deadline,
+                  releaseOtherWriters(runtime, thread, true).pipe(
+                    Effect.mapError(() => conflict),
+                    Effect.flatMap((found) => (found ? resume : Effect.fail(conflict))),
+                  ),
+                  conflict,
+                ),
+            }),
+          );
+        },
+      );
+
       const decorateRuntime = (
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
         eventSubscribers: Ref.Ref<
@@ -2649,72 +2811,79 @@ export const layerWithOptions = (
               ),
               Effect.map(({ loaded }) => loaded),
             ),
-          resumeThread: (input) => {
-            const threadId = input.threadId ?? input.providerThread.appThreadId;
-            if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
-            }
-            const providerThreadKey = providerThreadLoadKey({
-              runtime,
-              providerThread: input.providerThread,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
-            });
-            return observeActivity(
-              providerSessionId,
-              ensureThreadAttached({
+          resumeThread: Effect.fn("ProviderSessionManager.resumeThread")(
+            (
+              input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"]>[0],
+            ) => {
+              const threadId = input.threadId ?? input.providerThread.appThreadId;
+              if (threadId === null || threadId === undefined) {
+                return resumeWithWriterHandoff(runtime, input);
+              }
+              const providerThreadKey = providerThreadLoadKey({
+                runtime,
+                providerThread: input.providerThread,
+                ...(input.modelSelection === undefined
+                  ? {}
+                  : { modelSelection: input.modelSelection }),
+                ...(input.runtimePolicy === undefined
+                  ? {}
+                  : { runtimePolicy: input.runtimePolicy }),
+              });
+              return observeActivity(
                 providerSessionId,
-                threadId,
-                providerInstanceId: runtime.instanceId,
-              }),
-            ).pipe(
-              Effect.andThen(
-                holdThreadLoaded({
+                ensureThreadAttached({
                   providerSessionId,
                   threadId,
-                  providerThread: input.providerThread,
+                  providerInstanceId: runtime.instanceId,
                 }),
-              ),
-              Effect.andThen(
-                unloadForLinkedEnvironments({
-                  providerSessionId,
-                  threadId,
-                  providerThread: input.providerThread,
-                }),
-              ),
-              Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
-              ),
-              Effect.flatMap((loaded) =>
-                loaded
-                  ? Effect.succeed({
-                      loaded: input.providerThread,
-                      linkedEnvironments: undefined,
-                    })
-                  : loadNatively(runtime.resumeThread(input)),
-              ),
-              Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
-                markProviderThreadLoaded({
-                  providerSessionId,
-                  threadId,
-                  providerThreadKey: providerThreadLoadKey({
-                    runtime,
-                    providerThread,
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
-                    ...(input.runtimePolicy === undefined
-                      ? {}
-                      : { runtimePolicy: input.runtimePolicy }),
+              ).pipe(
+                Effect.andThen(
+                  holdThreadLoaded({
+                    providerSessionId,
+                    threadId,
+                    providerThread: input.providerThread,
                   }),
-                  linkedEnvironments,
-                }),
-              ),
-              Effect.map(({ loaded }) => loaded),
-            );
-          },
+                ),
+                Effect.andThen(
+                  unloadForLinkedEnvironments({
+                    providerSessionId,
+                    threadId,
+                    providerThread: input.providerThread,
+                  }),
+                ),
+                Effect.andThen(
+                  isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
+                ),
+                Effect.flatMap((loaded) =>
+                  loaded
+                    ? Effect.succeed({
+                        loaded: input.providerThread,
+                        linkedEnvironments: undefined,
+                      })
+                    : loadNatively(resumeWithWriterHandoff(runtime, input)),
+                ),
+                Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
+                  markProviderThreadLoaded({
+                    providerSessionId,
+                    threadId,
+                    providerThreadKey: providerThreadLoadKey({
+                      runtime,
+                      providerThread,
+                      ...(input.modelSelection === undefined
+                        ? {}
+                        : { modelSelection: input.modelSelection }),
+                      ...(input.runtimePolicy === undefined
+                        ? {}
+                        : { runtimePolicy: input.runtimePolicy }),
+                    }),
+                    linkedEnvironments,
+                  }),
+                ),
+                Effect.map(({ loaded }) => loaded),
+              );
+            },
+            (effect, input) => withWriterLock(runtime, input.providerThread, effect),
+          ),
           forkThread: (input) =>
             observeActivity(
               providerSessionId,
@@ -3560,10 +3729,26 @@ export const layerWithOptions = (
                     .filter((thread) => thread.providerSessionId === input.providerSessionId)
                     .map((thread) => [thread.id, thread] as const),
                 );
-                detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
-                );
+                // A handover may have already rebound this row. The previous process still owns its writer.
+                const rebound =
+                  currentEntry.runtime.threadWriter === undefined
+                    ? []
+                    : projection.value.providerThreads.filter(
+                        (thread) =>
+                          thread.appThreadId === input.threadId &&
+                          thread.driver === currentEntry.runtime.driver &&
+                          thread.providerSessionId !== input.providerSessionId &&
+                          thread.nativeThreadRef?.nativeId != null,
+                      );
+                detachedProviderThreads = [...providerThreads.values(), ...rebound];
+                // A writer-capable runtime interrupts the live native turn itself, after the owner check below.
+                const activeTurns =
+                  currentEntry.runtime.threadWriter === undefined
+                    ? projection.value.providerTurns.filter(
+                        (turn) =>
+                          turn.status === "running" && providerThreads.has(turn.providerThreadId),
+                      )
+                    : [];
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
@@ -3667,13 +3852,14 @@ export const layerWithOptions = (
               return;
             }
             const unloadThread = detached.value.exposedRuntime.unloadThread;
+            const writerDeadline = (yield* Clock.currentTimeMillis) + WRITER_HANDOFF_TIMEOUT_MS;
             if (detached.value.supportsMultipleProviderThreads && unloadThread !== undefined) {
               // The projection includes native children owned by other app threads;
               // lock each owner so an attached child stays loaded and later attaches wait.
               for (const providerThread of detachedProviderThreads) {
                 if (providerThread.nativeThreadRef === null) continue;
                 const ownerThreadId = providerThread.appThreadId ?? input.threadId;
-                yield* threadAttachment.withLock(
+                const unload = threadAttachment.withLock(
                   threadAttachmentKey({
                     providerSessionId: input.providerSessionId,
                     threadId: ownerThreadId,
@@ -3684,6 +3870,14 @@ export const layerWithOptions = (
                       entry?.runtime !== detached.value.runtime ||
                       entry.attachedThreadIds.has(ownerThreadId)
                     ) {
+                      return;
+                    }
+                    if (entry.runtime.threadWriter !== undefined) {
+                      if (providerThread.nativeThreadRef?.nativeId == null) return;
+                      yield* entry.runtime.threadWriter.release(
+                        providerThread,
+                        providerThread.providerSessionId !== input.providerSessionId,
+                      );
                       return;
                     }
                     yield* unloadThread({ providerThread }).pipe(
@@ -3698,6 +3892,17 @@ export const layerWithOptions = (
                       ),
                     );
                   }),
+                );
+                const release =
+                  detached.value.runtime.threadWriter === undefined
+                    ? unload
+                    : withinWriterDeadline(
+                        writerDeadline,
+                        withWriterLock(detached.value.runtime, providerThread, unload),
+                        writerHandoffError(providerThread, "Writer handover timed out."),
+                      );
+                yield* release.pipe(
+                  Effect.onError(() => scheduleIdleReleaseInternal(input.providerSessionId)),
                 );
               }
             }

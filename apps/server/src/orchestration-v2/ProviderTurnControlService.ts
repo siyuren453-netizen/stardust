@@ -372,10 +372,24 @@ export const layer: Layer.Layer<
             return;
           }
 
-          yield* loaded.session.value.interruptTurn({
-            providerThread: loaded.providerThread,
-            providerTurnId: loaded.providerTurn.id,
-          });
+          const session = loaded.session.value;
+          if (
+            input.replacementProviderSessionId !== undefined &&
+            loaded.context.providerThread?.providerSessionId ===
+              input.replacementProviderSessionId &&
+            loaded.providerThread.providerInstanceId !== session.instanceId &&
+            loaded.providerThread.nativeThreadRef?.nativeId != null &&
+            session.threadWriter !== undefined
+          ) {
+            yield* session.threadWriter
+              .release(loaded.providerThread, true)
+              .pipe(Effect.timeout(ProviderSessionManager.WRITER_HANDOFF_TIMEOUT_MS));
+          } else {
+            yield* session.interruptTurn({
+              providerThread: loaded.providerThread,
+              providerTurnId: loaded.providerTurn.id,
+            });
+          }
 
           for (let remaining = 1_000; remaining > 0; remaining -= 1) {
             const { providerTurn, attempt } = yield* projections.getProviderControlContext(

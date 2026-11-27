@@ -227,9 +227,9 @@ function layerSessions(
   );
 }
 
-it.effect(
-  "interrupts the historical session only for the exact committed restart replacement",
-  () =>
+it.effect.each(["same account", "another account"] as const)(
+  "interrupts the historical session only for the exact committed restart replacement (%s)",
+  (replacement) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:restart-session");
@@ -246,7 +246,8 @@ it.effect(
       const providerThread: OrchestrationV2ProviderThread = {
         id: providerThreadId,
         driver,
-        providerInstanceId,
+        providerInstanceId:
+          replacement === "same account" ? providerInstanceId : ProviderInstanceId.make("codex-b"),
         providerSessionId: replacementSessionId,
         appThreadId: threadId,
         ownerNodeId: null,
@@ -268,6 +269,19 @@ it.effect(
         makeProjection({ now, threadId, providerThread, providerTurnId, attemptId }),
       );
       const interruptedThread = yield* Ref.make<OrchestrationV2ProviderThread | null>(null);
+      const settleTurn = (target: OrchestrationV2ProviderThread) =>
+        Ref.set(interruptedThread, target).pipe(
+          Effect.andThen(
+            Ref.update(projection, (current) => ({
+              ...current,
+              providerTurns: current.providerTurns.map((turn) =>
+                turn.id === providerTurnId
+                  ? { ...turn, status: "interrupted" as const, completedAt: now }
+                  : turn,
+              ),
+            })),
+          ),
+        );
       const providerSession = {
         id: oldSessionId,
         driver,
@@ -290,21 +304,18 @@ it.effect(
         resumeThread: () => Effect.die("unused resumeThread"),
         startTurn: () => Effect.die("unused startTurn"),
         steerTurn: () => Effect.die("unused steerTurn"),
-        interruptTurn: ({ providerThread: target }) =>
-          Effect.all(
-            [
-              Ref.set(interruptedThread, target),
-              Ref.update(projection, (current) => ({
-                ...current,
-                providerTurns: current.providerTurns.map((turn) =>
-                  turn.id === providerTurnId
-                    ? { ...turn, status: "interrupted" as const, completedAt: now }
-                    : turn,
-                ),
-              })),
-            ],
-            { discard: true },
-          ),
+        threadWriter: {
+          directory: "/shared/thread-writer-locks",
+          release: (target, discover) => {
+            assert.equal(replacement, "another account");
+            assert.isTrue(discover);
+            return settleTurn(target).pipe(Effect.as(true));
+          },
+        },
+        interruptTurn: ({ providerThread: target }) => {
+          assert.equal(replacement, "same account");
+          return settleTurn(target);
+        },
         respondToRuntimeRequest: () => Effect.die("unused respondToRuntimeRequest"),
         readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
         rollbackThread: () => Effect.die("unused rollbackThread"),

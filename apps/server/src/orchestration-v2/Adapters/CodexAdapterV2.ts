@@ -1472,6 +1472,7 @@ interface ActiveCodexTurnContext {
     readonly failure: OrchestrationV2ProviderFailure;
   };
   readonly nativeStartReady?: Deferred.Deferred<void>;
+  writerHandoff?: Deferred.Deferred<void>;
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly projectionAppThread: OrchestrationV2AppThread;
   readonly projectionThreadId: ThreadId;
@@ -2161,6 +2162,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  const path = yield* Path.Path;
+  const defaultHome = path.join(yield* HostProcess.HomeDirectory, ".codex");
+  const platform = yield* HostProcess.Platform;
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -2192,15 +2196,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
         const managedSharing = resolvedRuntime !== undefined;
+        const settings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        const home = path.resolve(settings.homePath || environment.CODEX_HOME || defaultHome);
+        const writerDirectory = yield* fileSystem
+          .realPath(path.join(home, "thread-writer-locks"))
+          .pipe(
+            // A fresh direct home creates its lock directory when its first thread starts.
+            Effect.catch(() =>
+              fileSystem.realPath(home).pipe(
+                Effect.orElseSucceed(() => home),
+                Effect.map((resolved) => path.join(resolved, "thread-writer-locks")),
+              ),
+            ),
+          );
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          settings,
+          environment,
         });
-        const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
+        const codexZone = codexTimeZone(environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -2440,8 +2458,81 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
         );
-        /** Completed by thread/closed after this connection unsubscribes from the native thread. */
-        const threadClosings = new Map<string, Deferred.Deferred<void>>();
+        const loadedNativeThreads = new Set<string>();
+        type UnsubscribeStatus = CodexSchema.V2ThreadUnsubscribeResponse["status"];
+        interface PendingThreadClose {
+          readonly closed: Deferred.Deferred<void>;
+          readonly acknowledged: Deferred.Deferred<UnsubscribeStatus | undefined>;
+          verifyAfterInterruption: boolean;
+        }
+        const threadClosings = new Map<string, PendingThreadClose>();
+        const awaitThreadClosed = (closing: PendingThreadClose) =>
+          Deferred.await(closing.closed).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                closing.verifyAfterInterruption = true;
+              }),
+            ),
+          );
+        const confirmThreadUnloaded = Effect.fn("CodexAdapterV2.confirmThreadUnloaded")(function* (
+          threadId: string,
+        ) {
+          loadedNativeThreads.delete(threadId);
+          const closing = threadClosings.get(threadId);
+          threadClosings.delete(threadId);
+          if (closing !== undefined) {
+            yield* Deferred.succeed(closing.closed, undefined);
+            yield* Deferred.succeed(closing.acknowledged, "notLoaded");
+          }
+        });
+        const unsubscribeThread = Effect.fn("CodexAdapterV2.unsubscribeThread")(function* (
+          threadId: string,
+        ) {
+          const previous = threadClosings.get(threadId);
+          if (previous !== undefined) {
+            const status = yield* Deferred.await(previous.acknowledged);
+            if (status === "unsubscribed" || status === "notLoaded")
+              return { closing: previous, status };
+          }
+          const closing: PendingThreadClose = {
+            closed: previous?.closed ?? Deferred.makeUnsafe<void>(),
+            acknowledged: Deferred.makeUnsafe<UnsubscribeStatus | undefined>(),
+            verifyAfterInterruption: false,
+          };
+          threadClosings.set(threadId, closing);
+          const { status } = yield* client
+            .request("thread/unsubscribe", { threadId })
+            .pipe(
+              Effect.onExit((exit) =>
+                Deferred.succeed(
+                  closing.acknowledged,
+                  Exit.isSuccess(exit) ? exit.value.status : undefined,
+                ),
+              ),
+            );
+          if (status === "notLoaded" && threadClosings.get(threadId) === closing)
+            yield* confirmThreadUnloaded(threadId);
+          return { closing, status };
+        });
+        const awaitAcknowledgedClose = Effect.fn("CodexAdapterV2.awaitAcknowledgedClose")(
+          function* (closing: PendingThreadClose | undefined) {
+            if (closing === undefined || closing.verifyAfterInterruption) return false;
+            const status = yield* Deferred.await(closing.acknowledged);
+            if (status === "unsubscribed") yield* awaitThreadClosed(closing);
+            return status === "unsubscribed" || status === "notLoaded";
+          },
+        );
+        const isThreadLoaded = Effect.fn("CodexAdapterV2.isThreadLoaded")(function* (
+          threadId: string,
+        ) {
+          let cursor: string | null | undefined;
+          do {
+            const page = yield* client.request("thread/loaded/list", cursor ? { cursor } : {});
+            if (page.data.includes(threadId)) return true;
+            cursor = page.nextCursor;
+          } while (cursor);
+          return false;
+        });
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -3489,7 +3580,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const terminalizedNativeTurns = yield* Ref.get(terminalizedNonCompletedNativeTurns);
             let ancestor: ActiveCodexTurnContext | undefined = subagent.parentContext;
             while (ancestor !== undefined) {
-              if (terminalizedNativeTurns.has(ancestor.nativeTurnId)) {
+              if (
+                ancestor.writerHandoff === undefined &&
+                terminalizedNativeTurns.has(ancestor.nativeTurnId)
+              ) {
                 const nativeThreadId = yield* getNativeThreadId(subagent.providerThread);
                 // Fork requests off the notification reader so it can read their responses.
                 yield* client
@@ -3962,7 +4056,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                           threadId: input.nativeThreadId,
                           excludeTurns: true,
                         })
-                        .pipe(Effect.flatMap(decodeCodexChildModel)),
+                        .pipe(
+                          Effect.tap(() =>
+                            Effect.sync(() => loadedNativeThreads.add(input.nativeThreadId)),
+                          ),
+                          Effect.flatMap(decodeCodexChildModel),
+                        ),
                   ),
                   Effect.timeout("5 seconds"),
                   Effect.flatMap((response) =>
@@ -5552,6 +5651,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("turn/started", (payload) =>
           Effect.gen(function* () {
+            loadedNativeThreads.add(payload.threadId);
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context !== undefined) {
               if (context.nativeStartReady !== undefined) {
@@ -5802,9 +5902,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // their command items, while the shared provider session stays alive.
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
-            const closing = threadClosings.get(payload.threadId);
-            threadClosings.delete(payload.threadId);
-            if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
+            yield* confirmThreadUnloaded(payload.threadId);
             const completedAt = yield* DateTime.now;
             for (const context of (yield* Ref.get(settledTurns)).values()) {
               if (context.providerThread.nativeThreadRef?.nativeId !== payload.threadId) continue;
@@ -7906,7 +8004,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
-            if (!(yield* retryCapacityFailure(terminal))) yield* finalizeCodexTurn(terminal);
+            if (context.writerHandoff !== undefined || !(yield* retryCapacityFailure(terminal))) {
+              yield* finalizeCodexTurn(terminal);
+            }
+            if (context.writerHandoff !== undefined)
+              yield* Deferred.succeed(context.writerHandoff, undefined);
           }),
         );
 
@@ -8099,12 +8201,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return (
                     closing === undefined
                       ? Effect.void
-                      : Deferred.await(closing).pipe(Effect.timeoutOption("10 seconds"))
+                      : Deferred.await(closing.closed).pipe(Effect.timeoutOption("10 seconds"))
                   ).pipe(Effect.andThen(resume));
                 }
                 return Effect.fail(cause);
               },
             }),
+            Effect.tap(() => Effect.sync(() => loadedNativeThreads.add(threadId))),
           );
         });
 
@@ -8572,10 +8675,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         beforeTurnId,
                       }),
                     );
-                    if (!threadClosings.has(threadId)) {
-                      threadClosings.set(threadId, yield* Deferred.make<void>());
-                    }
-                    yield* client.request("thread/unsubscribe", { threadId });
+                    yield* unsubscribeThread(threadId);
                     turnTokenUsageByThread.delete(threadId);
                     return true;
                   },
@@ -8621,6 +8721,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 });
               }),
               Effect.tap((response) => {
+                loadedNativeThreads.add(response.thread.id);
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase();
               }),
@@ -8903,6 +9004,69 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const threadId = providerThread.nativeThreadRef?.nativeId;
             if (threadId != null) yield* applyServiceTier(threadId, modelSelection, true);
           }),
+          threadWriter: {
+            directory: platform === "win32" ? writerDirectory.toLowerCase() : writerDirectory,
+            release: Effect.fn("CodexAdapterV2.releaseThreadWriter")(
+              function* (providerThread, discover) {
+                const threadId = yield* getNativeThreadId(providerThread);
+                const pending = threadClosings.get(threadId);
+                if (
+                  !(yield* Ref.get(initialized)) ||
+                  (!discover && !loadedNativeThreads.has(threadId) && pending === undefined)
+                )
+                  return false;
+                if (yield* awaitAcknowledgedClose(pending)) return true;
+                if (!(yield* isThreadLoaded(threadId))) {
+                  const latest = threadClosings.get(threadId);
+                  if (latest !== pending && (yield* awaitAcknowledgedClose(latest))) return true;
+                  yield* confirmThreadUnloaded(threadId);
+                  return pending !== undefined;
+                }
+                for (const context of (yield* Ref.get(activeTurns)).values()) {
+                  if (context.providerThread.nativeThreadRef?.nativeId !== threadId) continue;
+                  if (context.nativeStartReady !== undefined)
+                    yield* Deferred.await(context.nativeStartReady);
+                  if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) continue;
+                  const completed = (context.writerHandoff ??= Deferred.makeUnsafe<void>());
+                  // A pending capacity retry already received its native terminal.
+                  if (context.capacityRetryPending !== undefined) {
+                    yield* finalizeCodexTurn({
+                      context,
+                      nativeTurnId: context.nativeTurnId,
+                      status: "interrupted",
+                      completedAt: yield* DateTime.now,
+                    });
+                    continue;
+                  }
+                  // Normal Stop interrupts the whole lineage. Only this writer is moving.
+                  yield* client.request("turn/interrupt", {
+                    threadId,
+                    turnId: context.nativeTurnId,
+                  });
+                  yield* Deferred.await(completed);
+                }
+                sessionApprovals.delete(threadId);
+                const { closing, status } = yield* unsubscribeThread(threadId);
+                if (status === "notSubscribed" && !(yield* isThreadLoaded(threadId))) {
+                  yield* confirmThreadUnloaded(threadId);
+                }
+                yield* awaitThreadClosed(closing);
+                return true;
+              },
+              (effect) =>
+                effect.pipe(
+                  Effect.mapError((cause) =>
+                    Schema.is(ProviderAdapter.ProviderAdapterV2Error)(cause)
+                      ? cause
+                      : new ProviderAdapter.ProviderAdapterProtocolError({
+                          driver: CODEX_PROVIDER,
+                          detail: "Failed to release the Codex thread writer.",
+                          cause,
+                        }),
+                  ),
+                ),
+            ),
+          },
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapterV2.unloadThread")(
@@ -8913,12 +9077,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
+                yield* confirmThreadUnloaded(nativeThreadId);
               } else {
-                // A resume may already wait on the pending entry; replacing it would strand that wait.
-                if (!threadClosings.has(nativeThreadId)) {
-                  threadClosings.set(nativeThreadId, yield* Deferred.make<void>());
-                }
-                yield* client.request("thread/unsubscribe", { threadId: nativeThreadId });
+                yield* unsubscribeThread(nativeThreadId);
               }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
@@ -9751,6 +9912,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+              loadedNativeThreads.add(response.thread.id);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

@@ -689,6 +689,11 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly registryLayer?: Layer.Layer<
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+    never,
+    McpProviderSessions.McpProviderSessions
+  >;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -776,7 +781,9 @@ function layerTest(input: {
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
-          layerRegistry.pipe(Layer.provideMerge(McpProviderSessions.layer)),
+          (input.registryLayer ?? layerRegistry).pipe(
+            Layer.provideMerge(McpProviderSessions.layer),
+          ),
           CommandOutputHub.layer.pipe(
             Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
           ),
@@ -5796,6 +5803,258 @@ it.effect(
       );
     }),
 );
+
+it.effect.each([
+  "detach",
+  "known writer",
+  "discovered on conflict",
+  "external writer",
+  "different directory",
+  "timeout",
+] as const)(
+  "ProviderSessionManagerV2 hands off a rebound Codex thread while the previous account is busy (%s)",
+  (mode) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const releasing = yield* Deferred.make<void>();
+      const confirmRelease = yield* Deferred.make<void>();
+      const nextSelection = { ...modelSelection, instanceId: ProviderInstanceId.make("codex-b") };
+      const writers = new Map<string, ProviderSessionId | "external">();
+      const oldDirectory = mode === "different directory" ? "isolated" : "shared";
+      const key = (directory: string, thread: OrchestrationV2ProviderThread) => {
+        assert.isNotNull(thread.nativeThreadRef);
+        return directory + "/" + thread.nativeThreadRef.nativeId;
+      };
+      let nextResumeCount = 0;
+      const registryLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
+        makeProviderAdapter(state).pipe(
+          Effect.map((adapter) =>
+            [modelSelection.instanceId, nextSelection.instanceId].map((instanceId) => {
+              const directory = instanceId === nextSelection.instanceId ? "shared" : oldDirectory;
+              return ProviderAdapter.ProviderAdapterV2.of({
+                ...adapter,
+                instanceId,
+                openSession: (input) =>
+                  adapter.openSession(input).pipe(
+                    Effect.map((runtime) => {
+                      const owner = input.providerSessionId;
+                      const drop = (providerThread: OrchestrationV2ProviderThread) => {
+                        const lock = key(directory, providerThread);
+                        return writers.get(lock) === owner && writers.delete(lock);
+                      };
+                      return {
+                        ...runtime,
+                        instanceId,
+                        providerSession: {
+                          ...runtime.providerSession,
+                          providerInstanceId: instanceId,
+                        },
+                        threadWriter: {
+                          directory,
+                          release: (providerThread, discover) =>
+                            Effect.gen(function* () {
+                              if (!discover && mode !== "detach" && mode !== "known writer")
+                                return false;
+                              if (writers.get(key(directory, providerThread)) !== owner)
+                                return false;
+                              if (mode === "timeout" || mode === "known writer") {
+                                yield* Deferred.succeed(releasing, undefined);
+                                yield* Deferred.await(confirmRelease);
+                              }
+                              return drop(providerThread);
+                            }),
+                        },
+                        resumeThread: (request) =>
+                          Effect.gen(function* () {
+                            if (instanceId === nextSelection.instanceId) nextResumeCount++;
+                            const lock = key(directory, request.providerThread);
+                            const writer = writers.get(lock);
+                            if (writer !== undefined && writer !== owner) {
+                              return yield* new ProviderAdapter.ProviderAdapterThreadInUseError({
+                                driver: CODEX_DRIVER,
+                                providerThreadId: request.providerThread.id,
+                                detail: "already has an active writer",
+                                cause: writer,
+                              });
+                            }
+                            writers.set(lock, owner);
+                            return yield* runtime.resumeThread(request);
+                          }),
+                        unloadThread: (request) =>
+                          Effect.gen(function* () {
+                            drop(request.providerThread);
+                            yield* runtime.unloadThread!(request);
+                          }),
+                      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                    }),
+                  ),
+              });
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("codex-handover");
+        const siblingId = ThreadId.make("codex-handover-sibling");
+        const oldSession = ids.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const newSession = ids.derive.providerSession({
+          providerInstanceId: nextSelection.instanceId,
+        });
+        const owner = { providerSessionId: oldSession, modelSelection, runtimePolicy };
+        const next = {
+          providerSessionId: newSession,
+          modelSelection: nextSelection,
+          runtimePolicy,
+        };
+        const providerThread = makeProviderThread({
+          idAllocator: ids,
+          threadId,
+          providerSessionId: oldSession,
+          now,
+        });
+        const siblingThread = makeProviderThread({
+          idAllocator: ids,
+          threadId: siblingId,
+          providerSessionId: oldSession,
+          nativeThreadId: "native-sibling",
+          now,
+        });
+        const writeProviderThread = (payload: OrchestrationV2ProviderThread) =>
+          Effect.gen(function* () {
+            return yield* sink.write({
+              events: [
+                {
+                  id: yield* ids.allocate.event({ threadId }),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: CODEX_DRIVER,
+                  occurredAt: now,
+                  payload,
+                },
+              ],
+            });
+          });
+        const sibling = yield* makeThreadCreatedEvent({
+          idAllocator: ids,
+          threadId: siblingId,
+          now,
+        });
+        const siblingAppThread = { ...sibling.payload, activeProviderThreadId: siblingThread.id };
+        yield* sink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator: ids, threadId, now }),
+            { ...sibling, payload: siblingAppThread },
+          ],
+        });
+        yield* writeProviderThread(providerThread);
+        const oldRuntime = yield* manager.open({ threadId, ...owner });
+        yield* oldRuntime.resumeThread({ threadId, providerThread, modelSelection, runtimePolicy });
+        yield* oldRuntime.resumeThread({
+          threadId: siblingId,
+          providerThread: siblingThread,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runId = ids.derive.run({ threadId: siblingId, ordinal: 1 });
+        yield* oldRuntime.startTurn({
+          appThread: siblingAppThread,
+          threadId: siblingId,
+          providerThread: siblingThread,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: ids.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: ids.derive.rootNode({ runId }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* ids.allocate.message({ threadId: siblingId, ordinal: 1 }),
+            text: "keep running",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const rebound = {
+          ...providerThread,
+          providerInstanceId: nextSelection.instanceId,
+          providerSessionId: newSession,
+        };
+        yield* writeProviderThread(rebound);
+        if (mode === "detach") {
+          yield* manager.detach({ providerSessionId: oldSession, threadId });
+          assert.isFalse(writers.has(key("shared", rebound)));
+        } else if (mode === "external writer" || mode === "different directory") {
+          writers.set(key("shared", rebound), "external");
+        }
+        const newRuntime = yield* manager.open({ threadId, ...next });
+        const resume = newRuntime
+          .resumeThread({
+            threadId,
+            providerThread: rebound,
+            modelSelection: nextSelection,
+            runtimePolicy,
+          })
+          .pipe(
+            Effect.as("resumed"),
+            Effect.catchTags({
+              ProviderAdapterThreadInUseError: (error) => Effect.succeed(error.detail),
+            }),
+          );
+        if (mode === "timeout" || mode === "known writer") {
+          const attempt = yield* resume.pipe(Effect.forkChild);
+          assert.equal(
+            yield* Effect.raceFirst(
+              Deferred.await(releasing).pipe(Effect.as("releasing")),
+              Fiber.join(attempt),
+            ),
+            "releasing",
+          );
+          if (mode === "known writer") {
+            assert.equal(nextResumeCount, 0);
+            assert.equal(writers.get(key("shared", rebound)), oldSession);
+            yield* Deferred.succeed(confirmRelease, undefined);
+            assert.equal(yield* Fiber.join(attempt), "resumed");
+          } else {
+            yield* TestClock.adjust("30 seconds");
+            assert.equal(yield* Fiber.join(attempt), "already has an active writer");
+          }
+          assert.equal(nextResumeCount, 1);
+        } else if (mode === "external writer" || mode === "different directory") {
+          assert.equal(yield* resume, "already has an active writer");
+          assert.equal(nextResumeCount, 1);
+          assert.equal(writers.get(key("shared", rebound)), "external");
+          if (mode === "different directory")
+            assert.equal(writers.get(key(oldDirectory, rebound)), oldSession);
+        } else {
+          assert.deepEqual([yield* resume, yield* resume], ["resumed", "resumed"]);
+          assert.equal(nextResumeCount, mode === "detach" ? 1 : 2);
+          assert.equal(writers.get(key("shared", rebound)), newSession);
+          if (mode === "discovered on conflict") {
+            yield* writeProviderThread(providerThread);
+            yield* oldRuntime.resumeThread({
+              threadId,
+              providerThread,
+              modelSelection,
+              runtimePolicy,
+            });
+            assert.equal(writers.get(key(oldDirectory, providerThread)), oldSession);
+          }
+        }
+        assert.equal(writers.get(key(oldDirectory, siblingThread)), oldSession);
+        assert.isTrue(Option.isSome(yield* manager.get(oldSession)));
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+      }).pipe(Effect.provide(layerTest({ state, registryLayer })));
+    }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 re-attaching a thread waits for its in-flight unload, then reloads it",
   () =>
