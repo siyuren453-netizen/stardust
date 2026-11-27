@@ -14,6 +14,8 @@ import {
   type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -58,6 +60,13 @@ import {
   useTraitsSelection,
 } from "./TraitsPicker";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  getRememberedModelEffort,
+  rememberModelEffort,
+  resolveRememberedReasoningChoice,
+  subscribeCascadingEffortPick,
+  type CascadingEffortPickEvent,
+} from "../../custom/modelEffortMemory";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
@@ -350,6 +359,62 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
 function EffortLevels(props: { traits: TraitsSelectionInput }) {
   const traits = useTraitsSelection(props.traits);
   const { effort, others } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
+  const instanceId = props.traits.instanceId;
+  const model = props.traits.model;
+  const lastModelKeyRef = useRef<string | null>(null);
+
+  const applyCascadingPick = useEffectEvent((event: CascadingEffortPickEvent) => {
+    if (!instanceId || !model || !effort || traits.modelIsUnavailable) return;
+    if (event.instanceId !== instanceId || event.model !== model) return;
+    if (effort.descriptor.id !== event.optionId) return;
+    if (effort.kind === "select" && typeof event.value === "string") {
+      if (traits.selectValue(effort.descriptor) !== event.value) {
+        traits.changeSelect(effort.descriptor, event.value);
+      }
+    } else if (effort.kind === "boolean" && typeof event.value === "boolean") {
+      if ((effort.descriptor.currentValue === true) !== event.value) {
+        traits.changeBoolean(effort.descriptor.id, event.value);
+      }
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to one-click cascading effort picks published from ModelPickerContent for the active model
+  useEffect(() => subscribeCascadingEffortPick(applyCascadingPick), []);
+
+  const restoreRememberedEffort = useEffectEvent(() => {
+    if (!instanceId || !model || !effort || traits.modelIsUnavailable) return;
+    const explicitOption = props.traits.modelOptions?.find(
+      (option) => option.id === effort.descriptor.id,
+    );
+    if (explicitOption !== undefined) return;
+    const remembered = getRememberedModelEffort(instanceId, model);
+    const validChoice = resolveRememberedReasoningChoice(remembered, effort.descriptor);
+    if (validChoice === null) return;
+    if (effort.kind === "select" && typeof validChoice === "string") {
+      if (traits.selectValue(effort.descriptor) !== validChoice) {
+        traits.changeSelect(effort.descriptor, validChoice);
+      }
+    } else if (effort.kind === "boolean" && typeof validChoice === "boolean") {
+      if ((effort.descriptor.currentValue === true) !== validChoice) {
+        traits.changeBoolean(effort.descriptor.id, validChoice);
+      }
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the per-model remembered reasoning effort from local storage when switching models
+  useEffect(() => {
+    if (!instanceId || !model) {
+      lastModelKeyRef.current = null;
+      return;
+    }
+    const nextKey = `${instanceId}:${model}`;
+    const previousKey = lastModelKeyRef.current;
+    lastModelKeyRef.current = nextKey;
+    if (previousKey !== null && previousKey !== nextKey) {
+      restoreRememberedEffort();
+    }
+  }, [instanceId, model]);
+
   if (traits.modelIsUnavailable) {
     return (
       <>
@@ -371,7 +436,15 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
     effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
   return (
     <>
-      {effort ? <EffortRows control={effort} traits={traits} locked={locked} /> : null}
+      {effort ? (
+        <EffortRows
+          control={effort}
+          traits={traits}
+          locked={locked}
+          instanceId={instanceId}
+          model={model}
+        />
+      ) : null}
       {others.length > 0 ? (
         <div
           className={cn("flex flex-col gap-0.5", effort && "mt-1 border-t border-border/70 pt-1")}
@@ -401,9 +474,15 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
 
 type TraitsSelection = ReturnType<typeof useTraitsSelection>;
 
-function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
+function EffortRows(props: {
+  control: ColumnControl;
+  traits: TraitsSelection;
+  locked: boolean;
+  instanceId: string | null | undefined;
+  model: string | null | undefined;
+}) {
   const uiText = useUiText();
-  const { control, traits } = props;
+  const { control, traits, instanceId, model } = props;
   const { descriptor } = control;
   if (control.kind === "boolean") {
     return (
@@ -414,7 +493,12 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
             label={value ? "On" : "Off"}
             selected={(control.descriptor.currentValue === true) === value}
             tabStop={(control.descriptor.currentValue === true) === value}
-            onPick={() => traits.changeBoolean(descriptor.id, value)}
+            onPick={() => {
+              if (instanceId && model) {
+                rememberModelEffort(instanceId, model, { optionId: descriptor.id, value });
+              }
+              traits.changeBoolean(descriptor.id, value);
+            }}
           />
         ))}
       </div>
@@ -426,6 +510,12 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
   // An "Ultrathink:" prefix selects a level the column does not offer.
   const shown = choices.some((option) => option.id === value);
   const asSlider = choices.length >= 2;
+  const selectEffort = (nextId: string) => {
+    if (instanceId && model) {
+      rememberModelEffort(instanceId, model, { optionId: control.descriptor.id, value: nextId });
+    }
+    traits.changeSelect(control.descriptor, nextId);
+  };
   return (
     <div
       role={asSlider ? undefined : "radiogroup"}
@@ -438,12 +528,14 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
         </div>
       ) : null}
       {asSlider ? (
-        <GalaxyEffortSlider
-          options={choices}
-          value={value}
-          disabled={locked}
-          onChange={(nextId) => traits.changeSelect(control.descriptor, nextId)}
-        />
+        <div className="[&_.gx-ico]:!shrink-0 [&_.gx-row]:!gap-2.5 [&_.gx-stage]:!min-w-28 [&_.gx-stage]:!flex-[0_1_var(--gx-tw,58%)] [&_.gx-t]:!flex-[1_0_auto] [&_.gx-t]:!shrink-0 [&_.gx-t]:!pr-1 [&_.gx-v]:!flex-[1_0_auto] [&_.gx-v]:!shrink-0">
+          <GalaxyEffortSlider
+            options={choices}
+            value={value}
+            disabled={locked}
+            onChange={selectEffort}
+          />
+        </div>
       ) : null}
       {asSlider
         ? null
@@ -456,7 +548,7 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
               description={option.description}
               isDefault={option.isDefault}
               disabled={locked}
-              onPick={() => traits.changeSelect(control.descriptor, option.id)}
+              onPick={() => selectEffort(option.id)}
             />
           ))}
     </div>
@@ -952,7 +1044,7 @@ export function ComposerEffortMenu(props: {
         ref={popup}
         padding="none"
         align="end"
-        className="w-76 max-w-[calc(100vw-2rem)]"
+        className="w-88 max-w-[calc(100vw-2rem)]"
         data-model-parameters-menu
       >
         <DockedPickerContext value={{ modelLabel: props.modelLabel }}>

@@ -3,6 +3,7 @@ import {
   ClaudeSettings,
   CloudSpeechCredentials,
   CodexSettings,
+  CustomApiSettings,
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -36,6 +37,7 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
+  ["customApi", secretSettingsFields(CustomApiSettings)],
   ...[
     cursorClient,
     grokClient,
@@ -307,6 +309,7 @@ const destination = (url: unknown) => {
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
+  ["customApi", ["apiKey", "baseUrl"]],
 ]);
 
 /**

@@ -1,4 +1,6 @@
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
+import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
+import { useCodexAutoSwitch } from "../custom/useCodexAutoSwitch";
 import { StardustParticles } from "./chat/StardustParticles";
 import { uiText } from "~/i18n";
 import { SendFeedback } from "./chat/SendFeedback";
@@ -3245,6 +3247,86 @@ export default function ChatView(props: ChatViewProps) {
     linkCheckoutPullRequest,
   });
 
+  const codexAutoSwitch = useCodexAutoSwitch({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    draftId,
+    activeThread,
+    activeThreadShell,
+    activeThreadBranch,
+    activeProject,
+    activeProjectIsScratch,
+    activeMessageCount,
+    activeRuntime,
+    serverProjection,
+    serverRuntime,
+    providerStatuses,
+    supportsProviderSwitchingViaHandoff,
+    providerFallbackEnabled: settings.providerFallbackEnabled,
+    canOperateThread,
+    isServerThread,
+    isGitRepo,
+    phase,
+    sendEnvMode,
+    isWorking,
+    isSendBusy,
+    sendQueuesBehindSetup,
+    sendInFlightRef,
+    feedbackUploadsInFlightRef,
+    clientSettingsHydrated,
+    needsLoadBalancing,
+    readPendingEnvironmentChange,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    hasPendingRequests: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
+    hasActivePendingUserInput: Boolean(activePendingUserInput),
+    pendingApprovals,
+    isEditingQueuedRun: queuedRunEdit.isEditing,
+    composerRef,
+    composerDraftTarget,
+    keepFullHistory,
+    freshSessionAvailable: freshSessionCommandAvailable,
+    resumeCompactionTokens,
+    usageLimitsOffered,
+    usageLimitsKey,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    onProviderModelSelect: onProviderModelSelectStable,
+  });
+
+  const onComposerSend: typeof onSend = async (
+    e,
+    dispatchMode,
+    submissionIntent,
+    directAnnotation,
+    detachedOverride,
+  ) => {
+    const sendCtx = detachedOverride
+      ? detachedOverride.sendContext
+      : composerRef.current?.getSendContext();
+    const promptForSwitch = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    if (sendCtx) {
+      const preSend = codexAutoSwitch.resolvePreSendSelection({
+        prompt: promptForSwitch,
+        sendCtx,
+        ...(dispatchMode !== undefined ? { dispatchMode } : {}),
+        ...(directAnnotation !== undefined ? { directAnnotation } : {}),
+      });
+      if (preSend.switched) {
+        return onSend(e, dispatchMode, submissionIntent, directAnnotation, {
+          prompt: promptForSwitch,
+          sendContext: preSend.nextSendContext,
+        });
+      }
+    }
+    return onSend(e, dispatchMode, submissionIntent, directAnnotation, detachedOverride);
+  };
+
   const onWorktreeSetupWorkLocally = () => {
     if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {
       return;
@@ -3254,7 +3336,7 @@ export default function ChatView(props: ChatViewProps) {
     });
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
-  const onComposerSendStable = useStableCallback(onSend);
+  const onComposerSendStable = useStableCallback(onComposerSend);
   const sendPreviewAnnotation = async (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
@@ -3285,7 +3367,7 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
     let accepted = false;
-    await onSend(undefined, "auto", "foreground", {
+    await onComposerSend(undefined, "auto", "foreground", {
       annotation,
       image,
       images,
@@ -4145,6 +4227,11 @@ export default function ChatView(props: ChatViewProps) {
                                         }
                                       />
                                     ) : null}
+                                    <CodexAutoSwitchCapsule
+                                      providers={providerStatuses}
+                                      activeInstanceId={activeProviderInstanceId}
+                                      threadKey={routeThreadKey}
+                                    />
                                     {isDraftHeroState ? null : draftWorkspaceNotice}
                                   </>
                                 }
@@ -4205,9 +4292,13 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 bannerItems={
-                                  isDraftHeroState || composerBannerItems.length === 0
+                                  isDraftHeroState
                                     ? EMPTY_COMPOSER_BANNER_ITEMS
-                                    : composerBannerItems
+                                    : codexAutoSwitch.bannerItem !== null
+                                      ? [codexAutoSwitch.bannerItem, ...composerBannerItems]
+                                      : composerBannerItems.length === 0
+                                        ? EMPTY_COMPOSER_BANNER_ITEMS
+                                        : composerBannerItems
                                 }
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}

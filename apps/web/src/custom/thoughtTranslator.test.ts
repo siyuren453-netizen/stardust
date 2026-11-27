@@ -1,0 +1,334 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import {
+  DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+  THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
+  THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY,
+  __resetThoughtTranslatorStateForTests,
+  diagnoseThoughtTranslator,
+  extractUniqueSourcePaths,
+  getThoughtTranslatorApiKey,
+  getThoughtTranslatorConfigSnapshot,
+  normalizeThoughtTitleSource,
+  parseSourcePathSpans,
+  requestThoughtTranslation,
+  setThoughtTranslatorApiKey,
+  shouldTranslateThoughtTitle,
+  updateThoughtTranslatorConfig,
+} from "./thoughtTranslator";
+
+function installMemoryLocalStorage() {
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return [...store.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+  vi.stubGlobal("localStorage", storage);
+  return store;
+}
+
+describe("thoughtTranslator config & secret isolation", () => {
+  beforeEach(() => {
+    installMemoryLocalStorage();
+    __resetThoughtTranslatorStateForTests();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("defaults to mode off and keeps API keys strictly in the separate secret storage key", () => {
+    expect(getThoughtTranslatorConfigSnapshot()).toEqual(DEFAULT_THOUGHT_TRANSLATOR_CONFIG);
+    expect(getThoughtTranslatorConfigSnapshot().mode).toBe("off");
+
+    updateThoughtTranslatorConfig({
+      mode: "llm",
+      view: "immersive",
+      translateTitles: true,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:7b",
+    });
+    setThoughtTranslatorApiKey("sk-never-export-me");
+
+    const rawConfig = localStorage.getItem(THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY) ?? "";
+    const rawSecret = localStorage.getItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY) ?? "";
+
+    expect(rawConfig).not.toContain("sk-never-export-me");
+    expect(rawConfig).not.toContain("apiKey");
+    expect(rawSecret).toContain("sk-never-export-me");
+    expect(getThoughtTranslatorApiKey()).toBe("sk-never-export-me");
+
+    // Re-hydrating from storage preserves both values separately.
+    __resetThoughtTranslatorStateForTests();
+    expect(getThoughtTranslatorConfigSnapshot()).toMatchObject({
+      mode: "llm",
+      view: "immersive",
+      translateTitles: true,
+      model: "qwen2.5:7b",
+    });
+    expect(getThoughtTranslatorApiKey()).toBe("sk-never-export-me");
+  });
+
+  it("makes zero network requests when mode is off", async () => {
+    const fetchSpy = vi.fn<typeof fetch>();
+    const result = await requestThoughtTranslation({
+      text: "Inspecting apps/web/src/App.tsx:10",
+      fetchImpl: fetchSpy,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.skipped).toBe(true);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("caches translations, deduplicates concurrent requests, and supports single-block forceRetry", async () => {
+    updateThoughtTranslatorConfig({ mode: "machine" });
+
+    let calls = 0;
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "machine",
+          translatedText: `译文第 ${calls} 版`,
+          latencyMs: 25,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    // Two simultaneous requests for the same text coalesce into a single fetch.
+    const [first, second] = await Promise.all([
+      requestThoughtTranslation({ text: "Check cache hit", fetchImpl: fetchSpy }),
+      requestThoughtTranslation({ text: "Check cache hit", fetchImpl: fetchSpy }),
+    ]);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(first).toEqual({ ok: true, translatedText: "译文第 1 版", fromCache: false });
+    expect(second).toEqual({ ok: true, translatedText: "译文第 1 版", fromCache: false });
+
+    // Subsequent call reads directly from cache.
+    const cached = await requestThoughtTranslation({
+      text: "Check cache hit",
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(cached).toEqual({ ok: true, translatedText: "译文第 1 版", fromCache: true });
+
+    // Force retry bypasses and updates the cache entry.
+    const retried = await requestThoughtTranslation({
+      text: "Check cache hit",
+      forceRetry: true,
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(retried).toEqual({ ok: true, translatedText: "译文第 2 版", fromCache: false });
+  });
+
+  it("sends kind=title payload and parses diagnostic responses cleanly", async () => {
+    updateThoughtTranslatorConfig({
+      mode: "llm",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:7b",
+    });
+
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (String(input).endsWith("/diagnose")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            mode: "llm",
+            latencyMs: 84,
+            statusCode: 200,
+            target: "http://127.0.0.1:11434/v1/chat/completions",
+            sample: "正在检查 src/app.ts:12。",
+            message: "Translation endpoint is reachable.",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      expect(body.kind).toBe("title");
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "llm",
+          translatedText: "修复液面高度计算",
+          latencyMs: 40,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const titleResult = await requestThoughtTranslation({
+      text: "Fix liquid height calculation",
+      kind: "title",
+      fetchImpl: fetchSpy,
+    });
+    expect(titleResult).toEqual({
+      ok: true,
+      translatedText: "修复液面高度计算",
+      fromCache: false,
+    });
+
+    const diagnose = await diagnoseThoughtTranslator({ fetchImpl: fetchSpy });
+    expect(diagnose).toMatchObject({
+      ok: true,
+      mode: "llm",
+      latencyMs: 84,
+      statusCode: 200,
+      sample: "正在检查 src/app.ts:12。",
+    });
+  });
+
+  it("skips translation while streaming and caps title payloads to 240 characters", async () => {
+    const config = updateThoughtTranslatorConfig({
+      mode: "machine",
+      translateTitles: true,
+    });
+
+    const longBody = `${"Inspecting streaming reasoning details across modules.\n\n".repeat(160)}tail`;
+    expect(longBody.length).toBeGreaterThan(8_000);
+
+    expect(
+      shouldTranslateThoughtTitle({
+        config,
+        sourceText: longBody,
+        isStreaming: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldTranslateThoughtTitle({
+        config,
+        sourceText: longBody,
+        isStreaming: false,
+      }),
+    ).toBe(true);
+
+    const normalized = normalizeThoughtTitleSource(longBody);
+    expect(normalized.length).toBeLessThanOrEqual(240);
+    expect(normalized).not.toContain("\n");
+
+    const withSurrogateAtBoundary = `${"a".repeat(239)}😀tail`;
+    const safeSlice = normalizeThoughtTitleSource(withSurrogateAtBoundary);
+    expect(safeSlice.length).toBe(239);
+    expect(safeSlice).toBe("a".repeat(239));
+
+    const sentTexts: string[] = [];
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      sentTexts.push(body.text ?? "");
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "machine",
+          translatedText: "正在检查流式推理详情",
+          latencyMs: 12,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const streamingResult = await requestThoughtTranslation({
+      text: longBody,
+      kind: "title",
+      isStreaming: true,
+      fetchImpl: fetchSpy,
+    });
+    expect(streamingResult.ok).toBe(false);
+    if (!streamingResult.ok) {
+      expect(streamingResult.skipped).toBe(true);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const settledResult = await requestThoughtTranslation({
+      text: longBody,
+      kind: "title",
+      isStreaming: false,
+      fetchImpl: fetchSpy,
+    });
+    expect(settledResult).toEqual({
+      ok: true,
+      translatedText: "正在检查流式推理详情",
+      fromCache: false,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sentTexts).toHaveLength(1);
+    expect(sentTexts[0]!.length).toBeLessThanOrEqual(240);
+    expect(sentTexts[0]).toBe(normalized);
+  });
+});
+
+describe("parseSourcePathSpans", () => {
+  it("extracts paths with :line, :line:col, #L, and #L-L ranges while preserving full text", () => {
+    const input =
+      "Check apps/web/src/App.tsx:42 and packages/shared/index.ts#L10-L20 plus SessionStatsBar.tsx:15:3.";
+    const spans = parseSourcePathSpans(input);
+
+    const paths = spans.filter((span) => span.kind === "path");
+    expect(paths).toEqual([
+      {
+        kind: "path",
+        raw: "apps/web/src/App.tsx:42",
+        path: "apps/web/src/App.tsx",
+        line: 42,
+        endLine: null,
+        column: null,
+      },
+      {
+        kind: "path",
+        raw: "packages/shared/index.ts#L10-L20",
+        path: "packages/shared/index.ts",
+        line: 10,
+        endLine: 20,
+        column: null,
+      },
+      {
+        kind: "path",
+        raw: "SessionStatsBar.tsx:15:3",
+        path: "SessionStatsBar.tsx",
+        line: 15,
+        endLine: null,
+        column: 3,
+      },
+    ]);
+
+    const reconstructed = spans
+      .map((span) => (span.kind === "text" ? span.text : span.raw))
+      .join("");
+    expect(reconstructed).toBe(input);
+  });
+
+  it("ignores URLs, timestamps, and plain version numbers", () => {
+    const input =
+      "Visit https://example.com/docs/app.ts:443 at 12:30:05 for v1.2.3, then open ./src/server.ts#L8.";
+    const paths = extractUniqueSourcePaths(input);
+    expect(paths).toEqual([
+      {
+        kind: "path",
+        raw: "./src/server.ts#L8",
+        path: "./src/server.ts",
+        line: 8,
+        endLine: null,
+        column: null,
+      },
+    ]);
+  });
+});

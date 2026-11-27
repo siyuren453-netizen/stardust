@@ -41,7 +41,8 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collaps
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
-import { providerClients } from "./providerDriverMeta";
+import { isCustomApiDriver, providerClients } from "./providerDriverMeta";
+import { useCustomApiText } from "../../custom/i18n/customApiText";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
@@ -76,6 +77,19 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+function isValidCustomApiUrlDraft(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -165,6 +179,7 @@ export function AddProviderInstanceDialog({
 }: AddProviderInstanceDialogProps) {
   const gt = useGT();
   const m = useMessages();
+  const customApiT = useCustomApiText();
   const settings = useEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
@@ -210,6 +225,7 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
+  const isCustomApi = isCustomApiDriver(driver);
   const showRegistrySearch =
     !createdInstanceId &&
     !addingChatGptAccount &&
@@ -243,6 +259,17 @@ export function AddProviderInstanceDialog({
   const previewLabel = label.trim() || gt("{provider} Workspace", { provider: driverOption.label });
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
+  const customApiProtocol =
+    typeof configDraft.protocol === "string" ? configDraft.protocol : "openai-compatible";
+  const customApiBaseUrl =
+    typeof configDraft.baseUrl === "string" ? configDraft.baseUrl.trim() : "";
+  const customApiConfigError = !isCustomApi
+    ? null
+    : customApiProtocol !== "ollama" && customApiBaseUrl.length === 0
+      ? customApiT("Enter a valid Base URL before scanning.")
+      : customApiBaseUrl.length > 0 && !isValidCustomApiUrlDraft(customApiBaseUrl)
+        ? customApiT("Enter a valid Base URL before scanning.")
+        : null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -386,12 +413,20 @@ export function AddProviderInstanceDialog({
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
-    if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
+    if (
+      instanceIdError !== null ||
+      (isAcpRegistry && acpSelectionError !== null) ||
+      (isCustomApi && customApiConfigError !== null)
+    ) {
+      return;
+    }
 
     const config =
       driver === "codex"
         ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+        : isCustomApi && customApiProtocol === "ollama" && customApiBaseUrl.length === 0
+          ? { ...configByDriver[driver], protocol: "ollama", baseUrl: "http://127.0.0.1:11434" }
+          : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -478,6 +513,7 @@ export function AddProviderInstanceDialog({
               currentStep={wizardStep}
               summaries={wizardStepSummaries}
               instanceIdError={instanceIdError}
+              driverKind={driver}
               disabled={isSaving || isPreparingRegistryAgent}
               onNavigation={applyWizardNavigation}
             />
@@ -746,6 +782,11 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
+                  {isCustomApi && hasAttemptedSubmit && customApiConfigError ? (
+                    <p role="alert" className="px-3 pb-2 text-2xs text-destructive">
+                      {customApiConfigError}
+                    </p>
+                  ) : null}
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">

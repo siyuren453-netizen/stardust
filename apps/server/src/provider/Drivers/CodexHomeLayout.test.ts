@@ -6,10 +6,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
   materializeCodexShadowHome,
+  normalizeLinkTargetForComparison,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -361,6 +363,231 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(error.message).toBe(
             `Cannot create Codex shadow home entry 'config.toml' because '${path.join(shadowHome, "config.toml")}' already exists and is not a symlink.`,
           );
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32" && !symlinksSupported)(
+      "creates shared directory links and keeps matching targets without recreating them",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const extraSharedDir = path.join(sharedHome, "custom_shared_dir");
+
+          yield* fileSystem.makeDirectory(extraSharedDir, { recursive: true });
+          yield* writeTextFile(path.join(extraSharedDir, "marker.txt"), "shared-content");
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          const sessionsLink = path.join(shadowHome, "sessions");
+          const extraLink = path.join(shadowHome, "custom_shared_dir");
+          const firstSessionsTarget = yield* fileSystem.readLink(sessionsLink);
+          const firstExtraTarget = yield* fileSystem.readLink(extraLink);
+
+          expect(normalizeLinkTargetForComparison(path, sessionsLink, firstSessionsTarget)).toBe(
+            normalizeLinkTargetForComparison(path, sessionsLink, path.join(sharedHome, "sessions")),
+          );
+          expect(normalizeLinkTargetForComparison(path, extraLink, firstExtraTarget)).toBe(
+            normalizeLinkTargetForComparison(path, extraLink, extraSharedDir),
+          );
+          expect(yield* fileSystem.readFileString(path.join(extraLink, "marker.txt"))).toBe(
+            "shared-content",
+          );
+
+          // Repeated materialization keeps matching links intact and preserves target files.
+          yield* writeTextFile(path.join(sessionsLink, "rollout.json"), '{"ok":true}');
+          yield* materializeCodexShadowHome(layout);
+
+          expect(
+            yield* fileSystem.readFileString(path.join(sharedHome, "sessions", "rollout.json")),
+          ).toBe('{"ok":true}');
+          expect(
+            normalizeLinkTargetForComparison(
+              path,
+              sessionsLink,
+              yield* fileSystem.readLink(sessionsLink),
+            ),
+          ).toBe(
+            normalizeLinkTargetForComparison(path, sessionsLink, path.join(sharedHome, "sessions")),
+          );
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32" && !symlinksSupported)(
+      "replaces a directory link pointing to another target without deleting the old target",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const staleHome = yield* makeTempDir("t3code-codex-stale-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const staleSessions = path.join(staleHome, "sessions");
+
+          yield* fileSystem.makeDirectory(staleSessions, { recursive: true });
+          yield* writeTextFile(path.join(staleSessions, "keep.txt"), "do-not-delete");
+
+          const staleLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: staleHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(staleLayout);
+
+          const nextLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(nextLayout);
+
+          const sessionsLink = path.join(shadowHome, "sessions");
+          expect(
+            normalizeLinkTargetForComparison(
+              path,
+              sessionsLink,
+              yield* fileSystem.readLink(sessionsLink),
+            ),
+          ).toBe(
+            normalizeLinkTargetForComparison(path, sessionsLink, path.join(sharedHome, "sessions")),
+          );
+          expect(yield* fileSystem.readFileString(path.join(staleSessions, "keep.txt"))).toBe(
+            "do-not-delete",
+          );
+        }),
+    );
+
+    it.effect(
+      "normalizes trailing slashes and letter case when comparing Windows link targets",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const linkPath = path.join("C:\\Users\\demo\\.codex-b", "sessions");
+          const canonical = normalizeLinkTargetForComparison(
+            path,
+            linkPath,
+            "C:\\Users\\Demo\\.codex\\sessions",
+            "win32",
+          );
+          const withTrailingSlash = normalizeLinkTargetForComparison(
+            path,
+            linkPath,
+            "\\\\?\\c:\\users\\demo\\.codex\\sessions\\",
+            "win32",
+          );
+          expect(withTrailingSlash).toBe(canonical);
+        }),
+    );
+
+    it.effect(
+      "materializes shared directories and regular files cleanly without symlink privileges and stays idempotent",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(sharedHome, "sessions", "session-1.json"), '{"id":1}\n');
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4"\n');
+          yield* writeTextFile(path.join(sharedHome, "AGENTS.md"), "# Shared Agent Rules\n");
+          yield* writeTextFile(path.join(sharedHome, "history.jsonl"), '{"prompt":"hi"}\n');
+          yield* writeTextFile(path.join(sharedHome, "hooks.json"), '{"hooks":[]}\n');
+          yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"shared":true}\n');
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          expect(
+            yield* fileSystem.readFileString(path.join(shadowHome, "sessions", "session-1.json")),
+          ).toBe('{"id":1}\n');
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.4"\n',
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "AGENTS.md"))).toBe(
+            "# Shared Agent Rules\n",
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "history.jsonl"))).toBe(
+            '{"prompt":"hi"}\n',
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "hooks.json"))).toBe(
+            '{"hooks":[]}\n',
+          );
+
+          // Same-volume symlink or hard link stays live across writes and repeated setup is idempotent.
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5.4-mini"\n');
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.4-mini"\n',
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "gpt-5.4-mini"\n',
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "auth.json"))).toBe(
+            '{"shadow":true}\n',
+          );
+          expect(yield* fileSystem.readFileString(path.join(sharedHome, "auth.json"))).toBe(
+            '{"shared":true}\n',
+          );
+        }),
+    );
+
+    it.effect(
+      "replaces stale shared file links without deleting old targets and rejects unrelated local file conflicts",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const staleHome = yield* makeTempDir("t3code-codex-stale-");
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const conflictShadow = path.join(shadowRoot, "conflict-shadow");
+
+          yield* writeTextFile(path.join(staleHome, "config.toml"), 'model = "old"\n');
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "new"\n');
+
+          const staleLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: staleHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(staleLayout);
+
+          const nextLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(nextLayout);
+
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "config.toml"))).toBe(
+            'model = "new"\n',
+          );
+          expect(yield* fileSystem.readFileString(path.join(staleHome, "config.toml"))).toBe(
+            'model = "old"\n',
+          );
+
+          yield* writeTextFile(path.join(conflictShadow, "config.toml"), 'model = "local"\n');
+          const conflictLayout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: conflictShadow }),
+          );
+          const error = yield* materializeCodexShadowHome(conflictLayout).pipe(Effect.flip);
+          expect(error).toBeInstanceOf(CodexShadowHomeEntryConflictError);
         }),
     );
   });

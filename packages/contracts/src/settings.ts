@@ -1079,6 +1079,68 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
+export const CUSTOM_API_PROTOCOLS = [
+  { value: "openai-compatible", label: "OpenAI-compatible" },
+  { value: "anthropic-compatible", label: "Anthropic-compatible" },
+  { value: "ollama", label: "Ollama (local / self-hosted)" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const CustomApiProtocol = Schema.Literals(
+  CUSTOM_API_PROTOCOLS.map((protocol) => protocol.value),
+);
+export type CustomApiProtocol = typeof CustomApiProtocol.Type;
+
+export const CustomApiSettings = makeProviderSettingsSchema(
+  {
+    enabled: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    protocol: CustomApiProtocol.pipe(
+      Schema.withDecodingDefault(Effect.succeed("openai-compatible" as const)),
+      Schema.annotateKey({
+        title: "Protocol",
+        description: "Wire protocol spoken by this API endpoint.",
+        providerSettingsForm: {
+          control: "select",
+          options: CUSTOM_API_PROTOCOLS,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    baseUrl: TrimmedString.check(Schema.isMaxLength(2048)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Base URL",
+        description:
+          "API root URL, such as https://api.openai.com/v1 or http://127.0.0.1:11434 for local Ollama.",
+        providerSettingsForm: {
+          placeholder: "https://api.openai.com/v1",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    apiKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "API key",
+        description: "Stored separately on the host. Optional for local Ollama endpoints.",
+        providerSettingsForm: {
+          control: "password",
+          placeholder: "Optional for local Ollama",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    customModels: Schema.Array(CustomModelSetting).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  { order: ["protocol", "baseUrl", "apiKey"] },
+);
+export type CustomApiSettings = typeof CustomApiSettings.Type;
+
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: Schema.Literals(["cliproxy", "http"]),
   label: Schema.optional(TrimmedNonEmptyString),

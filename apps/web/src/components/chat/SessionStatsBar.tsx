@@ -2,6 +2,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, OrchestrationV2RunStatus, ThreadId } from "@t3tools/contracts";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
+import { ContextLiquidCapsule } from "../../custom/ContextLiquidCapsule";
 import { useUiText } from "../../i18n/useUiText";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import "./composerV9.css";
@@ -28,6 +29,7 @@ function positionStatsDockPill(pill: HTMLElement | null, btn: HTMLElement | null
 
 export const SessionStatsBar = memo(function SessionStatsBar({
   projection,
+  environmentId,
   disconnected,
 }: {
   projection: ThreadStructure;
@@ -38,7 +40,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
 }) {
   const uiText = useUiText();
   const stats = selectSessionStats(projection);
-  const [open, setOpen] = useState<"session" | "tokens" | null>(null);
+  const [open, setOpen] = useState<"session" | "tokens" | "liquid" | null>(null);
   const clusterRef = useRef<HTMLDivElement>(null);
   const dockPillRef = useRef<HTMLDivElement>(null);
   const current = stats.current;
@@ -54,9 +56,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
       positionStatsDockPill(dockPillRef.current, null);
       return;
     }
-    const target = clusterRef.current?.querySelector<HTMLElement>(
-      `[data-v9-stats-trig="${open}"]`,
-    );
+    const target = clusterRef.current?.querySelector<HTMLElement>(`[data-v9-stats-trig="${open}"]`);
     positionStatsDockPill(dockPillRef.current, target ?? null);
   }, [open]);
 
@@ -119,10 +119,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
   ]
     .filter(Boolean)
     .join(" · ");
-  const narrowRightSummary = [
-    totalText,
-    cacheHitPercent === null ? null : `${cacheHitPercent}%`,
-  ]
+  const narrowRightSummary = [totalText, cacheHitPercent === null ? null : `${cacheHitPercent}%`]
     .filter(Boolean)
     .join(" · ");
 
@@ -137,7 +134,10 @@ export const SessionStatsBar = memo(function SessionStatsBar({
       >
         <div ref={dockPillRef} aria-hidden="true" data-v9-stats-dock-pill />
 
-        <Popover open={open === "session"} onOpenChange={(next) => setOpen(next ? "session" : null)}>
+        <Popover
+          open={open === "session"}
+          onOpenChange={(next) => setOpen(next ? "session" : null)}
+        >
           <PopoverTrigger
             render={
               <button
@@ -265,6 +265,15 @@ export const SessionStatsBar = memo(function SessionStatsBar({
                 </div>
               </PopoverPopup>
             </Popover>
+            <span aria-hidden="true" data-v9-stats-sep />
+            <ContextLiquidCapsule
+              projection={projection}
+              environmentId={environmentId}
+              stats={stats}
+              open={open === "liquid"}
+              onOpenChange={(next) => setOpen(next ? "liquid" : null)}
+              onTriggerHover={moveDockPill}
+            />
           </>
         ) : current !== null ? (
           <>

@@ -2,6 +2,7 @@ import {
   AntigravitySettings,
   ClaudeSettings,
   CodexSettings,
+  CustomApiSettings,
   isProviderDriverKind,
   ProviderDriverKind,
 } from "@t3tools/contracts";
@@ -23,6 +24,16 @@ export const openRouterIcon: ProviderIcon = {
   paths: [
     {
       d: "M795.893 0C915.776 0 1012.95 97.9963 1012.95 218.88C1012.95 339.764 915.776 437.76 795.893 437.76L1011.2 654.869C1038.55 682.447 1019.18 729.6 980.504 729.6H361.77C161.97 729.6 0 566.273 0 364.8C0 163.327 161.97 0 361.77 0L795.893 0ZM361.77 145.92C241.89 145.92 144.708 243.916 144.708 364.8C144.708 485.684 241.89 583.68 361.77 583.68C481.649 583.68 578.831 485.684 578.831 364.8C578.831 243.916 481.649 145.92 361.77 145.92Z",
+    },
+  ],
+};
+
+const customApiIcon: ProviderIcon = {
+  viewBox: "0 0 24 24",
+  fill: { light: "#111827", dark: "#F8FAFC" },
+  paths: [
+    {
+      d: "M9 3a1 1 0 0 1 1 1v3h4V4a1 1 0 1 1 2 0v3h1a2 2 0 0 1 2 2v2a7 7 0 0 1-6 6.92V20a1 1 0 1 1-2 0v-2.08A7 7 0 0 1 5 11V9a2 2 0 0 1 2-2h1V4a1 1 0 0 1 1-1Zm-2 6v2a5 5 0 0 0 10 0V9H7Z",
     },
   ],
 };
@@ -52,6 +63,14 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Gemini "],
     acpRegistryAgentIds: ["antigravity-acp"],
     settingsSchema: AntigravitySettings,
+  },
+  {
+    driverKind: ProviderDriverKind.make("customApi"),
+    label: "Custom API",
+    icon: customApiIcon,
+    settingsSchema: CustomApiSettings,
+    hasDefaultInstance: false,
+    featured: true,
   },
   kiroClient,
   museClient,

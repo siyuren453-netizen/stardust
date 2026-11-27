@@ -1,9 +1,12 @@
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect FileSystem lacks Windows junction and hard-link fallbacks.
+import * as NodeFSP from "node:fs/promises";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -28,6 +31,30 @@ const KNOWN_SHARED_DIRECTORIES = [
   "mcp-oauth-locks",
   "thread-writer-locks",
 ] as const;
+
+const KNOWN_SHARED_DIRECTORY_SET: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
+
+export function normalizeLinkTargetForComparison(
+  path: Path.Path,
+  linkPath: string,
+  target: string,
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): string {
+  let cleaned = target;
+  if (platform === "win32") {
+    if (cleaned.startsWith("\\\\?\\UNC\\")) {
+      cleaned = `\\\\${cleaned.slice(8)}`;
+    } else if (cleaned.startsWith("\\\\?\\")) {
+      cleaned = cleaned.slice(4);
+    }
+  }
+  const resolved = path.resolve(path.dirname(linkPath), cleaned);
+  if (platform === "win32") {
+    const trimmed = resolved.length > 3 ? resolved.replace(/[\\/]+$/, "") : resolved;
+    return trimmed.toLowerCase();
+  }
+  return resolved.length > 1 ? resolved.replace(/\/+$/, "") : resolved;
+}
 
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
@@ -165,15 +192,16 @@ type LinkState =
       readonly target: string;
     };
 
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
 function isNotSymlinkError(error: PlatformError.PlatformError): boolean {
-  const cause = error.reason.cause;
-  return (
-    error.reason._tag === "Unknown" &&
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === "EINVAL"
-  );
+  return error.reason._tag === "Unknown" && hasErrorCode(error.reason.cause, "EINVAL");
+}
+
+function isWindowsSymlinkPermissionError(error: PlatformError.PlatformError): boolean {
+  return error.reason._tag === "PermissionDenied" || hasErrorCode(error.reason.cause, "EPERM");
 }
 
 const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (input: {
@@ -242,6 +270,7 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   readonly entryName: string;
 }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const target = path.join(input.sharedHomePath, input.entryName);
   const link = path.join(input.effectiveHomePath, input.entryName);
   const state = yield* readLinkState({
@@ -249,9 +278,17 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
-  const createLink = input.fileSystem.symlink(target, link).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
+  const isDirectoryTarget =
+    KNOWN_SHARED_DIRECTORY_SET.has(input.entryName) ||
+    Option.match(yield* input.fileSystem.stat(target).pipe(Effect.option), {
+      onNone: () => false,
+      onSome: (info) => info.type === "Directory",
+    });
+
+  const copySharedFileWithWarning = (fallbackCause: unknown) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.copyFile(target, link),
+      catch: (copyCause) =>
         new CodexShadowHomeFileSystemError({
           sharedHomePath: input.sharedHomePath,
           effectiveHomePath: input.effectiveHomePath,
@@ -259,12 +296,174 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           path: link,
           targetPath: target,
           entryName: input.entryName,
-          cause,
+          cause: copyCause,
         }),
-    }),
-  );
+    }).pipe(
+      Effect.tap(() =>
+        Effect.logWarning(
+          "Codex shadow home fell back to copying a shared file because symlinks and hard links were unavailable.",
+          {
+            entryName: input.entryName,
+            path: link,
+            targetPath: target,
+            cause: fallbackCause,
+          },
+        ),
+      ),
+    );
+
+  // Unprivileged Windows users can create same-volume hard links without Developer Mode; cross-volume falls back to copy.
+  const createWindowsFileFallback = Effect.tryPromise({
+    try: () => NodeFSP.link(target, link),
+    catch: (cause) =>
+      new CodexShadowHomeFileSystemError({
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        operation: "symlink",
+        path: link,
+        targetPath: target,
+        entryName: input.entryName,
+        cause,
+      }),
+  }).pipe(Effect.catch((hardLinkError) => copySharedFileWithWarning(hardLinkError.cause)));
+
+  // Windows lets unprivileged users create directory junctions without Developer Mode or elevation.
+  const createLink =
+    platform === "win32" && isDirectoryTarget
+      ? Effect.tryPromise({
+          try: () => NodeFSP.symlink(target, link, "junction"),
+          catch: (cause) =>
+            new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "symlink",
+              path: link,
+              targetPath: target,
+              entryName: input.entryName,
+              cause,
+            }),
+        })
+      : platform === "win32"
+        ? input.fileSystem.symlink(target, link).pipe(
+            Effect.catchTags({
+              PlatformError: (cause) =>
+                isWindowsSymlinkPermissionError(cause)
+                  ? createWindowsFileFallback
+                  : Effect.fail(
+                      new CodexShadowHomeFileSystemError({
+                        sharedHomePath: input.sharedHomePath,
+                        effectiveHomePath: input.effectiveHomePath,
+                        operation: "symlink",
+                        path: link,
+                        targetPath: target,
+                        entryName: input.entryName,
+                        cause,
+                      }),
+                    ),
+            }),
+          )
+        : input.fileSystem.symlink(target, link).pipe(
+            Effect.catchTags({
+              PlatformError: (cause) =>
+                new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "symlink",
+                  path: link,
+                  targetPath: target,
+                  entryName: input.entryName,
+                  cause,
+                }),
+            }),
+          );
+
+  const removeExistingLink =
+    platform === "win32" && isDirectoryTarget
+      ? Effect.tryPromise({
+          try: () => NodeFSP.unlink(link),
+          catch: (cause) =>
+            new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "remove",
+              path: link,
+              entryName: input.entryName,
+              cause,
+            }),
+        })
+      : input.fileSystem.remove(link).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: input.sharedHomePath,
+                effectiveHomePath: input.effectiveHomePath,
+                operation: "remove",
+                path: link,
+                entryName: input.entryName,
+                cause,
+              }),
+          }),
+        );
 
   if (state._tag === "NotSymlink") {
+    if (platform === "win32" && !isDirectoryTarget) {
+      const [linkStat, targetStat] = yield* Effect.all([
+        Effect.promise(() =>
+          NodeFSP.stat(link, { bigint: true }).then(Option.some, () => Option.none()),
+        ),
+        Effect.promise(() =>
+          NodeFSP.stat(target, { bigint: true }).then(Option.some, () => Option.none()),
+        ),
+      ]);
+      if (
+        Option.isSome(linkStat) &&
+        Option.isSome(targetStat) &&
+        linkStat.value.isFile() &&
+        targetStat.value.isFile()
+      ) {
+        if (
+          linkStat.value.ino !== 0n &&
+          linkStat.value.dev === targetStat.value.dev &&
+          linkStat.value.ino === targetStat.value.ino
+        ) {
+          return;
+        }
+        if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
+          if (linkStat.value.nlink > 1n) {
+            yield* Effect.tryPromise({
+              try: () => NodeFSP.unlink(link),
+              catch: (cause) =>
+                new CodexShadowHomeFileSystemError({
+                  sharedHomePath: input.sharedHomePath,
+                  effectiveHomePath: input.effectiveHomePath,
+                  operation: "remove",
+                  path: link,
+                  entryName: input.entryName,
+                  cause,
+                }),
+            });
+            return yield* createLink;
+          }
+          const [linkBytes, targetBytes] = yield* Effect.all([
+            Effect.promise(() => NodeFSP.readFile(link).then(Option.some, () => Option.none())),
+            Effect.promise(() => NodeFSP.readFile(target).then(Option.some, () => Option.none())),
+          ]);
+          if (
+            Option.isSome(linkBytes) &&
+            Option.isSome(targetBytes) &&
+            linkBytes.value.equals(targetBytes.value)
+          ) {
+            return;
+          }
+          if (linkStat.value.dev !== targetStat.value.dev) {
+            return yield* copySharedFileWithWarning(
+              Object.assign(new Error("Cross-device link not permitted"), { code: "EXDEV" }),
+            );
+          }
+        }
+      }
+    }
+
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
@@ -319,21 +518,10 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     return yield* createLink;
   }
 
-  const resolvedExisting = path.resolve(path.dirname(link), state.target);
-  if (resolvedExisting !== target) {
-    yield* input.fileSystem.remove(link).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
-            sharedHomePath: input.sharedHomePath,
-            effectiveHomePath: input.effectiveHomePath,
-            operation: "remove",
-            path: link,
-            entryName: input.entryName,
-            cause,
-          }),
-      }),
-    );
+  const existingNormalized = normalizeLinkTargetForComparison(path, link, state.target, platform);
+  const expectedNormalized = normalizeLinkTargetForComparison(path, link, target, platform);
+  if (existingNormalized !== expectedNormalized) {
+    yield* removeExistingLink;
     yield* createLink;
   }
 });

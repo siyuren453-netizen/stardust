@@ -1,5 +1,11 @@
-import { providerFallbackCandidates, providerFallbackModelSelection } from "./providerFallback.ts";
+import {
+  attemptedFallbackInstanceIds,
+  providerFallbackCandidates,
+  providerFallbackModelSelection,
+  rankCodexFallbackCandidates,
+} from "./providerFallback.ts";
 import * as ClaudeUsageProtection from "./ClaudeUsageProtection.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -13422,10 +13428,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
         return false;
       }
-      return yield* session.value
-        .hasPendingBackgroundWorkForThread(providerThread)
-        // A failed probe cannot confirm that the work ended.
-        .pipe(Effect.catchCause(() => Effect.succeed(true)));
+      return yield* (
+        session.value
+          .hasPendingBackgroundWorkForThread(providerThread)
+          // A failed probe cannot confirm that the work ended.
+          .pipe(Effect.catchCause(() => Effect.succeed(true)))
+      );
     });
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,
@@ -17127,8 +17135,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       message.idleCompaction !== undefined
     )
       return false;
+    const baseCandidates = providerFallbackCandidates(settings, source, projection.runs);
+    if (baseCandidates.length === 0) return false;
     const sourceAdapter = yield* providerAdapters.get(source.providerInstanceId);
-    for (const instanceId of providerFallbackCandidates(settings, source, projection.runs)) {
+    const rankedCandidates =
+      sourceAdapter.driver === "codex"
+        ? yield* Effect.gen(function* () {
+            const providerRegistry = Option.getOrUndefined(
+              yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+            );
+            const liveProviders = providerRegistry ? yield* providerRegistry.getProviders : [];
+            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            const { attempted } = attemptedFallbackInstanceIds(source, projection.runs);
+            return rankCodexFallbackCandidates({
+              sourceInstanceId: source.providerInstanceId,
+              candidates: baseCandidates,
+              providers: liveProviders,
+              attemptedInstanceIds: attempted,
+              now,
+            });
+          })
+        : baseCandidates;
+    for (const instanceId of rankedCandidates) {
       if (!resolveProjectProviderInstanceEnabled(settings, projection.thread.projectId, instanceId))
         continue;
       const metadata =

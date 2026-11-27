@@ -6,9 +6,11 @@ import {
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
+  type ProviderOptionDescriptor,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
+import { CheckIcon } from "lucide-react";
 import {
   isReasoningControl,
   selectableProviderOptionChoices,
@@ -78,6 +80,15 @@ import {
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useCustomApiText } from "../../custom/i18n/customApiText";
+import {
+  getRememberedModelEffort,
+  mergeRememberedEffortIntoOptions,
+  publishCascadingEffortPick,
+  rememberModelEffort,
+  resolveRememberedReasoningChoice,
+} from "../../custom/modelEffortMemory";
 
 type ModelPickerItem = {
   slug: string;
@@ -180,23 +191,177 @@ const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 34;
 const VIRTUALIZE_THRESHOLD = 48;
 
-function resolveModelTierCount(
+type ReasoningSelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
+
+function resolveModelReasoningDescriptor(
   entry: ProviderInstanceEntry | undefined,
   slug: string,
-): number | null {
+): ReasoningSelectDescriptor | null {
   if (!entry) return null;
   const serverModel =
     entry.models.find((item) => item.slug === slug) ??
     entry.snapshot.models.find((item) => item.slug === slug);
   const descriptors = serverModel?.capabilities?.optionDescriptors;
   if (!descriptors || descriptors.length === 0) return null;
-  const reasoning = descriptors.find(
-    (descriptor): descriptor is Extract<typeof descriptor, { type: "select" }> =>
-      descriptor.type === "select" && isReasoningControl(descriptor),
+  return (
+    descriptors.find(
+      (descriptor): descriptor is ReasoningSelectDescriptor =>
+        descriptor.type === "select" && isReasoningControl(descriptor),
+    ) ?? null
   );
+}
+
+function resolveModelTierCount(
+  entry: ProviderInstanceEntry | undefined,
+  slug: string,
+): number | null {
+  const reasoning = resolveModelReasoningDescriptor(entry, slug);
   if (!reasoning) return null;
   const choices = selectableProviderOptionChoices(reasoning);
   return choices.length >= 2 ? choices.length : null;
+}
+
+function seedRememberedModelEffortInDraftStore(input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly modelSlug: string;
+  readonly descriptor: ReasoningSelectDescriptor | null;
+  readonly explicitValue?: string | undefined;
+}): void {
+  if (!input.descriptor) return;
+  const currentMap = useComposerDraftStore.getState().stickyOptionsByModelByProvider;
+  const existingForInstance = currentMap[input.instanceId] ?? {};
+  const existingOptions = existingForInstance[input.modelSlug] ?? [];
+  const nextOptions =
+    input.explicitValue !== undefined
+      ? [
+          ...existingOptions.filter((option) => option.id !== input.descriptor!.id),
+          { id: input.descriptor.id, value: input.explicitValue },
+        ]
+      : mergeRememberedEffortIntoOptions(
+          existingOptions,
+          input.descriptor,
+          getRememberedModelEffort(input.instanceId, input.modelSlug),
+        );
+  if (nextOptions === existingOptions) return;
+  useComposerDraftStore.setState((state) => ({
+    stickyOptionsByModelByProvider: {
+      ...state.stickyOptionsByModelByProvider,
+      [input.instanceId]: {
+        ...state.stickyOptionsByModelByProvider[input.instanceId],
+        [input.modelSlug]: nextOptions,
+      },
+    },
+  }));
+}
+
+function CascadingEffortColumn(props: {
+  readonly target: ModelPickerItem | null;
+  readonly descriptor: ReasoningSelectDescriptor | null;
+  readonly docked: boolean;
+  readonly onPickEffort: (
+    target: ModelPickerItem,
+    descriptor: ReasoningSelectDescriptor,
+    value: string,
+  ) => void;
+}) {
+  const t = useCustomApiText();
+  const stickyOptions = useComposerDraftStore((state) =>
+    props.target
+      ? state.stickyOptionsByModelByProvider[props.target.instanceId]?.[props.target.slug]
+      : undefined,
+  );
+
+  if (!props.target) {
+    return (
+      <aside
+        data-cascading-effort-column="true"
+        aria-label={t("Cascading effort options")}
+        className={cn(
+          "hidden w-44 shrink-0 flex-col border-l border-border/70 pl-2.5 sm:flex",
+          props.docked ? "max-h-36" : "max-h-64",
+        )}
+      >
+        <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
+          {t("Reasoning effort")}
+        </div>
+        <div className="px-2 py-1 text-2xs text-muted-foreground/80">
+          {t("Hover or select a model")}
+        </div>
+      </aside>
+    );
+  }
+
+  const target = props.target;
+  const descriptor = props.descriptor;
+  const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
+  const rememberedEntry = getRememberedModelEffort(target.instanceId, target.slug);
+  const rememberedValue = resolveRememberedReasoningChoice(rememberedEntry, descriptor);
+  const stickyValue = descriptor
+    ? stickyOptions?.find((option) => option.id === descriptor.id)?.value
+    : undefined;
+  const defaultChoiceId =
+    descriptor?.currentValue ?? choices.find((choice) => choice.isDefault)?.id ?? choices[0]?.id;
+  const selectedChoiceId =
+    (typeof rememberedValue === "string" ? rememberedValue : undefined) ??
+    (typeof stickyValue === "string" ? stickyValue : undefined) ??
+    defaultChoiceId;
+
+  return (
+    <aside
+      data-cascading-effort-column="true"
+      aria-label={t("Cascading effort options")}
+      className={cn(
+        "hidden w-44 shrink-0 flex-col overflow-hidden border-l border-border/70 pl-2.5 sm:flex",
+        props.docked ? "max-h-36" : "max-h-64",
+      )}
+    >
+      <div className="shrink-0 px-2 pb-1">
+        <div className="truncate text-2xs font-medium text-foreground">
+          {target.shortName ?? target.name}
+        </div>
+        <div className="text-2xs text-muted-foreground">{t("Reasoning effort")}</div>
+      </div>
+      {descriptor && choices.length >= 2 ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pr-0.5">
+          {choices.map((choice) => {
+            const isSelected = choice.id === selectedChoiceId;
+            return (
+              <button
+                key={choice.id}
+                type="button"
+                aria-pressed={isSelected}
+                data-cascading-effort-choice={choice.id}
+                className={cn(
+                  "flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  isSelected
+                    ? "bg-primary/12 font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                )}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => props.onPickEffort(target, descriptor, choice.id)}
+              >
+                <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+                {choice.isDefault || isSelected ? (
+                  <span className="flex shrink-0 items-center gap-1">
+                    {choice.isDefault ? (
+                      <span className="shrink-0 text-2xs text-muted-foreground/70">
+                        {t("Default")}
+                      </span>
+                    ) : null}
+                    {isSelected ? (
+                      <CheckIcon aria-hidden="true" className="size-3 shrink-0 text-primary" />
+                    ) : null}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="px-2 py-1 text-2xs text-muted-foreground/80">{t("No reasoning tiers")}</div>
+      )}
+    </aside>
+  );
 }
 
 function V9SearchIcon() {
@@ -434,6 +599,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [hoveredModelKey, setHoveredModelKey] = useState<string | null>(null);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
@@ -577,6 +743,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
+      const reasoningDescriptor = resolveModelReasoningDescriptor(entry, resolvedModel);
+      seedRememberedModelEffortInDraftStore({
+        instanceId,
+        modelSlug: resolvedModel,
+        descriptor: reasoningDescriptor,
+      });
       onInstanceModelChange(instanceId, resolvedModel);
     }
     return resolvedModel;
@@ -847,6 +1019,82 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         (model) => [modelPickerModelKey(model.instanceId, model.slug), model] as const,
       ),
     ))();
+  const visibleModelsHaveReasoning = visibleModels.some(
+    (model) => resolveModelTierCount(entryByInstanceId.get(model.instanceId), model.slug) !== null,
+  );
+  const showCascadingEffortColumn = onToggleModel === undefined && visibleModelsHaveReasoning;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- widens the enclosing V9 model picker popup on desktop when the cascading effort column is active so neither column truncates
+  useLayoutEffect(() => {
+    const popup = pickerContentRef.current?.closest<HTMLElement>("[data-v9-model-picker-popup]");
+    if (!popup || !showCascadingEffortColumn) return;
+    const previousWidth = popup.style.width;
+    const previousMaxWidth = popup.style.maxWidth;
+    const media = window.matchMedia("(min-width: 640px)");
+    const syncWidth = () => {
+      if (media.matches) {
+        popup.style.width = "34rem";
+        popup.style.maxWidth = "calc(100vw - 2rem)";
+      } else {
+        popup.style.width = previousWidth;
+        popup.style.maxWidth = previousMaxWidth;
+      }
+    };
+    syncWidth();
+    media.addEventListener("change", syncWidth);
+    return () => {
+      media.removeEventListener("change", syncWidth);
+      popup.style.width = previousWidth;
+      popup.style.maxWidth = previousMaxWidth;
+    };
+  }, [showCascadingEffortColumn]);
+  const cascadingTargetModel = (() => {
+    if (!showCascadingEffortColumn) return null;
+    const hovered = hoveredModelKey ? filteredModelByKey.get(hoveredModelKey) : undefined;
+    if (hovered) return hovered;
+    const active = activeModelKey
+      ? (filteredModelByKey.get(activeModelKey) ??
+        flatModels.find(
+          (item) => modelPickerModelKey(item.instanceId, item.slug) === activeModelKey,
+        ))
+      : undefined;
+    if (active) return active;
+    return visibleModels[0] ?? null;
+  })();
+  const cascadingTargetDescriptor = cascadingTargetModel
+    ? resolveModelReasoningDescriptor(
+        entryByInstanceId.get(cascadingTargetModel.instanceId),
+        cascadingTargetModel.slug,
+      )
+    : null;
+
+  const handleCascadingEffortPick = (
+    target: ModelPickerItem,
+    descriptor: ReasoningSelectDescriptor,
+    choiceId: string,
+  ) => {
+    if (getModelDisabledReason?.(target.instanceId, target.slug)) return;
+    rememberModelEffort(target.instanceId, target.slug, {
+      optionId: descriptor.id,
+      value: choiceId,
+    });
+    seedRememberedModelEffortInDraftStore({
+      instanceId: target.instanceId,
+      modelSlug: target.slug,
+      descriptor,
+      explicitValue: choiceId,
+    });
+    publishCascadingEffortPick({
+      instanceId: target.instanceId,
+      model: target.slug,
+      optionId: descriptor.id,
+      value: choiceId,
+    });
+    const targetKey = modelPickerModelKey(target.instanceId, target.slug);
+    if (targetKey !== activeModelKey) {
+      handleModelSelect(target.slug, target.instanceId);
+    }
+  };
 
   const modelJumpLabelByKey = modelJumpLabelsByKey(
     modelJumpModelKeys,
@@ -934,7 +1182,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
       <div
         ref={pickerContentRef}
-        className="relative flex w-full min-w-0 flex-col overflow-hidden"
+        className={cn(
+          "relative flex w-full min-w-0 flex-col overflow-hidden",
+          showCascadingEffortColumn && "max-w-[calc(100vw-2rem)]",
+        )}
         data-model-picker-content="true"
       >
         <Combobox<string, boolean>
@@ -948,7 +1199,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           multiple={onToggleModel !== undefined}
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
-            highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
+            const nextKey = typeof modelKey === "string" ? modelKey : null;
+            highlightedModelKeyRef.current = nextKey;
+            setHoveredModelKey(nextKey && parseModelPickerModelKey(nextKey) ? nextKey : null);
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
@@ -1098,74 +1351,91 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               />
             )}
 
-            <ModelPickerList
-              listRef={modelListRef}
-              itemKeys={filteredItemKeys}
-              extraData={modelListExtraData}
-              docked={props.docked === true}
-              renderItem={({ item: modelKey, index }) => {
-                if (legacySection?.key === modelKey) {
-                  return (
-                    <ComboboxItem
-                      hideIndicator
-                      index={index}
-                      value={modelKey}
-                      aria-expanded={legacySection.isExpanded}
-                      className="group w-full cursor-pointer"
-                    >
-                      <span className="text-xs leading-snug text-muted-foreground group-hover:text-foreground group-data-highlighted:text-foreground">
-                        {legacySection.isExpanded ? uiText("Show less") : uiText("Show more")}
-                      </span>
-                    </ComboboxItem>
-                  );
-                }
-                const model = filteredModelByKey.get(modelKey);
-                if (!model) {
-                  return null;
-                }
-                const entry = entryByInstanceId.get(model.instanceId);
-                const quota = quotaByInstanceId.get(model.instanceId) ?? null;
-                const rowMeta = resolveModelPickerRowMeta({
-                  quota,
-                  tag: modelTagsByKey.get(modelKey),
-                  text: uiText,
-                });
-                const tierCount = resolveModelTierCount(entry, model.slug);
-                const disabledReason =
-                  getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
-                return (
-                  <ModelListRow
-                    key={modelKey}
-                    index={index}
-                    slug={model.slug}
-                    name={model.name}
-                    subProvider={model.subProvider}
-                    instanceId={model.instanceId}
-                    driverKind={model.driverKind}
-                    providerDisplayName={model.instanceDisplayName}
-                    providerAccentColor={model.instanceAccentColor}
-                    acpRegistryAgentId={model.acpRegistryAgentId}
-                    acpRegistryIconUrl={model.acpRegistryIconUrl}
-                    isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
-                    isSelected={
-                      selectedModelKeys !== undefined
-                        ? selectedModelKeySet.has(modelKey)
-                        : modelKey === activeModelKey
+            <div
+              className="flex min-h-0 flex-1 items-stretch gap-2 overflow-hidden"
+              onMouseLeave={() => setHoveredModelKey(null)}
+            >
+              <div className="min-w-0 flex-1">
+                <ModelPickerList
+                  listRef={modelListRef}
+                  itemKeys={filteredItemKeys}
+                  extraData={modelListExtraData}
+                  docked={props.docked === true}
+                  renderItem={({ item: modelKey, index }) => {
+                    if (legacySection?.key === modelKey) {
+                      return (
+                        <ComboboxItem
+                          hideIndicator
+                          index={index}
+                          value={modelKey}
+                          aria-expanded={legacySection.isExpanded}
+                          className="group w-full cursor-pointer"
+                        >
+                          <span className="text-xs leading-snug text-muted-foreground group-hover:text-foreground group-data-highlighted:text-foreground">
+                            {legacySection.isExpanded ? uiText("Show less") : uiText("Show more")}
+                          </span>
+                        </ComboboxItem>
+                      );
                     }
-                    favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
-                    showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
-                    showNewBadge={model.badge === "new"}
-                    unavailable={model.isUnavailable === true}
-                    jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
-                    tierCount={tierCount}
-                    quotaLabel={rowMeta?.label ?? null}
-                    quotaLow={rowMeta?.low ?? false}
-                    disabledReason={disabledReason}
-                    onToggleFavorite={toggleFavorite}
-                  />
-                );
-              }}
-            />
+                    const model = filteredModelByKey.get(modelKey);
+                    if (!model) {
+                      return null;
+                    }
+                    const entry = entryByInstanceId.get(model.instanceId);
+                    const quota = quotaByInstanceId.get(model.instanceId) ?? null;
+                    const rowMeta = resolveModelPickerRowMeta({
+                      quota,
+                      tag: modelTagsByKey.get(modelKey),
+                      text: uiText,
+                    });
+                    const tierCount = resolveModelTierCount(entry, model.slug);
+                    const disabledReason =
+                      getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                    return (
+                      <ModelListRow
+                        key={modelKey}
+                        index={index}
+                        slug={model.slug}
+                        name={model.name}
+                        subProvider={model.subProvider}
+                        instanceId={model.instanceId}
+                        driverKind={model.driverKind}
+                        providerDisplayName={model.instanceDisplayName}
+                        providerAccentColor={model.instanceAccentColor}
+                        acpRegistryAgentId={model.acpRegistryAgentId}
+                        acpRegistryIconUrl={model.acpRegistryIconUrl}
+                        isFavorite={favoritesSet.has(
+                          providerModelKey(model.instanceId, model.slug),
+                        )}
+                        isSelected={
+                          selectedModelKeys !== undefined
+                            ? selectedModelKeySet.has(modelKey)
+                            : modelKey === activeModelKey
+                        }
+                        favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
+                        showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
+                        showNewBadge={model.badge === "new"}
+                        unavailable={model.isUnavailable === true}
+                        jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
+                        tierCount={tierCount}
+                        quotaLabel={rowMeta?.label ?? null}
+                        quotaLow={rowMeta?.low ?? false}
+                        disabledReason={disabledReason}
+                        onToggleFavorite={toggleFavorite}
+                      />
+                    );
+                  }}
+                />
+              </div>
+              {showCascadingEffortColumn ? (
+                <CascadingEffortColumn
+                  target={cascadingTargetModel}
+                  descriptor={cascadingTargetDescriptor}
+                  docked={props.docked === true}
+                  onPickEffort={handleCascadingEffortPick}
+                />
+              ) : null}
+            </div>
             <ModelPickerProviderNotices
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}

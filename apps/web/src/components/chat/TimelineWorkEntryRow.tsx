@@ -77,6 +77,8 @@ import {
   toolIconAcceptsTint,
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
+import { ThoughtTitlePreview, ThoughtTranslationBlock } from "../../custom/ThoughtTranslationBlock";
+import { useThoughtTranslatorConfig } from "../../custom/thoughtTranslator";
 import {
   workToneIcon,
   workEntryRawCommand,
@@ -206,26 +208,41 @@ const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation(
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const ctx = use(TimelineRowCtx);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const translatorConfig = useThoughtTranslatorConfig();
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ChatMarkdown
-          key={entry.id}
-          className="text-foreground"
-          text={entry.detail ?? ""}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          isStreaming={isStreaming(entry)}
-          streamingId={entry.id}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onImageExpand={ctx.onImageExpand}
-          lineBreaks
-        />
-      ))}
+      {entries.map((entry) => {
+        const markdownNode = (
+          <ChatMarkdown
+            key={entry.id}
+            className="text-foreground"
+            text={entry.detail ?? ""}
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            skills={ctx.skills}
+            isStreaming={isStreaming(entry)}
+            streamingId={entry.id}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onImageExpand={ctx.onImageExpand}
+            lineBreaks
+          />
+        );
+        if (translatorConfig.mode === "off") {
+          return markdownNode;
+        }
+        return (
+          <ThoughtTranslationBlock
+            key={entry.id}
+            text={entry.detail ?? ""}
+            isStreaming={isStreaming(entry)}
+            threadRef={ctx.threadRef}
+            originalNode={markdownNode}
+          />
+        );
+      })}
     </WorkLogDetails>
   );
 }
@@ -294,6 +311,7 @@ export function ViewedImagesTimelineRow({
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const uiText = useUiText();
+  const translatorConfig = useThoughtTranslatorConfig();
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -629,17 +647,38 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt("Thinking"))
-                      : thoughtPreviewMarkdown(gt("Thought"))
-                  }
-                />
+                translatorConfig.mode !== "off" && translatorConfig.translateTitles ? (
+                  <ThoughtTitlePreview
+                    sourceText={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                    isStreaming={workEntry.toolLifecycleStatus === "inProgress"}
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    fallbackNode={
+                      <ChatMarkdown
+                        inline
+                        text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                        cwd={ctx.markdownCwd}
+                        parseRawHtml={false}
+                        extensions={
+                          workEntry.toolLifecycleStatus === "inProgress"
+                            ? thoughtPreviewMarkdown(gt("Thinking"))
+                            : thoughtPreviewMarkdown(gt("Thought"))
+                        }
+                      />
+                    }
+                  />
+                ) : (
+                  <ChatMarkdown
+                    inline
+                    text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                    cwd={ctx.markdownCwd}
+                    parseRawHtml={false}
+                    extensions={
+                      workEntry.toolLifecycleStatus === "inProgress"
+                        ? thoughtPreviewMarkdown(gt("Thinking"))
+                        : thoughtPreviewMarkdown(gt("Thought"))
+                    }
+                  />
+                )
               ) : threadLabel ? (
                 <ThreadReadLabel
                   label={threadLabel}

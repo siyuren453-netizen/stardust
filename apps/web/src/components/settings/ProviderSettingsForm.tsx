@@ -6,6 +6,7 @@ import {
   isSecretReference,
   isSecretSetting,
   type EnvironmentId,
+  type ProviderInstanceId,
   type ProviderSettingsFormAnnotation,
   type ProviderSettingsFormControl,
   type ProviderSettingsFormOption,
@@ -26,6 +27,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import { CustomApiInstanceEditor } from "../../custom/CustomApiInstanceEditor";
+import { isCustomApiDriver } from "./providerDriverMeta";
 
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
   readonly driverKind?: ProviderClientDefinition["driverKind"];
@@ -254,6 +257,23 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
   ["Local command", msg("Local command")],
+  ["Protocol", msg("Protocol")],
+  ["Wire protocol spoken by this API endpoint.", msg("Wire protocol spoken by this API endpoint.")],
+  ["OpenAI-compatible", msg("OpenAI-compatible")],
+  ["Anthropic-compatible", msg("Anthropic-compatible")],
+  ["Ollama (local / self-hosted)", msg("Ollama (local / self-hosted)")],
+  ["Base URL", msg("Base URL")],
+  [
+    "API root URL, such as https://api.openai.com/v1 or http://127.0.0.1:11434 for local Ollama.",
+    msg(
+      "API root URL, such as https://api.openai.com/v1 or http://127.0.0.1:11434 for local Ollama.",
+    ),
+  ],
+  [
+    "Stored separately on the host. Optional for local Ollama endpoints.",
+    msg("Stored separately on the host. Optional for local Ollama endpoints."),
+  ],
+  ["Optional for local Ollama", msg("Optional for local Ollama")],
 ]);
 
 function packageFieldText(text: string, resolve: MessageResolver): string {
@@ -556,6 +576,8 @@ interface ProviderSettingsFormProps {
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
+  /** Saved instance ID when editing an existing instance. */
+  readonly instanceId?: ProviderInstanceId | undefined;
 }
 
 function SecretSettingsControl({
@@ -937,8 +959,21 @@ export function ProviderSettingsForm({
   onChange,
   managed,
   environmentId,
+  instanceId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
+  if (isCustomApiDriver(definition.driverKind) && variant === "settings") {
+    return (
+      <CustomApiInstanceEditor
+        value={value}
+        idPrefix={idPrefix}
+        onChange={onChange}
+        managed={managed}
+        environmentId={environmentId}
+        instanceId={instanceId}
+      />
+    );
+  }
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&

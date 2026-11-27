@@ -1,0 +1,1110 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Workspace boundary enforcement and Windows-hidden shell execution require synchronous realpath and child_process spawn.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type { ProviderRequestKind, RuntimeMode } from "@t3tools/contracts";
+import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import type { CustomApiToolDefinition } from "./CustomApiClient.ts";
+
+const MAX_READ_FILE_BYTES = 256 * 1024;
+const MAX_READ_LINES = 2_000;
+const MAX_LIST_ENTRIES = 200;
+const MAX_LIST_DEPTH = 8;
+const MAX_SEARCH_FILE_BYTES = 1024 * 1024;
+const MAX_SEARCH_MATCHES = 100;
+const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
+const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
+const MAX_COMMAND_TIMEOUT_MS = 300_000;
+const MCP_HTTP_TIMEOUT_MS = 3_000;
+
+const IGNORED_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".turbo"]);
+
+export const CUSTOM_API_BUILTIN_TOOLS: ReadonlyArray<CustomApiToolDefinition> = [
+  {
+    name: "read_file",
+    description:
+      "Read a UTF-8 text file inside the workspace. Supports optional 1-based line range.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or workspace-contained file path." },
+        start_line: { type: "integer", description: "Optional 1-based start line." },
+        end_line: { type: "integer", description: "Optional 1-based inclusive end line." },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Create or overwrite a UTF-8 file inside the workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or workspace-contained file path." },
+        content: { type: "string", description: "Full file contents to write." },
+      },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Replace an exact substring in an existing file inside the workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative or workspace-contained file path." },
+        old_text: { type: "string", description: "Exact existing text to replace." },
+        new_text: { type: "string", description: "Replacement text." },
+        replace_all: {
+          type: "boolean",
+          description: "Replace every occurrence instead of requiring a single unique match.",
+        },
+      },
+      required: ["path", "old_text", "new_text"],
+    },
+  },
+  {
+    name: "list_files",
+    description: "List files and directories inside the workspace.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Optional subdirectory relative to workspace root." },
+        max_depth: { type: "integer", description: "Maximum traversal depth (default 3, max 8)." },
+        max_entries: { type: "integer", description: "Maximum entries returned (default 200)." },
+      },
+    },
+  },
+  {
+    name: "search_files",
+    description: "Search UTF-8 text files inside the workspace for a substring or regex pattern.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Search string or regular expression." },
+        path: { type: "string", description: "Optional subdirectory to scope the search." },
+        case_sensitive: { type: "boolean", description: "Default false." },
+        max_matches: { type: "integer", description: "Maximum matches returned (default 100)." },
+      },
+      required: ["pattern"],
+    },
+  },
+  {
+    name: "run_command",
+    description:
+      "Run a shell command inside the workspace directory and return exit code and output.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Shell command line to execute." },
+        cwd: {
+          type: "string",
+          description: "Optional working directory inside the workspace.",
+        },
+        timeout_ms: {
+          type: "integer",
+          description: "Optional command timeout in milliseconds (default 60000, max 300000).",
+        },
+      },
+      required: ["command"],
+    },
+  },
+];
+
+type CustomApiEffectiveRuntimeMode = "approval-required" | "auto-accept-edits" | "full-access";
+
+const META_SHELL_COMMANDS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "ksh",
+  "csh",
+  "cmd",
+  "powershell",
+  "pwsh",
+  "wsl",
+  "sudo",
+  "su",
+  "eval",
+  "exec",
+  "env",
+  "xargs",
+  "node",
+  "python",
+  "python3",
+  "py",
+  "bun",
+  "deno",
+  "ruby",
+  "perl",
+  "php",
+]);
+
+/**
+ * Custom API does not implement an automated routine-action classifier, so `"auto"` fails closed
+ * to `"approval-required"` rather than silently auto-approving mutations.
+ */
+function resolveCustomApiRuntimeMode(mode: RuntimeMode): CustomApiEffectiveRuntimeMode {
+  if (mode === "full-access" || mode === "auto-accept-edits" || mode === "approval-required") {
+    return mode;
+  }
+  return "approval-required";
+}
+
+export function requiresCustomApiToolApproval(
+  toolName: string,
+  runtimeMode: RuntimeMode,
+  options?: { readonly readOnlyHint?: boolean | undefined },
+): boolean {
+  const effective = resolveCustomApiRuntimeMode(runtimeMode);
+  if (effective === "full-access") return false;
+  if (toolName === "read_file" || toolName === "list_files" || toolName === "search_files") {
+    return false;
+  }
+  if (toolName === "write_file" || toolName === "edit_file") {
+    return effective === "approval-required";
+  }
+  if (toolName === "run_command") {
+    return true;
+  }
+  if (options?.readOnlyHint === true) {
+    return false;
+  }
+  return true;
+}
+
+export function customApiApprovalKindForTool(toolName: string): ProviderRequestKind {
+  if (toolName === "write_file" || toolName === "edit_file") return "file-change";
+  if (toolName === "run_command") return "command";
+  return "permission";
+}
+
+function hasUnsafeShellOperators(command: string): boolean {
+  // Fail closed across both cmd.exe and POSIX shells: single quotes and `\"` do not protect
+  // operators on Windows cmd.exe, and `%`/`^`/`!` expand or escape unpredictably.
+  let inDoubleQuote = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (ch === "\n" || ch === "\r" || ch === "\0" || ch === "%" || ch === "^" || ch === "!") {
+      return true;
+    }
+    if (ch === '"') {
+      inDoubleQuote = !inDoubleQuote;
+      continue;
+    }
+    if (inDoubleQuote) {
+      if (ch === "`" || (ch === "$" && command[i + 1] === "(")) {
+        return true;
+      }
+      continue;
+    }
+    if (
+      ch === "&" ||
+      ch === "|" ||
+      ch === "<" ||
+      ch === ">" ||
+      ch === ";" ||
+      ch === "`" ||
+      ch === "(" ||
+      ch === ")" ||
+      (ch === "$" && command[i + 1] === "(")
+    ) {
+      return true;
+    }
+  }
+  return inDoubleQuote;
+}
+
+export function extractCustomApiCommandProgram(command: string): string | null {
+  const trimmed = command.trim();
+  if (trimmed.length === 0 || hasUnsafeShellOperators(trimmed)) {
+    return null;
+  }
+
+  let cursor = 0;
+  let token = "";
+  while (cursor < trimmed.length) {
+    while (cursor < trimmed.length && /\s/.test(trimmed[cursor]!)) cursor++;
+    if (cursor >= trimmed.length) break;
+
+    let current = "";
+    const first = trimmed[cursor]!;
+    if (first === '"') {
+      cursor += 1;
+      const start = cursor;
+      while (cursor < trimmed.length && trimmed[cursor] !== first) cursor++;
+      current = trimmed.slice(start, cursor);
+      if (cursor < trimmed.length) cursor += 1;
+    } else {
+      const start = cursor;
+      while (cursor < trimmed.length && !/\s/.test(trimmed[cursor]!)) cursor++;
+      current = trimmed.slice(start, cursor);
+    }
+
+    // Skip leading safe KEY=VALUE environment assignments.
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(current)) {
+      continue;
+    }
+    token = current;
+    break;
+  }
+
+  if (!token) return null;
+  const base = token.split(/[\\/]/).at(-1) ?? "";
+  const normalized = base.replace(/\.(?:exe|cmd|bat|ps1)$/i, "").toLowerCase();
+  if (!normalized || !/^[a-z0-9._+-]+$/.test(normalized) || META_SHELL_COMMANDS.has(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+export function customApiApprovalSessionKey(
+  toolName: string,
+  args?: Record<string, unknown>,
+): string | null {
+  if (toolName === "write_file" || toolName === "edit_file") return "workspace:file-change";
+  if (toolName === "run_command") {
+    const command = typeof args?.command === "string" ? args.command : "";
+    const program = extractCustomApiCommandProgram(command);
+    return program ? `workspace:command:${program}` : null;
+  }
+  return `tool:${toolName}`;
+}
+
+export function formatCustomApiApprovalPrompt(
+  toolName: string,
+  args: Record<string, unknown>,
+): string {
+  if (toolName === "run_command") {
+    const cmd = typeof args.command === "string" ? args.command.trim() : "";
+    return cmd ? `Allow running command?\n${cmd}` : "Allow running shell command?";
+  }
+  if (toolName === "write_file") {
+    const target = typeof args.path === "string" ? args.path.trim() : "";
+    return target ? `Allow writing file ${target}?` : "Allow writing workspace file?";
+  }
+  if (toolName === "edit_file") {
+    const target = typeof args.path === "string" ? args.path.trim() : "";
+    return target ? `Allow editing file ${target}?` : "Allow editing workspace file?";
+  }
+  return `Allow calling tool ${toolName}?`;
+}
+
+const IS_WINDOWS_PATH = NodePath.sep === "\\";
+
+function normalizeForContainment(filePath: string): string {
+  const resolved = NodePath.resolve(filePath);
+  return IS_WINDOWS_PATH ? resolved.toLowerCase() : resolved;
+}
+
+function isPathWithinRoot(candidate: string, root: string): boolean {
+  const normCandidate = normalizeForContainment(candidate);
+  const normRoot = normalizeForContainment(root);
+  if (normCandidate === normRoot) return true;
+  const prefix = normRoot.endsWith(NodePath.sep) ? normRoot : `${normRoot}${NodePath.sep}`;
+  return normCandidate.startsWith(prefix);
+}
+
+function canonicalizeExistingPath(target: string): string {
+  try {
+    return NodeFS.realpathSync.native(target);
+  } catch {
+    return NodePath.resolve(target);
+  }
+}
+
+function canonicalizeTargetForWrite(candidate: string): string {
+  if (NodeFS.existsSync(candidate)) {
+    return canonicalizeExistingPath(candidate);
+  }
+  const missingSegments: string[] = [];
+  let cursor = NodePath.resolve(candidate);
+  while (!NodeFS.existsSync(cursor)) {
+    const parent = NodePath.dirname(cursor);
+    if (parent === cursor) break;
+    missingSegments.unshift(NodePath.basename(cursor));
+    cursor = parent;
+  }
+  const canonicalAncestor = canonicalizeExistingPath(cursor);
+  return NodePath.join(canonicalAncestor, ...missingSegments);
+}
+
+export interface WorkspacePathResolution {
+  readonly ok: true;
+  readonly absolutePath: string;
+  readonly relativePath: string;
+}
+
+export interface WorkspacePathError {
+  readonly ok: false;
+  readonly error: string;
+}
+
+export function resolveWorkspacePath(input: {
+  readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
+  readonly targetPath: string;
+  readonly forWrite?: boolean | undefined;
+}): WorkspacePathResolution | WorkspacePathError {
+  const raw = input.targetPath.trim();
+  if (raw.length === 0) {
+    return { ok: false, error: "Path must not be empty." };
+  }
+  if (raw.includes("\0")) {
+    return { ok: false, error: "Path contains an invalid null byte." };
+  }
+
+  const primaryRoot = canonicalizeExistingPath(input.cwd);
+  const allowedRoots = [
+    primaryRoot,
+    ...(input.extraRoots ?? []).map((root) => canonicalizeExistingPath(root)),
+  ];
+
+  const candidate = NodePath.isAbsolute(raw)
+    ? NodePath.resolve(raw)
+    : NodePath.resolve(primaryRoot, raw);
+  const canonicalCandidate = input.forWrite
+    ? canonicalizeTargetForWrite(candidate)
+    : NodeFS.existsSync(candidate)
+      ? canonicalizeExistingPath(candidate)
+      : canonicalizeTargetForWrite(candidate);
+
+  const contained = allowedRoots.some((root) => isPathWithinRoot(canonicalCandidate, root));
+  if (!contained) {
+    return {
+      ok: false,
+      error: `Access denied: path "${input.targetPath}" escapes the workspace boundary.`,
+    };
+  }
+
+  const relativePath = NodePath.relative(primaryRoot, canonicalCandidate) || ".";
+  return {
+    ok: true,
+    absolutePath: canonicalCandidate,
+    relativePath,
+  };
+}
+
+export interface CustomApiToolExecutionContext {
+  readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string> | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly onCommandOutputDelta?: ((chunk: string) => void) | undefined;
+}
+
+export interface CustomApiToolExecutionResult {
+  readonly ok: boolean;
+  readonly output: string;
+  readonly exitCode?: number | undefined;
+  readonly filePath?: string | undefined;
+  readonly fileOperation?: "create" | "edit" | undefined;
+  readonly additions?: number | undefined;
+  readonly deletions?: number | undefined;
+  readonly searchMatches?:
+    | ReadonlyArray<{
+        readonly fileName: string;
+        readonly line: number;
+        readonly preview: string;
+      }>
+    | undefined;
+}
+
+function countLines(text: string): number {
+  if (text.length === 0) return 0;
+  return text.split(/\r?\n/).length;
+}
+
+function executeReadFile(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): CustomApiToolExecutionResult {
+  const rawPath = typeof args.path === "string" ? args.path : "";
+  const resolved = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawPath,
+  });
+  if (!resolved.ok) return { ok: false, output: resolved.error };
+  if (!NodeFS.existsSync(resolved.absolutePath)) {
+    return { ok: false, output: `File not found: ${rawPath}` };
+  }
+  const stat = NodeFS.statSync(resolved.absolutePath);
+  if (!stat.isFile()) {
+    return { ok: false, output: `Path is not a regular file: ${rawPath}` };
+  }
+
+  const fd = NodeFS.openSync(resolved.absolutePath, "r");
+  let content: string;
+  let byteTruncated = false;
+  try {
+    const readLen = Math.min(stat.size, MAX_READ_FILE_BYTES);
+    const buffer = Buffer.alloc(readLen);
+    NodeFS.readSync(fd, buffer, 0, readLen, 0);
+    byteTruncated = stat.size > MAX_READ_FILE_BYTES;
+    content = buffer.toString("utf8");
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+
+  const lines = content.split(/\r?\n/);
+  const startLine =
+    typeof args.start_line === "number" && Number.isInteger(args.start_line) && args.start_line >= 1
+      ? args.start_line
+      : 1;
+  const requestedEnd =
+    typeof args.end_line === "number" &&
+    Number.isInteger(args.end_line) &&
+    args.end_line >= startLine
+      ? args.end_line
+      : startLine + MAX_READ_LINES - 1;
+  const clampedEnd = Math.min(lines.length, requestedEnd, startLine + MAX_READ_LINES - 1);
+  const sliced = lines.slice(startLine - 1, clampedEnd);
+  const numbered = sliced.map((line, idx) => `${startLine + idx}: ${line}`).join("\n");
+  const suffix =
+    byteTruncated || clampedEnd < lines.length
+      ? `\n\n[Truncated at line ${clampedEnd} of ${lines.length}${byteTruncated ? " (file exceeded 256 KB read limit)" : ""}]`
+      : "";
+  return {
+    ok: true,
+    output: `${numbered}${suffix}`,
+    filePath: resolved.relativePath,
+  };
+}
+
+function executeWriteFile(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): CustomApiToolExecutionResult {
+  const rawPath = typeof args.path === "string" ? args.path : "";
+  const content = typeof args.content === "string" ? args.content : undefined;
+  if (content === undefined) {
+    return { ok: false, output: "write_file requires a string `content` argument." };
+  }
+  const resolved = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawPath,
+    forWrite: true,
+  });
+  if (!resolved.ok) return { ok: false, output: resolved.error };
+
+  const existed = NodeFS.existsSync(resolved.absolutePath);
+  const previousContent =
+    existed && NodeFS.statSync(resolved.absolutePath).isFile()
+      ? NodeFS.readFileSync(resolved.absolutePath, "utf8")
+      : "";
+
+  NodeFS.mkdirSync(NodePath.dirname(resolved.absolutePath), { recursive: true });
+  NodeFS.writeFileSync(resolved.absolutePath, content, "utf8");
+
+  return {
+    ok: true,
+    output: `${existed ? "Updated" : "Created"} ${resolved.relativePath} (${Buffer.byteLength(content, "utf8")} bytes).`,
+    filePath: resolved.relativePath,
+    fileOperation: existed ? "edit" : "create",
+    additions: countLines(content),
+    deletions: existed ? countLines(previousContent) : 0,
+  };
+}
+
+function executeEditFile(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): CustomApiToolExecutionResult {
+  const rawPath = typeof args.path === "string" ? args.path : "";
+  const oldText = typeof args.old_text === "string" ? args.old_text : undefined;
+  const newText = typeof args.new_text === "string" ? args.new_text : undefined;
+  const replaceAll = args.replace_all === true;
+
+  if (!oldText || newText === undefined) {
+    return { ok: false, output: "edit_file requires non-empty `old_text` and string `new_text`." };
+  }
+  const resolved = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawPath,
+    forWrite: true,
+  });
+  if (!resolved.ok) return { ok: false, output: resolved.error };
+  if (
+    !NodeFS.existsSync(resolved.absolutePath) ||
+    !NodeFS.statSync(resolved.absolutePath).isFile()
+  ) {
+    return { ok: false, output: `File not found: ${rawPath}` };
+  }
+
+  const original = NodeFS.readFileSync(resolved.absolutePath, "utf8");
+  const occurrences = original.split(oldText).length - 1;
+  if (occurrences === 0) {
+    return { ok: false, output: `Target text not found in ${resolved.relativePath}.` };
+  }
+  if (!replaceAll && occurrences > 1) {
+    return {
+      ok: false,
+      output: `Target text matched ${occurrences} times in ${resolved.relativePath}. Provide more context or set replace_all: true.`,
+    };
+  }
+
+  const updated = replaceAll
+    ? original.split(oldText).join(newText)
+    : original.replace(oldText, newText);
+  NodeFS.writeFileSync(resolved.absolutePath, updated, "utf8");
+
+  return {
+    ok: true,
+    output: `Edited ${resolved.relativePath} (${replaceAll ? occurrences : 1} replacement${occurrences > 1 && replaceAll ? "s" : ""}).`,
+    filePath: resolved.relativePath,
+    fileOperation: "edit",
+    additions: countLines(newText),
+    deletions: countLines(oldText),
+  };
+}
+
+function executeListFiles(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): CustomApiToolExecutionResult {
+  const rawPath = typeof args.path === "string" && args.path.trim().length > 0 ? args.path : ".";
+  const maxDepth = Math.min(
+    MAX_LIST_DEPTH,
+    Math.max(
+      1,
+      typeof args.max_depth === "number" && Number.isInteger(args.max_depth) ? args.max_depth : 3,
+    ),
+  );
+  const maxEntries = Math.min(
+    MAX_LIST_ENTRIES,
+    Math.max(
+      1,
+      typeof args.max_entries === "number" && Number.isInteger(args.max_entries)
+        ? args.max_entries
+        : MAX_LIST_ENTRIES,
+    ),
+  );
+
+  const resolved = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawPath,
+  });
+  if (!resolved.ok) return { ok: false, output: resolved.error };
+  if (!NodeFS.existsSync(resolved.absolutePath)) {
+    return { ok: false, output: `Directory not found: ${rawPath}` };
+  }
+
+  const entries: string[] = [];
+  let truncated = false;
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > maxDepth || truncated) return;
+    let items: NodeFS.Dirent[];
+    try {
+      items = NodeFS.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    for (const item of items) {
+      if (IGNORED_DIRS.has(item.name)) continue;
+      const fullPath = NodePath.join(dir, item.name);
+      const rel = NodePath.relative(ctx.cwd, fullPath).replaceAll("\\", "/");
+      entries.push(item.isDirectory() ? `${rel}/` : rel);
+      if (entries.length >= maxEntries) {
+        truncated = true;
+        return;
+      }
+      if (item.isDirectory() && !item.isSymbolicLink() && depth < maxDepth) {
+        walk(fullPath, depth + 1);
+      }
+    }
+  };
+
+  walk(resolved.absolutePath, 1);
+  const body = entries.length > 0 ? entries.join("\n") : "(empty directory)";
+  return {
+    ok: true,
+    output: truncated ? `${body}\n\n[Truncated at ${maxEntries} entries]` : body,
+  };
+}
+
+function executeSearchFiles(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): CustomApiToolExecutionResult {
+  const pattern = typeof args.pattern === "string" ? args.pattern : "";
+  if (!pattern) {
+    return { ok: false, output: "search_files requires a non-empty `pattern`." };
+  }
+  const rawPath = typeof args.path === "string" && args.path.trim().length > 0 ? args.path : ".";
+  const caseSensitive = args.case_sensitive === true;
+  const maxMatches = Math.min(
+    MAX_SEARCH_MATCHES,
+    Math.max(
+      1,
+      typeof args.max_matches === "number" && Number.isInteger(args.max_matches)
+        ? args.max_matches
+        : MAX_SEARCH_MATCHES,
+    ),
+  );
+
+  const resolved = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawPath,
+  });
+  if (!resolved.ok) return { ok: false, output: resolved.error };
+  if (!NodeFS.existsSync(resolved.absolutePath)) {
+    return { ok: false, output: `Search path not found: ${rawPath}` };
+  }
+
+  let regex: RegExp;
+  try {
+    regex = new RegExp(pattern, caseSensitive ? "" : "i");
+  } catch {
+    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    regex = new RegExp(escaped, caseSensitive ? "" : "i");
+  }
+
+  const matches: Array<{
+    readonly fileName: string;
+    readonly line: number;
+    readonly preview: string;
+  }> = [];
+
+  const scanFile = (filePath: string) => {
+    if (matches.length >= maxMatches) return;
+    let stat: NodeFS.Stats;
+    try {
+      stat = NodeFS.statSync(filePath);
+    } catch {
+      return;
+    }
+    if (!stat.isFile() || stat.size > MAX_SEARCH_FILE_BYTES) return;
+    let buffer: Buffer;
+    try {
+      buffer = NodeFS.readFileSync(filePath);
+    } catch {
+      return;
+    }
+    // Skip likely binary files containing NUL bytes.
+    if (buffer.includes(0)) return;
+    const rel = NodePath.relative(ctx.cwd, filePath).replaceAll("\\", "/");
+    const lines = buffer.toString("utf8").split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const lineText = lines[i]!;
+      if (regex.test(lineText)) {
+        matches.push({
+          fileName: rel,
+          line: i + 1,
+          preview: lineText.trim().slice(0, 200),
+        });
+        if (matches.length >= maxMatches) return;
+      }
+    }
+  };
+
+  const walk = (target: string) => {
+    if (matches.length >= maxMatches) return;
+    let stat: NodeFS.Stats;
+    try {
+      stat = NodeFS.statSync(target);
+    } catch {
+      return;
+    }
+    if (stat.isFile()) {
+      scanFile(target);
+      return;
+    }
+    let items: NodeFS.Dirent[];
+    try {
+      items = NodeFS.readdirSync(target, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of items) {
+      if (matches.length >= maxMatches) return;
+      if (IGNORED_DIRS.has(item.name) || item.isSymbolicLink()) continue;
+      walk(NodePath.join(target, item.name));
+    }
+  };
+
+  walk(resolved.absolutePath);
+  const formatted =
+    matches.length === 0
+      ? "No matches found."
+      : matches.map((m) => `${m.fileName}:${m.line}: ${m.preview}`).join("\n");
+  return {
+    ok: true,
+    output: formatted,
+    searchMatches: matches,
+  };
+}
+
+function executeRunCommand(
+  ctx: CustomApiToolExecutionContext,
+  args: Record<string, unknown>,
+): Promise<CustomApiToolExecutionResult> {
+  const command = typeof args.command === "string" ? args.command.trim() : "";
+  if (!command) {
+    return Promise.resolve({ ok: false, output: "run_command requires a non-empty `command`." });
+  }
+  const rawCwd = typeof args.cwd === "string" && args.cwd.trim().length > 0 ? args.cwd : ".";
+  const resolvedCwd = resolveWorkspacePath({
+    cwd: ctx.cwd,
+    extraRoots: ctx.extraRoots,
+    targetPath: rawCwd,
+  });
+  if (!resolvedCwd.ok) {
+    return Promise.resolve({ ok: false, output: resolvedCwd.error });
+  }
+
+  const timeoutMs = Math.min(
+    MAX_COMMAND_TIMEOUT_MS,
+    Math.max(
+      1_000,
+      typeof args.timeout_ms === "number" && Number.isFinite(args.timeout_ms)
+        ? Math.round(args.timeout_ms)
+        : DEFAULT_COMMAND_TIMEOUT_MS,
+    ),
+  );
+
+  return new Promise((resolve) => {
+    const isWindows = IS_WINDOWS_PATH;
+    const shellBinary = isWindows ? (process.env.ComSpec ?? "cmd.exe") : "/bin/sh";
+    const shellArgs = isWindows
+      ? ["/d", "/s", "/c", `"chcp 65001 >nul 2>nul & ${command}"`]
+      : ["-c", command];
+
+    const child = NodeChildProcess.spawn(shellBinary, shellArgs, {
+      cwd: resolvedCwd.absolutePath,
+      env: ctx.env ?? process.env,
+      windowsHide: true,
+      windowsVerbatimArguments: isWindows,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const stdoutDecoder = new TextDecoder("utf-8");
+    const stderrDecoder = new TextDecoder("utf-8");
+    let collected = "";
+    let bytes = 0;
+    let truncated = false;
+    let settled = false;
+    let timedOut = false;
+    let terminated = false;
+    let settleFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const appendText = (text: string) => {
+      if (text.length === 0) return;
+      ctx.onCommandOutputDelta?.(text);
+      if (truncated) return;
+      const chunkBytes = Buffer.byteLength(text, "utf8");
+      if (bytes + chunkBytes > MAX_COMMAND_OUTPUT_BYTES) {
+        const remaining = Math.max(0, MAX_COMMAND_OUTPUT_BYTES - bytes);
+        if (remaining > 0) {
+          const sliceBuf = Buffer.from(text, "utf8").subarray(0, remaining);
+          collected += new TextDecoder("utf-8").decode(sliceBuf);
+        }
+        truncated = true;
+        bytes = MAX_COMMAND_OUTPUT_BYTES;
+      } else {
+        collected += text;
+        bytes += chunkBytes;
+      }
+    };
+
+    const flushDecoders = () => {
+      appendText(stdoutDecoder.decode());
+      appendText(stderrDecoder.decode());
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      appendText(stdoutDecoder.decode(chunk, { stream: true }));
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      appendText(stderrDecoder.decode(chunk, { stream: true }));
+    });
+
+    const resolveTimeout = () => {
+      if (settled) return;
+      flushDecoders();
+      settled = true;
+      resolve({
+        ok: false,
+        output: `${collected}${collected ? "\n" : ""}[Command timed out after ${timeoutMs} ms]`,
+        exitCode: 124,
+      });
+    };
+
+    const terminateChild = () => {
+      if (terminated) return;
+      terminated = true;
+      const pid = child.pid;
+      if (isWindows && typeof pid === "number" && pid > 0) {
+        try {
+          const killer = NodeChildProcess.spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+            windowsHide: true,
+            stdio: "ignore",
+          });
+          killer.on("error", () => {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Ignore already-exited process.
+            }
+          });
+          killer.unref();
+          return;
+        } catch {
+          // Fall through to child.kill() if taskkill cannot spawn.
+        }
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore already-exited process.
+      }
+    };
+
+    const onAbort = () => {
+      terminateChild();
+    };
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (settleFallbackTimer !== null) {
+        clearTimeout(settleFallbackTimer);
+        settleFallbackTimer = null;
+      }
+      ctx.signal?.removeEventListener("abort", onAbort);
+    };
+
+    // @effect-diagnostics-next-line globalTimers:off -- Bound child process lifetime inside raw Node spawn callback.
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctx.signal?.removeEventListener("abort", onAbort);
+      // @effect-diagnostics-next-line globalTimers:off -- Ensure timeout settles even if child close event is delayed.
+      settleFallbackTimer = setTimeout(() => {
+        cleanup();
+        resolveTimeout();
+      }, 2_000);
+      terminateChild();
+    }, timeoutMs);
+
+    if (ctx.signal) {
+      if (ctx.signal.aborted) {
+        terminateChild();
+      } else {
+        ctx.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
+    child.on("error", (err) => {
+      cleanup();
+      if (settled) return;
+      settled = true;
+      resolve({
+        ok: false,
+        output: `Failed to spawn command: ${err.message}`,
+        exitCode: 1,
+      });
+    });
+
+    child.on("close", (code) => {
+      cleanup();
+      if (settled) return;
+      if (timedOut) {
+        resolveTimeout();
+        return;
+      }
+      flushDecoders();
+      settled = true;
+      const exitCode = typeof code === "number" ? code : 1;
+      const suffix = truncated ? "\n[Output truncated at 64 KB]" : "";
+      const body = collected.length > 0 ? `${collected}${suffix}` : `(exit code ${exitCode})`;
+      resolve({
+        ok: exitCode === 0,
+        output: body,
+        exitCode,
+      });
+    });
+  });
+}
+
+export async function executeCustomApiBuiltinTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  ctx: CustomApiToolExecutionContext,
+): Promise<CustomApiToolExecutionResult> {
+  switch (toolName) {
+    case "read_file":
+      return executeReadFile(ctx, args);
+    case "write_file":
+      return executeWriteFile(ctx, args);
+    case "edit_file":
+      return executeEditFile(ctx, args);
+    case "list_files":
+      return executeListFiles(ctx, args);
+    case "search_files":
+      return executeSearchFiles(ctx, args);
+    case "run_command":
+      return executeRunCommand(ctx, args);
+    default:
+      return { ok: false, output: `Unknown built-in tool: ${toolName}` };
+  }
+}
+
+export interface DiscoveredThreadMcpTool {
+  readonly exposedName: string;
+  readonly mcpName: string;
+  readonly readOnlyHint: boolean;
+  readonly definition: CustomApiToolDefinition;
+}
+
+const MCP_TOOL_PREFIX = "t3_mcp__";
+
+export function isThreadMcpToolName(name: string): boolean {
+  return name.startsWith(MCP_TOOL_PREFIX);
+}
+
+async function postMcpJsonRpc(
+  session: McpProviderSessionConfig,
+  method: string,
+  params: Record<string, unknown>,
+  signal?: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<unknown> {
+  const fetchFn = fetchImpl ?? fetch;
+  const timeoutSignal = AbortSignal.timeout(MCP_HTTP_TIMEOUT_MS);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const response = await fetchFn(session.endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: session.authorizationHeader,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params,
+    }),
+    redirect: "error",
+    signal: combinedSignal,
+  });
+  if (!response.ok) {
+    throw new Error(`MCP HTTP ${response.status}`);
+  }
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+  const text = await response.text();
+  if (contentType.includes("text/event-stream")) {
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const payload = JSON.parse(trimmed.slice(5).trim()) as Record<string, unknown>;
+      if ("result" in payload) return payload.result;
+      if ("error" in payload) throw new Error(JSON.stringify(payload.error));
+    }
+    return null;
+  }
+  const parsed = JSON.parse(text) as Record<string, unknown>;
+  if ("error" in parsed) throw new Error(JSON.stringify(parsed.error));
+  return parsed.result;
+}
+
+export async function discoverThreadMcpTools(
+  session: McpProviderSessionConfig | undefined,
+  signal?: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<ReadonlyArray<DiscoveredThreadMcpTool>> {
+  if (!session) return [];
+  try {
+    const result = await postMcpJsonRpc(session, "tools/list", {}, signal, fetchImpl);
+    if (!result || typeof result !== "object") return [];
+    const tools = (result as Record<string, unknown>).tools;
+    if (!Array.isArray(tools)) return [];
+    const discovered: DiscoveredThreadMcpTool[] = [];
+    for (const raw of tools) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as Record<string, unknown>;
+      const mcpName = typeof entry.name === "string" ? entry.name.trim() : "";
+      if (!mcpName) continue;
+      const exposedName = `${MCP_TOOL_PREFIX}${mcpName}`;
+      const description =
+        typeof entry.description === "string" && entry.description.trim().length > 0
+          ? entry.description.trim()
+          : `T3 MCP tool ${mcpName}`;
+      const inputSchema =
+        entry.inputSchema &&
+        typeof entry.inputSchema === "object" &&
+        !Array.isArray(entry.inputSchema)
+          ? (entry.inputSchema as Record<string, unknown>)
+          : { type: "object", properties: {} };
+      const annotations =
+        entry.annotations && typeof entry.annotations === "object"
+          ? (entry.annotations as Record<string, unknown>)
+          : undefined;
+      discovered.push({
+        exposedName,
+        mcpName,
+        readOnlyHint: annotations?.readOnlyHint === true,
+        definition: {
+          name: exposedName,
+          description,
+          inputSchema,
+        },
+      });
+    }
+    return discovered;
+  } catch {
+    return [];
+  }
+}
+
+export async function callThreadMcpTool(
+  session: McpProviderSessionConfig,
+  mcpName: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<CustomApiToolExecutionResult> {
+  try {
+    const result = await postMcpJsonRpc(
+      session,
+      "tools/call",
+      { name: mcpName, arguments: args },
+      signal,
+      fetchImpl,
+    );
+    if (!result || typeof result !== "object") {
+      return { ok: true, output: String(result ?? "") };
+    }
+    const record = result as Record<string, unknown>;
+    const isError = record.isError === true;
+    const content = Array.isArray(record.content) ? record.content : [];
+    const textParts: string[] = [];
+    for (const block of content) {
+      if (
+        block &&
+        typeof block === "object" &&
+        (block as Record<string, unknown>).type === "text"
+      ) {
+        const t = (block as Record<string, unknown>).text;
+        if (typeof t === "string") textParts.push(t);
+      }
+    }
+    const output =
+      textParts.length > 0
+        ? textParts.join("\n")
+        : JSON.stringify(record.structuredContent ?? record);
+    return { ok: !isError, output };
+  } catch (cause) {
+    return {
+      ok: false,
+      output: `MCP tool ${mcpName} failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    };
+  }
+}
