@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopClientSettings from "./DesktopClientSettings.ts";
+import { makeSettingsFileTestLink } from "./settingsFileTestLink.ts";
 
 const clientSettings: ClientSettings = {
   ...DEFAULT_CLIENT_SETTINGS,
@@ -190,14 +191,14 @@ describe("DesktopClientSettings", () => {
         const linkedSettingsPath = `${dotfiles}/client-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.clientSettingsPath);
+        const verifyLink = yield* makeSettingsFileTestLink(
+          linkedSettingsPath,
+          environment.clientSettingsPath,
+        );
 
         yield* settings.set(clientSettings);
 
-        assert.equal(
-          yield* fileSystem.readLink(environment.clientSettingsPath),
-          linkedSettingsPath,
-        );
+        yield* verifyLink;
         assert.deepEqual(
           yield* decodeClientSettingsJson(yield* fileSystem.readFileString(linkedSettingsPath)),
           clientSettings,

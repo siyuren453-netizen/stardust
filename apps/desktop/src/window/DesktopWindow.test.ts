@@ -10,6 +10,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1565,11 +1566,12 @@ describe("DesktopWindow", () => {
 
           assert.deepEqual(webPreferences.additionalArguments, expected);
           assert.isTrue(webPreferences.contextIsolation);
+          const path = yield* Path.Path;
           assert.equal(
             webPreferences.preload,
-            "/repo/apps/desktop/dist-electron/preview-pick-preload.cjs",
+            path.join(environmentInput.dirname, "preview-pick-preload.cjs"),
           );
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
       }),
   );
 

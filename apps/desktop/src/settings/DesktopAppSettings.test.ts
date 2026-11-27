@@ -11,6 +11,7 @@ import * as Tracer from "effect/Tracer";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopAppSettings from "./DesktopAppSettings.ts";
+import { makeSettingsFileTestLink } from "./settingsFileTestLink.ts";
 
 const DesktopSettingsPatch = Schema.Struct({
   linuxPasswordStore: Schema.optionalKey(
@@ -327,14 +328,14 @@ describe("DesktopSettings", () => {
         const linkedSettingsPath = `${dotfiles}/desktop-settings.json`;
         yield* fileSystem.writeFileString(linkedSettingsPath, "{}\n");
         yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.symlink(linkedSettingsPath, environment.desktopSettingsPath);
+        const verifyLink = yield* makeSettingsFileTestLink(
+          linkedSettingsPath,
+          environment.desktopSettingsPath,
+        );
 
         yield* settings.setServerExposureMode("network-accessible");
 
-        assert.equal(
-          yield* fileSystem.readLink(environment.desktopSettingsPath),
-          linkedSettingsPath,
-        );
+        yield* verifyLink;
         const persisted = yield* decodeDesktopSettingsPatch(
           yield* fileSystem.readFileString(linkedSettingsPath),
         );

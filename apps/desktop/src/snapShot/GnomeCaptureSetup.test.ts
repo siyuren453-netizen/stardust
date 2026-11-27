@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Native extension installation uses isolated filesystem fixtures.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -99,7 +100,11 @@ it("does not damage an installed extension if a bundled file is missing", async 
 
 it("refuses to replace symlinks or downgrade a newer extension", async () => {
   await NodeFSP.mkdir(NodePath.dirname(installedPath()), { recursive: true });
-  await NodeFSP.symlink(bundle, installedPath());
+  await NodeFSP.symlink(
+    bundle,
+    installedPath(),
+    HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir",
+  );
   await expect(installGnomeCaptureBundle({ bundle, dataHome })).rejects.toThrow(
     "regular directory",
   );

@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { STARDUST_REPOSITORY } from "./stardustUpdate.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
@@ -1448,7 +1449,10 @@ describe("DesktopUpdates under a managed policy", () => {
   });
 
   it.effect("never checks when updates are off", () => {
-    const harness = makeHarness({ policy: managed({ mode: "off" }) });
+    const harness = makeHarness({
+      policy: managed({ mode: "off" }),
+      stardustFeed: { runningVersion: "1.2.3", customBuild: null },
+    });
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -1467,7 +1471,7 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("updates from the administrator's feed", () => {
+  it.effect("does not activate the generic updater for a managed deployment", () => {
     const harness = makeHarness({
       // Any user can set the mock flag; it must not redirect a managed feed.
       env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
@@ -1478,10 +1482,10 @@ describe("DesktopUpdates under a managed policy", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        assert.equal((yield* updates.getState).status, "idle");
-        assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "https://updates.example.com/t3code" },
-        ]);
+        assert.equal((yield* updates.getState).status, "disabled");
+        assert.isFalse((yield* updates.check("menu")).checked);
+        assert.deepEqual(harness.feedUrls(), []);
+        assert.equal(harness.listenerCount(), 0);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1500,7 +1504,7 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("does not name a blocked build track as the one to switch back to", () => {
+  it.effect("does not suggest a blocked build track when the generic updater is disabled", () => {
     const harness = makeHarness({
       appVersion: "1.2.4-nightly.20261027.1",
       savedChannel: "latest",
@@ -1511,12 +1515,12 @@ describe("DesktopUpdates under a managed policy", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        yield* updates.check("startup");
-        const state = yield* nextPublishedState(() => harness.emit("update-not-available"));
+        assert.isFalse((yield* updates.check("startup")).checked);
+        const state = yield* updates.getState;
 
         assert.equal(state.channel, "latest");
-        assert.equal(state.status, "error");
-        assert.equal(state.errorContext, "check");
+        assert.equal(state.status, "disabled");
+        assert.equal(harness.checkCount(), 0);
         assert.isUndefined(state.trackMismatch);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -1540,10 +1544,9 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("holds a nightly install until its user switches to stable", () => {
+  it.effect("keeps the generic updater disabled when switching from nightly to stable", () => {
     const harness = makeHarness({
       appVersion: "1.2.3-nightly.20261028.1",
-      // A managed app ignores the mock feed, so give it a real one.
       policy: managed({ allowNightly: false, feedUrl: "https://updates.example.com/t3code" }),
     });
 
@@ -1556,17 +1559,16 @@ describe("DesktopUpdates under a managed policy", () => {
         const held = yield* updates.getState;
         assert.equal(held.channel, "nightly");
         assert.equal(held.status, "disabled");
-        assert.include(held.message ?? "", message);
-        assert.isTrue(held.channelBlockedByPolicy);
-        assert.isTrue((yield* encodeUpdateState(held)).channelBlockedByPolicy);
+        assert.isUndefined(held.channelBlockedByPolicy);
+        assert.isUndefined((yield* encodeUpdateState(held)).channelBlockedByPolicy);
         assert.isFalse((yield* updates.check("menu")).checked);
         assert.equal(harness.checkCount(), 0);
 
         const stable = yield* updates.setChannel("latest");
         assert.equal(stable.channel, "latest");
-        assert.isTrue(stable.enabled);
+        assert.isFalse(stable.enabled);
         assert.isUndefined(stable.channelBlockedByPolicy);
-        assert.equal(harness.checkCount(), 1);
+        assert.equal(harness.checkCount(), 0);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -1589,24 +1591,24 @@ describe("DesktopUpdates feed ownership", () => {
     ).pipe(Effect.provide(harness.layer));
   };
 
-  it.effect("turns updates off, with a reason, when the baked feed is the upstream project's", () =>
+  it.effect("leaves the upstream baked feed disabled and points to GitHub Releases", () =>
     Effect.gen(function* () {
       const result = yield* configured("provider: github\nowner: pingdotgg\nrepo: t3code\n");
       assert.equal(result.state.status, "disabled");
       assert.isFalse(result.state.enabled);
       assert.isFalse(result.canInstallUpdates);
-      assert.include(result.state.message ?? "", "upstream T3 Code project");
+      assert.include(result.state.message ?? "", "Check GitHub Releases");
       assert.equal(result.checks, 0);
     }),
   );
 
-  it.effect("keeps updates on for this fork's own feed", () =>
+  it.effect("requires a Stardust updater even when the baked feed belongs to this fork", () =>
     Effect.gen(function* () {
-      const result = yield* configured(
-        "provider: github\nowner: zds-xiaoxin\nrepo: xiaoxin-t3code\n",
-      );
-      assert.equal(result.state.status, "idle");
-      assert.isTrue(result.canInstallUpdates);
+      const [owner, repo] = STARDUST_REPOSITORY.split("/");
+      const result = yield* configured(`provider: github\nowner: ${owner}\nrepo: ${repo}\n`);
+      assert.equal(result.state.status, "disabled");
+      assert.isFalse(result.canInstallUpdates);
+      assert.equal(result.checks, 0);
     }),
   );
 });
@@ -1722,7 +1724,7 @@ describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
       assert.deepEqual(stardustWithUpstreamYml.feedUrls(), []);
       const blocked = yield* stateOf(official);
       assert.isFalse(blocked.enabled);
-      assert.include(blocked.message ?? "", "upstream T3 Code project");
+      assert.include(blocked.message ?? "", "Check GitHub Releases");
     });
   });
 });

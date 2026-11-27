@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Private Unix sockets exercise the real compositor transport.
+// @effect-diagnostics nodeBuiltinImport:off -- Exercise the compositor protocol over local IPC.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -42,7 +43,10 @@ const send = (socket: NodeNet.Socket, value: unknown) => socket.write(`${JSON.st
 
 beforeEach(async () => {
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-niri-test-"));
-  socketPath = NodePath.join(directory, "ipc");
+  socketPath =
+    HostProcess.Platform.defaultValue() === "win32"
+      ? `\\\\.\\pipe\\${NodePath.basename(directory)}`
+      : NodePath.join(directory, "ipc");
   sockets = new Set();
   events = [];
   calls = [];

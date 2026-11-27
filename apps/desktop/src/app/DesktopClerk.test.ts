@@ -101,7 +101,7 @@ const layerDesktopClerk = (
   return DesktopClerk.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NodePathLayer.layerPosix,
+        NodePathLayer.layer,
         Layer.succeed(DesktopEnvironment.DesktopEnvironment, environment),
         Layer.succeed(ElectronApp.ElectronApp, electronApp),
         Layer.succeed(ElectronShell.ElectronShell, shell),
@@ -162,7 +162,7 @@ describe("DesktopClerk", () => {
       );
 
       assert.deepEqual(events, [
-        `setPath:userData:${userData}`,
+        `setPath:userData:${NodePath.normalize(userData)}`,
         "requestSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
@@ -302,7 +302,7 @@ describe("DesktopClerk", () => {
 
         assert.isUndefined(launch.pollUnsafe());
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/stardust-custom",
+          `setPath:userData:${NodePath.normalize("/tmp/app-data/stardust-custom")}`,
           "requestSingleInstanceLock",
           "exit:0",
         ]);
@@ -360,7 +360,7 @@ it.effect(
 );
 
 it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
-  "receives hosted web sign-in through the desktop %s handler",
+  "receives local web sign-in through the desktop %s handler",
   (entry) =>
     Effect.gen(function* () {
       storageMock.mockReturnValue(storageAdapter);
@@ -384,7 +384,7 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       }).toString();
       const request = {
         authorizationUrl: authorize.toString(),
-        returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
+        returnUrl: "http://127.0.0.1:3773/welcome#agents:remote-one",
         environmentId: EnvironmentId.make("remote-one"),
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
@@ -436,9 +436,8 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
         Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, shell, listeners)),
         Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
         Effect.provideService(ElectronApp.ElectronApp, electronApp),
-        Effect.provideService(
-          ElectronWindow.ElectronWindow,
-          {} as ElectronWindow.ElectronWindow["Service"],
+        Effect.provide(
+          Layer.mock(ElectronWindow.ElectronWindow, { currentMainOrFirst: Effect.succeedNone }),
         ),
         Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
       );

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Isolated installation/config fixtures; no user's desktop state.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -69,7 +70,12 @@ afterEach(async () => {
 });
 it("installs offline at a stable executable path and probes only capabilities", async () => {
   await setup.perform("install-hyprland-helper");
-  expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
+  expect(await NodeFSP.readFile(hyprlandCaptureExecutable(paths), "utf8")).toBe(
+    "bundled executable",
+  );
+  if (HostProcess.Platform.defaultValue() !== "win32") {
+    expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
+  }
   expect(await setup.state()).toMatchObject({ status: "ready", feedbackAvailable: true });
   expect(execute.mock.calls.map(([file, args]) => [file, args])).toEqual([
     [hyprlandCaptureExecutable(paths), ["check"]],
@@ -104,7 +110,13 @@ it("leaves first-time installation to explicit setup", async () => {
 it("does not overwrite a linked executable", async () => {
   const executable = hyprlandCaptureExecutable(paths);
   await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
-  await NodeFSP.symlink(paths.bundle, executable);
+  if (HostProcess.Platform.defaultValue() === "win32") {
+    const linkedDirectory = NodePath.join(directory, "linked-helper");
+    await NodeFSP.mkdir(linkedDirectory);
+    await NodeFSP.symlink(linkedDirectory, executable, "junction");
+  } else {
+    await NodeFSP.symlink(paths.bundle, executable);
+  }
   await expect(setup.perform("install-hyprland-helper")).rejects.toThrow("not a link");
   expect(await NodeFSP.readFile(paths.bundle, "utf8")).toBe("bundled executable");
 });

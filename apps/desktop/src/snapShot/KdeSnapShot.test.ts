@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Isolated helper installation fixtures, never the user's data directory.
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -133,7 +134,13 @@ it("refuses symlink destinations and unrelated desktop entries", async () => {
   await expect(setup.perform("install-kde-helper")).rejects.toThrow("Another desktop entry");
   await NodeFSP.unlink(desktop);
   await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
-  await NodeFSP.symlink(paths.bundle, executable);
+  if (HostProcess.Platform.defaultValue() === "win32") {
+    const linkedDirectory = NodePath.join(directory, "linked-helper");
+    await NodeFSP.mkdir(linkedDirectory);
+    await NodeFSP.symlink(linkedDirectory, executable, "junction");
+  } else {
+    await NodeFSP.symlink(paths.bundle, executable);
+  }
   await expect(setup.perform("install-kde-helper")).rejects.toThrow("regular files");
   expect(await NodeFSP.readFile(paths.bundle, "utf8")).toBe("bundled executable");
 });

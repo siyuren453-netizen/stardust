@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { it } from "@effect/vitest";
-import { afterEach, describe, expect } from "vite-plus/test";
+import { afterEach, describe, expect, vi } from "vite-plus/test";
 
 import { StardustUpdateError } from "../updates/stardustUpdate.ts";
 import {
@@ -16,6 +16,11 @@ import {
   type StardustFetchResponse,
   type StardustMacUpdaterDeps,
 } from "./StardustMacUpdater.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, accessSync: vi.fn(fs.accessSync) };
+});
 
 const BUNDLE_ID = "com.t3tools.t3code";
 const temporaryDirs: string[] = [];
@@ -88,7 +93,6 @@ interface FakeOptions {
   readonly extracted?: { bundleId?: string; version?: string; apps?: number };
   readonly codesignFails?: boolean;
   readonly runningVersion?: string;
-  readonly appFolderReadOnly?: boolean;
   readonly appPath?: (home: string) => string;
 }
 
@@ -98,7 +102,6 @@ function makeFixture(options: FakeOptions = {}) {
   const currentAppPath =
     options.appPath?.(home) ?? NodePath.join(home, "Applications", "T3 Stardust.app");
   makeBundle(currentAppPath, BUNDLE_ID, options.runningVersion ?? "1.2.1");
-  if (options.appFolderReadOnly) NodeFS.chmodSync(NodePath.dirname(currentAppPath), 0o555);
 
   const fetches: string[] = [];
   const execs: string[] = [];
@@ -334,16 +337,22 @@ describe("StardustMacUpdater download", () => {
 
   it.effect("refuses before downloading when the app cannot replace itself", () =>
     Effect.gen(function* () {
-      const readOnly = makeFixture({ appFolderReadOnly: true });
+      const readOnly = makeFixture();
+      const accessSync = vi.mocked(NodeFS.accessSync).getMockImplementation()!;
+      using _access = vi.spyOn(NodeFS, "accessSync").mockImplementation((path, mode) => {
+        if (path === NodePath.dirname(readOnly.currentAppPath) && mode === NodeFS.constants.W_OK) {
+          throw new Error("EACCES");
+        }
+        accessSync(path, mode);
+      });
       yield* readOnly.run(readOnly.service.checkForUpdates);
       expect(causeOf(yield* readOnly.run(readOnly.service.downloadUpdate))?.code).toBe(
         "not-writable",
       );
       expect(readOnly.fetches.length).toBe(1);
-      NodeFS.chmodSync(NodePath.dirname(readOnly.currentAppPath), 0o755);
 
       const translocated = makeFixture({
-        appPath: (home) => NodePath.join(home, "AppTranslocation", "4D3F", "d", "T3 Stardust.app"),
+        appPath: (home) => `${home.replaceAll("\\", "/")}/AppTranslocation/4D3F/d/T3 Stardust.app`,
       });
       yield* translocated.run(translocated.service.checkForUpdates);
       expect(causeOf(yield* translocated.run(translocated.service.downloadUpdate))?.code).toBe(
