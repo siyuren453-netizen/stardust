@@ -410,6 +410,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  petStageHost: HTMLElement | null;
   footerLeading?: ReactNode;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
@@ -3796,6 +3797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       {...threadContextDropTargetProps()}
     >
       <PixelPetStage
+        overlayHost={props.petStageHost}
         provider={selectedProvider}
         model={selectedModel}
         instanceId={selectedInstanceId}

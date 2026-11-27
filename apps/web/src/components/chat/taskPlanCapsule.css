@@ -488,6 +488,7 @@
 
 .plan-stages {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -552,7 +553,8 @@ button.plan-stage-row:hover {
   background: var(--destructive);
 }
 .plan-stage-name {
-  flex: none;
+  flex: 1;
+  min-width: 0;
   max-width: 55%;
   overflow: hidden;
   white-space: nowrap;
@@ -597,6 +599,7 @@ button.plan-stage-row:hover {
 }
 .plan-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   transition: grid-template-rows var(--plan-detail-close) var(--plan-ease-close);
 }
@@ -1148,8 +1151,6 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"])
   background: var(--destructive);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-stage-name {
-  flex: 1;
-  min-width: 0;
   max-width: none;
   font-size: 12.8px;
   font-weight: 520;

@@ -1175,7 +1175,7 @@ export class PixelPetEngine {
     });
   }
 
-  public getHitboxRects(): readonly PetHitboxRect[] {
+  public getHitboxRects(now: number): readonly PetHitboxRect[] {
     const rects: PetHitboxRect[] = [];
     for (const id of this.getOrderedPetIds()) {
       const actor = this.actors.get(id);
@@ -1184,7 +1184,7 @@ export class PixelPetEngine {
       rects.push({
         id,
         x: Math.round(actor.x - PET_WIDTH_PX / 2),
-        y: Math.round(actor.y - PET_HEIGHT_PX),
+        y: Math.round(actor.y - PET_HEIGHT_PX - this.resolveActorPose(actor, now).jumpPx),
         width: PET_WIDTH_PX,
         height: PET_HEIGHT_PX,
         stackLevel,

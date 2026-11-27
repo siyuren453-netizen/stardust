@@ -313,3 +313,46 @@ it("merges same-kind tool sub-items with ×N chips and renders a single-line liv
   expect(bar(screen.container).textContent).toContain("Generating UI");
   expect(bar(screen.container).textContent).toContain("2 calls completed");
 });
+
+it("keeps live execution rows inside the panel when a stage title is long", async () => {
+  const longTitle = `Read ${"long-".repeat(100)}.png`;
+  const longCommand = `rg ${"argument-".repeat(100)}`;
+  await using screen = await render(
+    <div className="w-[360px]">
+      <TaskPlanCapsule
+        progress={{
+          steps: [
+            { id: "read", text: longTitle, status: "completed" },
+            { id: "run", text: "Run command", status: "running" },
+          ],
+          completed: 1,
+          total: 2,
+          remaining: 1,
+          state: "running",
+          stale: false,
+        }}
+        details={details({
+          read: [{ id: "file", kind: "read", label: "Read", status: "completed" }],
+          run: [command("a", longCommand, "running"), command("b", "task-b", "running")],
+        })}
+      />
+    </div>,
+  );
+  await act(() => bar(screen.container).click());
+  const panel = screen.container.querySelector<HTMLElement>(".plan-panel-scroll")!;
+  const title = screen.container.querySelector<HTMLElement>(".plan-stage-name")!;
+  const runningStage = screen.container.querySelector('[data-current="true"]')!;
+  const count = runningStage.querySelector<HTMLElement>(".plan-stage-summary")!;
+  expect(panel.scrollWidth).toBe(panel.clientWidth);
+  expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+  expect(count.textContent).toBe("In progress · 2 operations");
+  expect(count.scrollWidth).toBe(count.clientWidth);
+  expect(count.getBoundingClientRect().right).toBeLessThan(panel.getBoundingClientRect().right);
+
+  const runRow = runningStage.querySelector<HTMLButtonElement>("button.plan-stage-row")!;
+  await act(() => runRow.click());
+  const operations = runningStage.querySelector<HTMLElement>(".plan-operations")!;
+  expect(operations.textContent).toContain(longCommand);
+  expect(getComputedStyle(operations).overflowX).toBe("auto");
+  expect(panel.scrollWidth).toBe(panel.clientWidth);
+});

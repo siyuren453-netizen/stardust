@@ -818,6 +818,7 @@ export default function ChatView(props: ChatViewProps) {
   const legendListRef = useRef<LegendListRef | null>(null);
   const conversationArea = workspaceAreaProps("conversation", 1, gt("Conversation"));
   const [composerOverlayElement, setComposerOverlayElement] = useState<HTMLDivElement | null>(null);
+  const [petStageHost, setPetStageHost] = useState<HTMLDivElement | null>(null);
   const [composerTimelineInset, setComposerTimelineInset] = useState(0);
   const composerTimelineInsetRef = useRef(0);
   const [composerReservedHeight, setComposerReservedHeight] = useState(0);
@@ -4144,6 +4145,13 @@ export default function ChatView(props: ChatViewProps) {
                     <ChildThreadApprovals threadRef={activeThreadRef} />
 
                     <div className="relative">
+                      {composerMounted ? (
+                        <div
+                          ref={setPetStageHost}
+                          inert={queuedRunEdit.isSaving}
+                          className="pointer-events-none absolute inset-0"
+                        />
+                      ) : null}
                       {composerMounted && (taskTrail || !isDraftHeroState) ? (
                         <div inert={queuedRunEdit.isSaving}>
                           {dockedWork ? (
@@ -4207,6 +4215,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                petStageHost={petStageHost}
                                 footerLeading={
                                   <>
                                     {isServerThread &&

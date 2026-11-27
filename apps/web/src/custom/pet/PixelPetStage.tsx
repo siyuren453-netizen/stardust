@@ -1,5 +1,6 @@
 import { CheckIcon, Settings2Icon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -56,7 +57,7 @@ import {
 const LONG_PRESS_MS = 350;
 const DRAG_THRESHOLD_PX = 6;
 
-export interface PixelPetStageProps {
+interface PixelPetStageContentProps {
   readonly provider?: string | null | undefined;
   readonly model?: string | null | undefined;
   readonly instanceId?: string | null | undefined;
@@ -168,8 +169,8 @@ class PixelPetStageController {
     }
   }
 
-  private syncHitboxes(): void {
-    const rects = this.engine.getHitboxRects();
+  private syncHitboxes(now: number): void {
+    const rects = this.engine.getHitboxRects(now);
     for (const rect of rects) {
       const node = this.hitboxes.get(rect.id);
       if (!node) continue;
@@ -206,7 +207,7 @@ class PixelPetStageController {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     this.engine.render(ctx, now, dpr);
-    this.syncHitboxes();
+    this.syncHitboxes(now);
   }
 
   private scheduleWakeTimer(now: number): void {
@@ -402,7 +403,14 @@ function MicroSpriteIcon({ kind }: { readonly kind: MicroEffectKind }) {
   );
 }
 
-export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStageProps) {
+export function PixelPetStage({
+  overlayHost,
+  ...props
+}: PixelPetStageContentProps & { readonly overlayHost: HTMLElement | null }) {
+  return overlayHost ? createPortal(<PixelPetStageContent {...props} />, overlayHost) : null;
+}
+
+const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetStageContentProps) {
   const t = usePetText();
   const preferences = usePetPreferences();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -642,9 +650,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
     }
   };
 
-  const handlePetContextMenu = (petId: PetId, event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const openPetContextMenu = (petId: PetId) => {
     const anchor = controllerRef.current?.getActorAnchor(petId) ?? null;
     const anchorX = anchor ? anchor.x : stageWidth / 2;
     const anchorY = anchor ? Math.max(24, anchor.y - PET_HEIGHT_PX - 8) : PET_STAGE_HEIGHT_PX - 28;
@@ -656,6 +662,11 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   };
 
   const handlePetKeyDown = (petId: PetId, event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      openPetContextMenu(petId);
+      return;
+    }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     controllerRef.current?.poke(petId);
@@ -724,7 +735,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                   controllerRef.current?.setHitbox(petId, node);
                 }}
                 role="button"
-                tabIndex={-1}
+                tabIndex={0}
                 aria-label={label}
                 data-pixel-pet-hitbox={petId}
                 data-stack-level={stackLevel}
@@ -733,7 +744,12 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
                 onPointerMove={(event) => handlePetPointerMove(petId, event)}
                 onPointerUp={(event) => handlePetPointerEnd(petId, event, false)}
                 onPointerCancel={(event) => handlePetPointerEnd(petId, event, true)}
-                onContextMenu={(event) => handlePetContextMenu(petId, event)}
+                onLostPointerCapture={(event) => handlePetPointerEnd(petId, event, true)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  openPetContextMenu(petId);
+                }}
                 onKeyDown={(event) => handlePetKeyDown(petId, event)}
                 className="pointer-events-auto absolute top-0 left-0 h-[30px] w-[48px] cursor-grab touch-none rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[dragging=true]:cursor-grabbing"
               />
