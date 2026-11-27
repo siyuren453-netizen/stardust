@@ -322,6 +322,7 @@ import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
+import { PixelPetStage } from "../../custom/pet/PixelPetStage";
 
 function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   const armed = Date.now() <= deadline.current;
@@ -3724,10 +3725,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (isInsideRestingComposerControlScope(event.target)) return;
         composerMentionDragHandlers.onDrop(event);
       }}
-      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
+      className="relative mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      <PixelPetStage
+        provider={selectedProvider}
+        model={selectedModel}
+        instanceId={selectedInstanceId}
+        phase={phase}
+        activeThread={activeThread}
+        pendingApprovalCount={pendingApprovals.length}
+        pendingUserInputCount={pendingUserInputs.length}
+        isSendBusy={isSendBusy}
+        threadKey={composerDraftTargetKey}
+        obscured={
+          composerSuggestionsVisible || isStashMenuOpen || hiddenThread || isComposerCollapsedMobile
+        }
+      />
       {activeThreadId ? (
         <InboxStrip
           threadRef={routeThreadRef}

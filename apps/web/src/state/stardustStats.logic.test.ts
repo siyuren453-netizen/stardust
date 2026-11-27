@@ -14,20 +14,22 @@ const id = "ab".repeat(32);
 const day = Date.UTC(2026, 10, 22, 9);
 
 describe("stardust stats preferences", () => {
-  it("defaults to on, notice not shown, a fresh install id", () => {
+  it("defaults to off, notice not shown, a fresh install id", () => {
     expect(readStardustStatsPreferences(null, () => id)).toEqual({
-      enabled: true,
+      enabled: false,
       noticeShown: false,
       install: id,
       lastSentDay: "",
     });
   });
-  it("keeps an explicit off and replaces malformed fields", () => {
+  it("keeps an explicit on and replaces malformed fields", () => {
     const prefs = readStardustStatsPreferences(
-      { enabled: false, noticeShown: true, install: "nope", lastSentDay: "yesterday" },
+      { enabled: true, noticeShown: true, install: "nope", lastSentDay: "yesterday" },
       () => id,
     );
-    expect(prefs).toEqual({ enabled: false, noticeShown: true, install: id, lastSentDay: "" });
+    expect(prefs).toEqual({ enabled: true, noticeShown: true, install: id, lastSentDay: "" });
+    expect(readStardustStatsPreferences({ enabled: "true" }, () => id).enabled).toBe(false);
+    expect(readStardustStatsPreferences({ enabled: false }, () => id).enabled).toBe(false);
   });
   it("makes 64-char hex ids", () => {
     expect(randomInstallId((b) => b.fill(255))).toBe("ff".repeat(32));

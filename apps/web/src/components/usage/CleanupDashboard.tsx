@@ -301,7 +301,7 @@ export function CleanupHistory({ data }: { readonly data: StorageInspection }) {
                 stroke="var(--foreground)"
                 strokeDasharray="4 4"
               />
-              <text x="40" y={y(reserve) - 8}>
+              <text x="40" y={y(reserve) - 8} fill="var(--muted-foreground)">
                 {uiText("Reserve ")}
                 {reserve} GiB
               </text>
@@ -339,16 +339,16 @@ export function CleanupHistory({ data }: { readonly data: StorageInspection }) {
                   />
                 ) : null,
               )}
-              <text x="4" y="34">
+              <text x="4" y="34" fill="var(--muted-foreground)">
                 {max.toFixed(0)}G
               </text>
-              <text x="4" y="180">
+              <text x="4" y="180" fill="var(--muted-foreground)">
                 {min.toFixed(0)}G
               </text>
-              <text x="40" y="210">
+              <text x="40" y="210" fill="var(--muted-foreground)">
                 {samples.length} {uiText(" samples")}
               </text>
-              <text x="1400" y="210" textAnchor="end">
+              <text x="1400" y="210" textAnchor="end" fill="var(--muted-foreground)">
                 {uiText("Newest ")}
                 {values.at(-1)!.toFixed(1)} GiB
               </text>

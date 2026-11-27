@@ -1,3 +1,5 @@
+@reference "../../index.css";
+
 .quota-topbar-host {
   flex: none;
   min-width: 0;
@@ -761,25 +763,25 @@
     color: var(--primary);
     background: color-mix(in srgb, var(--primary) 10%, transparent);
   }
-}
 
-:global(html:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark) {
-  .quota-chip[data-low] .quota-chip-value,
-  .quota-numbers[data-low] strong {
-    color: #ff9f0a;
-  }
-  .quota-ring[data-remaining][data-apple-low] {
-    background: conic-gradient(
-      from 0deg,
-      #ff9f0a var(--quota-progress),
-      var(--apple-fill-hover) 0
-    );
-  }
-  .quota-track i {
-    background: #30d158;
-  }
-  .quota-track i[data-low] {
-    background: #ff9f0a;
+  @variant dark {
+    .quota-chip[data-low] .quota-chip-value,
+    .quota-numbers[data-low] strong {
+      color: #ff9f0a;
+    }
+    .quota-ring[data-remaining][data-apple-low] {
+      background: conic-gradient(
+        from 0deg,
+        #ff9f0a var(--quota-progress),
+        var(--apple-fill-hover) 0
+      );
+    }
+    .quota-track i {
+      background: #30d158;
+    }
+    .quota-track i[data-low] {
+      background: #ff9f0a;
+    }
   }
 }
 
@@ -859,8 +861,8 @@
 }
 .quota-panel-footer button:last-child {
   margin-left: auto;
-  background: color-mix(in srgb, #ff5a1f 10%, var(--popover));
-  color: #ff5a1f;
+  background: color-mix(in srgb, var(--primary) 10%, var(--popover));
+  color: var(--primary);
 }
 .quota-stale-note {
   font-size: 11px;

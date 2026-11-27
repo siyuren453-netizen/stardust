@@ -19,8 +19,8 @@ export function resetTimelineGeometry(now: number, v9 = false) {
     day.setDate(day.getDate() + i);
     return day.getTime();
   });
-  const left = v9 ? 165 : 112;
-  const width = v9 ? 850 : 952;
+  const left = v9 ? 165 : 148;
+  const width = v9 ? 850 : 916;
   const x = (at: number) => {
     let day = dates.findIndex((end, i) => i > 0 && at < end) - 1;
     if (day < 0) day = at < dates[0]! ? 0 : 6;
@@ -138,9 +138,9 @@ export function UsageResetTimeline({
   if (!lanes.length) return null;
 
   const viewWidth = v9 ? 1040 : 1080;
-  const rowHeight = v9 ? 56 : 64;
-  const firstRow = v9 ? 60 : 70;
-  const height = v9 ? Math.max(140, 72 + lanes.length * rowHeight) : 42 + lanes.length * rowHeight;
+  const rowHeight = v9 ? 56 : 78;
+  const firstRow = v9 ? 60 : 80;
+  const height = v9 ? Math.max(140, 72 + lanes.length * rowHeight) : 48 + lanes.length * rowHeight;
   const rows = lanes.map((lane, index) => {
     const gaps = lane.events.filter((event) => event.runOut !== null && event.runOut < event.at);
     const gap = v9
@@ -278,7 +278,7 @@ export function UsageResetTimeline({
                   y1="0"
                   x2="0"
                   y2="7"
-                  stroke="var(--v9-red)"
+                  stroke="var(--v9-red, var(--destructive))"
                   strokeWidth="2"
                   opacity="0.45"
                 />
@@ -290,8 +290,8 @@ export function UsageResetTimeline({
               width={W / 7}
               height={rows.length * rowHeight + 14}
               rx={8}
-              fill="var(--fg)"
-              opacity="0.035"
+              fill="var(--fg, var(--foreground))"
+              opacity="0.04"
             />
             {dates.slice(0, 7).map((at, i) => {
               const colX = L + (i / 7) * W;
@@ -303,7 +303,7 @@ export function UsageResetTimeline({
                     y1={24}
                     x2={colX}
                     y2={rows.length * rowHeight + 36}
-                    stroke="var(--hair)"
+                    stroke="var(--hair, var(--border))"
                   />
                   <text
                     x={colX + W / 14}
@@ -311,7 +311,7 @@ export function UsageResetTimeline({
                     textAnchor="middle"
                     fontSize="11"
                     fontWeight={i === 0 ? 700 : 500}
-                    fill={i === 0 ? "var(--fg)" : "var(--fg-3)"}
+                    fill={i === 0 ? "var(--fg, var(--foreground))" : "var(--fg-3, var(--muted-foreground))"}
                   >
                     {i === 0 ? `${wd}(${text("Today")})` : wd}
                   </text>
@@ -324,18 +324,25 @@ export function UsageResetTimeline({
               y1={24}
               x2={nowX}
               y2={rows.length * rowHeight + 36}
-              stroke="var(--ac)"
+              stroke="var(--ac, var(--primary))"
               strokeWidth="1.5"
               strokeDasharray="3 3"
             />
-            <rect x={nowX - 16} y={22} width={32} height={15} rx={7} fill="var(--ac)" />
+            <rect
+              x={nowX - 16}
+              y={22}
+              width={32}
+              height={15}
+              rx={7}
+              fill="var(--ac, var(--primary))"
+            />
             <text
               x={nowX}
               y={33}
               textAnchor="middle"
               fontSize="9.5"
               fontWeight="700"
-              fill="var(--v9-on-ac)"
+              fill="var(--v9-on-ac, var(--primary-foreground))"
             >
               {text("Now")}
             </text>
@@ -345,7 +352,9 @@ export function UsageResetTimeline({
                 hasGap && gapEvent?.runOut != null ? Math.max(now, gapEvent.runOut) : main.at;
               const runX = x(runAt);
               const resX = x(main.at);
-              const laneCol = hasGap ? "var(--v9-red)" : "var(--v9-green)";
+              const laneCol = hasGap
+                ? "var(--v9-red, var(--destructive))"
+                : "var(--v9-green, var(--success))";
               const hasResetCredits = lane.pool.accounts.some(
                 (account) =>
                   account.redeem && (account.limits.resetCredits?.availableCount ?? 0) > 0,
@@ -369,11 +378,11 @@ export function UsageResetTimeline({
                     textAnchor="end"
                     fontSize="12"
                     fontWeight={550}
-                    fill="var(--fg)"
+                    fill="var(--fg, var(--foreground))"
                   >
                     {title}
                   </text>
-                  <rect x={L} y={y - 7} width={W} height={14} rx={7} fill="var(--fill)" />
+                  <rect x={L} y={y - 7} width={W} height={14} rx={7} fill="var(--fill, var(--muted))" />
                   <rect
                     x={nowX}
                     y={y - 7}
@@ -393,7 +402,7 @@ export function UsageResetTimeline({
                         height={14}
                         rx={4}
                         fill={`url(#${id})`}
-                        stroke="var(--v9-red)"
+                        stroke="var(--v9-red, var(--destructive))"
                         strokeWidth="0.8"
                         strokeDasharray="3 2"
                         opacity={showPreview ? 0.28 : 1}
@@ -407,9 +416,9 @@ export function UsageResetTimeline({
                             width={Math.max(8, resX - runX)}
                             height={14}
                             rx={5}
-                            fill="var(--v9-green)"
+                            fill="var(--v9-green, var(--success))"
                             fillOpacity="0.28"
-                            stroke="var(--v9-green)"
+                            stroke="var(--v9-green, var(--success))"
                             strokeWidth="1.6"
                             strokeDasharray="4 3"
                           />
@@ -419,7 +428,7 @@ export function UsageResetTimeline({
                             textAnchor="middle"
                             fontSize="10.5"
                             fontWeight="680"
-                            fill="var(--ok)"
+                            fill="var(--ok, var(--success-foreground))"
                           >
                             {text("Preview: fill gap with {label}", { label: resetPreview.label })}
                           </text>
@@ -431,7 +440,7 @@ export function UsageResetTimeline({
                           textAnchor="middle"
                           fontSize="10.5"
                           fontWeight="650"
-                          fill="var(--bad)"
+                          fill="var(--bad, var(--destructive))"
                         >
                           {gapLabel(gapEvent.at - gapEvent.runOut)}
                         </text>
@@ -449,11 +458,11 @@ export function UsageResetTimeline({
                             cx={runX}
                             cy={y}
                             r={7.5}
-                            fill="var(--surface)"
-                            stroke="var(--warn)"
+                            fill="var(--surface, var(--card))"
+                            stroke="var(--warn, var(--warning-foreground))"
                             strokeWidth="2"
                           />
-                          <circle cx={runX} cy={y} r={3} fill="var(--warn)" />
+                          <circle cx={runX} cy={y} r={3} fill="var(--warn, var(--warning-foreground))" />
                           <title>
                             {text("Click to choose a reset credit for {provider}", {
                               provider: lane.name,
@@ -478,7 +487,7 @@ export function UsageResetTimeline({
                     cx={resX}
                     cy={y}
                     r={6}
-                    fill="var(--surface)"
+                    fill="var(--surface, var(--card))"
                     stroke={laneCol}
                     strokeWidth="2.5"
                   />
@@ -492,8 +501,12 @@ export function UsageResetTimeline({
     );
   }
 
+  const nowX = x(now);
+  const nowLabelRight = nowX > left + width - 96;
+  const leftClipId = `${id}-left`;
+
   return (
-    <div data-reset-calendar className="usage-reset-timeline-wrap">
+    <div data-reset-calendar className="usage-reset-timeline-wrap col-span-full">
       <h2 className="usage-section-title">
         {text("Resets this week")}
         <span>{text("Dots show resets. Stripes show time without quota.")}</span>
@@ -509,6 +522,9 @@ export function UsageResetTimeline({
             aria-label={text("Quota resets over the next seven days")}
           >
             <defs>
+              <clipPath id={leftClipId}>
+                <rect x={0} y={0} width={left - 12} height={height} />
+              </clipPath>
               <pattern
                 id={id}
                 width="6"
@@ -516,15 +532,15 @@ export function UsageResetTimeline({
                 patternUnits="userSpaceOnUse"
                 patternTransform="rotate(45)"
               >
-                <rect width="6" height="6" fill="var(--muted)" />
+                <rect width="6" height="6" fill="var(--usage-gap-bg, var(--muted))" />
                 <line
                   x1="0"
                   x2="0"
                   y1="0"
                   y2="6"
-                  stroke="var(--primary)"
+                  stroke="var(--destructive)"
                   strokeWidth="1.6"
-                  opacity=".45"
+                  opacity=".55"
                 />
               </pattern>
             </defs>
@@ -532,12 +548,13 @@ export function UsageResetTimeline({
               <g key={at}>
                 {i === 0 ? (
                   <rect
-                    x={112}
+                    data-timeline-today
+                    x={left}
                     y={0}
-                    width={136}
+                    width={width / 7}
                     height={height}
                     rx={8}
-                    fill="var(--usage-today)"
+                    fill="var(--usage-today, color-mix(in srgb, var(--primary) 12%, var(--card)))"
                   />
                 ) : (
                   <line x1={x(at)} x2={x(at)} y1={4} y2={height} stroke="var(--border)" />
@@ -545,12 +562,14 @@ export function UsageResetTimeline({
                 <text
                   x={x(at) + 8}
                   y={18}
+                  fontSize={11}
+                  fontWeight={i === 0 ? 600 : 500}
                   fill={i === 0 ? "var(--primary)" : "var(--muted-foreground)"}
                 >
                   {i === 0
                     ? text("Today")
                     : new Date(at).toLocaleDateString(readUiLocale(), { weekday: "short" })}
-                  <tspan dx={8}>
+                  <tspan dx={6}>
                     {new Date(at).toLocaleDateString(readUiLocale(), {
                       month: "numeric",
                       day: "numeric",
@@ -561,14 +580,22 @@ export function UsageResetTimeline({
             ))}
             <line
               data-timeline-now
-              x1={x(now)}
-              x2={x(now)}
+              x1={nowX}
+              x2={nowX}
               y1={28}
               y2={height}
               stroke="var(--primary)"
               strokeWidth={1.5}
+              strokeDasharray="3 3"
             />
-            <text x={x(now) + 6} y={32} fill="var(--primary)">
+            <text
+              x={nowX + (nowLabelRight ? -6 : 6)}
+              y={37}
+              textAnchor={nowLabelRight ? "end" : "start"}
+              fontSize={10.5}
+              fontWeight={600}
+              fill="var(--primary)"
+            >
               {text("Now")}{" "}
               {new Date(now).toLocaleTimeString(readUiLocale(), {
                 hour: "2-digit",
@@ -579,12 +606,29 @@ export function UsageResetTimeline({
             {rows.map((lane) => {
               const { laneId, y: cy, gap: early } = lane;
               let lastEnd = -Infinity;
+              const placedEvents = lane.events.map((e) => {
+                const eventX = x(e.at);
+                const right = eventX > left + width - 165;
+                const startX = right ? eventX - 165 : eventX + 10;
+                const below = startX < lastEnd + 8;
+                lastEnd = Math.max(lastEnd, right ? eventX - 10 : eventX + 165);
+                return { event: e, eventX, right, below };
+              });
+              const hasBelowEvent = placedEvents.some((item) => item.below);
+              const gapLabelY = hasBelowEvent ? cy + 35 : cy + 25;
               const hasResetCredits = lane.pool.accounts.some(
                 (account) =>
                   account.redeem && (account.limits.resetCredits?.availableCount ?? 0) > 0,
               );
               const showPreview = Boolean(
                 resetPreview && resetPreview.poolId === laneId && resetPreview.fillsGap && early,
+              );
+              const gapStartX =
+                early && early.runOut !== null ? x(Math.max(now, early.runOut)) : 0;
+              const gapEndX = early && early.runOut !== null ? x(early.at) : 0;
+              const gapLabelX = Math.max(
+                left + 72,
+                Math.min(left + width - 72, (gapStartX + gapEndX) / 2),
               );
               return (
                 <g key={laneId} {...rowProps(lane)}>
@@ -596,17 +640,26 @@ export function UsageResetTimeline({
                     height={rowHeight}
                     rx={8}
                   />
-                  <text x={0} y={cy - 2} className="usage-timeline-provider">
-                    {lane.name}
-                  </text>
-                  <text x={0} y={cy + 14}>
-                    {text("Lowest remaining {percent}%", {
-                      percent: Math.round(Math.min(...lane.events.map((e) => e.remaining))),
-                    })}
-                  </text>
+                  <g clipPath={`url(#${leftClipId})`}>
+                    <text
+                      x={6}
+                      y={cy - 4}
+                      fontSize={12.5}
+                      fontWeight={600}
+                      fill="var(--foreground)"
+                      className="usage-timeline-provider"
+                    >
+                      {lane.name}
+                    </text>
+                    <text x={6} y={cy + 13} fontSize={11} fill="var(--muted-foreground)">
+                      {text("Lowest remaining {percent}%", {
+                        percent: Math.round(Math.min(...lane.events.map((e) => e.remaining))),
+                      })}
+                    </text>
+                  </g>
                   <line
-                    x1={x(now)}
-                    x2={1064}
+                    x1={nowX}
+                    x2={left + width}
                     y1={cy}
                     y2={cy}
                     stroke="var(--border)"
@@ -614,11 +667,11 @@ export function UsageResetTimeline({
                     strokeLinecap="round"
                   />
                   <line
-                    x1={x(now)}
+                    x1={nowX}
                     x2={x(Math.max(now, early?.runOut ?? lane.events.at(-1)!.at))}
                     y1={cy}
                     y2={cy}
-                    stroke="var(--usage-lane)"
+                    stroke="var(--usage-lane, color-mix(in srgb, var(--primary) 60%, var(--card)))"
                     strokeWidth={6}
                     strokeLinecap="round"
                   />
@@ -626,9 +679,9 @@ export function UsageResetTimeline({
                     <>
                       <rect
                         data-timeline-gap
-                        x={x(Math.max(now, early.runOut))}
+                        x={gapStartX}
                         y={cy - 6}
-                        width={Math.max(0, x(early.at) - x(Math.max(now, early.runOut)))}
+                        width={Math.max(0, gapEndX - gapStartX)}
                         height={12}
                         rx={3}
                         fill={`url(#${id})`}
@@ -639,26 +692,33 @@ export function UsageResetTimeline({
                           <rect
                             data-timeline-gap-preview
                             className="usage-timeline-gap-preview"
-                            x={x(Math.max(now, early.runOut))}
+                            x={gapStartX}
                             y={cy - 6}
-                            width={Math.max(8, x(early.at) - x(Math.max(now, early.runOut)))}
+                            width={Math.max(8, gapEndX - gapStartX)}
                             height={12}
                             rx={4}
                           />
                           <text
                             className="usage-timeline-gap-preview-label"
-                            x={(x(Math.max(now, early.runOut)) + x(early.at)) / 2}
-                            y={cy + 30}
+                            x={gapLabelX}
+                            y={gapLabelY}
                             textAnchor="middle"
+                            fontSize={11}
+                            fontWeight={600}
+                            fill="var(--success-foreground, var(--primary))"
                           >
                             {text("Preview: fill gap with {label}", { label: resetPreview.label })}
                           </text>
                         </>
                       ) : (
                         <text
-                          x={(x(Math.max(now, early.runOut)) + x(early.at)) / 2}
-                          y={cy + 30}
+                          data-timeline-gap-label
+                          x={gapLabelX}
+                          y={gapLabelY}
                           textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={600}
+                          fill="var(--destructive)"
                         >
                           {gapLabel(early.at - early.runOut)}
                         </text>
@@ -677,44 +737,37 @@ export function UsageResetTimeline({
                               provider: lane.name,
                             })}
                           </title>
-                          <circle cx={x(Math.max(now, early.runOut))} cy={cy} r={7.5} />
-                          <circle
-                            className="usage-timeline-rc-core"
-                            cx={x(Math.max(now, early.runOut))}
-                            cy={cy}
-                            r={3}
-                          />
+                          <circle cx={gapStartX} cy={cy} r={7.5} />
+                          <circle className="usage-timeline-rc-core" cx={gapStartX} cy={cy} r={3} />
                         </g>
                       ) : null}
                     </>
                   ) : null}
-                  {lane.events.map((e) => {
-                    const right = x(e.at) > 930;
-                    const below = x(e.at) < lastEnd + 12;
-                    lastEnd = x(e.at) + 170;
-                    return (
-                      <g key={e.key}>
-                        <circle
-                          data-reset-point
-                          data-reset-at={e.at}
-                          cx={x(e.at)}
-                          cy={cy}
-                          r={6}
-                          fill="var(--card)"
-                          stroke="var(--primary)"
-                          strokeWidth={2.5}
-                        />
-                        <text
-                          x={x(e.at) + (right ? -10 : 10)}
-                          y={below ? cy + 20 : cy - 12}
-                          textAnchor={right ? "end" : "start"}
-                          className="usage-timeline-event"
-                        >
-                          {stamp(e.at)} · {e.label}
-                        </text>
-                      </g>
-                    );
-                  })}
+                  {placedEvents.map(({ event: e, eventX, right, below }) => (
+                    <g key={e.key}>
+                      <circle
+                        data-reset-point
+                        data-reset-at={e.at}
+                        cx={eventX}
+                        cy={cy}
+                        r={6}
+                        fill="var(--card)"
+                        stroke="var(--primary)"
+                        strokeWidth={2.5}
+                      />
+                      <text
+                        x={eventX + (right ? -10 : 10)}
+                        y={below ? cy + 20 : cy - 13}
+                        textAnchor={right ? "end" : "start"}
+                        fontSize={11}
+                        fontWeight={600}
+                        fill="var(--foreground)"
+                        className="usage-timeline-event"
+                      >
+                        {stamp(e.at)} · {e.label}
+                      </text>
+                    </g>
+                  ))}
                 </g>
               );
             })}

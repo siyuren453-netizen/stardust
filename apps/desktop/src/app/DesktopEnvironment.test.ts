@@ -67,9 +67,22 @@ describe("DesktopEnvironment", () => {
         { VITE_DEV_SERVER_URL: "http://localhost:5173" },
       );
       const production = yield* makeEnvironment();
+      const explicitHome = yield* makeEnvironment({}, { T3CODE_HOME: "/custom/home" });
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.stardust-custom/dev");
+      assert.equal(production.stateDir, "/Users/alice/.stardust-custom/userdata");
+      assert.equal(explicitHome.stateDir, "/custom/home/userdata");
+    }),
+  );
+
+  it.effect("uses the custom Windows brand identity", () =>
+    Effect.gen(function* () {
+      const packaged = yield* makeEnvironment({ platform: "win32", isPackaged: true });
+      const development = yield* makeEnvironment({ platform: "win32", isPackaged: false });
+
+      assert.equal(packaged.displayName, "星尘自定版");
+      assert.equal(packaged.appUserModelId, "com.siyuren.stardust.custom");
+      assert.equal(development.appUserModelId, "com.siyuren.stardust.custom.dev");
     }),
   );
 });

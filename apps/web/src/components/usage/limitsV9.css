@@ -1,3 +1,5 @@
+@reference "../../index.css";
+
 /*
  * V9 "限额 · 重置卡 · 泳道 · 星尘轨道能量仪" page, copied value-for-value from
  * design-studio/v9-limits-reset-cards-preview.html (TAB 5 + the shared .badge/.seg/.chip-btn/.logo-slot rules).
@@ -13,18 +15,18 @@
   --ac-glow: rgba(255, 90, 31, 0.24);
 
   --surface: var(--card, #ffffff);
-  --surface-2: #f5f5f8;
-  --logo-bg: #f2f2f5;
-  --glass-strong: rgba(255, 255, 255, 0.95);
+  --surface-2: color-mix(in srgb, var(--muted, #f5f5f8) 88%, var(--card, #ffffff));
+  --logo-bg: color-mix(in srgb, var(--muted, #f2f2f5) 85%, var(--card, #ffffff));
+  --glass-strong: color-mix(in srgb, var(--popover, var(--card, #ffffff)) 96%, transparent);
   --fg: var(--foreground, #1d1d1f);
-  --fg-2: #6e6e73;
-  --fg-3: #9a9aa1;
-  --line: rgba(0, 0, 0, 0.085);
-  --hair: rgba(0, 0, 0, 0.055);
-  --fill: rgba(118, 118, 128, 0.095);
-  --fill-hover: rgba(118, 118, 128, 0.155);
-  --sel-surface: rgba(0, 0, 0, 0.048);
-  --r0: #e8e8ed;
+  --fg-2: var(--muted-foreground, #6e6e73);
+  --fg-3: color-mix(in srgb, var(--muted-foreground, #9a9aa1) 78%, var(--card, #ffffff));
+  --line: color-mix(in srgb, var(--foreground, #000000) 9%, transparent);
+  --hair: color-mix(in srgb, var(--foreground, #000000) 6%, transparent);
+  --fill: color-mix(in srgb, var(--foreground, #000000) 7%, transparent);
+  --fill-hover: color-mix(in srgb, var(--foreground, #000000) 12%, transparent);
+  --sel-surface: color-mix(in srgb, var(--foreground, #000000) 5%, transparent);
+  --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
   --ok: #1d8a3f;
   --ok-bg: rgba(52, 199, 89, 0.13);
@@ -53,31 +55,32 @@
   color: var(--fg);
   container-type: inline-size;
   -webkit-font-smoothing: antialiased;
-}
-:is(.dark) [data-lv9-root] {
-  --surface-2: color-mix(in srgb, var(--card, #2a2a2d) 94%, #fff);
-  --logo-bg: #2c2c30;
-  --glass-strong: rgba(30, 30, 34, 0.96);
-  --fg-2: #a1a1a6;
-  --fg-3: #76767d;
-  --line: rgba(255, 255, 255, 0.11);
-  --hair: rgba(255, 255, 255, 0.07);
-  --fill: rgba(255, 255, 255, 0.085);
-  --fill-hover: rgba(255, 255, 255, 0.145);
-  --sel-surface: rgba(255, 255, 255, 0.08);
-  --r0: #2b2b30;
-  --ok: #30d158;
-  --ok-bg: rgba(48, 209, 88, 0.16);
-  --warn: #ff9f0a;
-  --warn-bg: rgba(255, 159, 10, 0.18);
-  --bad: #ff453a;
-  --bad-bg: rgba(255, 69, 58, 0.16);
-  --blue: #0a84ff;
-  --violet: #a78bfa;
-  --violet-bg: rgba(167, 139, 250, 0.16);
-  --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
-  --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.65);
-  --shadow-elevated: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 14px 36px rgba(0, 0, 0, 0.55);
+
+  @variant dark {
+    --surface-2: color-mix(in srgb, var(--card, #2a2a2d) 94%, var(--foreground, #ffffff));
+    --logo-bg: color-mix(in srgb, var(--muted, #2c2c30) 80%, var(--card, #1c1c1e));
+    --glass-strong: color-mix(in srgb, var(--popover, var(--card, #1e1e22)) 96%, transparent);
+    --fg-2: var(--muted-foreground, #a1a1a6);
+    --fg-3: color-mix(in srgb, var(--muted-foreground, #76767d) 78%, var(--card, #1c1c1e));
+    --line: color-mix(in srgb, var(--foreground, #ffffff) 11%, transparent);
+    --hair: color-mix(in srgb, var(--foreground, #ffffff) 7%, transparent);
+    --fill: color-mix(in srgb, var(--foreground, #ffffff) 8.5%, transparent);
+    --fill-hover: color-mix(in srgb, var(--foreground, #ffffff) 14.5%, transparent);
+    --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
+    --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #1c1c1e));
+    --ok: #30d158;
+    --ok-bg: rgba(48, 209, 88, 0.16);
+    --warn: #ff9f0a;
+    --warn-bg: rgba(255, 159, 10, 0.18);
+    --bad: #ff453a;
+    --bad-bg: rgba(255, 69, 58, 0.16);
+    --blue: #0a84ff;
+    --violet: #a78bfa;
+    --violet-bg: rgba(167, 139, 250, 0.16);
+    --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
+    --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.65);
+    --shadow-elevated: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 14px 36px rgba(0, 0, 0, 0.55);
+  }
 }
 
 /* V9 base resets, zero specificity so they never beat a rule below. */
@@ -655,13 +658,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   );
   opacity: 0;
   transition: opacity 220ms ease;
-}
-:is(.dark) [data-lv9-root] [data-lv9~="vessel-sheen"] {
-  background: radial-gradient(
-    320px circle at var(--mx, 50%) var(--my, 15%),
-    rgba(255, 255, 255, 0.11),
-    transparent 62%
-  );
+
+  @variant dark {
+    background: radial-gradient(
+      320px circle at var(--mx, 50%) var(--my, 15%),
+      rgba(255, 255, 255, 0.11),
+      transparent 62%
+    );
+  }
 }
 [data-lv9-root][data-lv9~="vessel-outer"]:hover [data-lv9~="vessel-sheen"],
 [data-lv9-root] [data-lv9~="vessel-outer"]:hover [data-lv9~="vessel-sheen"] {
@@ -1275,7 +1279,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-size: 11.8px;
   font-weight: 650;
   background: var(--ac);
-  color: #fff;
+  color: var(--v9-on-ac);
   white-space: nowrap;
   box-shadow: 0 2px 10px var(--ac-glow);
   transition:
@@ -1288,7 +1292,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 [data-lv9-root] [data-lv9~="rc-btn-danger"]:active {
   transform: scale(0.96);
 }
-.lv9 .rc-btn-primary:disabled,
+[data-lv9-root] [data-lv9~="rc-btn-primary"]:disabled,
 [data-lv9-root] [data-lv9~="rc-btn-danger"]:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -1419,25 +1423,26 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     inset 0 0 0 1px color-mix(in srgb, var(--ac) 18%, var(--line)),
     0 12px 32px -10px rgba(0, 0, 0, 0.1);
   justify-content: space-between;
-}
-:is(.dark) [data-lv9-root] [data-lv9~="liquid-front"] {
-  background:
-    radial-gradient(
-      220px 180px at var(--mx, 25%) var(--my, 20%),
-      rgba(255, 255, 255, 0.14),
-      transparent 60%
-    ),
-    radial-gradient(
-      240px 200px at 88% 85%,
-      color-mix(in srgb, var(--ac) 22%, transparent),
-      transparent 65%
-    ),
-    radial-gradient(200px 180px at 15% 85%, rgba(10, 132, 255, 0.18), transparent 65%),
-    var(--surface);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 16px 38px rgba(0, 0, 0, 0.5);
+
+  @variant dark {
+    background:
+      radial-gradient(
+        220px 180px at var(--mx, 25%) var(--my, 20%),
+        rgba(255, 255, 255, 0.14),
+        transparent 60%
+      ),
+      radial-gradient(
+        240px 200px at 88% 85%,
+        color-mix(in srgb, var(--ac) 22%, transparent),
+        transparent 65%
+      ),
+      radial-gradient(200px 180px at 15% 85%, rgba(10, 132, 255, 0.18), transparent 65%),
+      var(--surface);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+      0 16px 38px rgba(0, 0, 0, 0.5);
+  }
 }
 [data-lv9-root] [data-lv9~="liquid-specular"] {
   position: absolute;
@@ -1452,9 +1457,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   );
   transform: translateX(calc((var(--px, 0) * 55%) - 12%));
   opacity: 0.7;
-}
-:is(.dark) [data-lv9-root] [data-lv9~="liquid-specular"] {
-  opacity: 0.24;
+
+  @variant dark {
+    opacity: 0.24;
+  }
 }
 [data-lv9-root] [data-lv9~="liquid-back"] {
   transform: rotateY(180deg);

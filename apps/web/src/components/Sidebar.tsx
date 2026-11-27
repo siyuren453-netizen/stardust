@@ -289,6 +289,10 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { isPersonalActiveThread } from "../custom/activeThreadStatus";
+import { useCustomText } from "../custom/i18n/customText";
+import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
+import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -928,6 +932,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
+  const customT = useCustomText();
   const messages = useMessages();
   const {
     projects,
@@ -1131,6 +1136,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
+  const { activeOnlyFilter } = usePersonalPreferences();
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1141,6 +1147,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const filteredListedThreads = activeOnlyFilter
+    ? listedThreads.filter(isPersonalActiveThread)
+    : listedThreads;
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1378,7 +1387,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: filteredListedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
@@ -2064,7 +2073,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
-        settledCount ===
+        (activeOnlyFilter ? 0 : settledCount) ===
         0
     ) {
       return [];
@@ -2084,10 +2093,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
-    items.push({ kind: "marker", marker: "settled-header" });
-    const settledRows = rowsOf(renderedSettledThreads, "settled");
-    items.push({ kind: "marker", marker: "settled-placeholder" });
-    items.push(...settledRows);
+    if (!activeOnlyFilter) {
+      items.push({ kind: "marker", marker: "settled-header" });
+      const settledRows = rowsOf(renderedSettledThreads, "settled");
+      items.push({ kind: "marker", marker: "settled-placeholder" });
+      items.push(...settledRows);
+    }
     return items;
   })();
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
@@ -3371,6 +3382,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarPersonalDeck />
           </SidebarGroup>
         }
       >
@@ -3460,7 +3472,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             workingThreads.length +
             snoozedThreads.length ===
             0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+          (activeOnlyFilter || settledCount === 0 || scopedProjectGroups.length > 0) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -3474,6 +3486,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   >
                     <PlusIcon className="-mx-0.5 size-3" />
                     <T>Add project</T>
+                  </button>
+                </>
+              ) : activeOnlyFilter ? (
+                <>
+                  <span>{customT("No active or pending threads right now")}</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveOnlyFilter(false)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    {customT("Show all threads")}
                   </button>
                 </>
               ) : scopedProjectGroups.length > 0 ? (

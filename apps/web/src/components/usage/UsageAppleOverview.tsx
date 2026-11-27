@@ -515,7 +515,7 @@ export function UsageActivityHeatmap({
               <>
                 {grid.map((row, r) => (
                   <g key={days[r]}>
-                    <text x={0} y={r * 30 + 20}>
+                    <text x={0} y={r * 30 + 20} fill="var(--muted-foreground)">
                       {copy(WEEKDAYS[weekdayOf[r] ?? 0] ?? "")}
                     </text>
                     {row.map((value, h) => (
@@ -564,6 +564,7 @@ export function UsageActivityHeatmap({
                     x={40 + ((hour + 0.5) * 632) / 24}
                     y={days.length * 30 + 22}
                     textAnchor="middle"
+                    fill="var(--muted-foreground)"
                   >
                     {String(hour).padStart(2, "0")}:00
                   </text>
@@ -601,7 +602,12 @@ export function UsageActivityHeatmap({
                       onFocus={() => setHovered(row)}
                     />
                     {view === "week" || i % 6 === 0 ? (
-                      <text x={40 + (i + 0.5) * step} y={224} textAnchor="middle">
+                      <text
+                        x={40 + (i + 0.5) * step}
+                        y={224}
+                        textAnchor="middle"
+                        fill="var(--muted-foreground)"
+                      >
                         {row.label}
                       </text>
                     ) : null}
@@ -1420,7 +1426,7 @@ function V9ActivityHeatmapCard({
               <>
                 {grid.map((row, r) => (
                   <g key={days[r]}>
-                    <text x={0} y={r * 30 + 20}>
+                    <text x={0} y={r * 30 + 20} fill="var(--muted-foreground)">
                       {weekdayLabel(r)}
                     </text>
                     {row.map((value, h) => (
@@ -1469,6 +1475,7 @@ function V9ActivityHeatmapCard({
                     x={40 + ((hour + 0.5) * 632) / 24}
                     y={days.length * 30 + 22}
                     textAnchor="middle"
+                    fill="var(--muted-foreground)"
                   >
                     {String(hour).padStart(2, "0")}:00
                   </text>
@@ -1506,7 +1513,12 @@ function V9ActivityHeatmapCard({
                       onFocus={() => setSheetHovered(row)}
                     />
                     {sheetView === "week" || i % 6 === 0 ? (
-                      <text x={40 + (i + 0.5) * step} y={224} textAnchor="middle">
+                      <text
+                        x={40 + (i + 0.5) * step}
+                        y={224}
+                        textAnchor="middle"
+                        fill="var(--muted-foreground)"
+                      >
                         {row.label}
                       </text>
                     ) : null}

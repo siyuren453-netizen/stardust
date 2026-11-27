@@ -210,7 +210,7 @@ describe("StardustMacUpdater check", () => {
       const exit = yield* fixture.run(fixture.service.checkForUpdates);
       expect(Exit.isSuccess(exit)).toBe(true);
       expect(fixture.fetches).toEqual([
-        "https://api.github.com/repos/zds-xiaoxin/stardust/releases/latest",
+        "https://api.github.com/repos/siyuren453-netizen/stardust/releases/latest",
       ]);
       expect(fixture.events.map((event) => event.name)).toEqual([
         "checking-for-update",
@@ -267,7 +267,7 @@ describe("StardustMacUpdater download", () => {
       expect(Exit.isSuccess(exit)).toBe(true);
 
       expect(fixture.fetches[1]).toBe(
-        "https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
+        "https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
       );
       const progress = fixture.events.filter((event) => event.name === "download-progress");
       expect(progress.length).toBe(2);

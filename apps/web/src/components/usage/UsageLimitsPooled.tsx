@@ -1206,7 +1206,7 @@ function PoolSection({
     <section
       data-usage-card
       id={`usage-limit-${limitPoolId(pool)}`}
-      className="flex flex-col gap-3 rounded-xl border border-border p-4"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground"
     >
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
         <ProviderInstanceIcon
@@ -1814,7 +1814,7 @@ export function UsageLimitsPooled({
 
   return (
     <div data-usage-limit-page className="space-y-3">
-      <div className="usage-limits-eyebrow">
+      <div className="usage-limits-eyebrow text-xs text-muted-foreground">
         <span>
           {pools.length > 0
             ? copy(
@@ -1826,7 +1826,7 @@ export function UsageLimitsPooled({
             : copy("Quota from official sources")}
         </span>
       </div>
-      <div className="usage-limits-heading">
+      <div className="usage-limits-heading flex items-center justify-between gap-3">
         <h2 className="usage-limits-conclusion">
           {staleAccount ? (
             quotaReadingLabel(staleAccount.limits)
@@ -1907,7 +1907,7 @@ export function UsageLimitsPooled({
         {externalLinks.map((link) => (
           <section
             key={link.url}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground"
           >
             <div className="flex min-w-0 flex-1 items-center gap-3">
               {link.url === CHATGPT_USAGE_URL ? (
@@ -1938,7 +1938,10 @@ export function UsageLimitsPooled({
           </section>
         ))}
         {missing.filter((driver) => driver !== "cursor").length ? (
-          <div data-usage-no-reading className="usage-limit-missing">
+          <div
+            data-usage-no-reading
+            className="usage-limit-missing col-span-full rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground"
+          >
             {uiText("No quota reported by {names}. Usage is still available.", {
               names: missing
                 .filter((driver) => driver !== "cursor")

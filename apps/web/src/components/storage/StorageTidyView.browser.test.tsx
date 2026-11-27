@@ -440,16 +440,20 @@ it("preserves occupied and free capacity in forced colors", async () => {
   }
 });
 
-it.each(["light", "dark"] as const)(
-  "keeps the breakdown legible in Stardust %s at normal and high contrast",
-  async (appearance) => {
+it.each([
+  ["stardust", "light"],
+  ["stardust", "dark"],
+  ["harbor", "dark"],
+] as const)(
+  "keeps the breakdown legible in %s %s at normal and high contrast",
+  async (themeId, appearance) => {
     const root = document.documentElement;
     const previousTheme = root.dataset.themeId ?? "default";
     const wasDark = root.classList.contains("dark");
     const previousStyle = root.style.cssText;
     try {
       root.classList.toggle("dark", appearance === "dark");
-      applyThemePalette("stardust", appearance);
+      applyThemePalette(themeId, appearance);
       await using screen = await render(
         <StorageTidyView {...props({ mode: "result", state: fixtureResultState })} />,
       );

@@ -604,7 +604,7 @@ export function UsageBurndown({
                 stroke="var(--border)"
                 strokeDasharray="2 4"
               />
-              <text x="30" y={y(value) + 4} textAnchor="end">
+              <text x="30" y={y(value) + 4} textAnchor="end" fill="var(--muted-foreground)">
                 {value}%
               </text>
             </g>
@@ -648,18 +648,28 @@ export function UsageBurndown({
                 strokeWidth="2"
                 fill="var(--card)"
               />
-              <text x={Math.max(80, Math.min(430, x(endTime)))} y="16" textAnchor="middle">
+              <text
+                x={Math.max(80, Math.min(430, x(endTime)))}
+                y="16"
+                textAnchor="middle"
+                fill="var(--muted-foreground)"
+              >
                 {copy("Runs out")}
               </text>
             </g>
           ) : null}
-          <text x="36" y="222">
+          <text x="36" y="222" fill="var(--muted-foreground)">
             {copy("Start.")}
           </text>
-          <text x={Math.max(80, Math.min(440, x(elapsed)))} y="208" textAnchor="middle">
+          <text
+            x={Math.max(80, Math.min(440, x(elapsed)))}
+            y="208"
+            textAnchor="middle"
+            fill="var(--muted-foreground)"
+          >
             {copy("Now")}
           </text>
-          <text x="500" y="222" textAnchor="end">
+          <text x="500" y="222" textAnchor="end" fill="var(--muted-foreground)">
             {copy("Reset")}
           </text>
         </svg>

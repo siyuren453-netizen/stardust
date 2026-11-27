@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1447,7 +1448,12 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
-      if (mockUpdates) yield* startUpdatePollers;
+      const autoUpdateCheck = yield* Config.String("STARDUST_AUTO_UPDATE_CHECK").pipe(
+        Config.option,
+        Effect.map((value) => Option.getOrUndefined(value)?.trim() === "1"),
+        Effect.orElseSucceed(() => false),
+      );
+      if (autoUpdateCheck) yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,

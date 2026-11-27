@@ -9916,6 +9916,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Count me as an active Stardust user": "计入星尘活跃用户",
   "On by default. Sends a random install ID, app version, OS type and CPU architecture to xiaoxin666.cn once a day.":
     "默认开启。每天向 xiaoxin666.cn 发送一次随机安装 ID、版本、系统类型和 CPU 架构。",
+  "Off by default. Sends a random install ID, app version, OS type and CPU architecture to xiaoxin666.cn once a day.":
+    "默认关闭。开启后每天向 xiaoxin666.cn 发送一次随机安装 ID、版本、系统类型和 CPU 架构。",
   "{version} available · {action}": "发现 {version}；{action}",
   "Sending when ready": "就绪后发送",
   "Sending message": "正在发送消息",

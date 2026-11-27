@@ -2,7 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
-export const STARDUST_REPOSITORY = "zds-xiaoxin/stardust";
+const DEFAULT_STARDUST_REPOSITORY = "siyuren453-netizen/stardust";
+const configuredStardustRepository = process.env.STARDUST_UPDATE_REPOSITORY?.trim();
+
+export const STARDUST_REPOSITORY =
+  configuredStardustRepository && /^[^/\s]+\/[^/\s]+$/.test(configuredStardustRepository)
+    ? configuredStardustRepository
+    : DEFAULT_STARDUST_REPOSITORY;
 export const STARDUST_LATEST_RELEASE_API = `https://api.github.com/repos/${STARDUST_REPOSITORY}/releases/latest`;
 export const STARDUST_BUILD_INFO_FILE = "stardust-build.json";
 

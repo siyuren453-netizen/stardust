@@ -5,9 +5,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  STARDUST_LATEST_RELEASE_API,
+  STARDUST_REPOSITORY,
   StardustUpdateError,
   appBundleOfResourcesPath,
   buildStardustInstallScript,
@@ -105,7 +107,7 @@ describe("parseStardustRelease", () => {
     expect(release.tag).toBe("v1.2.2");
     expect(release.asset).toEqual({
       name: "T3-Stardust-v1.2.2-macOS-arm64.zip",
-      url: "https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
+      url: "https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
       size: 236887017,
       sha256: DIGEST,
     });
@@ -153,6 +155,33 @@ describe("parseStardustRelease", () => {
       const value = githubRelease("1.2.2");
       Object.assign(value.assets[1]!, patch);
       rejects(value, "no-asset");
+    }
+  });
+  it("defaults to siyuren453-netizen/stardust and supports STARDUST_UPDATE_REPOSITORY override", async () => {
+    expect(STARDUST_REPOSITORY).toBe("siyuren453-netizen/stardust");
+    expect(STARDUST_LATEST_RELEASE_API).toBe(
+      "https://api.github.com/repos/siyuren453-netizen/stardust/releases/latest",
+    );
+
+    const previous = process.env.STARDUST_UPDATE_REPOSITORY;
+    try {
+      process.env.STARDUST_UPDATE_REPOSITORY = "custom-owner/custom-stardust";
+      vi.resetModules();
+      const overridden = await import("./stardustUpdate.ts");
+      expect(overridden.STARDUST_REPOSITORY).toBe("custom-owner/custom-stardust");
+      expect(overridden.STARDUST_LATEST_RELEASE_API).toBe(
+        "https://api.github.com/repos/custom-owner/custom-stardust/releases/latest",
+      );
+      expect(overridden.parseStardustRelease(githubRelease("1.2.2")).asset.url).toBe(
+        "https://github.com/custom-owner/custom-stardust/releases/download/v1.2.2/T3-Stardust-v1.2.2-macOS-arm64.zip",
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env.STARDUST_UPDATE_REPOSITORY;
+      } else {
+        process.env.STARDUST_UPDATE_REPOSITORY = previous;
+      }
+      vi.resetModules();
     }
   });
 });

@@ -64,7 +64,7 @@ export function StardustStatsRow() {
     <SettingsRow
       title={copy("Count me as an active Stardust user")}
       description={copy(
-        "On by default. Sends a random install ID, app version, OS type and CPU architecture to xiaoxin666.cn once a day.",
+        "Off by default. Sends a random install ID, app version, OS type and CPU architecture to xiaoxin666.cn once a day.",
       )}
       control={
         <Switch

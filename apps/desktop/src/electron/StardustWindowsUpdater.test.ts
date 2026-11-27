@@ -74,7 +74,7 @@ it.effect("verifies a legacy Windows asset before handing off to per-user setup"
     yield* fixture.service.downloadUpdate;
     expect(fixture.requests).toEqual([
       STARDUST_LATEST_RELEASE_API,
-      `https://github.com/zds-xiaoxin/stardust/releases/download/v1.3.1/${installerName}`,
+      `https://github.com/siyuren453-netizen/stardust/releases/download/v1.3.1/${installerName}`,
     ]);
     const installed = yield* fixture.service
       .quitAndInstall({ isSilent: true, isForceRunAfter: true })

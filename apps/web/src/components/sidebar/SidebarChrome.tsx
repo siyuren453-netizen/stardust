@@ -6,11 +6,13 @@ import { useUiText } from "~/i18n/useUiText";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
-  ChartNoAxesColumnIcon,
-  SettingsIcon,
-  EllipsisIcon,
   ArrowRightIcon,
+  BookmarkIcon,
+  ChartNoAxesColumnIcon,
+  EllipsisIcon,
+  SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -46,17 +48,26 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { Separator } from "../ui/separator";
+import { Switch } from "../ui/switch";
 import { openRecentWork } from "../../workbenchNavigation";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { HistorySyncButton } from "./HistorySyncButton";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
-import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
+import { useCustomText } from "../../custom/i18n/customText";
+import {
+  setCompactSidebar,
+  setShowSidebarQuickBar,
+  usePersonalPreferences,
+} from "../../custom/personalPreferences";
+import { setPetMotionMode, usePetPreferences } from "../../custom/pet/petPreferences";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -257,6 +268,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   archiveSlot?: ReactNode;
 }) {
   const uiText = useUiText();
+  const customT = useCustomText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -266,6 +278,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
+  const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
+  const petPreferences = usePetPreferences();
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
   const issuesSupported = useIssuesSupported();
@@ -290,10 +304,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     void navigate({ to: "/settings" });
   };
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
+  };
+  const handleArchivedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/archived" });
   };
   const handleBackClick = () => {
     closeMobileSidebar();
@@ -317,14 +333,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             label={gt("Settings")}
             onClick={handleSettingsClick}
           />
-          {!legacySidebarEnabled && pullRequestsSupported ? (
+          {!compactSidebar && !legacySidebarEnabled && pullRequestsSupported ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt("Pull requests")}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          {issuesSupported ? (
+          {!compactSidebar && issuesSupported ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt("Issues", { $context: "sidebar link to the list of issues" })}
@@ -336,24 +352,46 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             label={gt("Usage")}
             onClick={handleUsageClick}
           />
-          {archiveSlot}
+          <SidebarMenuItem className="shrink-0">
+            <QuickPromptsPopover
+              side="top"
+              align="start"
+              trigger={
+                <SidebarMenuButton
+                  aria-label={customT("Quick prompts")}
+                  title={customT("Quick prompts")}
+                  size="icon"
+                >
+                  <BookmarkIcon />
+                </SidebarMenuButton>
+              }
+            />
+          </SidebarMenuItem>
+          {!compactSidebar ? archiveSlot : null}
         </>
       )}
       <SidebarThreadUndoNotice />
-      {legacySidebarEnabled ? (
-        <SidebarMenuItem className="shrink-0">
-          <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-            <PopoverTrigger
-              render={<SidebarMenuButton aria-label={uiText("More actions")} size="icon" />}
-            >
-              <EllipsisIcon />
-            </PopoverTrigger>
-            <PopoverPopup side="top" align="start" width="sm" padding="compact">
-              <PopoverTitle>{uiText("More actions")}</PopoverTitle>
-              <div className="mt-2 flex flex-col items-start gap-1">
+      <SidebarMenuItem className="shrink-0">
+        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+          <PopoverTrigger
+            render={
+              <SidebarMenuButton
+                aria-label={uiText("More actions")}
+                title={uiText("More actions")}
+                size="icon"
+              />
+            }
+          >
+            <EllipsisIcon />
+          </PopoverTrigger>
+          <PopoverPopup side="top" align="start" width="sm" padding="compact">
+            <PopoverTitle>{customT("More tools")}</PopoverTitle>
+            <div className="mt-2 flex flex-col gap-0.5">
+              {legacySidebarEnabled ? (
                 <Button
                   size="sm"
                   variant="ghost"
+                  className="w-full justify-start"
                   onClick={() => {
                     setMoreOpen(false);
                     openRecentWork();
@@ -361,24 +399,100 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 >
                   {uiText("Recent and saved for later")}
                 </Button>
-                {pullRequestsSupported ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      handlePullRequestsClick();
-                    }}
-                  >
-                    {uiText("Pull Requests")}
-                  </Button>
-                ) : null}
+              ) : null}
+              {pullRequestsSupported ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handlePullRequestsClick();
+                  }}
+                >
+                  <PullRequestGlyph.pullRequest />
+                  <span>{gt("Pull requests")}</span>
+                </Button>
+              ) : null}
+              {issuesSupported ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleIssuesClick();
+                  }}
+                >
+                  <IssueGlyph.issue />
+                  <span>{gt("Issues", { $context: "sidebar link to the list of issues" })}</span>
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleArchivedClick();
+                }}
+              >
+                <ArchiveIcon />
+                <span>{customT("Archived threads")}</span>
+              </Button>
+              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
+                <span>{customT("History sync")}</span>
+                <HistorySyncButton />
               </div>
-            </PopoverPopup>
-          </Popover>
-        </SidebarMenuItem>
-      ) : null}
-      <SidebarUpdatePill />
+            </div>
+            <Separator className="my-2" />
+            <div className="flex flex-col gap-2 px-1">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sidebar-compact-mode-toggle"
+                  className="cursor-pointer select-none text-xs text-foreground"
+                >
+                  {customT("Compact footer")}
+                </label>
+                <Switch
+                  id="sidebar-compact-mode-toggle"
+                  size="sm"
+                  checked={compactSidebar}
+                  onCheckedChange={setCompactSidebar}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sidebar-quick-bar-toggle"
+                  className="cursor-pointer select-none text-xs text-foreground"
+                >
+                  {customT("Top quick bar")}
+                </label>
+                <Switch
+                  id="sidebar-quick-bar-toggle"
+                  size="sm"
+                  checked={showSidebarQuickBar}
+                  onCheckedChange={setShowSidebarQuickBar}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sidebar-pixel-pets-toggle"
+                  className="cursor-pointer select-none text-xs text-foreground"
+                >
+                  {customT("Pixel pets")}
+                </label>
+                <Switch
+                  id="sidebar-pixel-pets-toggle"
+                  size="sm"
+                  checked={petPreferences.mode !== "off"}
+                  onCheckedChange={(checked) => setPetMotionMode(checked ? "vivid" : "off")}
+                />
+              </div>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      </SidebarMenuItem>
     </SidebarMenu>
   );
 });
@@ -390,8 +504,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }) {
   return (
     <SidebarFooter>
-      <SidebarProviderUpdatePill />
-      <SidebarUpdateArchitectureWarning />
       <SidebarUtilityMenu archiveSlot={archiveSlot} />
     </SidebarFooter>
   );

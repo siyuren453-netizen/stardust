@@ -6,9 +6,12 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
+import { wcagContrast } from "culori/fn";
+import { page } from "vite-plus/test/browser";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
+import { readAppearanceModePreference, readThemePreference, setAppearanceMode, setTheme } from "~/hooks/useTheme";
 
 import { render } from "../../../test/render";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
@@ -189,4 +192,90 @@ it("gives each Claude login its own card, titled by its instance name", async ()
   const timeline = cards.map((card) => card.textContent ?? "").join("");
   expect(timeline).toContain("Claude 小号 3Lowest remaining 40%");
   expect(timeline).toContain("Claude 小号 ProLowest remaining 90%");
+});
+
+it("keeps the reset timeline readable and full-width under non-default dark themes", async () => {
+  await page.viewport(1280, 900);
+  const previousTheme = readThemePreference();
+  const previousMode = readAppearanceModePreference(previousTheme);
+  try {
+    setTheme("harbor");
+    setAppearanceMode("dark");
+    const claude: ServerProvider = {
+      ...managedChatGpt("claude-main", "Claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated", email: "a@example.invalid" },
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "5-hour",
+            usedPercent: 41,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-25T19:50:00.000Z",
+          },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 90,
+            windowDurationMins: 10080,
+            resetsAt: "2026-10-28T16:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const grokMissing: ServerProvider = {
+      ...managedChatGpt("grok-1", "Grok"),
+      driver: ProviderDriverKind.make("grok"),
+      usageLimits: undefined,
+    };
+    const presentations = new Map([
+      [
+        EnvironmentId.make("desk"),
+        {
+          entry: { target: { label: "Desk" } },
+          serverConfig: { providers: [claude, grokMissing] },
+        },
+      ],
+    ]);
+    await using screen = await render(
+      <div style={{ width: 1120 }} className="bg-background p-4 text-foreground">
+        <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />
+      </div>,
+    );
+    const grid = screen.container.querySelector<HTMLElement>("[data-usage-limit-grid]")!;
+    const missing = screen.container.querySelector<HTMLElement>("[data-usage-no-reading]")!;
+    const calendar = screen.container.querySelector<HTMLElement>("[data-reset-calendar]")!;
+    const timelineCard = calendar.querySelector<HTMLElement>(".usage-reset-timeline")!;
+    const todayRect = calendar.querySelector<SVGRectElement>("[data-timeline-today]")!;
+    const gridBox = grid.getBoundingClientRect();
+    const missingBox = missing.getBoundingClientRect();
+    const calendarBox = calendar.getBoundingClientRect();
+
+    expect(Math.abs(missingBox.width - gridBox.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(calendarBox.width - gridBox.width)).toBeLessThanOrEqual(2);
+    expect(calendarBox.top).toBeGreaterThanOrEqual(missingBox.bottom);
+
+    const todayFill = getComputedStyle(todayRect).fill;
+    expect(todayFill).not.toBe("rgb(0, 0, 0)");
+
+    const cardBg = getComputedStyle(timelineCard).backgroundColor;
+    const texts = [...calendar.querySelectorAll<SVGTextElement>("svg text")];
+    expect(texts.length).toBeGreaterThan(0);
+    for (const node of texts) {
+      const fill = getComputedStyle(node).fill;
+      expect(fill).not.toBe("rgb(0, 0, 0)");
+      expect(wcagContrast(fill, cardBg)).toBeGreaterThanOrEqual(3);
+    }
+    const providerLabel = calendar.querySelector<SVGTextElement>(".usage-timeline-provider")!;
+    expect(providerLabel.getBoundingClientRect().right).toBeLessThanOrEqual(
+      todayRect.getBoundingClientRect().left,
+    );
+  } finally {
+    setTheme(previousTheme);
+    setAppearanceMode(previousMode);
+  }
 });

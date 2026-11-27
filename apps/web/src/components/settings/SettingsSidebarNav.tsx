@@ -10,12 +10,14 @@ import {
 } from "react";
 import {
   ArchiveIcon,
-  FlaskConicalIcon,
   BotIcon,
   BrainIcon,
-  createLucideIcon,
   CalendarClockIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  createLucideIcon,
   FileDiffIcon,
+  FlaskConicalIcon,
   FolderTreeIcon,
   HardDriveIcon,
   GitBranchIcon,
@@ -70,6 +72,22 @@ import {
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useEnvironments } from "../../state/environments";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useCustomText } from "../../custom/i18n/customText";
+import { setCompactSettings, usePersonalPreferences } from "../../custom/personalPreferences";
+
+const PRIMARY_SETTINGS_PATHS = new Set<SettingsPath>([
+  "/settings/general",
+  "/settings/appearance",
+  "/settings/chat",
+  "/settings/keybindings",
+  "/settings/providers",
+  "/settings/threads",
+  "/settings/memory",
+  "/settings/projects",
+  "/settings/storage",
+  "/settings/connections",
+  "/settings/about",
+]);
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -145,6 +163,7 @@ function SettingsSectionIcon({ to }: { to: SettingsPath }) {
 
 export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const uiText = useUiText();
+  const customT = useCustomText();
   const gt = useGT();
   const m = useMessages();
   const navArea = workspaceAreaProps("settings-nav", 0, gt("Settings sections"));
@@ -165,6 +184,29 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     0,
   );
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const { compactSettings } = usePersonalPreferences();
+  const [moreToggle, setMoreToggle] = useState<{
+    readonly path: string;
+    readonly open: boolean;
+  } | null>(null);
+  const displayedGroups = compactSettings
+    ? navGroups
+        .map((group) => ({
+          ...group,
+          paths: group.paths.filter((to) => PRIMARY_SETTINGS_PATHS.has(to)),
+        }))
+        .filter((group) => group.paths.length > 0)
+    : navGroups;
+  const foldedPaths = compactSettings
+    ? navGroups.flatMap((group) => group.paths.filter((to) => !PRIMARY_SETTINGS_PATHS.has(to)))
+    : [];
+  const activeIsFolded = foldedPaths.some(
+    (to) => activePath === to || activePath.startsWith(`${to}/`),
+  );
+  const moreExpanded =
+    moreToggle !== null && moreToggle.path === activePath
+      ? moreToggle.open
+      : activeIsFolded || (moreToggle?.open ?? false);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -276,6 +318,32 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       const result = results[activeResultIndex];
       if (result) handleSearchResultClick(result);
     }
+  };
+  const renderSettingsItem = (to: SettingsPath) => {
+    const Icon = SETTINGS_SECTION_ICONS[to];
+    const isActive = activePath === to || activePath.startsWith(`${to}/`);
+    return (
+      <SidebarMenuItem key={to}>
+        <SidebarMenuButton
+          data-settings-section={to}
+          aria-current={isActive ? "page" : undefined}
+          isActive={isActive}
+          onPointerEnter={() => preloadSection(to)}
+          onFocus={() => preloadSection(to)}
+          onClick={() => handleSectionClick(to)}
+        >
+          <Icon />
+          <span className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}>
+            {to === "/settings/memory" ? uiText("Memory settings") : m(SETTINGS_NAV_LABELS[to])}
+          </span>
+          {to === "/settings/memory" && pendingMemoryCount > 0 ? (
+            <span className="ml-auto rounded-full bg-info/15 px-1.5 text-xs tabular-nums text-info-foreground max-md:hidden">
+              {pendingMemoryCount}
+            </span>
+          ) : null}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    );
   };
   return (
     <nav
@@ -403,7 +471,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-                  {navGroups.map((group, index) => (
+                  {displayedGroups.map((group, index) => (
                     <div
                       key={group.heading}
                       className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4 max-md:first:border-t-0 max-md:first:pt-0"
@@ -419,44 +487,65 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </h3>
                       {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
-                        <SidebarMenu>
-                          {group.paths.map((to) => {
-                            const Icon = SETTINGS_SECTION_ICONS[to];
-                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                            return (
-                              <SidebarMenuItem key={to}>
-                                <SidebarMenuButton
-                                  data-settings-section={to}
-                                  aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
-                                  onPointerEnter={() => preloadSection(to)}
-                                  onFocus={() => preloadSection(to)}
-                                  onClick={() => handleSectionClick(to)}
-                                >
-                                  <Icon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
-                                  >
-                                    {to === "/settings/memory"
-                                      ? uiText("Memory settings")
-                                      : m(SETTINGS_NAV_LABELS[to])}
-                                  </span>
-                                  {to === "/settings/memory" && pendingMemoryCount > 0 ? (
-                                    <span className="ml-auto rounded-full bg-[#007aff]/15 px-1.5 text-xs tabular-nums text-[#005ac4] dark:text-[#64aaff] max-md:hidden">
-                                      {pendingMemoryCount}
-                                    </span>
-                                  ) : null}
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
-                        </SidebarMenu>
+                        <SidebarMenu>{group.paths.map((to) => renderSettingsItem(to))}</SidebarMenu>
                       </div>
                     </div>
                   ))}
+                  {compactSettings && foldedPaths.length > 0 ? (
+                    <div className="flex flex-col gap-1 border-t border-sidebar-border pt-3">
+                      <div className="flex items-center gap-1 px-1">
+                        <button
+                          type="button"
+                          aria-expanded={moreExpanded}
+                          onClick={() => setMoreToggle({ path: activePath, open: !moreExpanded })}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          {moreExpanded ? (
+                            <ChevronDownIcon className="size-3.5 shrink-0" />
+                          ) : (
+                            <ChevronRightIcon className="size-3.5 shrink-0" />
+                          )}
+                          <span className={cn("truncate", !compactSearchOpen && "max-md:sr-only")}>
+                            {customT("More settings")}
+                          </span>
+                          <span
+                            className={cn(
+                              "ml-auto shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground/80",
+                              !compactSearchOpen && "max-md:hidden",
+                            )}
+                          >
+                            {foldedPaths.length}
+                          </span>
+                        </button>
+                        <Button
+                          size="micro"
+                          variant="ghost-muted"
+                          className={cn("shrink-0", !compactSearchOpen && "max-md:hidden")}
+                          onClick={() => setCompactSettings(false)}
+                        >
+                          {customT("Show all")}
+                        </Button>
+                      </div>
+                      {moreExpanded ? (
+                        <SidebarMenu>{foldedPaths.map((to) => renderSettingsItem(to))}</SidebarMenu>
+                      ) : null}
+                    </div>
+                  ) : !compactSettings ? (
+                    <div
+                      className={cn(
+                        "flex justify-end border-t border-sidebar-border pt-2",
+                        !compactSearchOpen && "max-md:hidden",
+                      )}
+                    >
+                      <Button
+                        size="micro"
+                        variant="ghost-muted"
+                        onClick={() => setCompactSettings(true)}
+                      >
+                        {customT("Keep compact")}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}

@@ -10,6 +10,7 @@ import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
 import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
+import { setCompactSettings } from "../../custom/personalPreferences";
 
 const memory = vi.hoisted(() => ({ pending: [] as { id: string }[] }));
 vi.mock("../../state/environments", async (importOriginal) => ({
@@ -129,21 +130,26 @@ it("opens search from the physical Slash and F keys on non-US layouts", async ()
 });
 
 it("moves Tab through every settings section", async () => {
-  await page.viewport(1280, 800);
-  await using _screen = await renderNav();
-  await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
+  setCompactSettings(false);
+  try {
+    await page.viewport(1280, 800);
+    await using _screen = await renderNav();
+    await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
 
-  const sections = settingsNavGroups(false)
-    .flatMap((group) => group.paths)
-    .map((to) => SETTINGS_SECTION_LABELS[to]);
-  const tabbed: string[] = [];
-  for (let step = 0; step < sections.length; step += 1) {
-    await userEvent.tab();
-    const section = document.activeElement?.closest("[data-settings-section]");
-    if (!section) break;
-    tabbed.push(section.textContent ?? "");
+    const sections = settingsNavGroups(false)
+      .flatMap((group) => group.paths)
+      .map((to) => SETTINGS_SECTION_LABELS[to]);
+    const tabbed: string[] = [];
+    for (let step = 0; step < sections.length; step += 1) {
+      await userEvent.tab();
+      const section = document.activeElement?.closest("[data-settings-section]");
+      if (!section) break;
+      tabbed.push(section.textContent ?? "");
+    }
+    expect(tabbed).toEqual(sections);
+  } finally {
+    setCompactSettings(true);
   }
-  expect(tabbed).toEqual(sections);
 });
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {

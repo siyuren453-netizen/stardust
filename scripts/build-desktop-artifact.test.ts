@@ -1782,16 +1782,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
       assert.notProperty(config, "afterPack");
-      assert.propertyVal(config, "appId", "com.opensourcexiaoxin.stardust");
-      assert.propertyVal(config, "productName", "星尘");
+      assert.propertyVal(config, "appId", "com.siyuren.stardust.custom");
+      assert.propertyVal(config, "productName", "星尘自定版");
       assert.propertyVal(
         config,
         "artifactName",
         "Stardust-v${version}-Windows-${arch}-Setup.${ext}",
       );
-      assert.nestedPropertyVal(config, "win.executableName", "星尘");
-      assert.nestedPropertyVal(config, "nsis.shortcutName", "星尘");
-      assert.nestedPropertyVal(config, "nsis.uninstallDisplayName", "星尘");
+      assert.nestedPropertyVal(config, "win.executableName", "StardustCustom");
+      assert.nestedPropertyVal(config, "nsis.shortcutName", "星尘自定版");
+      assert.nestedPropertyVal(config, "nsis.uninstallDisplayName", "星尘自定版");
       assert.nestedPropertyVal(config, "nsis.perMachine", false);
       assert.nestedPropertyVal(config, "nsis.runAfterFinish", false);
     }),

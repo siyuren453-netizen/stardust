@@ -1,3 +1,5 @@
+@reference "../../index.css";
+
 /*
  * V9 dedicated Cost (TAB 6) & Tokens (TAB 7) pages, copied value-for-value from
  * design-studio/v9-limits-reset-cards-preview.html (MODULE 6 + shared atoms).
@@ -39,19 +41,19 @@
   --ctv9-gem-1: #9b72cb;
   --ctv9-gem-2: #d96570;
 
-  --bg: #f4f5f8;
-  --surface: #ffffff;
-  --surface-2: #f5f5f8;
-  --logo-bg: #f2f2f5;
-  --fg: #1d1d1f;
-  --fg-2: #6e6e73;
-  --fg-3: #9a9aa1;
-  --line: rgba(0, 0, 0, 0.085);
-  --hair: rgba(0, 0, 0, 0.055);
-  --fill: rgba(118, 118, 128, 0.095);
-  --fill-hover: rgba(118, 118, 128, 0.155);
-  --sel-surface: rgba(0, 0, 0, 0.048);
-  --r0: #e8e8ed;
+  --bg: var(--background, #f4f5f8);
+  --surface: var(--card, #ffffff);
+  --surface-2: color-mix(in srgb, var(--muted, #f5f5f8) 88%, var(--card, #ffffff));
+  --logo-bg: color-mix(in srgb, var(--muted, #f2f2f5) 85%, var(--card, #ffffff));
+  --fg: var(--foreground, #1d1d1f);
+  --fg-2: var(--muted-foreground, #6e6e73);
+  --fg-3: color-mix(in srgb, var(--muted-foreground, #9a9aa1) 78%, var(--card, #ffffff));
+  --line: color-mix(in srgb, var(--foreground, #000000) 9%, transparent);
+  --hair: color-mix(in srgb, var(--foreground, #000000) 6%, transparent);
+  --fill: color-mix(in srgb, var(--foreground, #000000) 7%, transparent);
+  --fill-hover: color-mix(in srgb, var(--foreground, #000000) 12%, transparent);
+  --sel-surface: color-mix(in srgb, var(--foreground, #000000) 5%, transparent);
+  --r0: color-mix(in srgb, var(--foreground, #000000) 10%, var(--card, #ffffff));
 
   --ok: #1d8a3f;
   --ok-bg: rgba(52, 199, 89, 0.13);
@@ -73,35 +75,35 @@
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   animation: ctv9PanelFade calc(280ms * var(--motion-scale)) var(--spring);
-}
 
-:is(.dark) [data-ctv9-root] {
-  --bg: #0c0c0e;
-  --surface: #18181b;
-  --surface-2: #222226;
-  --logo-bg: #2c2c30;
-  --fg: #f5f5f7;
-  --fg-2: #a1a1a6;
-  --fg-3: #76767d;
-  --line: rgba(255, 255, 255, 0.11);
-  --hair: rgba(255, 255, 255, 0.07);
-  --fill: rgba(255, 255, 255, 0.085);
-  --fill-hover: rgba(255, 255, 255, 0.145);
-  --sel-surface: rgba(255, 255, 255, 0.08);
-  --r0: #2b2b30;
+  @variant dark {
+    --bg: var(--background, #0c0c0e);
+    --surface: var(--card, #18181b);
+    --surface-2: color-mix(in srgb, var(--card, #222226) 94%, var(--foreground, #ffffff));
+    --logo-bg: color-mix(in srgb, var(--muted, #2c2c30) 80%, var(--card, #18181b));
+    --fg: var(--foreground, #f5f5f7);
+    --fg-2: var(--muted-foreground, #a1a1a6);
+    --fg-3: color-mix(in srgb, var(--muted-foreground, #76767d) 78%, var(--card, #18181b));
+    --line: color-mix(in srgb, var(--foreground, #ffffff) 11%, transparent);
+    --hair: color-mix(in srgb, var(--foreground, #ffffff) 7%, transparent);
+    --fill: color-mix(in srgb, var(--foreground, #ffffff) 8.5%, transparent);
+    --fill-hover: color-mix(in srgb, var(--foreground, #ffffff) 14.5%, transparent);
+    --sel-surface: color-mix(in srgb, var(--foreground, #ffffff) 8%, transparent);
+    --r0: color-mix(in srgb, var(--foreground, #ffffff) 12%, var(--card, #18181b));
 
-  --ok: #30d158;
-  --ok-bg: rgba(48, 209, 88, 0.16);
-  --warn: #ff9f0a;
-  --warn-bg: rgba(255, 159, 10, 0.18);
-  --bad: #ff453a;
-  --bad-bg: rgba(255, 69, 58, 0.16);
-  --blue: #0a84ff;
-  --blue-bg: rgba(10, 132, 255, 0.18);
-  --violet: #a78bfa;
-  --violet-bg: rgba(167, 139, 250, 0.16);
+    --ok: #30d158;
+    --ok-bg: rgba(48, 209, 88, 0.16);
+    --warn: #ff9f0a;
+    --warn-bg: rgba(255, 159, 10, 0.18);
+    --bad: #ff453a;
+    --bad-bg: rgba(255, 69, 58, 0.16);
+    --blue: #0a84ff;
+    --blue-bg: rgba(10, 132, 255, 0.18);
+    --violet: #a78bfa;
+    --violet-bg: rgba(167, 139, 250, 0.16);
 
-  --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
+    --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 28px rgba(0, 0, 0, 0.38);
+  }
 }
 
 @keyframes ctv9PanelFade {

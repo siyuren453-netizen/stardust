@@ -4,12 +4,13 @@
   --usage-grok: #1baf7a;
   --usage-antigravity: #eda100;
   --usage-other: #8e8e93;
-}
-html.dark:root {
-  --usage-codex: #3987e5;
-  --usage-claude: #d95926;
-  --usage-grok: #199e70;
-  --usage-antigravity: #c98500;
+
+  @variant dark {
+    --usage-codex: #3987e5;
+    --usage-claude: #d95926;
+    --usage-grok: #199e70;
+    --usage-antigravity: #c98500;
+  }
 }
 .usage-grow {
   transform-origin: left;
@@ -250,8 +251,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     font-size: 13px;
   }
   [data-usage-overview] .surface-glass {
-    background: rgba(28, 28, 30, 0.94);
-    color: #fff;
+    background: color-mix(in srgb, var(--popover) 96%, transparent);
+    color: var(--popover-foreground);
+    border: 0.5px solid var(--border);
     border-radius: 13px;
     backdrop-filter: blur(20px);
   }
@@ -284,6 +286,88 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
 
 .usage-limits-conclusion {
   display: none;
+}
+.usage-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 4px 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+.usage-section-title span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+[data-reset-calendar],
+.usage-reset-timeline-wrap {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.usage-limit-missing {
+  grid-column: 1 / -1;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.usage-reset-timeline {
+  padding: 14px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--card-foreground);
+  --usage-today: color-mix(in srgb, var(--primary) 12%, var(--card));
+  --usage-lane: color-mix(in srgb, var(--primary) 60%, var(--card));
+  --usage-gap-bg: color-mix(in srgb, var(--destructive) 12%, var(--card));
+}
+.usage-reset-timeline svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.usage-reset-timeline text {
+  font-family: inherit;
+  font-size: 11px;
+  fill: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.usage-reset-timeline text.usage-timeline-provider {
+  font-size: 12.5px;
+  font-weight: 600;
+  fill: var(--foreground);
+}
+.usage-reset-timeline text.usage-timeline-event {
+  font-weight: 600;
+  fill: var(--foreground);
+}
+.usage-timeline-readout {
+  min-height: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  margin-bottom: 8px;
+}
+.usage-burndown svg text,
+.usage-burndown text,
+.usage-activity-view text,
+.usage-clean-history svg text {
+  fill: var(--muted-foreground);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-previous-legend {
+  color: var(--muted-foreground);
+  font-size: 12px;
 }
 .usage-sheet-content {
   padding: 20px;
@@ -748,8 +832,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     padding: 2px 4px;
     font-size: 10px;
     font-style: normal;
-    background: #1c1c1e;
-    color: white;
+    background: var(--foreground);
+    color: var(--background);
     white-space: nowrap;
   }
   .usage-capacity-legend {
@@ -894,16 +978,14 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
 }
 @media (prefers-reduced-transparency: reduce) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .surface-glass {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    background: rgba(255, 255, 255, 0.96);
-  }
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark .surface-glass,
+  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .surface-glass,
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     [data-usage-overview]
     .surface-glass {
-    background: rgba(28, 28, 30, 0.96);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--popover);
+    color: var(--popover-foreground);
   }
 }
 
@@ -912,9 +994,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-usage-page] {
   --primary: #ff5a1f;
   --primary-foreground: #fff;
-}
-html.dark:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-usage-page] {
-  --primary: #ff6a33;
+
+  @variant dark {
+    --primary: #ff6a33;
+  }
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-usage-overview][data-apple-dashboard] {
@@ -1110,11 +1193,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   .usage-gauge-arc {
     animation: usage-gauge-draw 1100ms cubic-bezier(0.22, 0.8, 0.2, 1) 1 both;
   }
-  @keyframes usage-gauge-draw {
-    from {
-      stroke-dasharray: 0 400;
-    }
-  }
 
   /* Bottom row: heatmap + breakdown, same height. */
   [data-usage-bottom-row] {
@@ -1159,11 +1237,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   }
   .usage-heat-row i {
     animation: usage-dot-pop 420ms cubic-bezier(0.34, 1.4, 0.64, 1) 1 both;
-  }
-  @keyframes usage-dot-pop {
-    from {
-      transform: scale(0);
-    }
   }
   :is(.usage-heat-row, .usage-heat-legend) i[data-level="1"] {
     background: color-mix(in srgb, var(--primary) 20%, var(--card)) !important;
@@ -1662,27 +1735,20 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-variant-numeric: tabular-nums;
 }
 
-/* Usage analysis A: shared tokens also apply to portals outside the route modal. */
-[data-usage-page],
-[data-usage-sheet],
-[data-usage-dialog],
-[data-usage-portal] {
-  --primary: #ff5a1f;
-  --primary-foreground: #fff;
-  --ring: #ff5a1f;
-  --usage-codex: var(--primary);
-  --usage-claude: color-mix(in srgb, var(--primary) 72%, var(--card));
-  --usage-grok: color-mix(in srgb, var(--primary) 46%, var(--card));
-  --usage-antigravity: color-mix(in srgb, var(--primary) 24%, var(--card));
-  --usage-other: var(--muted-foreground);
-}
+/* Usage analysis A: Apple/Stardust orange accent ramp also applies to portals outside the route modal. */
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-usage-page],
   [data-usage-sheet],
   [data-usage-dialog],
   [data-usage-portal] {
     --primary: #ff5a1f;
+    --primary-foreground: #fff;
     --ring: #ff5a1f;
+    --usage-codex: var(--primary);
+    --usage-claude: color-mix(in srgb, var(--primary) 72%, var(--card));
+    --usage-grok: color-mix(in srgb, var(--primary) 46%, var(--card));
+    --usage-antigravity: color-mix(in srgb, var(--primary) 24%, var(--card));
+    --usage-other: var(--muted-foreground);
   }
   [data-usage-sheet] [data-slot="sheet-title"] {
     font-size: 19px;
@@ -2036,8 +2102,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     pointer-events: none;
     width: min(260px, 100%);
     max-width: 100%;
-    background: rgba(28, 28, 30, 0.96);
-    color: white;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    border: 0.5px solid var(--border);
     padding: 11px 13px;
     border-radius: 13px;
     font-size: 12px;
@@ -2060,7 +2127,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   .usage-token-tooltip small {
     display: block;
     margin-top: 6px;
-    color: #ffffffa0;
+    color: var(--muted-foreground);
   }
 }
 @container (max-width: 360px) {
@@ -2258,55 +2325,24 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     margin-left: auto;
   }
   .usage-limit-missing {
-    grid-column: 1/-1;
     padding: 12px 24px;
-    border-radius: 12px;
-    background: var(--card);
-    color: var(--muted-foreground);
-    font-size: 12px;
+    border: 0;
   }
   .usage-limits-conclusion {
     font-size: 28px;
     font-weight: 700;
   }
-  .usage-reset-timeline-wrap {
-    grid-column: 1/-1;
-    min-width: 0;
-  }
   .usage-reset-timeline {
     padding: 16px 24px;
+    border: 0;
     --usage-today: color-mix(in srgb, var(--primary) 10%, var(--card));
     --usage-lane: color-mix(in srgb, var(--primary) 55%, var(--card));
   }
-  .usage-reset-timeline svg {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
-  .usage-reset-timeline text {
-    font-family: inherit;
-    font-size: 11px;
-    fill: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-  }
   .usage-reset-timeline text.usage-timeline-provider {
     font-size: 13px;
-    font-weight: 600;
-    fill: var(--foreground);
-  }
-  .usage-reset-timeline text.usage-timeline-event {
-    font-weight: 600;
-    fill: var(--foreground);
   }
   .usage-timeline-readout {
     min-height: 24px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--muted-foreground);
-    margin-bottom: 8px;
   }
   [data-usage-sheet] {
     overflow-x: hidden;
@@ -3165,11 +3201,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   background: var(--muted-foreground);
 }
 .usage-reset-dialog {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+}
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-reset-dialog {
   --primary: #ff5a1f;
   --primary-foreground: #fff;
   --ring: #ff5a1f;
-  width: 400px;
-  max-width: calc(100vw - 32px);
 }
 .usage-reset-dialog .usage-reset-primary {
   background: var(--primary);
@@ -3489,7 +3527,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-size: 11.5px;
   font-weight: 650;
   background: var(--destructive);
-  color: #ffffff;
+  color: var(--primary-foreground, #ffffff);
 }
 .usage-rc-btn-danger:disabled {
   opacity: 0.5;
@@ -3690,24 +3728,25 @@ button.usage-card-pool-item:hover {
     inset 0 1px 0 rgb(255 255 255 / 90%),
     inset 0 0 0 1px color-mix(in srgb, var(--primary) 18%, var(--border)),
     0 12px 32px -10px rgb(0 0 0 / 10%);
-}
-.dark .usage-holo-front {
-  background:
-    radial-gradient(
-      220px 180px at var(--mx, 25%) var(--my, 20%),
-      rgb(255 255 255 / 14%),
-      transparent 60%
-    ),
-    radial-gradient(
-      240px 200px at 88% 85%,
-      color-mix(in srgb, var(--primary) 22%, transparent),
-      transparent 65%
-    ),
-    radial-gradient(200px 180px at 15% 85%, rgb(10 132 255 / 18%), transparent 65%), var(--card);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 16%),
-    inset 0 0 0 1px rgb(255 255 255 / 12%),
-    0 16px 38px rgb(0 0 0 / 50%);
+
+  @variant dark {
+    background:
+      radial-gradient(
+        220px 180px at var(--mx, 25%) var(--my, 20%),
+        rgb(255 255 255 / 14%),
+        transparent 60%
+      ),
+      radial-gradient(
+        240px 200px at 88% 85%,
+        color-mix(in srgb, var(--primary) 22%, transparent),
+        transparent 65%
+      ),
+      radial-gradient(200px 180px at 15% 85%, rgb(10 132 255 / 18%), transparent 65%), var(--card);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 16%),
+      inset 0 0 0 1px rgb(255 255 255 / 12%),
+      0 16px 38px rgb(0 0 0 / 50%);
+  }
 }
 .usage-holo-specular {
   position: absolute;
@@ -3722,9 +3761,10 @@ button.usage-card-pool-item:hover {
   );
   transform: translateX(calc((var(--px, 0) * 55%) - 12%));
   opacity: 0.7;
-}
-.dark .usage-holo-specular {
-  opacity: 0.24;
+
+  @variant dark {
+    opacity: 0.24;
+  }
 }
 .usage-holo-back {
   transform: rotateY(180deg);
@@ -3953,12 +3993,13 @@ button.usage-card-pool-item:hover {
   margin-top: 6px;
   padding: 6px 9px;
   border-radius: 8px;
-  background: rgba(255, 59, 48, 0.1);
+  background: color-mix(in srgb, var(--bad, var(--destructive)) 10%, transparent);
   color: var(--bad, var(--destructive));
   font-weight: 600;
-}
-.dark .usage-timeline-detail-gap {
-  background: rgba(255, 69, 58, 0.16);
+
+  @variant dark {
+    background: color-mix(in srgb, var(--bad, var(--destructive)) 18%, transparent);
+  }
 }
 [data-reset-calendar] [data-timeline-detail] button {
   cursor: pointer;
@@ -3976,4 +4017,16 @@ button.usage-card-pool-item:hover {
 [data-reset-calendar] [data-timeline-detail] button:focus-visible {
   outline: 1.5px solid var(--ac, var(--primary));
   box-shadow: none;
+}
+
+@keyframes usage-gauge-draw {
+  from {
+    stroke-dasharray: 0 400;
+  }
+}
+
+@keyframes usage-dot-pop {
+  from {
+    transform: scale(0);
+  }
 }
