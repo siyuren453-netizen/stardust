@@ -736,7 +736,23 @@ describe("Antigravity subscription limits", () => {
         yield* TestClock.setTime(
           DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")),
         );
-        const { AsyncEntry } = yield* Effect.promise(() => import("@napi-rs/keyring"));
+        const keyringModule = "@napi-rs/keyring";
+        const keyring = yield* Effect.promise(() =>
+          import(/* @vite-ignore */ keyringModule).catch(() => undefined),
+        );
+        if (!keyring) return ctx.skip();
+        const { AsyncEntry } = keyring as {
+          readonly AsyncEntry: {
+            withTarget(
+              target: string,
+              service: string,
+              user: string,
+            ): {
+              setSecret(secret: Uint8Array): Promise<void>;
+              deleteCredential(): Promise<void>;
+            };
+          };
+        };
         // go-keyring writes the UTF-8 JSON at `<service>:<user>`.
         const target = AsyncEntry.withTarget("gemini:antigravity", "gemini", "antigravity");
         const stored = new TextEncoder().encode(

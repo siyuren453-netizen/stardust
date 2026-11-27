@@ -235,7 +235,12 @@ const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Ar
         platform === "win32"
           ? readWindowsCliCredential(architecture)
           : await new (
-              requireExternal("@napi-rs/keyring") as typeof import("@napi-rs/keyring")
+              requireExternal("@napi-rs/keyring") as {
+                readonly AsyncEntry: new (
+                  service: string,
+                  user: string,
+                ) => { getSecret(): Promise<Uint8Array | null | undefined> };
+              }
             ).AsyncEntry("gemini", "antigravity").getSecret();
       return secret ? decodeGoKeyringSecret(secret) : undefined;
     },

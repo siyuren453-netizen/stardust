@@ -912,7 +912,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
                       {
                         bucketId: "gemini-weekly",
                         window: "weekly",
-                        remainingFraction: 0.9,
+                        remainingFraction: 0.5,
                         resetTime: "2099-01-07T00:00:00Z",
                       },
                     ],
@@ -953,7 +953,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(snapshot.usageLimits?.windows.map((window) => [window.id, window.usedPercent])).toEqual(
         [
           ["gemini-5h", 25],
-          ["gemini-weekly", 10],
+          ["gemini-weekly", 50],
         ],
       );
     }),

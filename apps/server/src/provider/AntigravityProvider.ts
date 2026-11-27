@@ -332,7 +332,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               options.supportsTextGeneration,
               options.checkUsageLimits && before.draft.auth.status !== "unauthenticated"
                 ? options.checkUsageLimits
-                : Effect.succeed(undefined),
+                : Effect.undefined,
             ],
             { concurrency: "unbounded" },
           )
@@ -418,10 +418,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       });
       if (usageLimits === state.draft.usageLimits) return [state, Option.none()] as const;
       const { usageLimits: _previous, ...draft } = state.draft;
-      const updated = {
+      const updated: AntigravityProviderState = {
         ...state,
         draft: usageLimits ? { ...draft, usageLimits } : draft,
-      } satisfies AntigravityProviderState;
+      };
       return [updated, Option.some(updated)] as const;
     });
     return next.draft.usageLimits;
