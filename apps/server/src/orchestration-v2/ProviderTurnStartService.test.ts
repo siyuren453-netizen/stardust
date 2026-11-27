@@ -103,9 +103,13 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir, memory?: MemoryState) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  memory?: MemoryState,
+  path?: Path.Path,
+) =>
   Layer.mergeAll(
-    Path.layer,
+    path === undefined ? Path.layer : Layer.succeed(Path.Path, path),
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(memory === undefined ? {} : { memory }),
   );
@@ -490,7 +494,10 @@ function makeLocalCommandHarness(input: {
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
-  readonly fileSystem?: FileSystem.FileSystem;
+  readonly workspacePlatform?: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  };
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
   readonly previousNativeSession?: boolean;
@@ -1397,11 +1404,11 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir, input.memory),
+        layerWorktreeLocation(input.worktreesDir, input.memory, input.workspacePlatform?.path),
         layerNoTaskFolders,
-        input.fileSystem === undefined
+        input.workspacePlatform === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
-          : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
+          : Layer.succeed(FileSystem.FileSystem, input.workspacePlatform.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
               pruneWorktrees: () => Effect.void,
@@ -2072,7 +2079,7 @@ effectIt.effect(
           workspaceRoot,
           worktreePath,
           worktreesDir,
-          fileSystem,
+          workspacePlatform: { fileSystem, path },
           gitWorkflow,
           failReadsAfterRunning: true,
         });
@@ -2124,7 +2131,7 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
       text: "Continue",
       worktreePath,
       worktreesDir,
-      fileSystem,
+      workspacePlatform: { fileSystem, path },
       failReadsAfterRunning: true,
     });
     yield* harness.start;
@@ -2150,7 +2157,7 @@ effectIt.effect.each([
       text: "Continue",
       worktreesDir,
       worktreePath,
-      fileSystem,
+      workspacePlatform: { fileSystem, path },
       failReadsAfterRunning: true,
       runSetup: () =>
         withWorkspaceLease(worktreePath, Deferred.succeed(setupStarted, undefined)).pipe(
@@ -2211,7 +2218,7 @@ effectIt.effect("runs setup for a worktree a send recreated before dispatch", ()
       text: "Continue",
       worktreesDir,
       worktreePath,
-      fileSystem,
+      workspacePlatform: { fileSystem, path },
       failReadsAfterRunning: true,
       recreatedBeforeDispatch: true,
       runSetup,
@@ -2237,7 +2244,7 @@ effectIt.effect(
         text: "Continue",
         worktreesDir,
         worktreePath,
-        fileSystem,
+        workspacePlatform: { fileSystem, path },
         failReadsAfterRunning: true,
       });
       harness.createWorktree.mockImplementationOnce(() => Effect.interrupt);
@@ -3028,7 +3035,7 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
         text: "Continue",
         worktreePath,
         worktreesDir: workspaceRoot,
-        fileSystem,
+        workspacePlatform: { fileSystem, path },
         failReadsAfterRunning: true,
       });
       harness.createWorktree.mockImplementation(() =>
@@ -3139,6 +3146,7 @@ effectIt.effect.each([
   "does not start provider work in $overlap until the restore finishes",
   ({ restorePath, worktreePath, realPaths, missing }) =>
     Effect.gen(function* () {
+      const path = yield* Path.Path;
       const order: Array<string> = [];
       const releaseRestore = yield* Deferred.make<void>();
       const restoreEntered = yield* Deferred.make<void>();
@@ -3159,7 +3167,7 @@ effectIt.effect.each([
       const harness = makeLocalCommandHarness({
         text: "Continue",
         ...(worktreePath === undefined ? {} : { worktreePath }),
-        fileSystem,
+        workspacePlatform: { fileSystem, path },
         failReadsAfterRunning: true,
       });
       const open = harness.open.getMockImplementation()!;
@@ -3170,7 +3178,7 @@ effectIt.effect.each([
       // isolation check, provider rollback, and git restore of `restorePath`.
       const restore = yield* withCheckpointRestoreReservation(
         fileSystem,
-        yield* Path.Path,
+        path,
         restorePath,
         Deferred.succeed(restoreEntered, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRestore)),
