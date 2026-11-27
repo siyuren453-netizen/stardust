@@ -197,11 +197,7 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
-}
-
-function SidebarUpdateControl() {
+export function useSidebarUpdateControl() {
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -212,10 +208,6 @@ function SidebarUpdateControl() {
   const isCheckingProviders = providerCheck === "button";
   const [isConfirmingEverything, setIsConfirmingEverything] = useState(false);
   const [checkAnimationKey, setCheckAnimationKey] = useState(0);
-  const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
-  const suppressReleaseNotesFocusOpen = useRef(false);
-  const releaseNotesPopupRef = useRef<HTMLDivElement>(null);
-  const releaseNotesTriggerId = useId();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
   const updateStatus = state?.status;
@@ -280,21 +272,19 @@ function SidebarUpdateControl() {
   const showReleaseNotesPopover =
     !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
 
-  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
-  const [releaseNotesTriggerFocusVisible, setReleaseNotesTriggerFocusVisible] = useState(false);
-  // Release notes close when they stop applying, and open when they start
-  // applying while the trigger already holds keyboard focus.
-  const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(showReleaseNotesPopover);
-  if (releaseNotesShownBefore !== showReleaseNotesPopover) {
-    setReleaseNotesShownBefore(showReleaseNotesPopover);
-    setReleaseNotesOpen(showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
-  }
+  const hasActiveNotice =
+    (isElectron && (action !== "none" || isDownloading)) || runsEverything || isRunningEverything;
+  const hasArchitectureWarning = isElectron && shouldShowArm64IntelBuildWarning(state);
+  const hasFailure =
+    (run?.machines.some((machine) => machine.result === "failed") ?? false) ||
+    (isElectron && state?.status === "error" && (action !== "none" || isDownloading));
 
-  const handleAction = async () => {
+  const handleAction = async (options?: { readonly onBeforeOpenModal?: () => void }) => {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
 
     if (runsEverything) {
+      options?.onBeforeOpenModal?.();
       setIsConfirmingEverything(true);
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
@@ -313,6 +303,7 @@ function SidebarUpdateControl() {
     }
 
     if (action === "install") {
+      options?.onBeforeOpenModal?.();
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
@@ -410,62 +401,128 @@ function SidebarUpdateControl() {
     );
   };
 
-  if (!isElectron && !runsEverything && !isRunningEverything) return null;
+  const localRunState: UpdateRunLocalState =
+    run === null || run.localVersion === null
+      ? null
+      : state?.status === "downloading"
+        ? { status: "downloading", percent: state.downloadPercent }
+        : { status: "waiting" };
+
+  const onRestartLocal =
+    run !== null && run.localVersion === null && action === "install" && window.desktopBridge
+      ? async () => {
+          saveUpdateEverythingResult({
+            localVersion: localUpdateVersion,
+            updatedServers: 0,
+            updatedProviders: 0,
+            failures: [],
+            restarting: [],
+          });
+          if (!(await installLocalUpdate(window.desktopBridge!))) {
+            clearSavedUpdateEverythingResult();
+          }
+        }
+      : undefined;
+
+  return {
+    state,
+    prefersReducedMotion,
+    checkAnimationKey,
+    providerCheck,
+    isConfirmingEverything,
+    setIsConfirmingEverything,
+    everything,
+    runsEverything,
+    run,
+    isRunningEverything,
+    localRunState,
+    onRestartLocal,
+    showCheckIcon,
+    iconStatus,
+    showUpdateDetails,
+    showUpdateIconState,
+    idleTooltip,
+    tooltip,
+    disabled,
+    isInteractionDisabled,
+    showReleaseNotesPopover,
+    hasActiveNotice,
+    hasArchitectureWarning,
+    hasFailure,
+    handleAction,
+    runEverything,
+    handleCheckAnimationIteration,
+  };
+}
+
+export type SidebarUpdateControlState = ReturnType<typeof useSidebarUpdateControl>;
+
+export function SidebarUpdateEverythingDialog({
+  control,
+}: {
+  readonly control: SidebarUpdateControlState;
+}) {
+  return (
+    <UpdateEverythingDialog
+      open={control.isConfirmingEverything}
+      onOpenChange={control.setIsConfirmingEverything}
+      version={control.everything.version}
+      providerCount={control.everything.providerCount}
+      rows={control.everything.rows}
+      restarts={control.everything.restarts}
+      checking={control.providerCheck === "dialog"}
+      onConfirm={() => void control.runEverything()}
+    />
+  );
+}
+
+export function SidebarUpdatePillItem({
+  control,
+  includeDialog = false,
+}: {
+  readonly control: SidebarUpdateControlState;
+  readonly includeDialog?: boolean;
+}) {
+  const gt = useGT();
+  const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
+  const suppressReleaseNotesFocusOpen = useRef(false);
+  const releaseNotesPopupRef = useRef<HTMLDivElement>(null);
+  const releaseNotesTriggerId = useId();
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [releaseNotesTriggerFocusVisible, setReleaseNotesTriggerFocusVisible] = useState(false);
+  // Release notes close when they stop applying, and open when they start
+  // applying while the trigger already holds keyboard focus.
+  const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(
+    control.showReleaseNotesPopover,
+  );
+  if (releaseNotesShownBefore !== control.showReleaseNotesPopover) {
+    setReleaseNotesShownBefore(control.showReleaseNotesPopover);
+    setReleaseNotesOpen(control.showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
+  }
+
+  if (!isElectron && !control.runsEverything && !control.isRunningEverything) return null;
 
   const statusIcon = (
     <DesktopUpdateStatusIcon
-      key={showCheckIcon ? checkAnimationKey : iconStatus}
-      downloadPercent={state?.downloadPercent ?? null}
-      isCheckAnimating={showCheckIcon && !prefersReducedMotion}
-      onCheckAnimationIteration={handleCheckAnimationIteration}
-      status={iconStatus}
-    />
-  );
-  const confirmDialog = (
-    <UpdateEverythingDialog
-      open={isConfirmingEverything}
-      onOpenChange={setIsConfirmingEverything}
-      version={everything.version}
-      providerCount={everything.providerCount}
-      rows={everything.rows}
-      restarts={everything.restarts}
-      checking={providerCheck === "dialog"}
-      onConfirm={() => void runEverything()}
+      key={control.showCheckIcon ? control.checkAnimationKey : control.iconStatus}
+      downloadPercent={control.state?.downloadPercent ?? null}
+      isCheckAnimating={control.showCheckIcon && !control.prefersReducedMotion}
+      onCheckAnimationIteration={control.handleCheckAnimationIteration}
+      status={control.iconStatus}
     />
   );
 
-  if (run !== null) {
-    const local: UpdateRunLocalState =
-      run.localVersion === null
-        ? null
-        : state?.status === "downloading"
-          ? { status: "downloading", percent: state.downloadPercent }
-          : { status: "waiting" };
+  if (control.run !== null) {
     return (
       <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
         <SidebarUpdateCapsule
-          run={run}
-          current={everything.machines}
-          local={local}
+          run={control.run}
+          current={control.everything.machines}
+          local={control.localRunState}
           icon={statusIcon}
-          {...(run.localVersion === null && action === "install" && window.desktopBridge
-            ? {
-                onRestart: async () => {
-                  saveUpdateEverythingResult({
-                    localVersion: localUpdateVersion,
-                    updatedServers: 0,
-                    updatedProviders: 0,
-                    failures: [],
-                    restarting: [],
-                  });
-                  if (!(await installLocalUpdate(window.desktopBridge!))) {
-                    clearSavedUpdateEverythingResult();
-                  }
-                },
-              }
-            : {})}
+          {...(control.onRestartLocal ? { onRestart: control.onRestartLocal } : {})}
         />
-        {confirmDialog}
+        {includeDialog ? <SidebarUpdateEverythingDialog control={control} /> : null}
       </SidebarMenuItem>
     );
   }
@@ -474,26 +531,30 @@ function SidebarUpdateControl() {
     <button
       type="button"
       aria-label={
-        idleTooltip?.detail
-          ? gt("{tooltip}: {detail}", { tooltip, detail: idleTooltip.detail })
-          : tooltip
+        control.idleTooltip?.detail
+          ? gt("{tooltip}: {detail}", {
+              tooltip: control.tooltip,
+              detail: control.idleTooltip.detail,
+            })
+          : control.tooltip
       }
-      aria-disabled={isInteractionDisabled || undefined}
+      aria-disabled={control.isInteractionDisabled || undefined}
       className={cn(
         "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
-        isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
-        showUpdateIconState
+        control.isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
+        control.showUpdateIconState
           ? cn(
               "bg-sidebar-control-surface text-sidebar-foreground",
-              !isInteractionDisabled && "hover:bg-sidebar-row-hover",
+              !control.isInteractionDisabled && "hover:bg-sidebar-row-hover",
             )
           : cn(
               "text-(--sidebar-icon-color)",
-              !isInteractionDisabled && "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              !control.isInteractionDisabled &&
+                "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
             ),
-        disabled && !showUpdateIconState && "opacity-60",
+        control.disabled && !control.showUpdateIconState && "opacity-60",
       )}
-      onClick={handleAction}
+      onClick={() => void control.handleAction()}
       onBlur={() => {
         suppressReleaseNotesFocusOpen.current = false;
         setReleaseNotesTriggerFocusVisible(false);
@@ -501,7 +562,7 @@ function SidebarUpdateControl() {
       onFocus={(event) => {
         const focusVisible = event.currentTarget.matches(":focus-visible");
         setReleaseNotesTriggerFocusVisible(focusVisible);
-        if (!showReleaseNotesPopover || !focusVisible) return;
+        if (!control.showReleaseNotesPopover || !focusVisible) return;
         if (suppressReleaseNotesFocusOpen.current) {
           suppressReleaseNotesFocusOpen.current = false;
           return;
@@ -509,7 +570,7 @@ function SidebarUpdateControl() {
         flushSync(() => releaseNotesPopoverHandle.open(releaseNotesTriggerId));
       }}
       onKeyDown={(event) => {
-        if (!showReleaseNotesPopover) return;
+        if (!control.showReleaseNotesPopover) return;
         openSidebarUpdateReleaseNotesPopoverOnForwardTab(
           event,
           releaseNotesPopoverHandle,
@@ -525,10 +586,10 @@ function SidebarUpdateControl() {
     <SidebarMenuItem className="ml-auto shrink-0">
       <Popover
         handle={releaseNotesPopoverHandle}
-        open={releaseNotesOpen && showReleaseNotesPopover}
+        open={releaseNotesOpen && control.showReleaseNotesPopover}
         triggerId={releaseNotesTriggerId}
         onOpenChange={(open, details) => {
-          if (open && !showReleaseNotesPopover) {
+          if (open && !control.showReleaseNotesPopover) {
             details.cancel();
             return;
           }
@@ -536,12 +597,12 @@ function SidebarUpdateControl() {
           if (!details.isCanceled) setReleaseNotesOpen(open);
         }}
       >
-        <Tooltip disabled={showReleaseNotesPopover}>
+        <Tooltip disabled={control.showReleaseNotesPopover}>
           <TooltipTrigger
             id={releaseNotesTriggerId}
             render={
               <PopoverTrigger
-                {...(!showReleaseNotesPopover
+                {...(!control.showReleaseNotesPopover
                   ? {
                       "aria-controls": undefined,
                       "aria-expanded": undefined,
@@ -551,29 +612,29 @@ function SidebarUpdateControl() {
                 closeDelay={150}
                 handle={releaseNotesPopoverHandle}
                 id={releaseNotesTriggerId}
-                openOnHover={showReleaseNotesPopover}
+                openOnHover={control.showReleaseNotesPopover}
                 render={updateButton}
               />
             }
           />
-          {!showReleaseNotesPopover ? (
+          {!control.showReleaseNotesPopover ? (
             <TooltipPopup
               align="center"
               side="top"
-              variant={showUpdateDetails ? "glass" : "default"}
+              variant={control.showUpdateDetails ? "glass" : "default"}
             >
-              {idleTooltip?.detail ? (
+              {control.idleTooltip?.detail ? (
                 <div className="text-left">
-                  <div className="font-medium">{idleTooltip.title}</div>
-                  <div className="text-muted-foreground">{idleTooltip.detail}</div>
+                  <div className="font-medium">{control.idleTooltip.title}</div>
+                  <div className="text-muted-foreground">{control.idleTooltip.detail}</div>
                 </div>
               ) : (
-                <span className="whitespace-pre-line">{tooltip}</span>
+                <span className="whitespace-pre-line">{control.tooltip}</span>
               )}
             </TooltipPopup>
           ) : null}
         </Tooltip>
-        {showReleaseNotesPopover && state ? (
+        {control.showReleaseNotesPopover && control.state ? (
           <PopoverPopup
             align="center"
             aria-label={gt("Update release notes")}
@@ -592,13 +653,171 @@ function SidebarUpdateControl() {
           >
             <SidebarUpdateReleaseNotes
               shell={window.desktopBridge}
-              state={state}
-              tooltip={tooltip}
+              state={control.state}
+              tooltip={control.tooltip}
             />
           </PopoverPopup>
         ) : null}
       </Popover>
-      {confirmDialog}
+      {includeDialog ? <SidebarUpdateEverythingDialog control={control} /> : null}
     </SidebarMenuItem>
   );
+}
+
+export function SidebarUpdateCompactNotice({
+  control,
+  onBeforeOpenModal,
+}: {
+  readonly control: SidebarUpdateControlState;
+  readonly onBeforeOpenModal?: () => void;
+}) {
+  const gt = useGT();
+  const [releaseNotesPopoverHandle] = useState(() => PopoverCreateHandle());
+  const suppressReleaseNotesFocusOpen = useRef(false);
+  const releaseNotesPopupRef = useRef<HTMLDivElement>(null);
+  const releaseNotesTriggerId = useId();
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [releaseNotesTriggerFocusVisible, setReleaseNotesTriggerFocusVisible] = useState(false);
+  const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(
+    control.showReleaseNotesPopover,
+  );
+  if (releaseNotesShownBefore !== control.showReleaseNotesPopover) {
+    setReleaseNotesShownBefore(control.showReleaseNotesPopover);
+    setReleaseNotesOpen(control.showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
+  }
+
+  if (!control.hasActiveNotice) return null;
+
+  const statusIcon = (
+    <DesktopUpdateStatusIcon
+      key={control.showCheckIcon ? control.checkAnimationKey : control.iconStatus}
+      downloadPercent={control.state?.downloadPercent ?? null}
+      isCheckAnimating={control.showCheckIcon && !control.prefersReducedMotion}
+      onCheckAnimationIteration={control.handleCheckAnimationIteration}
+      status={control.iconStatus}
+    />
+  );
+
+  if (control.run !== null) {
+    return (
+      <div className="@container/sidebar-update w-full">
+        <SidebarUpdateCapsule
+          run={control.run}
+          current={control.everything.machines}
+          local={control.localRunState}
+          icon={statusIcon}
+          {...(control.onRestartLocal ? { onRestart: control.onRestartLocal } : {})}
+        />
+      </div>
+    );
+  }
+
+  const compactButton = (
+    <button
+      type="button"
+      aria-disabled={control.isInteractionDisabled || undefined}
+      className={cn(
+        "flex min-h-8 w-full items-center gap-2 rounded-lg bg-sidebar-control-surface px-2 py-1.5 text-left text-xs leading-4 font-medium text-sidebar-foreground outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+        control.isInteractionDisabled
+          ? "cursor-not-allowed"
+          : "cursor-pointer hover:bg-sidebar-row-hover",
+      )}
+      onClick={() => {
+        setReleaseNotesOpen(false);
+        void control.handleAction(onBeforeOpenModal ? { onBeforeOpenModal } : undefined);
+      }}
+      onBlur={() => {
+        suppressReleaseNotesFocusOpen.current = false;
+        setReleaseNotesTriggerFocusVisible(false);
+      }}
+      onFocus={(event) => {
+        const focusVisible = event.currentTarget.matches(":focus-visible");
+        setReleaseNotesTriggerFocusVisible(focusVisible);
+        if (!control.showReleaseNotesPopover || !focusVisible) return;
+        if (suppressReleaseNotesFocusOpen.current) {
+          suppressReleaseNotesFocusOpen.current = false;
+          return;
+        }
+        flushSync(() => releaseNotesPopoverHandle.open(releaseNotesTriggerId));
+      }}
+      onKeyDown={(event) => {
+        if (!control.showReleaseNotesPopover) return;
+        openSidebarUpdateReleaseNotesPopoverOnForwardTab(
+          event,
+          releaseNotesPopoverHandle,
+          releaseNotesTriggerId,
+        );
+      }}
+    >
+      <span
+        className={cn(
+          "grid shrink-0 place-items-center",
+          control.iconStatus === "downloading" ? "size-8" : "size-5",
+        )}
+      >
+        {statusIcon}
+      </span>
+      <span className="min-w-0 flex-1 whitespace-pre-line wrap-break-word">{control.tooltip}</span>
+    </button>
+  );
+
+  return (
+    <Popover
+      handle={releaseNotesPopoverHandle}
+      open={releaseNotesOpen && control.showReleaseNotesPopover}
+      triggerId={releaseNotesTriggerId}
+      onOpenChange={(open, details) => {
+        if (open && !control.showReleaseNotesPopover) {
+          details.cancel();
+          return;
+        }
+        handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
+        if (!details.isCanceled) setReleaseNotesOpen(open);
+      }}
+    >
+      <PopoverTrigger
+        {...(!control.showReleaseNotesPopover
+          ? {
+              "aria-controls": undefined,
+              "aria-expanded": undefined,
+              "aria-haspopup": undefined,
+            }
+          : {})}
+        closeDelay={150}
+        handle={releaseNotesPopoverHandle}
+        id={releaseNotesTriggerId}
+        openOnHover={control.showReleaseNotesPopover}
+        render={compactButton}
+      />
+      {control.showReleaseNotesPopover && control.state ? (
+        <PopoverPopup
+          align="start"
+          aria-label={gt("Update release notes")}
+          initialFocus={false}
+          onKeyDownCapture={(event) => {
+            if (
+              event.key === "Escape" &&
+              releaseNotesPopupRef.current?.contains(document.activeElement)
+            ) {
+              suppressReleaseNotesFocusOpen.current = true;
+            }
+          }}
+          ref={releaseNotesPopupRef}
+          side="right"
+          tooltipStyle
+        >
+          <SidebarUpdateReleaseNotes
+            shell={window.desktopBridge}
+            state={control.state}
+            tooltip={control.tooltip}
+          />
+        </PopoverPopup>
+      ) : null}
+    </Popover>
+  );
+}
+
+export function SidebarUpdatePill() {
+  const control = useSidebarUpdateControl();
+  return <SidebarUpdatePillItem control={control} includeDialog />;
 }

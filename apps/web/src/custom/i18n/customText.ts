@@ -109,6 +109,8 @@ const CUSTOM_ZH_CN = {
 
   // Sidebar footer more menu
   "More tools": "更多工具",
+  "More actions (updates available)": "更多操作（有更新提醒）",
+  "Updates & notices": "更新与提醒",
   "Archived threads": "归档会话",
   "History sync": "历史同步",
   "Compact footer": "底栏精简模式",
