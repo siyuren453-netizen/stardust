@@ -31,6 +31,9 @@ export function useStableHandoffRuns(
           ordinal: run.ordinal,
           providerInstanceId: run.providerInstanceId,
           modelSelection: run.modelSelection,
+          ...(run.respondingAssistant === undefined
+            ? {}
+            : { respondingAssistant: run.respondingAssistant }),
         }));
   setState({ source: runs, signature, value });
   return value;

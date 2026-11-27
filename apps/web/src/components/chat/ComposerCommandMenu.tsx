@@ -12,11 +12,13 @@ import {
   type ProviderInstanceId,
   type PullRequestContextMetadata,
   type ScopedThreadRef,
+  type ThreadId,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
+  BotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -75,6 +77,13 @@ export type ComposerCommandItem =
       id: string;
       type: "pull-request";
       pullRequest: PullRequestContextMetadata;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "assistant";
+      threadId: ThreadId;
       label: string;
       description: string;
     }
@@ -262,6 +271,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           kind={props.item.pathKind}
           theme={props.resolvedTheme}
         />
+      ) : null}
+      {props.item.type === "assistant" ? (
+        <BotIcon aria-hidden className="size-4 shrink-0 text-primary" />
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />

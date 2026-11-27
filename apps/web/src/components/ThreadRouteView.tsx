@@ -58,9 +58,11 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 export function ThreadRouteView({
   target,
   background = false,
+  embeddedInPage = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  embeddedInPage?: boolean;
 }) {
   const navigate = useNavigate();
   const draftId = target.kind === "draft" ? target.draftId : null;
@@ -230,9 +232,12 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
+        reserveTitleBarControlInset={!embeddedInPage}
       />
     );
   }
+
+  if (embeddedInPage) return view;
 
   return (
     <SidebarInset

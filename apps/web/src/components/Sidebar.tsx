@@ -292,6 +292,7 @@ import {
 import { filterPersonalActiveThreads } from "../custom/activeThreadStatus";
 import { useCustomText } from "../custom/i18n/customText";
 import { setActiveOnlyFilter, usePersonalPreferences } from "../custom/personalPreferences";
+import { AssistantSidebarEntry } from "../custom/AssistantSidebarEntry";
 import { SidebarPersonalDeck } from "../custom/SidebarPersonalDeck";
 import { isChatSpaceActive, useWorkspaceSpaces } from "../custom/workspaceSpaces";
 import {
@@ -3398,6 +3399,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   activeSearchResultIndex={activeSearchResultIndex}
                   onClearSearch={clearThreadSearch}
                 />
+                <AssistantSidebarEntry />
                 <SidebarPersonalDeck />
               </>
             ) : null}

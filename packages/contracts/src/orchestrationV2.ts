@@ -498,7 +498,24 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+export const AssistantProfile = Schema.Struct({
+  kind: Schema.Literals(["assistant", "butler"]),
+  role: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
+  instructions: Schema.String.check(Schema.isMaxLength(4000)),
+});
+export type AssistantProfile = typeof AssistantProfile.Type;
+
+export function assistantMentionAtStart(
+  text: string,
+): { threadId: ThreadId; message: string } | null {
+  const match = /^\s*@bot:([a-z0-9-]+)(?:\s+|$)/iu.exec(text);
+  return match?.[1] === undefined
+    ? null
+    : { threadId: ThreadId.make(match[1]), message: text.slice(match[0].length) };
+}
+
 export const OrchestrationV2AppThread = Schema.Struct({
+  assistantProfile: Schema.optionalKey(AssistantProfile),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -821,6 +838,13 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  respondingAssistant: Schema.optionalKey(
+    Schema.Struct({
+      threadId: ThreadId,
+      name: Schema.String,
+      profile: AssistantProfile,
+    }),
+  ),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -2433,6 +2457,12 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  assistantSummary: Schema.optionalKey(
+    Schema.Struct({
+      kind: AssistantProfile.fields.kind,
+      role: AssistantProfile.fields.role,
+    }),
+  ),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -3345,6 +3375,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    assistantProfile: OrchestrationV2AppThread.fields.assistantProfile,
     continuationOfThreadId: Schema.optional(ThreadId),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,

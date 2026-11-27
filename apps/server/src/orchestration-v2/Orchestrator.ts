@@ -1,3 +1,4 @@
+import { isProviderCommand } from "./runOutput.ts";
 import {
   attemptedFallbackInstanceIds,
   providerFallbackCandidates,
@@ -14,6 +15,7 @@ import type {
   OrchestrationV2ThreadHistoryPage,
   ProjectId,
 } from "@t3tools/contracts";
+import { assistantMentionAtStart } from "@t3tools/contracts";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -1129,6 +1131,7 @@ function queueTailModelSelection(
   return (
     queuedRunsInDeliveryOrder(projection).findLast(
       (run) =>
+        run.respondingAssistant === undefined &&
         !followsCurrentConversation(
           projection.messages.find((message) => message.id === run.userMessageId),
         ),
@@ -3327,7 +3330,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : "Provider or model selection changed.";
       yield* writeSystemEvents(
         [
-          ...(selectionChanged
+          ...(selectionChanged && queuedRun.respondingAssistant === undefined
             ? [
                 {
                   type:
@@ -4204,6 +4207,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projectId: command.projectId,
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
+      ...(command.assistantProfile === undefined
+        ? {}
+        : {
+            assistantProfile: command.assistantProfile,
+            autoSettleDisabledAt: now,
+          }),
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
@@ -7759,6 +7768,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
+    const mention =
+      command.createdBy === "user" && command.context?.guest === undefined
+        ? assistantMentionAtStart(command.text)
+        : null;
+    const mentionedThread = mention === null ? null : yield* findThread(mention.threadId);
+    if (
+      mention !== null &&
+      (mentionedThread?.assistantProfile === undefined ||
+        mentionedThread.archivedAt !== null ||
+        mentionedThread.deletedAt !== null ||
+        mention.message.trim() === "")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Choose an available assistant and enter a message.",
+      });
+    }
+    if (mention !== null && isProviderCommand({ text: mention.message })) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Send a question to the assistant without a provider command.",
+      });
+    }
+    const respondingAssistant =
+      mentionedThread?.assistantProfile === undefined
+        ? undefined
+        : {
+            threadId: mentionedThread.id,
+            name: mentionedThread.title,
+            profile: mentionedThread.assistantProfile,
+          };
+    if (respondingAssistant !== undefined && mentionedThread !== null) {
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      if (
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          projection.thread.projectId,
+          mentionedThread.modelSelection.instanceId,
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The assistant's provider is disabled for this project.",
+        });
+      }
+      command = {
+        ...command,
+        modelSelection: mentionedThread.modelSelection,
+        ...(command.dispatchMode.type !== "defer_start"
+          ? {
+              dispatchMode: { type: "queue_after_active" as const },
+              deliveryIntent: undefined,
+            }
+          : {}),
+      };
+    }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
@@ -8423,6 +8491,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(respondingAssistant === undefined ? {} : { respondingAssistant }),
         providerThreadId: queuedProviderThread.id,
         userMessageId: command.messageId,
         rootNodeId,
@@ -8661,8 +8730,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const now = yield* DateTime.now;
     if (
-      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      respondingAssistant === undefined &&
+      (!modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+        projection.thread.providerInstanceId !== modelSelection.instanceId)
     ) {
       yield* emit(
         events,
@@ -8866,6 +8936,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ordinal,
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
+        ...(respondingAssistant === undefined ? {} : { respondingAssistant }),
         providerThreadId,
         userMessageId: command.messageId,
         rootNodeId,

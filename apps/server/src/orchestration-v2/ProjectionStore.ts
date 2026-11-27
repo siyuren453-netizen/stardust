@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  pendingGuestMessageCount,
+  OrchestrationV2LatestVisibleMessageSummaryJson,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Stream from "effect/Stream";
@@ -519,6 +523,7 @@ export interface ActiveShellIndexEntry extends Pick<
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
+  readonly isAssistant?: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
 }
@@ -648,6 +653,10 @@ export interface ProjectionStoreV2Shape {
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
+    ProjectionStoreV2Error
+  >;
+  readonly listAssistantThreads: () => Effect.Effect<
+    ReadonlyArray<OrchestrationV2AppThread>,
     ProjectionStoreV2Error
   >;
   /** Every active thread, or one project's. */
@@ -1271,6 +1280,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly assistant_reply_json: string | null;
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
@@ -1464,6 +1474,10 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
+
+const decodeAssistantReply = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2LatestVisibleMessageSummaryJson),
+);
 
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
@@ -1961,6 +1975,14 @@ export function threadShellFromProjection(
     id: projection.thread.id,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
+    ...(projection.thread.assistantProfile === undefined
+      ? {}
+      : {
+          assistantSummary: {
+            kind: projection.thread.assistantProfile.kind,
+            role: projection.thread.assistantProfile.role,
+          },
+        }),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -2137,6 +2159,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly assistantReply: OrchestrationV2ThreadShell["latestVisibleMessage"];
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
@@ -2285,6 +2308,14 @@ function shellFromState(input: {
     id: input.state.thread.id,
     projectId: input.state.thread.projectId,
     title: input.state.thread.title,
+    ...(input.state.thread.assistantProfile === undefined
+      ? {}
+      : {
+          assistantSummary: {
+            kind: input.state.thread.assistantProfile.kind,
+            role: input.state.thread.assistantProfile.role,
+          },
+        }),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
@@ -2337,7 +2368,7 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
-    latestVisibleMessage: null,
+    latestVisibleMessage: input.state.assistantReply,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
@@ -6069,6 +6100,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       },
     );
 
+    const listAssistantThreads = Effect.fn("ProjectionStore.listAssistantThreads")(
+      function* () {
+        const rows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL AND archived_at IS NULL
+          AND json_type(payload_json, '$.assistantProfile') = 'object'
+        ORDER BY title, thread_id
+        LIMIT 40
+      `;
+        return yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
+      },
+      Effect.mapError(
+        (cause) =>
+          new ProjectionStoreReadError({
+            threadId: ThreadId.make("thread:assistants"),
+            cause,
+          }),
+      ),
+    );
+
     const findThread: ProjectionStoreV2Shape["findThread"] = Effect.fn(
       "ProjectionStore.findThread",
     )(selectThread);
@@ -8537,6 +8588,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               t.thread_id,
               t.payload_json,
               t.fork_run_ids_json,
+              CASE WHEN json_type(t.payload_json, '$.assistantProfile') IS NOT NULL THEN (
+                SELECT json_object(
+                  'id', message.message_id,
+                  'role', message.role,
+                  'text', substr(json_extract(message.payload_json, '$.text'), 1, 320),
+                  'updatedAt', message.updated_at
+                )
+                FROM orchestration_v2_projection_messages message
+                WHERE message.thread_id = t.thread_id AND message.role = 'assistant'
+                  AND message.streaming = 0
+                  AND json_extract(message.payload_json, '$.text') <> ''
+                ORDER BY message.created_at DESC, message.message_id DESC
+                LIMIT 1
+              ) END AS assistant_reply_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -9324,6 +9389,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ];
         return {
           thread,
+          assistantReply:
+            row.assistant_reply_json === null
+              ? null
+              : yield* decodeAssistantReply(row.assistant_reply_json),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,
@@ -9679,6 +9748,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly is_assistant: number;
       }>`
         SELECT
           t.thread_id,
@@ -9687,6 +9757,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
+          (${indexedField("$.assistantProfile.kind")} IS NOT NULL) AS is_assistant,
           ${indexedField("$.settledOverride")} AS settled_override,
           ${indexedField("$.settledAt")} AS settled_at,
           ${indexedField("$.pinnedAt")} AS pinned_at,
@@ -9758,6 +9829,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
+        isAssistant: row.is_assistant === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -10020,6 +10092,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
+      listAssistantThreads: readOnReader(listAssistantThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),

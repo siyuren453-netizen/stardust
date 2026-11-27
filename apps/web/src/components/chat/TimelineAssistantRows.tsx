@@ -41,7 +41,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>Stardust</MessageAuthorHeading>
+        <MessageAuthorHeading>
+          {(row.message.runId && ctx.assistantNamesByRun?.get(row.message.runId)) ||
+            ctx.assistantName ||
+            "Stardust"}
+        </MessageAuthorHeading>
         <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}

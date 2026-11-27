@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  type AssistantProfile,
   EventId,
   MessageId,
   ProjectId,
@@ -42,7 +43,7 @@ const layerTest = Layer.mergeAll(
 
 const supervised = { runtimeMode: "approval-required", interactionMode: "default" } as const;
 
-const createThread = (threadId: ThreadId) =>
+const createThread = (threadId: ThreadId, assistantProfile?: AssistantProfile) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* orchestrator.dispatch({
@@ -51,7 +52,8 @@ const createThread = (threadId: ThreadId) =>
       threadId,
       projectId: ProjectId.make("project:dispatch-mode-limit"),
       title: "Before",
-      modelSelection: { instanceId, model: "gpt-5" },
+      ...(assistantProfile === undefined ? {} : { assistantProfile, titleRenamed: true }),
+      modelSelection: { instanceId, model: assistantProfile ? "gpt-5.4" : "gpt-5" },
       ...supervised,
       branch: null,
       worktreePath: null,
@@ -61,6 +63,127 @@ const createThread = (threadId: ThreadId) =>
   });
 
 it.layer(layerTest)("DispatchModeLimit", (it) => {
+  it.effect(
+    "runs a mentioned assistant in the source thread without changing its default and respects the mode limit",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sourceId = ThreadId.make("source-assistant-test");
+        const assistantId = ThreadId.make("specialist-assistant-test");
+        const profile = {
+          kind: "assistant",
+          role: "Research",
+          instructions: "Cite each source.",
+        } as const;
+        yield* createThread(sourceId);
+        yield* createThread(assistantId, profile);
+        assert.deepEqual((yield* projections.getThreadShell(assistantId))?.assistantSummary, {
+          kind: profile.kind,
+          role: profile.role,
+        });
+        const send = {
+          type: "message.dispatch",
+          threadId: sourceId,
+          commandId: CommandId.make("ask-assistant"),
+          messageId: MessageId.make("assistant-request"),
+          text: `@bot:${assistantId} Research this`,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        const unavailable = yield* orchestrator
+          .dispatch({
+            ...send,
+            commandId: CommandId.make("ask-assistant-unavailable"),
+            text: "@bot:assistant-from-another-environment Research this",
+          })
+          .pipe(Effect.flip);
+        assert.equal(unavailable._tag, "OrchestratorDispatchError");
+        const slashCommand = yield* orchestrator
+          .dispatch({
+            ...send,
+            commandId: CommandId.make("ask-assistant-slash-command"),
+            text: `@bot:${assistantId} /logout`,
+          })
+          .pipe(Effect.flip);
+        assert.equal(slashCommand._tag, "OrchestratorDispatchError");
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          threadId: sourceId,
+          commandId: CommandId.make("raise-before-mention"),
+          runtimeMode: "full-access",
+        });
+        const refusal = yield* orchestrator
+          .dispatch(send)
+          .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
+        assert.equal(refusal._tag, "OrchestratorThreadAboveModeLimitError");
+        yield* orchestrator.dispatch({
+          type: "thread.runtime-mode.set",
+          threadId: sourceId,
+          commandId: CommandId.make("lower-before-mention"),
+          ...supervised,
+        });
+        yield* orchestrator
+          .dispatch(send)
+          .pipe(Effect.provideService(DispatchModeLimit, supervised));
+        const source = yield* projections.getThreadRecords(sourceId, ["runs", "messages"]);
+        assert.equal(source.thread.modelSelection.model, "gpt-5");
+        assert.equal(source.runs[0]?.modelSelection.model, "gpt-5.4");
+        assert.equal(source.runs[0]?.respondingAssistant?.threadId, assistantId);
+        assert.equal(source.messages[0]?.text, send.text);
+        const assistant = yield* projections.getThreadRecords(assistantId, ["runs"]);
+        assert.equal(assistant.runs.length, 0);
+
+        const direct = {
+          ...send,
+          commandId: CommandId.make("direct-assistant-question"),
+          messageId: MessageId.make("direct-assistant-question"),
+          threadId: assistantId,
+          text: "Research the next report",
+        };
+        yield* orchestrator.dispatch(direct);
+        const ownConversation = yield* projections.getThreadRecords(assistantId, [
+          "runs",
+          "messages",
+        ]);
+        assert.deepEqual(ownConversation.thread.assistantProfile, profile);
+        assert.equal(ownConversation.runs[0]?.modelSelection.model, "gpt-5.4");
+        assert.equal(ownConversation.messages[0]?.text, direct.text);
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("assistant-reply"),
+              type: "message.updated",
+              threadId: assistantId,
+              providerInstanceId: instanceId,
+              occurredAt: now,
+              payload: {
+                ...ownConversation.messages[0]!,
+                id: MessageId.make("assistant-direct-reply"),
+                role: "assistant",
+                text: "I found the report.",
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+              },
+            },
+          ],
+        });
+        assert.equal(
+          (yield* projections.getThreadShell(assistantId))?.latestVisibleMessage?.text,
+          "I found the report.",
+        );
+        assert.deepEqual(
+          (yield* projections.listAssistantThreads()).map((thread) => thread.id),
+          [assistantId],
+        );
+      }),
+  );
+
   it.effect("refuses a limited command on a thread its user raised, and records nothing", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

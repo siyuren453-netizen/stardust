@@ -182,6 +182,8 @@ export interface EnvironmentThreadShell {
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
+  readonly assistantProfile?: OrchestrationV2ThreadShell["assistantSummary"];
+  readonly assistantReply?: { readonly text: string; readonly updatedAt: string };
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly pendingRequestCreatedAt?: string | null;
@@ -337,6 +339,15 @@ export function presentThreadShell(
     latestRun,
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
+    ...(thread.assistantSummary === undefined ? {} : { assistantProfile: thread.assistantSummary }),
+    ...(thread.assistantSummary === undefined || thread.latestVisibleMessage?.role !== "assistant"
+      ? {}
+      : {
+          assistantReply: {
+            text: thread.latestVisibleMessage.text,
+            updatedAt: iso(thread.latestVisibleMessage.updatedAt),
+          },
+        }),
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}

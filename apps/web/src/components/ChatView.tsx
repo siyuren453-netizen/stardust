@@ -4016,6 +4016,11 @@ export default function ChatView(props: ChatViewProps) {
                   footer={timelineFooter}
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
+                  assistantName={
+                    serverProjection?.thread.assistantProfile
+                      ? serverProjection.thread.title
+                      : undefined
+                  }
                   latestRun={activeActivityRun}
                   usageLimitRunId={usageLimitRunId}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}

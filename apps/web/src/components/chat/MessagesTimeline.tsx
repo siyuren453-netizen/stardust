@@ -335,6 +335,7 @@ interface MessagesTimelineProps {
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
+  assistantName?: string | undefined;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -438,6 +439,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
   runs: runsProp,
+  assistantName,
   anchorMessageId,
   onAnchorReady,
   onAnchorSizeChanged,
@@ -819,6 +821,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
+  const assistantNamesByRun = new Map(
+    runs.flatMap((run) =>
+      run.respondingAssistant ? [[run.id, run.respondingAssistant.name] as const] : [],
+    ),
+  );
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1164,6 +1171,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     workspaceRoot,
     skills,
     runs,
+    assistantName,
+    assistantNamesByRun,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,

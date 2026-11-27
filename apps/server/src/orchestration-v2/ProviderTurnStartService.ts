@@ -1,3 +1,4 @@
+import { buildAssistantContext } from "./assistantContext.ts";
 import { formatMemoryContext } from "../memory/memory.ts";
 import {
   classifyCodexManagedError,
@@ -7,6 +8,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  assistantMentionAtStart,
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
@@ -1132,8 +1134,8 @@ export const layer: Layer.Layer<
               ?.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (yield* (
               session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
-                session.hasPendingBackgroundWork ??
-                Effect.succeed(false)
+              session.hasPendingBackgroundWork ??
+              Effect.succeed(false)
             ))
           );
         },
@@ -1147,10 +1149,12 @@ export const layer: Layer.Layer<
       if (
         cutTurn !== undefined &&
         session.nativeTurnKept !== undefined &&
-        !(yield* session
-          .nativeTurnKept({ providerThread, nativeTurnId: cutTurn.nativeTurnId })
-          // As when the turn ends: an unknown answer resends the request rather than losing it.
-          .pipe(Effect.orElseSucceed(() => false)))
+        !(yield* (
+          session
+            .nativeTurnKept({ providerThread, nativeTurnId: cutTurn.nativeTurnId })
+            // As when the turn ends: an unknown answer resends the request rather than losing it.
+            .pipe(Effect.orElseSucceed(() => false))
+        ))
       ) {
         // Settle it as a Stop would: mark the request dropped and take back its inline context, so
         // this turn resends both. Starting again reads the settled state.
@@ -1222,10 +1226,25 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const assistant =
+        run.respondingAssistant ??
+        (projection.thread.assistantProfile === undefined
+          ? undefined
+          : {
+              name: projection.thread.title,
+              profile: projection.thread.assistantProfile,
+            });
+      const isButler = assistant?.profile.kind === "butler";
+      const specialists = isButler ? yield* projectionStore.listAssistantThreads() : [];
+      const assistantContext =
+        assistant === undefined ? "" : buildAssistantContext(assistant, specialists);
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
-          text: providerMessage.text,
+          text:
+            run.respondingAssistant === undefined
+              ? providerMessage.text
+              : (assistantMentionAtStart(providerMessage.text)?.message ?? providerMessage.text),
           records: providerMessage.context?.records ?? [],
         }),
       );
@@ -1800,7 +1819,7 @@ export const layer: Layer.Layer<
             !(yield* pendingSharingWork(providerThread)) &&
             (yield* (
               session.prepareCodexSharingRetry?.({ providerThread, beforeTurnId }) ??
-                Effect.succeed(false)
+              Effect.succeed(false)
             ));
           if (!sharingCompatibility) sharingRecovery = { ...sharingRecovery, mode: "fresh" };
         }
@@ -2415,7 +2434,17 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [memoryContext, delivery.context, sideChatContext, restartNote]
+          const turnAssistantContext =
+            compact || isProviderCommand(providerMessage) || turnInput.resume
+              ? ""
+              : assistantContext;
+          const context = [
+            turnAssistantContext,
+            memoryContext,
+            delivery.context,
+            sideChatContext,
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2519,7 +2548,7 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession =
-        carriesPendingContext || approvedMemoryContext !== ""
+        carriesPendingContext || approvedMemoryContext !== "" || assistantContext !== ""
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       const recoverCodexSharing = Effect.fn("ProviderTurnStartService.recoverCodexSharing")(
