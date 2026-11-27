@@ -6,14 +6,12 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import type { QuotaAccount } from "@t3tools/shared/usageLimits";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   OPEN_IN_SPLIT_EVENT,
   PANORAMIC_COLUMN_ORDER,
   buildPanoramicDashboard,
-  buildPanoramicQuotaSummary,
   classifyPanoramicThreadStatus,
   dispatchOpenInSplitEvent,
   formatCompactRelativeTime,
@@ -325,94 +323,6 @@ describe("panoramicDashboard.logic", () => {
     expect(result.columns.done[0]?.thread).toBe(parent);
     expect(result.columns.done[0]?.children).toEqual([]);
     expect(result.totalFilteredThreads).toBe(1);
-  });
-
-  it("summarizes multi-account quota windows sorted by tightest remaining percentage", () => {
-    const now = Date.parse("2026-11-27T12:00:00.000Z");
-    const accounts: QuotaAccount[] = [
-      {
-        id: "acc-codex",
-        driver: ProviderDriverKind.make("codex"),
-        label: "Codex",
-        alias: "1 · Plus",
-        title: "Codex 主号",
-        name: "Codex 主号",
-        connected: true,
-        failed: false,
-        instances: [],
-        limits: {
-          checkedAt: "2026-11-27T11:58:00.000Z",
-          windows: [
-            {
-              id: "weekly",
-              kind: "weekly",
-              label: "Weekly",
-              usedPercent: 30,
-              resetsAt: "2026-12-01T00:00:00.000Z",
-              windowDurationMins: 10080,
-            },
-            {
-              id: "session",
-              kind: "session",
-              label: "5h",
-              usedPercent: 88,
-              resetsAt: "2026-11-27T14:30:00.000Z",
-              windowDurationMins: 300,
-            },
-          ],
-        },
-      },
-      {
-        id: "acc-claude",
-        driver: ProviderDriverKind.make("claudeAgent"),
-        label: "Claude",
-        alias: "1 · Max",
-        title: "Claude",
-        name: "",
-        connected: true,
-        failed: false,
-        instances: [],
-        limits: {
-          checkedAt: "2026-11-27T11:59:00.000Z",
-          windows: [
-            {
-              id: "session",
-              kind: "session",
-              label: "5h",
-              usedPercent: 25,
-              resetsAt: "2026-11-27T15:00:00.000Z",
-              windowDurationMins: 300,
-            },
-          ],
-        },
-      },
-      {
-        id: "acc-unsupported",
-        driver: ProviderDriverKind.make("pi"),
-        label: "Pi",
-        alias: "1",
-        title: "Pi",
-        name: "",
-        connected: true,
-        failed: false,
-        instances: [],
-        limits: {
-          checkedAt: "2026-11-27T11:59:00.000Z",
-          windows: [],
-          unavailable: { reason: "unsupported", message: "none" },
-        },
-      },
-    ];
-
-    const summary = buildPanoramicQuotaSummary(accounts, now);
-    expect(summary.accountCount).toBe(2);
-    expect(summary.lowestRemaining).toBe(12);
-    expect(summary.tightAccountCount).toBe(1);
-    expect(summary.tone).toBe("danger");
-    expect(summary.accounts[0]?.id).toBe("acc-codex");
-    expect(summary.accounts[0]?.primaryWindow.kind).toBe("session");
-    expect(summary.accounts[0]?.weeklyWindow?.remainingPercent).toBe(70);
-    expect(summary.accounts[1]?.tone).toBe("healthy");
   });
 
   it("formats compact relative time and dispatches stardust:open-in-split event", () => {

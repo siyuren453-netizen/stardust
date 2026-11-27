@@ -1,20 +1,13 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
-import { AuthProvidersManageScope } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   AlertCircleIcon,
-  ArrowUpRightIcon,
   CheckCircle2Icon,
-  ChevronDownIcon,
-  GaugeIcon,
   LayersIcon,
   LayoutGridIcon,
   ListIcon,
   NetworkIcon,
-  RefreshCwIcon,
   SearchIcon,
   UsersIcon,
   XIcon,
@@ -26,7 +19,6 @@ import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/main
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -34,20 +26,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select";
-import { Separator } from "../components/ui/separator";
 import { SidebarInset } from "../components/ui/sidebar";
-import { barColor, PaceIcon } from "../components/usage/UsageLimits";
-import { createQuotaAccountsSelector } from "../components/usage/quotaTopbarModel";
-import { quotaWindowLabel } from "../components/usage/usageQuotaPresentation";
+import { QuotaTopbar } from "../components/usage/QuotaTopbar";
 import { isElectron } from "../env";
 import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { cn } from "../lib/utils";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShells } from "../state/entities";
-import { environmentPresentations } from "../state/presentation";
-import { serverEnvironment } from "../state/server";
-import { readEnvironmentScope } from "../state/session";
-import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { PanoramicRelationshipGraph } from "./PanoramicRelationshipGraph";
 import { PANORAMIC_COLUMN_META, PanoramicThreadCard } from "./PanoramicThreadCard";
@@ -56,10 +40,8 @@ import { useOverviewText } from "./i18n/overviewText";
 import {
   PANORAMIC_COLUMN_ORDER,
   buildPanoramicDashboard,
-  buildPanoramicQuotaSummary,
   dispatchOpenInSplitEvent,
   groupPanoramicRoots,
-  type PanoramicQuotaTone,
   type PanoramicViewMode,
 } from "./panoramicDashboard.logic";
 
@@ -67,12 +49,6 @@ type OverviewTab = "threads" | "swarm";
 
 const ALL_PROJECTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
-
-function quotaToneDotClass(tone: PanoramicQuotaTone): string {
-  if (tone === "danger") return "bg-destructive";
-  if (tone === "warning") return "bg-warning";
-  return "bg-success";
-}
 
 function requestSwarmBoards(input: {
   readonly abortRef: { current: AbortController | null };
@@ -116,249 +92,6 @@ function requestSwarmBoards(input: {
         }
       }
     });
-}
-
-function PanoramicQuotaBentoBar() {
-  const { t, locale } = useOverviewText();
-  const navigate = useNavigate();
-  const [selectAccounts] = useState(createQuotaAccountsSelector);
-  const accounts = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-    selectAccounts,
-  );
-  const [open, setOpen] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [refreshing, setRefreshing] = useState(false);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
-  });
-
-  const summary = buildPanoramicQuotaSummary(accounts, nowMs);
-  const previewAccounts = summary.accounts.slice(0, 2);
-
-  const handleRefresh = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    await Promise.all(
-      [...appAtomRegistry.get(environmentPresentations.presentationsWithProvidersAtom)].map(
-        ([environmentId, presentation]) => {
-          if (
-            presentation.connection.phase !== "connected" ||
-            !readEnvironmentScope(environmentId, AuthProvidersManageScope)
-          ) {
-            return;
-          }
-          return refreshUsageLimits(
-            environmentId,
-            () => refreshProviders({ environmentId, input: {} }),
-            false,
-          );
-        },
-      ),
-    )
-      .catch(() => undefined)
-      .finally(() => {
-        setNowMs(Date.now());
-        setRefreshing(false);
-      });
-  };
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (nextOpen) setNowMs(Date.now());
-      }}
-    >
-      {/* Layer 1: Compact remaining quota capsule */}
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={t("Quota overview")}
-            className="[-webkit-app-region:no-drag] hidden h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-card/75 px-2.5 text-xs whitespace-nowrap text-foreground transition-colors outline-none hover:border-border hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[4.5rem]/panoramic-quota:inline-flex"
-          >
-            {summary.accountCount > 0 ? (
-              <>
-                <span
-                  aria-hidden
-                  className={cn("size-1.5 shrink-0 rounded-full", quotaToneDotClass(summary.tone))}
-                />
-                <span className="hidden min-w-0 items-center gap-2 @min-[18rem]/panoramic-quota:inline-flex">
-                  {previewAccounts.map((account) => (
-                    <span
-                      key={account.id}
-                      className="inline-flex min-w-0 items-center gap-1 text-2xs tabular-nums"
-                    >
-                      <span className="max-w-20 truncate text-muted-foreground">
-                        {account.title}
-                      </span>
-                      <span className="shrink-0 font-medium text-foreground">
-                        {account.lowestRemaining}%
-                      </span>
-                    </span>
-                  ))}
-                  {summary.accountCount > previewAccounts.length ? (
-                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                      +{summary.accountCount - previewAccounts.length}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="inline-flex items-center gap-1 text-2xs font-medium tabular-nums @min-[18rem]/panoramic-quota:hidden">
-                  <span className="hidden @min-[10rem]/panoramic-quota:inline">
-                    {t("Account quota")}
-                  </span>
-                  <span>{summary.lowestRemaining}%</span>
-                </span>
-              </>
-            ) : (
-              <>
-                <GaugeIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="hidden text-2xs text-muted-foreground @min-[10rem]/panoramic-quota:inline">
-                  {t("Account quota")}
-                </span>
-              </>
-            )}
-            <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
-          </button>
-        }
-      />
-
-      {/* Layer 2: Multi-account Bento popover with 5h / weekly bars & reset countdown */}
-      <PopoverPopup side="bottom" align="end" width="lg" padding="compact">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <PopoverTitle>{t("Quota overview")}</PopoverTitle>
-            {summary.accountCount > 0 ? (
-              <Badge size="sm" variant="secondary">
-                {t("{count} accounts", { count: summary.accountCount })}
-              </Badge>
-            ) : null}
-            {summary.tightAccountCount > 0 ? (
-              <Badge size="sm" variant={summary.tone === "danger" ? "error" : "warning"}>
-                {t("Tight quota count", { count: summary.tightAccountCount })}
-              </Badge>
-            ) : null}
-          </div>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={refreshing}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCwIcon />
-            <span>{refreshing ? t("Refreshing quota") : t("Refresh quota")}</span>
-          </Button>
-        </div>
-
-        <div className="mt-2.5 flex max-h-80 flex-col gap-2 overflow-y-auto pr-0.5">
-          {summary.accounts.length === 0 ? (
-            <div className="rounded-lg border border-border/60 bg-muted/35 px-3 py-4 text-center">
-              <p className="text-xs font-medium text-foreground">{t("No quota data yet")}</p>
-              <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
-                {t("No quota data hint")}
-              </p>
-            </div>
-          ) : (
-            summary.accounts.map((account) => {
-              const color = barColor(account.driver);
-              return (
-                <div
-                  key={account.id}
-                  className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card/65 p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          quotaToneDotClass(account.tone),
-                        )}
-                      />
-                      <span className="truncate text-xs font-semibold text-foreground">
-                        {account.title}
-                      </span>
-                      {account.alias ? (
-                        <span className="truncate text-2xs text-muted-foreground">
-                          {account.alias}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!account.connected || account.failed ? (
-                        <Badge size="sm" variant="warning">
-                          {t("Stale reading")}
-                        </Badge>
-                      ) : null}
-                      <span className="text-xs font-semibold tabular-nums text-foreground">
-                        {t("{percent}% left", { percent: account.lowestRemaining })}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    {account.windows.slice(0, 3).map((window) => {
-                      const localizedLabel =
-                        window.kind === "session" && window.windowDurationMins === 300
-                          ? t("Session 5h window")
-                          : window.kind === "weekly" && /^(weekly|week)$/i.test(window.label)
-                            ? t("Weekly window")
-                            : quotaWindowLabel(window.label, locale === "zh-CN");
-                      return (
-                        <div key={window.id} className="flex flex-col gap-1">
-                          <div className="flex items-center justify-between gap-2 text-2xs">
-                            <span className="truncate text-muted-foreground">{localizedLabel}</span>
-                            <span className="flex shrink-0 items-center gap-1.5 tabular-nums text-muted-foreground">
-                              {window.pace ? <PaceIcon pace={window.pace} /> : null}
-                              <span className="font-medium text-foreground">
-                                {window.remainingPercent}%
-                              </span>
-                              <span>
-                                {window.resetsIn
-                                  ? t("Resets {when}", { when: window.resetsIn })
-                                  : t("No reset time")}
-                              </span>
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                            <div
-                              className="h-full rounded-full transition-[width] duration-200"
-                              style={{
-                                width: `${window.remainingPercent}%`,
-                                backgroundColor: color,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Layer 3: Direct link to full /usage page */}
-        <Separator className="my-2.5" />
-        <div className="flex items-center justify-end">
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => {
-              setOpen(false);
-              void navigate({ to: "/usage" });
-            }}
-          >
-            <span>{t("Open full usage page")}</span>
-            <ArrowUpRightIcon />
-          </Button>
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
 }
 
 export function PanoramicOverviewPage() {
@@ -568,9 +301,10 @@ export function PanoramicOverviewPage() {
               </button>
             </div>
           </div>
-
-          <div className="@container/panoramic-quota flex min-w-0 flex-1 justify-end">
-            <PanoramicQuotaBentoBar />
+          <div className="@container/quota-header flex min-w-0 flex-1 justify-end">
+            <div className="hidden min-w-0 max-w-full @min-[9rem]/quota-header:block">
+              <QuotaTopbar />
+            </div>
           </div>
         </WorkspacePageHeader>
 

@@ -15,6 +15,7 @@ import {
   quotaAccounts,
   createQuotaAccountsSelector,
   createQuotaTopbarSelector,
+  quotaBlockReason,
   quotaPins,
   quotaShownIds,
   quotaState,
@@ -239,17 +240,27 @@ describe("quota topbar data", () => {
           provider({
             usageLimits: {
               ...limits,
-              windows: hasWindows ? limits.windows : [],
+              windows: hasWindows
+                ? limits.windows.map((window) => ({ ...window, usedPercent: 100 }))
+                : [],
               access: { status: "creditsDepleted", checkedAt: limits.checkedAt },
             },
           }),
         ]),
       );
-      expect(account?.limits?.access?.status).toBe("creditsDepleted");
+      expect(quotaBlockReason(account?.limits)).toBe("Credits exhausted");
       expect(quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES)).toBeNull();
       expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, [account!])).toEqual([account!.id]);
     },
   );
+  it("does not offer a quota percentage when the account has a zero spending cap", () => {
+    const original = provider();
+    const [account] = quotaAccounts(
+      present([{ ...original, usageLimits: { ...original.usageLimits!, zeroSpendCap: true } }]),
+    );
+    expect(quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES)).toBeNull();
+    expect(quotaBlockReason(account?.limits)).toBe("Spending limit reached");
+  });
   it("ignores provider probes/catalogs but refreshes quota, account and connection changes", () => {
     const select = createQuotaAccountsSelector();
     const original = provider();
@@ -380,12 +391,24 @@ describe("quota topbar data", () => {
       ),
     ).toEqual(["gone", "a", "b", "c"]);
   });
-  it("shows automatic quotas when every saved pin is missing while preserving the saved choices", () => {
-    const accounts = quotaAccounts(present([provider()]));
-    const missing = { ...DEFAULT_QUOTA_PREFERENCES, pinsEdited: true, pins: ["gone"] };
-    expect(quotaPins(missing, accounts)).toEqual(["gone"]);
-    expect(quotaShownIds(missing, accounts, null).ids).toEqual([accounts[0]!.id]);
-    expect(quotaShownIds({ ...missing, pins: [] }, accounts, null).ids).toEqual([]);
+  it("shows only the saved Claude and Antigravity pins when no thread is open", () => {
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+    });
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+    });
+    const presentations = present([provider(), claude, antigravity]);
+    const codex = codexQuotaPool(presentations, null, undefined, now)!.account;
+    const nonCodex = quotaAccounts(presentations).filter(({ driver }) => driver !== "codex");
+    const accounts = [codex, ...nonCodex];
+    const pins = nonCodex.map(({ id }) => id);
+    const preferences = { ...DEFAULT_QUOTA_PREFERENCES, pinsEdited: true, pins };
+
+    expect(quotaShownIds(preferences, accounts, null)).toEqual({ ids: pins, followedId: null });
+    expect(quotaShownIds(preferences, [codex], null)).toEqual({ ids: [], followedId: null });
   });
   it("includes unreadable enabled channels and excludes disabled ones", () => {
     const accounts = quotaAccounts(
@@ -469,6 +492,17 @@ describe("quota topbar data", () => {
         ]),
       );
       expect(quotaShownIds(pinned, noQuota, on("claude-pro3")).followedId).toBeNull();
+      const restricted = {
+        ...pro3,
+        limits: {
+          ...pro3.limits!,
+          access: { status: "restricted" as const, checkedAt: pro3.limits!.checkedAt },
+        },
+      };
+      expect(quotaShownIds(pinned, [pro2, restricted], on("claude-pro3"))).toEqual({
+        ids: [pro2.id],
+        followedId: null,
+      });
     });
 
     it("gives each Claude login its own limits card instead of one averaged pool", () => {
@@ -497,7 +531,7 @@ describe("quota topbar data", () => {
 });
 
 describe("quota topbar order", () => {
-  it("puts the open thread's account first, then the most remaining quota, unreadable last", () => {
+  it("puts the usable followed account first and blocked accounts last", () => {
     const base = quotaAccounts(present([provider()]))[0]!;
     const withUsed = (id: string, used: number | null) => ({
       ...base,
@@ -508,10 +542,28 @@ describe("quota topbar order", () => {
           used === null ? [] : base.limits!.windows.map((w) => ({ ...w, usedPercent: used })),
       },
     });
-    const accounts = [withUsed("a", 90), withUsed("b", 20), withUsed("c", null), withUsed("d", 50)];
-    const order = (followed: string | null) =>
-      sortQuotaAccounts(accounts, DEFAULT_QUOTA_PREFERENCES, now, followed).map((a) => a.id);
-    expect(order(null)).toEqual(["b", "d", "a", "c"]);
-    expect(order("a")).toEqual(["a", "b", "d", "c"]);
+    const depleted = withUsed("depleted", 100);
+    const accounts = [
+      {
+        ...depleted,
+        limits: {
+          ...depleted.limits,
+          access: { status: "creditsDepleted" as const, checkedAt: depleted.limits.checkedAt },
+        },
+      },
+      withUsed("a", 90),
+      withUsed("b", 20),
+      withUsed("c", null),
+      withUsed("d", 50),
+    ];
+    const order = (followed: string | null, sortByRemaining = true) =>
+      sortQuotaAccounts(accounts, { ...DEFAULT_QUOTA_PREFERENCES, sortByRemaining }, now, followed)
+        .map(({ id }) => id);
+    expect(order(null)).toEqual(["b", "d", "a", "c", "depleted"]);
+    expect(order("a")).toEqual(["a", "b", "d", "c", "depleted"]);
+    expect(order("depleted")).toEqual(["b", "d", "a", "c", "depleted"]);
+    expect(order("depleted", false)).toEqual(["a", "b", "c", "d", "depleted"]);
+    expect(order(null, false)).toEqual(accounts.map(({ id }) => id));
+    expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, accounts)).toEqual(["a"]);
   });
 });

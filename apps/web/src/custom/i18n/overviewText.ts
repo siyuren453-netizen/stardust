@@ -52,24 +52,6 @@ const OVERVIEW_ZH_CN = {
   "No matching threads": "没有符合筛选条件的会话",
   "No matching threads hint": "试试清空搜索关键词或切换项目筛选。",
 
-  // Multi-account quota 3-layer bento bar
-  "Account quota": "多账号额度",
-  "Quota overview": "多账号额度总览",
-  "{percent}% left": "剩 {percent}%",
-  "{count} accounts": "{count} 个账号",
-  "Tight quota count": "{count} 个偏紧",
-  "Refresh quota": "刷新额度",
-  "Refreshing quota": "刷新中…",
-  "Open full usage page": "前往完整用量页",
-  "No quota data yet": "暂未读取到账号额度",
-  "No quota data hint":
-    "登录 Codex、Claude 或 Antigravity 后，这里会自动汇总各账号的 5 小时和周度余量。",
-  "Stale reading": "数据较旧",
-  "Session 5h window": "5 小时窗口",
-  "Weekly window": "周度窗口",
-  "Resets {when}": "{when}重置",
-  "No reset time": "未提供重置时间",
-
   // Swarm board view
   "Swarm boards list": "协作房间",
   "Swarm refresh": "手动刷新",
@@ -125,9 +107,6 @@ const OVERVIEW_EN_OVERRIDES: Partial<Record<OverviewCopyKey, string>> = {
   "Done column": "Done",
   "Error column": "Error",
   "Search threads placeholder": "Search thread title, project, model, or branch...",
-  "Tight quota count": "{count} tight",
-  "No quota data hint":
-    "Sign in to Codex, Claude, or Antigravity to view 5-hour and weekly remaining quota here.",
   "Auto refresh paused hint": "Pauses automatically when this tab or window is hidden",
   "No swarm boards hint":
     "Start a /swarm collaboration to inspect its goal, member wall, and live message stream here.",
