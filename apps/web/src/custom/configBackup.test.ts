@@ -15,6 +15,7 @@ import {
 } from "./configBackup";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
+import { SPLIT_WORKBENCH_STORAGE_KEY } from "./splitWorkbench";
 import {
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY,
@@ -91,6 +92,11 @@ describe("configBackup recursive sanitization", () => {
         mode: "machine",
         view: "bilingual",
         translateTitles: true,
+      }),
+      [SPLIT_WORKBENCH_STORAGE_KEY]: JSON.stringify({
+        layout: "two-col",
+        edgeGlowEnabled: true,
+        showCrossModelFooter: true,
       }),
       [THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY]: JSON.stringify({
         apiKey: "sk-live-never-export",

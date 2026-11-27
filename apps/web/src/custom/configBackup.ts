@@ -1,6 +1,7 @@
 import { vialTranslateText } from "./i18n/vialTranslateText";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
+import { SPLIT_WORKBENCH_STORAGE_KEY, reloadSplitWorkbenchFromStorage } from "./splitWorkbench";
 import {
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   reloadThoughtTranslatorConfigFromStorage,
@@ -15,6 +16,7 @@ export const BACKUP_CONFIG_KEYS = [
   CODEX_AUTO_SWITCH_STORAGE_KEY,
   MODEL_EFFORT_MEMORY_STORAGE_KEY,
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
+  SPLIT_WORKBENCH_STORAGE_KEY,
 ] as const;
 
 export type BackupConfigKey = (typeof BACKUP_CONFIG_KEYS)[number];
@@ -349,6 +351,9 @@ export function previewConfigBackupImport(
 function notifyLocalStorageSync(key: BackupConfigKey, newValue: string | null): void {
   if (key === THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY) {
     reloadThoughtTranslatorConfigFromStorage();
+  }
+  if (key === SPLIT_WORKBENCH_STORAGE_KEY) {
+    reloadSplitWorkbenchFromStorage();
   }
   if (typeof window === "undefined" || typeof StorageEvent === "undefined") {
     return;

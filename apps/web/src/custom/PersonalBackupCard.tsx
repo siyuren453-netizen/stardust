@@ -26,6 +26,7 @@ import {
 import { useVialTranslateText, type VialTranslateCopyKey } from "./i18n/vialTranslateText";
 import { PERSONAL_PREFERENCES_STORAGE_KEY } from "./personalPreferences";
 import { PET_PREFERENCES_STORAGE_KEY } from "./pet/petPreferences";
+import { SPLIT_WORKBENCH_STORAGE_KEY } from "./splitWorkbench";
 import { THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY } from "./thoughtTranslator";
 
 const CONFIG_KEY_LABELS: Record<BackupConfigKey, VialTranslateCopyKey> = {
@@ -34,6 +35,7 @@ const CONFIG_KEY_LABELS: Record<BackupConfigKey, VialTranslateCopyKey> = {
   [CODEX_AUTO_SWITCH_STORAGE_KEY]: "Config codex auto switch",
   [MODEL_EFFORT_MEMORY_STORAGE_KEY]: "Config model effort memory",
   [THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY]: "Config thought translator",
+  [SPLIT_WORKBENCH_STORAGE_KEY]: "Config split workbench",
 };
 
 const DIFF_STATUS_LABEL: Record<BackupKeyDiffStatus, VialTranslateCopyKey> = {

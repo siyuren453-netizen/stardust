@@ -12,6 +12,7 @@ import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 import { cn } from "~/lib/utils";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { SplitWorkbenchToolbarButton } from "../../custom/SplitWorkbenchToolbarButton";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -24,6 +25,7 @@ export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  showSplitWorkbenchControl?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -44,6 +46,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
+  showSplitWorkbenchControl = true,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -185,6 +188,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
+      {showSplitWorkbenchControl ? <SplitWorkbenchToolbarButton /> : null}
     </div>
   );
 });
@@ -229,7 +233,12 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showTerminalControl={false}
+        showRightPanelControl={false}
+        showSplitWorkbenchControl={false}
+      />
     </div>
   );
 }

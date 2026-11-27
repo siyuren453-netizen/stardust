@@ -230,7 +230,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-fixed-controls-top: var(--workspace-fullscreen-top-inset);
   padding-top: var(--workspace-fullscreen-top-inset);
 
-  > [data-slot="sidebar-inset"] {
+  > [data-slot="sidebar-inset"],
+  > [data-slot="split-workbench-host"],
+  > [data-slot="split-workbench-host"] [data-slot="sidebar-inset"] {
     height: 100%;
   }
 
@@ -1743,6 +1745,7 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 }
 
 html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+  background-color: var(--code-background);
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
 }
 
@@ -2407,6 +2410,12 @@ code {
 .chat-markdown pre::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: color-mix(in srgb, var(--contrast-border) 78%, transparent);
+}
+
+.chat-markdown-codeblock-header {
+  @variant dark {
+    background-color: color-mix(in oklab, var(--input) 32%, var(--background));
+  }
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {

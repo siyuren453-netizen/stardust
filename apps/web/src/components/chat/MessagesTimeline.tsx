@@ -15,7 +15,17 @@ import { useChatCanvas } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { deriveTimelineMinimapItems, type TimelineMinimapItem } from "./timelineMinimapItems";
+import { ConversationOutlineRail } from "../../custom/ConversationOutlineRail";
+import {
+  collapseHistoricalSteps,
+  collectAffectedDisclosureRowIds,
+  deriveTimelineStepsScope,
+  resolveStableCollapseAnchorKey,
+  resolveStepsToggleMode,
+  restoreCollapsedSteps,
+  type StepsDisclosureSnapshot,
+} from "../../custom/conversationOutline.logic";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -461,6 +471,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [expandedAttemptIds, setExpandedAttemptIds] = useState<ReadonlySet<RunAttemptId>>(
     () => listState.rememberedPosition?.disclosures?.attempts ?? new Set(),
   );
+  const [collapsedStepsSnapshot, setCollapsedStepsSnapshot] = useState<StepsDisclosureSnapshot<
+    RunId,
+    RunAttemptId
+  > | null>(null);
+  const [rowDisclosureEpochs, setRowDisclosureEpochs] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const [workEntryDisclosureVersion, setWorkEntryDisclosureVersion] = useState(0);
   // A list that opens on a thread with find open takes the opening step below,
   // so the restore runs and releases follow once for find.
   const [positionedThreadKey, setPositionedThreadKey] = useState<string | null>(() =>
@@ -477,6 +495,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
   const identityChanged = listState.identity !== listIdentityKey;
+  const activeCollapsedStepsSnapshot = identityChanged ? null : collapsedStepsSnapshot;
   const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey)
     : listState;
@@ -499,6 +518,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedRunIds(paintedExpandedRunIds);
     setExpandedWorkGroupIds(paintedExpandedWorkGroupIds);
     setExpandedAttemptIds(paintedExpandedAttemptIds);
+    setCollapsedStepsSnapshot(null);
+    setRowDisclosureEpochs(new Map());
+    setWorkEntryDisclosureVersion(0);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
@@ -582,6 +604,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`turn-fold:${runId}`);
+    setCollapsedStepsSnapshot(null);
     setExpandedRunIds((existing) => {
       const next = new Set(existing);
       if (next.has(runId)) {
@@ -597,6 +620,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       anchorKey,
       expandedWorkGroupIds.has(groupId) ? undefined : { contentKey: `${groupId}:details` },
     );
+    setCollapsedStepsSnapshot(null);
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
       if (next.has(groupId)) {
@@ -609,6 +633,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const onToggleAttemptFold = (attemptId: RunAttemptId) => {
     preserveDisclosurePosition(`attempt-fold:${attemptId}`);
+    setCollapsedStepsSnapshot(null);
     setExpandedAttemptIds((existing) => {
       const next = new Set(existing);
       if (next.has(attemptId)) {
@@ -1159,8 +1184,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
-    onToggleWorkEntry: (anchorKey, collapsed, entryId) =>
-      preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId }),
+    onToggleWorkEntry: (anchorKey, collapsed, entryId) => {
+      preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId });
+      setCollapsedStepsSnapshot(null);
+      setWorkEntryDisclosureVersion((version) => version + 1);
+    },
     onWorkEntryContentReady: (anchorKey, entryId) => {
       const pending = disclosureRevealRef.current;
       if (
@@ -1409,13 +1437,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent
+              row={item}
+              disclosureEpoch={rowDisclosureEpochs.get(item.id) ?? 0}
+            />
           </AudioPreviewUnmountContext>
         </div>
       </div>
     </TimelineRowCtx>
   );
-  const listExtraData = { identity: listIdentityKey, rowCount: rows.length, sharedState };
+  const listExtraData = {
+    identity: listIdentityKey,
+    rowCount: rows.length,
+    sharedState,
+    rowDisclosureEpochs,
+  };
   const timelineListFooter = (
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
@@ -1441,6 +1477,154 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const forwardMinimapWheel = (event: WheelEvent) => {
     const scrollNode = listRef.current?.getScrollableNode();
     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
+  };
+  const selectMinimapTurn = (item: TimelineMinimapItem) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index: item.rowIndex,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  const stepsScope = deriveTimelineStepsScope({
+    rows,
+    isWorking,
+    runningRunId,
+    expandedEntries: workGroupViewState.expandedEntries,
+    activeFindRunId,
+    activeFindAttemptId,
+    disclosureVersion: workEntryDisclosureVersion,
+  });
+  const stepsToggleMode = resolveStepsToggleMode({
+    threadKey: listIdentityKey,
+    hasVisibleExpanded: stepsScope.hasVisibleExpanded,
+    snapshot: activeCollapsedStepsSnapshot,
+  });
+  const syncRememberedDisclosures = (nextDisclosures: {
+    readonly runIds: ReadonlySet<RunId>;
+    readonly workGroupIds: ReadonlySet<string>;
+    readonly attemptIds: ReadonlySet<RunAttemptId>;
+  }) => {
+    const last = lastRememberedRef.current;
+    if (last && last.threadKey === listIdentityKey) {
+      const nextPosition = {
+        ...last.position,
+        disclosures: {
+          runs: nextDisclosures.runIds,
+          workGroups: nextDisclosures.workGroupIds,
+          attempts: nextDisclosures.attemptIds,
+          workGroupState: workGroupViewState,
+        },
+      };
+      lastRememberedRef.current = { ...last, position: nextPosition };
+      rememberTimelinePosition(
+        listIdentityKey,
+        nextPosition,
+        liveFollowEnabled && !anchoredEndSpace,
+      );
+    }
+  };
+  const handleCollapseHistoricalSteps = () => {
+    const result = collapseHistoricalSteps(
+      listIdentityKey,
+      {
+        runIds: paintedExpandedRunIds,
+        workGroupIds: paintedExpandedWorkGroupIds,
+        attemptIds: paintedExpandedAttemptIds,
+        entryIds: workGroupViewState.expandedEntries,
+      },
+      stepsScope.liveExclusions,
+    );
+    if (!result.changed) return;
+    const list = listRef.current;
+    disclosureRevealRef.current = null;
+    if (list && !(isWorking && list.getState().isFollowingEnd)) {
+      const state = list.getState();
+      const currentAnchor = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
+      const stableAnchorKey = resolveStableCollapseAnchorKey({
+        rows,
+        currentRowId: currentAnchor?.rowId ?? null,
+        collapsingRunIds: new Set(result.snapshot?.runIds ?? []),
+        collapsingAttemptIds: new Set(result.snapshot?.attemptIds ?? []),
+        collapsingWorkGroupIds: new Set(result.snapshot?.workGroupIds ?? []),
+      });
+      if (stableAnchorKey) {
+        list.cancelScroll();
+        list.anchorVisibleContent({ key: stableAnchorKey });
+      }
+    }
+    const affectedRowIds = collectAffectedDisclosureRowIds({
+      rows,
+      changedEntryIds: result.snapshot?.entryIds ?? [],
+    });
+    workGroupViewState.expandedEntries.clear();
+    for (const entryId of result.next.entryIds) {
+      workGroupViewState.expandedEntries.add(entryId);
+    }
+    setExpandedRunIds(result.next.runIds);
+    setExpandedWorkGroupIds(result.next.workGroupIds);
+    setExpandedAttemptIds(result.next.attemptIds);
+    setCollapsedStepsSnapshot(result.snapshot);
+    if (affectedRowIds.length > 0) {
+      setRowDisclosureEpochs((current) => {
+        const next = new Map(current);
+        for (const rowId of affectedRowIds) {
+          next.set(rowId, (next.get(rowId) ?? 0) + 1);
+        }
+        return next;
+      });
+    }
+    setWorkEntryDisclosureVersion((version) => version + 1);
+    syncRememberedDisclosures(result.next);
+  };
+  const handleRestoreCollapsedSteps = () => {
+    const restoredEntryIds = (activeCollapsedStepsSnapshot?.entryIds ?? []).filter(
+      (entryId) => !workGroupViewState.expandedEntries.has(entryId),
+    );
+    const result = restoreCollapsedSteps(
+      listIdentityKey,
+      {
+        runIds: paintedExpandedRunIds,
+        workGroupIds: paintedExpandedWorkGroupIds,
+        attemptIds: paintedExpandedAttemptIds,
+        entryIds: workGroupViewState.expandedEntries,
+      },
+      activeCollapsedStepsSnapshot,
+    );
+    if (!result.changed) return;
+    const list = listRef.current;
+    disclosureRevealRef.current = null;
+    if (list && !(isWorking && list.getState().isFollowingEnd)) {
+      const state = list.getState();
+      const currentAnchor = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
+      if (currentAnchor?.rowId) {
+        list.cancelScroll();
+        list.anchorVisibleContent({ key: currentAnchor.rowId });
+      }
+    }
+    const affectedRowIds = collectAffectedDisclosureRowIds({
+      rows,
+      changedEntryIds: restoredEntryIds,
+    });
+    workGroupViewState.expandedEntries.clear();
+    for (const entryId of result.next.entryIds) {
+      workGroupViewState.expandedEntries.add(entryId);
+    }
+    setExpandedRunIds(result.next.runIds);
+    setExpandedWorkGroupIds(result.next.workGroupIds);
+    setExpandedAttemptIds(result.next.attemptIds);
+    setCollapsedStepsSnapshot(null);
+    if (affectedRowIds.length > 0) {
+      setRowDisclosureEpochs((current) => {
+        const next = new Map(current);
+        for (const rowId of affectedRowIds) {
+          next.set(rowId, (next.get(rowId) ?? 0) + 1);
+        }
+        return next;
+      });
+    }
+    setWorkEntryDisclosureVersion((version) => version + 1);
+    syncRememberedDisclosures(result.next);
   };
   if (showsEmptyState) {
     if (hideEmptyPlaceholder) {
@@ -1548,14 +1732,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
               atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
-              onSelect={(item) => {
-                navigateTimeline();
-                void listRef.current?.scrollToIndex({
-                  index: item.rowIndex,
-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                });
-              }}
+              onSelect={selectMinimapTurn}
+            />
+            <ConversationOutlineRail
+              threadKey={listIdentityKey}
+              items={minimapItems}
+              currentIndex={minimapCurrentIndex}
+              atEnd={minimapAtEnd}
+              viewportElement={timelineViewportElement}
+              stepsToggleMode={stepsToggleMode}
+              onSelectTurn={selectMinimapTurn}
+              onCollapseSteps={handleCollapseHistoricalSteps}
+              onRestoreSteps={handleRestoreCollapsedSteps}
             />
           </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
@@ -1661,7 +1849,13 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  disclosureEpoch = 0,
+}: {
+  row: TimelineRow;
+  disclosureEpoch?: number;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1718,6 +1912,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         >
           {row.kind === "work" ? (
             <WorkGroupSection
+              key={disclosureEpoch === 0 ? row.id : `${row.id}:${disclosureEpoch}`}
               anchorKey={row.id}
               groupedEntries={row.groupedEntries}
               isExpandedToolGroup={row.isExpandedToolGroup}
@@ -1744,7 +1939,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
-      {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      {row.kind === "event" ? (
+        <V2EventTimelineRow
+          key={disclosureEpoch === 0 ? row.id : `${row.id}:${disclosureEpoch}`}
+          row={row}
+        />
+      ) : null}
     </div>
   );
 });

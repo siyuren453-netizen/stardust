@@ -1,0 +1,796 @@
+// @effect-diagnostics nodeBuiltinImport:off - bounded read-only file tail reads and lstat symlink guards require direct Node fs/path APIs.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import { ServerConfig } from "../config.ts";
+import { authenticateRawRouteWithScope } from "../http.ts";
+
+export const SWARM_BOARDS_PATH = "/api/custom/swarm-boards";
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 30;
+const DEFAULT_BOARD_TAIL = 40;
+const MAX_BOARD_TAIL = 100;
+const MAX_FILE_BYTES = 512 * 1024;
+const MAX_MESSAGE_TEXT_CHARS = 2_000;
+const MAX_RESPONSE_BYTES = 512 * 1024;
+const DEFAULT_CACHE_TTL_MS = 3_000;
+const MAX_CACHE_ENTRIES = 64;
+const MAX_PROFILES_PER_ROOT = 64;
+const MAX_BRAINS_PER_PROFILE = 500;
+const JSON_HEADERS = { "cache-control": "no-store" } as const;
+
+interface SwarmBoardGoal {
+  readonly title: string;
+  readonly line: string;
+}
+
+interface SwarmBoardTask {
+  readonly id: string;
+  readonly description: string;
+}
+
+interface SwarmBoardThreadGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly tasks: ReadonlyArray<string>;
+}
+
+export interface SwarmBoardMember {
+  readonly name: string;
+  readonly conversationId: string | null;
+  readonly role: string;
+  readonly model: string | null;
+  readonly phase: string;
+  readonly desiredState: string;
+  readonly killed: boolean;
+  readonly lastReadSeq: number;
+}
+
+export interface SwarmBoardMessage {
+  readonly seq: number;
+  readonly agent: string;
+  readonly text: string;
+  readonly time: string;
+  readonly kind: string | null;
+  readonly truncated?: boolean;
+}
+
+export interface SwarmBoardSummary {
+  readonly swarmId: string;
+  readonly conversationId: string;
+  readonly title: string;
+  readonly backend: string;
+  readonly createdAt: string | null;
+  readonly updatedAt: string;
+  readonly goal: SwarmBoardGoal | null;
+  readonly tasks: ReadonlyArray<SwarmBoardTask>;
+  readonly threads: ReadonlyArray<SwarmBoardThreadGroup>;
+  readonly members: ReadonlyArray<SwarmBoardMember>;
+  readonly messages: ReadonlyArray<SwarmBoardMessage>;
+  readonly counts: {
+    readonly totalMembers: number;
+    readonly activeMembers: number;
+    readonly runningMembers: number;
+    readonly waitingMembers: number;
+    readonly killedMembers: number;
+    readonly messageCount: number;
+    readonly lastSeq: number;
+  };
+  readonly truncatedBoard: boolean;
+  readonly hasPlan: boolean;
+}
+
+export interface SwarmBoardsResponse {
+  readonly scannedAt: string;
+  readonly boards: ReadonlyArray<SwarmBoardSummary>;
+  readonly truncated: boolean;
+}
+
+interface ScanSwarmBoardsOptions {
+  readonly limit?: number | undefined;
+  readonly boardTail?: number | undefined;
+  readonly nowMs?: number | undefined;
+}
+
+function clampInteger(raw: string | null, fallback: number, min: number, max: number): number {
+  if (raw === null || raw.trim().length === 0) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function normalizeLimit(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_LIMIT;
+  return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(value)));
+}
+
+function normalizeBoardTail(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_BOARD_TAIL;
+  return Math.max(0, Math.min(MAX_BOARD_TAIL, Math.trunc(value)));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readNonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function truncateMessageText(raw: string): {
+  readonly text: string;
+  readonly truncated: boolean;
+} {
+  if (raw.length <= MAX_MESSAGE_TEXT_CHARS) {
+    return { text: raw, truncated: false };
+  }
+  let cut = MAX_MESSAGE_TEXT_CHARS - 1;
+  const lastCodeUnit = raw.charCodeAt(cut - 1);
+  if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+    cut -= 1;
+  }
+  return { text: `${raw.slice(0, cut)}…`, truncated: true };
+}
+
+function isPathInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
+  const relative = NodePath.relative(rootRealPath, candidateRealPath);
+  return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
+}
+
+async function statRealDirectory(dirPath: string): Promise<boolean> {
+  try {
+    const stat = await NodeFSP.lstat(dirPath);
+    return !stat.isSymbolicLink() && stat.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function readDirNamesBounded(dirPath: string, maxEntries: number): Promise<string[]> {
+  try {
+    const entries = await NodeFSP.readdir(dirPath, { withFileTypes: true });
+    const names: string[] = [];
+    for (const entry of entries) {
+      if (names.length >= maxEntries) break;
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      names.push(entry.name);
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
+async function readRealJsonFile(
+  filePath: string,
+  rootRealPath: string,
+): Promise<{ readonly data: unknown; readonly mtimeMs: number } | null> {
+  let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
+  try {
+    stat = await NodeFSP.lstat(filePath);
+  } catch {
+    return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > MAX_FILE_BYTES) {
+    return null;
+  }
+
+  let realFile: string;
+  try {
+    realFile = await NodeFSP.realpath(filePath);
+  } catch {
+    return null;
+  }
+  if (!isPathInsideRoot(rootRealPath, realFile)) {
+    return null;
+  }
+
+  let handle: NodeFSP.FileHandle | null = null;
+  try {
+    handle = await NodeFSP.open(realFile, "r");
+    const length = Math.min(stat.size, MAX_FILE_BYTES);
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, 0);
+    const raw = buffer.subarray(0, bytesRead).toString("utf8");
+    const data: unknown = JSON.parse(raw);
+    return { data, mtimeMs: stat.mtimeMs };
+  } catch {
+    return null;
+  } finally {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
+async function readBoardTail(
+  filePath: string,
+  rootRealPath: string,
+  boardTail: number,
+): Promise<{
+  readonly messages: ReadonlyArray<SwarmBoardMessage>;
+  readonly totalParsedCount: number;
+  readonly lastSeq: number;
+  readonly truncated: boolean;
+  readonly mtimeMs: number;
+} | null> {
+  let stat: Awaited<ReturnType<typeof NodeFSP.lstat>>;
+  try {
+    stat = await NodeFSP.lstat(filePath);
+  } catch {
+    return null;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return null;
+  }
+
+  let realFile: string;
+  try {
+    realFile = await NodeFSP.realpath(filePath);
+  } catch {
+    return null;
+  }
+  if (!isPathInsideRoot(rootRealPath, realFile)) {
+    return null;
+  }
+
+  let handle: NodeFSP.FileHandle | null = null;
+  try {
+    handle = await NodeFSP.open(realFile, "r");
+    const readFromTail = stat.size > MAX_FILE_BYTES;
+    const length = readFromTail ? MAX_FILE_BYTES : stat.size;
+    const startOffset = readFromTail ? stat.size - length : 0;
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, startOffset);
+    let raw = buffer.subarray(0, bytesRead).toString("utf8");
+    if (readFromTail) {
+      // Drop the potentially split leading line when slicing from the tail of a large file.
+      const firstNewline = raw.indexOf("\n");
+      raw = firstNewline >= 0 ? raw.slice(firstNewline + 1) : "";
+    }
+
+    const parsedMessages: SwarmBoardMessage[] = [];
+    let lastSeq = 0;
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.length === 0) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      if (!isRecord(parsed)) continue;
+      const seq =
+        typeof parsed.seq === "number" && Number.isFinite(parsed.seq) ? Math.trunc(parsed.seq) : 0;
+      const agent = readNonEmptyString(parsed.agent) ?? "unknown";
+      const rawText = typeof parsed.text === "string" ? parsed.text : "";
+      const { text, truncated: textTruncated } = truncateMessageText(rawText);
+      const time = readNonEmptyString(parsed.time) ?? "";
+      const kind = readNonEmptyString(parsed.kind);
+      if (seq > lastSeq) lastSeq = seq;
+      parsedMessages.push(
+        textTruncated
+          ? { seq, agent, text, time, kind, truncated: true }
+          : { seq, agent, text, time, kind },
+      );
+    }
+
+    const sliced = boardTail === 0 ? [] : parsedMessages.slice(-boardTail);
+    return {
+      messages: sliced,
+      totalParsedCount: parsedMessages.length,
+      lastSeq,
+      truncated: readFromTail || parsedMessages.length > boardTail,
+      mtimeMs: stat.mtimeMs,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (handle !== null) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
+function parsePlan(raw: unknown): {
+  readonly goal: SwarmBoardGoal | null;
+  readonly tasks: ReadonlyArray<SwarmBoardTask>;
+  readonly threads: ReadonlyArray<SwarmBoardThreadGroup>;
+} {
+  if (!isRecord(raw)) {
+    return { goal: null, tasks: [], threads: [] };
+  }
+
+  let goal: SwarmBoardGoal | null = null;
+  if (isRecord(raw.goal)) {
+    const title = readNonEmptyString(raw.goal.title) ?? "";
+    const line = readNonEmptyString(raw.goal.line) ?? "";
+    if (title.length > 0 || line.length > 0) {
+      goal = { title, line };
+    }
+  }
+
+  const tasks: SwarmBoardTask[] = [];
+  if (isRecord(raw.tasks)) {
+    for (const [id, value] of Object.entries(raw.tasks)) {
+      if (typeof value === "string") {
+        tasks.push({ id, description: value.trim() });
+      } else if (isRecord(value)) {
+        const desc =
+          readNonEmptyString(value.description) ??
+          readNonEmptyString(value.title) ??
+          readNonEmptyString(value.summary) ??
+          "";
+        tasks.push({ id, description: desc });
+      }
+    }
+  } else if (Array.isArray(raw.tasks)) {
+    for (const item of raw.tasks) {
+      if (!isRecord(item)) continue;
+      const id = readNonEmptyString(item.id) ?? readNonEmptyString(item.name);
+      if (!id) continue;
+      const description =
+        readNonEmptyString(item.description) ?? readNonEmptyString(item.title) ?? "";
+      tasks.push({ id, description });
+    }
+  }
+
+  const threads: SwarmBoardThreadGroup[] = [];
+  if (Array.isArray(raw.threads)) {
+    for (const entry of raw.threads) {
+      if (!isRecord(entry)) continue;
+      const id = readNonEmptyString(entry.id) ?? `group-${threads.length + 1}`;
+      const title = readNonEmptyString(entry.title) ?? id;
+      const groupGoal = readNonEmptyString(entry.goal) ?? "";
+      const groupTasks = Array.isArray(entry.tasks)
+        ? entry.tasks.filter((task): task is string => typeof task === "string" && task.length > 0)
+        : [];
+      threads.push({ id, title, goal: groupGoal, tasks: groupTasks });
+    }
+  }
+
+  return { goal, tasks, threads };
+}
+
+function memberSortRank(member: SwarmBoardMember): number {
+  if (member.role === "coordinator" && !member.killed) return 0;
+  if (!member.killed && member.phase.toUpperCase() === "RUNNING") return 1;
+  if (!member.killed && member.phase.toUpperCase() === "WAITING") return 2;
+  if (!member.killed) return 3;
+  return 4;
+}
+
+function parseMembers(raw: unknown): {
+  readonly title: string | null;
+  readonly members: ReadonlyArray<SwarmBoardMember>;
+} {
+  if (!isRecord(raw)) {
+    return { title: null, members: [] };
+  }
+  const title = readNonEmptyString(raw.title);
+  const members: SwarmBoardMember[] = [];
+  if (isRecord(raw.members)) {
+    for (const [name, entry] of Object.entries(raw.members)) {
+      if (!isRecord(entry)) continue;
+      const phase = readNonEmptyString(entry.phase)?.toUpperCase() ?? "UNKNOWN";
+      const desiredState = readNonEmptyString(entry.desired_state)?.toUpperCase() ?? phase;
+      const killed = entry.killed === true || phase === "KILLED";
+      const model =
+        readNonEmptyString(entry.applied_model) ??
+        readNonEmptyString(entry.model) ??
+        readNonEmptyString(entry.desired_model);
+      const lastReadSeq =
+        typeof entry.last_read_seq === "number" && Number.isFinite(entry.last_read_seq)
+          ? Math.max(0, Math.trunc(entry.last_read_seq))
+          : 0;
+      members.push({
+        name,
+        conversationId: readNonEmptyString(entry.conversation_id),
+        role: readNonEmptyString(entry.role) ?? "worker",
+        model,
+        phase,
+        desiredState,
+        killed,
+        lastReadSeq,
+      });
+    }
+  }
+  members.sort(
+    (left, right) =>
+      memberSortRank(left) - memberSortRank(right) || left.name.localeCompare(right.name),
+  );
+  return { title, members };
+}
+
+async function readSingleSwarmDir(input: {
+  readonly swarmDir: string;
+  readonly brainId: string;
+  readonly rootRealPath: string;
+  readonly boardTail: number;
+  readonly fallbackNowMs: number;
+}): Promise<{ readonly summary: SwarmBoardSummary; readonly updatedAtMs: number } | null> {
+  if (!(await statRealDirectory(input.swarmDir))) {
+    return null;
+  }
+  let swarmRealPath: string;
+  try {
+    swarmRealPath = await NodeFSP.realpath(input.swarmDir);
+  } catch {
+    return null;
+  }
+  if (!isPathInsideRoot(input.rootRealPath, swarmRealPath)) {
+    return null;
+  }
+
+  const [swarmFile, planFile, membersFile, boardFile] = await Promise.all([
+    readRealJsonFile(NodePath.join(swarmRealPath, "swarm.json"), input.rootRealPath),
+    readRealJsonFile(NodePath.join(swarmRealPath, "plan.json"), input.rootRealPath),
+    readRealJsonFile(NodePath.join(swarmRealPath, "members.json"), input.rootRealPath),
+    readBoardTail(NodePath.join(swarmRealPath, "board.jsonl"), input.rootRealPath, input.boardTail),
+  ]);
+
+  if (swarmFile === null && planFile === null && membersFile === null && boardFile === null) {
+    return null;
+  }
+
+  const swarmRecord = swarmFile && isRecord(swarmFile.data) ? swarmFile.data : null;
+  const swarmId = readNonEmptyString(swarmRecord?.swarm_id) ?? input.brainId;
+  const backend = readNonEmptyString(swarmRecord?.backend) ?? "local";
+  const createdAt = readNonEmptyString(swarmRecord?.created_at);
+  const parsedPlan = parsePlan(planFile?.data);
+  const parsedMembers = parseMembers(membersFile?.data);
+
+  const mtimeCandidates = [
+    swarmFile?.mtimeMs,
+    planFile?.mtimeMs,
+    membersFile?.mtimeMs,
+    boardFile?.mtimeMs,
+    createdAt ? Date.parse(createdAt) : Number.NaN,
+  ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const updatedAtMs =
+    mtimeCandidates.length > 0 ? Math.max(...mtimeCandidates) : input.fallbackNowMs;
+
+  let activeMembers = 0;
+  let runningMembers = 0;
+  let waitingMembers = 0;
+  let killedMembers = 0;
+  let maxMemberSeq = 0;
+  for (const member of parsedMembers.members) {
+    if (member.lastReadSeq > maxMemberSeq) maxMemberSeq = member.lastReadSeq;
+    if (member.killed) {
+      killedMembers += 1;
+    } else {
+      activeMembers += 1;
+      if (member.phase === "RUNNING") {
+        runningMembers += 1;
+      } else if (member.phase === "WAITING") {
+        waitingMembers += 1;
+      }
+    }
+  }
+
+  const title = parsedMembers.title ?? parsedPlan.goal?.title ?? swarmId;
+  const messages = boardFile?.messages ?? [];
+  const lastSeq = Math.max(boardFile?.lastSeq ?? 0, maxMemberSeq);
+
+  return {
+    updatedAtMs,
+    summary: {
+      swarmId,
+      conversationId: input.brainId,
+      title,
+      backend,
+      createdAt,
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(updatedAtMs)),
+      goal: parsedPlan.goal,
+      tasks: parsedPlan.tasks,
+      threads: parsedPlan.threads,
+      members: parsedMembers.members,
+      messages,
+      counts: {
+        totalMembers: parsedMembers.members.length,
+        activeMembers,
+        runningMembers,
+        waitingMembers,
+        killedMembers,
+        messageCount: boardFile?.totalParsedCount ?? 0,
+        lastSeq,
+      },
+      truncatedBoard: boardFile?.truncated ?? false,
+      hasPlan: planFile !== null,
+    },
+  };
+}
+
+function isAntigravityProviderRootPath(resolvedPath: string): boolean {
+  return (
+    NodePath.basename(resolvedPath).toLowerCase() === "antigravity" &&
+    NodePath.basename(NodePath.dirname(resolvedPath)).toLowerCase() === "providers"
+  );
+}
+
+async function resolveAntigravityProviderRoots(
+  rawRoots: ReadonlyArray<string>,
+): Promise<readonly string[]> {
+  const candidates = new Set<string>();
+  const resolvedRoots = new Set<string>();
+
+  for (const rawRoot of rawRoots) {
+    const trimmed = rawRoot.trim();
+    if (trimmed.length === 0) continue;
+    const resolved = NodePath.resolve(trimmed);
+    if (isAntigravityProviderRootPath(resolved)) {
+      candidates.add(resolved);
+    } else {
+      candidates.add(NodePath.join(resolved, "providers", "antigravity"));
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (!(await statRealDirectory(candidate))) continue;
+    try {
+      const realCandidate = await NodeFSP.realpath(candidate);
+      resolvedRoots.add(realCandidate);
+    } catch {
+      continue;
+    }
+  }
+
+  return [...resolvedRoots];
+}
+
+function applyResponseByteBudget(input: {
+  readonly scannedAt: string;
+  readonly orderedBoards: ReadonlyArray<SwarmBoardSummary>;
+  readonly maxBytes: number;
+}): SwarmBoardsResponse {
+  // Measure shell with truncated:false (1 byte longer than truncated:true) as a conservative floor.
+  let usedBytes = Buffer.byteLength(
+    JSON.stringify({ scannedAt: input.scannedAt, boards: [], truncated: false }),
+    "utf8",
+  );
+  const boards: SwarmBoardSummary[] = [];
+  let truncated = false;
+
+  for (const board of input.orderedBoards) {
+    const separatorBytes = boards.length > 0 ? 1 : 0;
+    const fullBoardBytes = Buffer.byteLength(JSON.stringify(board), "utf8");
+    if (usedBytes + separatorBytes + fullBoardBytes <= input.maxBytes) {
+      boards.push(board);
+      usedBytes += separatorBytes + fullBoardBytes;
+      continue;
+    }
+
+    truncated = true;
+    const emptyMessagesBoard: SwarmBoardSummary = {
+      ...board,
+      messages: [],
+      truncatedBoard: board.truncatedBoard || board.messages.length > 0,
+    };
+    const skeletonBytes = Buffer.byteLength(JSON.stringify(emptyMessagesBoard), "utf8");
+    if (usedBytes + separatorBytes + skeletonBytes > input.maxBytes) {
+      break;
+    }
+
+    let remainingMessageBytes = input.maxBytes - usedBytes - separatorBytes - skeletonBytes;
+    const keptMessagesReversed: SwarmBoardMessage[] = [];
+    for (let index = board.messages.length - 1; index >= 0; index -= 1) {
+      const message = board.messages[index]!;
+      const messageBytes = Buffer.byteLength(JSON.stringify(message), "utf8");
+      const messageSeparatorBytes = keptMessagesReversed.length > 0 ? 1 : 0;
+      if (messageBytes + messageSeparatorBytes > remainingMessageBytes) {
+        break;
+      }
+      keptMessagesReversed.push(message);
+      remainingMessageBytes -= messageBytes + messageSeparatorBytes;
+    }
+    keptMessagesReversed.reverse();
+    boards.push({
+      ...emptyMessagesBoard,
+      messages: keptMessagesReversed,
+    });
+    break;
+  }
+
+  return {
+    scannedAt: input.scannedAt,
+    boards,
+    truncated,
+  };
+}
+
+export async function scanSwarmBoards(
+  roots: ReadonlyArray<string>,
+  options: ScanSwarmBoardsOptions = {},
+): Promise<SwarmBoardsResponse> {
+  const limit = normalizeLimit(options.limit);
+  const boardTail = normalizeBoardTail(options.boardTail);
+  const nowMs = options.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const providerRoots = await resolveAntigravityProviderRoots(roots);
+
+  const bySwarmId = new Map<
+    string,
+    { readonly summary: SwarmBoardSummary; readonly updatedAtMs: number }
+  >();
+
+  for (const providerRoot of providerRoots) {
+    const profiles = await readDirNamesBounded(providerRoot, MAX_PROFILES_PER_ROOT);
+    for (const profile of profiles) {
+      const profileDir = NodePath.join(providerRoot, profile);
+      const acpDir = NodePath.join(profileDir, "antigravity-acp");
+      if (!(await statRealDirectory(acpDir))) continue;
+      const brainRoot = NodePath.join(acpDir, "brain");
+      if (!(await statRealDirectory(brainRoot))) continue;
+
+      const brainIds = await readDirNamesBounded(brainRoot, MAX_BRAINS_PER_PROFILE);
+      for (const brainId of brainIds) {
+        const sysGenDir = NodePath.join(brainRoot, brainId, ".system_generated");
+        if (!(await statRealDirectory(sysGenDir))) continue;
+        const swarmDir = NodePath.join(sysGenDir, "swarm");
+        const parsed = await readSingleSwarmDir({
+          swarmDir,
+          brainId,
+          rootRealPath: providerRoot,
+          boardTail,
+          fallbackNowMs: nowMs,
+        });
+        if (parsed === null) continue;
+        const existing = bySwarmId.get(parsed.summary.swarmId);
+        if (!existing || parsed.updatedAtMs > existing.updatedAtMs) {
+          bySwarmId.set(parsed.summary.swarmId, parsed);
+        }
+      }
+    }
+  }
+
+  const ordered = [...bySwarmId.values()]
+    .toSorted(
+      (left, right) =>
+        right.updatedAtMs - left.updatedAtMs ||
+        left.summary.swarmId.localeCompare(right.summary.swarmId),
+    )
+    .slice(0, limit)
+    .map((entry) => entry.summary);
+
+  return applyResponseByteBudget({
+    scannedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+    orderedBoards: ordered,
+    maxBytes: MAX_RESPONSE_BYTES,
+  });
+}
+
+function resolveDefaultScanRootsFromStateDir(stateDir: string): readonly string[] {
+  return [NodePath.join(NodePath.resolve(stateDir), "providers", "antigravity")];
+}
+
+class SwarmScanError {
+  readonly _tag = "SwarmScanError";
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    this.cause = cause;
+  }
+}
+
+interface SwarmBoardCacheEntry {
+  readonly cachedAtMs: number;
+  readonly payload: SwarmBoardsResponse;
+}
+
+function buildSwarmBoardCacheKey(
+  roots: ReadonlyArray<string>,
+  limit: number,
+  boardTail: number,
+): string {
+  return `${limit}\u0000${boardTail}\u0000${roots.join("\u0000")}`;
+}
+
+function jsonError(status: number, error: string, code: string) {
+  return HttpServerResponse.jsonUnsafe({ error, code }, { status, headers: JSON_HEADERS });
+}
+
+export function createSwarmBoardRouteLayer(options?: {
+  readonly scanRoots?: ReadonlyArray<string> | undefined;
+  readonly cacheTtlMs?: number | undefined;
+  readonly scanBoards?: typeof scanSwarmBoards | undefined;
+}) {
+  const cacheTtlMs =
+    typeof options?.cacheTtlMs === "number" && Number.isFinite(options.cacheTtlMs)
+      ? Math.max(0, Math.trunc(options.cacheTtlMs))
+      : DEFAULT_CACHE_TTL_MS;
+  const runScan = options?.scanBoards ?? scanSwarmBoards;
+  const cache = new Map<string, SwarmBoardCacheEntry>();
+
+  return HttpRouter.add(
+    "GET",
+    SWARM_BOARDS_PATH,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const parsedUrl = new URL(request.url, "http://127.0.0.1");
+      const limit = clampInteger(parsedUrl.searchParams.get("limit"), DEFAULT_LIMIT, 1, MAX_LIMIT);
+      const boardTail = clampInteger(
+        parsedUrl.searchParams.get("boardTail"),
+        DEFAULT_BOARD_TAIL,
+        0,
+        MAX_BOARD_TAIL,
+      );
+      const refreshParam = parsedUrl.searchParams.get("refresh")?.trim().toLowerCase();
+      const bypassCache = refreshParam === "1" || refreshParam === "true";
+
+      let roots: readonly string[];
+      if (options?.scanRoots !== undefined) {
+        roots = options.scanRoots;
+      } else {
+        const configOption = yield* Effect.serviceOption(ServerConfig);
+        roots = Option.isSome(configOption)
+          ? resolveDefaultScanRootsFromStateDir(configOption.value.stateDir)
+          : [];
+      }
+
+      const nowMs = yield* Clock.currentTimeMillis;
+      const cacheKey = buildSwarmBoardCacheKey(roots, limit, boardTail);
+
+      if (cacheTtlMs > 0 && !bypassCache) {
+        const cached = cache.get(cacheKey);
+        if (
+          cached !== undefined &&
+          nowMs >= cached.cachedAtMs &&
+          nowMs - cached.cachedAtMs < cacheTtlMs
+        ) {
+          return HttpServerResponse.jsonUnsafe(cached.payload, {
+            status: 200,
+            headers: JSON_HEADERS,
+          });
+        }
+      }
+
+      const payload = yield* Effect.tryPromise({
+        try: () => runScan(roots, { limit, boardTail, nowMs }),
+        catch: (cause) => new SwarmScanError(cause),
+      });
+
+      if (cacheTtlMs > 0) {
+        for (const [key, entry] of cache) {
+          if (nowMs < entry.cachedAtMs || nowMs - entry.cachedAtMs >= cacheTtlMs) {
+            cache.delete(key);
+          }
+        }
+        cache.delete(cacheKey);
+        cache.set(cacheKey, { cachedAtMs: nowMs, payload });
+        while (cache.size > MAX_CACHE_ENTRIES) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey === undefined) break;
+          cache.delete(oldestKey);
+        }
+      }
+
+      return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: JSON_HEADERS });
+    }).pipe(
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: () =>
+          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+        EnvironmentScopeRequiredError: () =>
+          Effect.succeed(
+            jsonError(403, "Missing required orchestration:read permission.", "forbidden"),
+          ),
+      }),
+      Effect.orElseSucceed(() =>
+        jsonError(500, "Unexpected error while scanning swarm boards.", "internal_error"),
+      ),
+    ),
+  );
+}
+
+export const layerSwarmBoardRoute = createSwarmBoardRouteLayer();

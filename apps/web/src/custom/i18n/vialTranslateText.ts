@@ -135,6 +135,7 @@ const VIAL_TRANSLATE_ZH_CN = {
   "Config codex auto switch": "Codex 额度自动切换规则",
   "Config model effort memory": "模型思考强度记忆",
   "Config thought translator": "思考过程翻译配置",
+  "Config split workbench": "分屏工作台与边光偏好",
 } as const satisfies Record<string, string>;
 
 export type VialTranslateCopyKey = keyof typeof VIAL_TRANSLATE_ZH_CN;
@@ -157,6 +158,7 @@ const VIAL_TRANSLATE_EN_OVERRIDES: Partial<Record<VialTranslateCopyKey, string>>
   "Config codex auto switch": "Codex auto-switch rules",
   "Config model effort memory": "Model effort memory",
   "Config thought translator": "Thought translator settings",
+  "Config split workbench": "Split workbench & edge glow",
 };
 
 function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {

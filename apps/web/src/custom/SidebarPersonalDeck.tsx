@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useRouter } from "@tanstack/react-router";
-import { BookmarkIcon, FilterIcon, XIcon } from "lucide-react";
+import { useLocation, useRouter } from "@tanstack/react-router";
+import { BookmarkIcon, FilterIcon, LayoutGridIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useProjects, useQuietThreadShells } from "../state/entities";
@@ -9,9 +9,11 @@ import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
 import { Separator } from "../components/ui/separator";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
 import { Switch } from "../components/ui/switch";
 import { useCustomText } from "./i18n/customText";
+import { useOverviewText } from "./i18n/overviewText";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
 import {
   summarizePersonalActiveThreads,
@@ -34,10 +36,14 @@ function statusTextClassName(kind: PersonalThreadStatusKind): string {
 
 export function SidebarPersonalDeck() {
   const t = useCustomText();
+  const { t: overviewT } = useOverviewText();
   const { showSidebarQuickBar, activeOnlyFilter } = usePersonalPreferences();
   const threads = useQuietThreadShells();
   const projects = useProjects();
   const router = useRouter();
+  const isOnOverview = useLocation({
+    select: (location) => location.pathname === "/overview",
+  });
   const { isMobile, setOpenMobile } = useSidebar();
   const [overviewOpen, setOverviewOpen] = useState(false);
 
@@ -90,7 +96,10 @@ export function SidebarPersonalDeck() {
   ].filter((part): part is string => part !== null);
 
   return (
-    <div className="mt-1.5 flex items-center gap-1" data-slot="sidebar-personal-deck">
+    <div
+      className="@container/deck mt-1.5 flex items-center gap-1"
+      data-slot="sidebar-personal-deck"
+    >
       <Popover open={overviewOpen} onOpenChange={setOverviewOpen}>
         <PopoverTrigger
           render={
@@ -216,6 +225,31 @@ export function SidebarPersonalDeck() {
         </PopoverPopup>
       </Popover>
 
+      <SharedTooltipTrigger
+        label={overviewT("Panoramic overview")}
+        side="bottom"
+        render={
+          <button
+            type="button"
+            aria-label={overviewT("Panoramic overview")}
+            aria-current={isOnOverview ? "page" : undefined}
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              void router.navigate({ href: "/overview" });
+            }}
+            className={cn(
+              "flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              isOnOverview
+                ? "border-sidebar-border bg-sidebar-row-selected text-sidebar-foreground"
+                : "border-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+            )}
+          />
+        }
+      >
+        <LayoutGridIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
+        <span className="hidden @[15rem]/deck:inline">{overviewT("Overview")}</span>
+      </SharedTooltipTrigger>
+
       <QuickPromptsPopover
         side="right"
         align="start"
@@ -223,7 +257,7 @@ export function SidebarPersonalDeck() {
           <button
             type="button"
             aria-label={t("Quick prompts")}
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent px-2 text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <BookmarkIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
             <span>{t("Prompts")}</span>

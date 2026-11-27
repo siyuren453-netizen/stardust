@@ -1,0 +1,620 @@
+// @effect-diagnostics nodeBuiltinImport:off - filesystem fixture setup for read-only swarm scanner tests.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import {
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
+import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { ServerConfig } from "../config.ts";
+import {
+  SWARM_BOARDS_PATH,
+  createSwarmBoardRouteLayer,
+  scanSwarmBoards,
+  type SwarmBoardMember,
+  type SwarmBoardMessage,
+  type SwarmBoardSummary,
+  type SwarmBoardsResponse,
+} from "./swarmBoardRoute.ts";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+async function writeSwarmFixture(input: {
+  readonly stateDir: string;
+  readonly profile?: string;
+  readonly brainId: string;
+  readonly swarmJson?: string;
+  readonly planJson?: string;
+  readonly membersJson?: string;
+  readonly boardJsonl?: string;
+  readonly mtimeMs?: number;
+}): Promise<string> {
+  const swarmDir = NodePath.join(
+    input.stateDir,
+    "providers",
+    "antigravity",
+    input.profile ?? "profile-default",
+    "antigravity-acp",
+    "brain",
+    input.brainId,
+    ".system_generated",
+    "swarm",
+  );
+  await NodeFSP.mkdir(swarmDir, { recursive: true });
+
+  const files: Array<readonly [string, string | undefined]> = [
+    ["swarm.json", input.swarmJson],
+    ["plan.json", input.planJson],
+    ["members.json", input.membersJson],
+    ["board.jsonl", input.boardJsonl],
+  ];
+  for (const [name, content] of files) {
+    if (content === undefined) continue;
+    const filePath = NodePath.join(swarmDir, name);
+    await NodeFSP.writeFile(filePath, content, "utf8");
+    if (input.mtimeMs !== undefined) {
+      const mtimeSeconds = input.mtimeMs / 1000;
+      await NodeFSP.utimes(filePath, mtimeSeconds, mtimeSeconds);
+    }
+  }
+  return swarmDir;
+}
+
+function makeAuthLayer(
+  mode: "unauthenticated" | "no-scope" | "read",
+): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
+  const scopes: ReadonlyArray<AuthEnvironmentScope> =
+    mode === "read" ? [AuthOrchestrationReadScope] : [];
+
+  const stub = {
+    authenticateHttpRequest: () =>
+      mode === "unauthenticated"
+        ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError())
+        : Effect.succeed({
+            sessionId: AuthSessionId.make("sess-swarm-test"),
+            subject: "tester",
+            method: "bearer-access-token" as const,
+            scopes,
+          }),
+  } as unknown as EnvironmentAuth.EnvironmentAuth["Service"];
+
+  return Layer.succeed(EnvironmentAuth.EnvironmentAuth, stub);
+}
+
+function makeServerConfigLayer(stateDir: string): Layer.Layer<ServerConfig> {
+  return Layer.succeed(ServerConfig, {
+    stateDir,
+  } as unknown as ServerConfig["Service"]);
+}
+
+async function getSwarmBoards(input: {
+  readonly auth: "unauthenticated" | "no-scope" | "read";
+  readonly scanRoots?: ReadonlyArray<string>;
+  readonly stateDir?: string;
+  readonly cacheTtlMs?: number;
+  readonly query?: string;
+}) {
+  let routeLayer = createSwarmBoardRouteLayer({
+    scanRoots: input.scanRoots,
+    cacheTtlMs: input.cacheTtlMs ?? 0,
+  }).pipe(Layer.provideMerge(makeAuthLayer(input.auth)));
+  if (input.stateDir !== undefined) {
+    routeLayer = routeLayer.pipe(Layer.provideMerge(makeServerConfigLayer(input.stateDir)));
+  }
+  const { handler, dispose } = HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+  try {
+    const querySuffix = input.query ? `?${input.query}` : "";
+    const response = await handler(
+      new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}${querySuffix}`, {
+        method: "GET",
+      }),
+    );
+    const json = (await response.json()) as Record<string, unknown>;
+    return { status: response.status, json };
+  } finally {
+    await dispose();
+  }
+}
+
+describe("GET /api/custom/swarm-boards", () => {
+  it("enforces authentication (401) and orchestration:read scope (403)", async () => {
+    const root = await makeTempDir("swarm-auth-");
+
+    const unauth = await getSwarmBoards({ auth: "unauthenticated", scanRoots: [root] });
+    expect(unauth.status).toBe(401);
+    expect(unauth.json.code).toBe("unauthorized");
+
+    const forbidden = await getSwarmBoards({ auth: "no-scope", scanRoots: [root] });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.json.code).toBe("forbidden");
+  });
+
+  it("scans and parses swarm.json, plan.json, members.json, and board.jsonl ordered by latest activity", async () => {
+    const stateDir = await makeTempDir("swarm-parse-");
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-older",
+      mtimeMs: Date.parse("2026-11-27T08:00:00.000Z"),
+      swarmJson: JSON.stringify({
+        version: 1,
+        backend: "local",
+        swarm_id: "swarm-older",
+        created_at: "2026-11-27T07:00:00Z",
+      }),
+      membersJson: JSON.stringify({
+        title: "旧协作任务",
+        members: {
+          coordinator: {
+            conversation_id: "brain-older",
+            role: "coordinator",
+            phase: "WAITING",
+            desired_state: "WAITING",
+            killed: false,
+            last_read_seq: 2,
+            model: "gemini-4-neon-xhigh",
+          },
+        },
+      }),
+      boardJsonl: `${JSON.stringify({ seq: 1, agent: "coordinator", text: "init", time: "2026-11-27 16:00:00", kind: "brief" })}\n`,
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-newer",
+      mtimeMs: Date.parse("2026-11-27T12:30:00.000Z"),
+      swarmJson: JSON.stringify({
+        version: 1,
+        backend: "local",
+        swarm_id: "swarm-newer",
+        created_at: "2026-11-27T09:36:48Z",
+      }),
+      planJson: JSON.stringify({
+        goal: {
+          title: "星尘自定版第三期并行开发",
+          line: "上线全景总览与 Swarm 实时协作看板",
+        },
+        tasks: {
+          "p3-panoramic-swarm": "全景总览看板与 Swarm 接口",
+          "p3-split-workbench": "分屏工作台",
+        },
+        threads: [
+          {
+            id: "overview-swarm",
+            title: "全景与 Swarm",
+            goal: "实现看板与扫描",
+            tasks: ["p3-panoramic-swarm"],
+          },
+        ],
+      }),
+      membersJson: JSON.stringify({
+        title: "第三期协作",
+        members: {
+          "old-worker": {
+            conversation_id: "conv-killed",
+            role: "worker",
+            phase: "KILLED",
+            desired_state: "KILLED",
+            killed: true,
+            last_read_seq: 4,
+            model: "claude-opus-5-5-high",
+          },
+          "p3-panoramic-swarm": {
+            conversation_id: "conv-worker",
+            role: "worker",
+            phase: "RUNNING",
+            desired_state: "RUNNING",
+            killed: false,
+            last_read_seq: 9,
+            applied_model: "gemini-4-neon-xhigh",
+          },
+          coordinator: {
+            conversation_id: "brain-newer",
+            role: "coordinator",
+            phase: "RUNNING",
+            desired_state: "RUNNING",
+            killed: false,
+            last_read_seq: 10,
+            model: "gemini-4-neon-xhigh",
+          },
+        },
+      }),
+      boardJsonl: [
+        JSON.stringify({
+          seq: 1,
+          agent: "coordinator",
+          text: "第一条",
+          time: "2026-11-27 20:00:00",
+          kind: "brief",
+        }),
+        "not-valid-json-line{{{",
+        JSON.stringify({
+          seq: 2,
+          agent: "p3-panoramic-swarm",
+          text: "第二条",
+          time: "2026-11-27 20:10:00",
+          kind: "message",
+        }),
+        JSON.stringify({
+          seq: 3,
+          agent: "coordinator",
+          text: "第三条",
+          time: "2026-11-27 20:20:00",
+        }),
+      ].join("\n"),
+    });
+
+    const response = await getSwarmBoards({
+      auth: "read",
+      scanRoots: [stateDir],
+      query: "limit=10&boardTail=2",
+    });
+
+    expect(response.status).toBe(200);
+    const body = response.json as unknown as SwarmBoardsResponse;
+    expect(body.boards).toHaveLength(2);
+    expect(body.boards.map((board: SwarmBoardSummary) => board.swarmId)).toEqual([
+      "swarm-newer",
+      "swarm-older",
+    ]);
+
+    const newest = body.boards[0]!;
+    expect(newest.title).toBe("第三期协作");
+    expect(newest.goal).toEqual({
+      title: "星尘自定版第三期并行开发",
+      line: "上线全景总览与 Swarm 实时协作看板",
+    });
+    expect(newest.tasks).toHaveLength(2);
+    expect(newest.threads).toHaveLength(1);
+    expect(newest.members.map((member: SwarmBoardMember) => member.name)).toEqual([
+      "coordinator",
+      "p3-panoramic-swarm",
+      "old-worker",
+    ]);
+    expect(newest.counts).toEqual({
+      totalMembers: 3,
+      activeMembers: 2,
+      runningMembers: 2,
+      waitingMembers: 0,
+      killedMembers: 1,
+      messageCount: 3,
+      lastSeq: 10,
+    });
+    expect(newest.truncatedBoard).toBe(true);
+    expect(newest.messages.map((msg: SwarmBoardMessage) => msg.seq)).toEqual([2, 3]);
+    expect(newest.messages[1]?.kind).toBeNull();
+  });
+
+  it("skips corrupt JSON files, oversized JSON files, and symlink escapes safely", async () => {
+    const stateDir = await makeTempDir("swarm-guard-");
+    const outsideDir = await makeTempDir("swarm-outside-");
+
+    // 1. Corrupt swarm.json & oversized plan.json, but valid board.jsonl still readable
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-corrupt",
+      swarmJson: "{broken json",
+      planJson: JSON.stringify({ goal: { title: "x".repeat(600 * 1024) } }),
+      boardJsonl: `${JSON.stringify({ seq: 5, agent: "worker", text: "ok", time: "2026-11-27 21:00:00" })}\n`,
+    });
+
+    // 2. Symlinked swarm directory pointing outside scan root must be rejected
+    await NodeFSP.writeFile(
+      NodePath.join(outsideDir, "swarm.json"),
+      JSON.stringify({ swarm_id: "escaped-secret", created_at: "2026-11-27T12:00:00Z" }),
+      "utf8",
+    );
+    const linkParent = NodePath.join(
+      stateDir,
+      "providers",
+      "antigravity",
+      "profile-default",
+      "antigravity-acp",
+      "brain",
+      "brain-symlink",
+      ".system_generated",
+    );
+    await NodeFSP.mkdir(linkParent, { recursive: true });
+    let symlinkCreated = false;
+    try {
+      await NodeFSP.symlink(outsideDir, NodePath.join(linkParent, "swarm"), "junction");
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+
+    const result = await scanSwarmBoards([stateDir], { limit: 20, boardTail: 10 });
+    expect(result.boards.map((board) => board.swarmId)).toEqual(["brain-corrupt"]);
+    expect(result.boards[0]?.hasPlan).toBe(false);
+    expect(result.boards[0]?.messages).toHaveLength(1);
+    if (symlinkCreated) {
+      expect(result.boards.some((board) => board.swarmId === "escaped-secret")).toBe(false);
+    }
+  });
+
+  it("caps limit to 30 and boardTail to 100 and handles large board.jsonl by tail slicing", async () => {
+    const stateDir = await makeTempDir("swarm-large-");
+    const lines: string[] = [];
+    const padding = "a".repeat(2048);
+    for (let seq = 1; seq <= 320; seq += 1) {
+      lines.push(
+        JSON.stringify({
+          seq,
+          agent: "worker",
+          text: `msg-${seq}-${padding}`,
+          time: "2026-11-27 22:00:00",
+        }),
+      );
+    }
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-big-board",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-big", backend: "local" }),
+      boardJsonl: `${lines.join("\n")}\n`,
+    });
+
+    const result = await scanSwarmBoards([stateDir], { limit: 999, boardTail: 500 });
+    expect(result.boards).toHaveLength(1);
+    const board = result.boards[0]!;
+    expect(board.truncatedBoard).toBe(true);
+    expect(board.messages.length).toBeLessThanOrEqual(100);
+    expect(board.messages.at(-1)?.seq).toBe(320);
+    expect(board.messages.at(-1)?.truncated).toBe(true);
+    expect(board.messages.at(-1)?.text.length).toBeLessThanOrEqual(2000);
+    expect(board.messages.at(-1)?.text.endsWith("…")).toBe(true);
+  });
+
+  it("isolates default ServerConfig stateDir scanning from sibling userdata and unrelated stateDir folders", async () => {
+    const baseDir = await makeTempDir("swarm-isolation-");
+    const devStateDir = NodePath.join(baseDir, "dev");
+    const siblingUserdataDir = NodePath.join(baseDir, "userdata");
+    const nestedUserdataDir = NodePath.join(devStateDir, "userdata");
+
+    // Own stateDir/providers/antigravity swarm (MUST be scanned)
+    await writeSwarmFixture({
+      stateDir: devStateDir,
+      brainId: "brain-own",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-own", backend: "local" }),
+      boardJsonl: `${JSON.stringify({ seq: 1, agent: "coordinator", text: "own", time: "2026-11-27 22:00:00" })}\n`,
+    });
+
+    // Sibling ../userdata/providers/antigravity/.../.system_generated/swarm (MUST NOT be scanned)
+    await writeSwarmFixture({
+      stateDir: siblingUserdataDir,
+      brainId: "brain-sibling",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-sibling-userdata", backend: "local" }),
+      boardJsonl: `${JSON.stringify({ seq: 1, agent: "coordinator", text: "live-userdata", time: "2026-11-27 22:05:00" })}\n`,
+    });
+
+    // Nested stateDir/userdata/providers/antigravity/... (MUST NOT be scanned)
+    await writeSwarmFixture({
+      stateDir: nestedUserdataDir,
+      brainId: "brain-nested-userdata",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-nested-userdata", backend: "local" }),
+      boardJsonl: `${JSON.stringify({ seq: 1, agent: "coordinator", text: "nested", time: "2026-11-27 22:06:00" })}\n`,
+    });
+
+    // Unrelated stateDir/logs directory mimicking profile layout (MUST NOT be scanned)
+    const decoyLogsSwarmDir = NodePath.join(
+      devStateDir,
+      "logs",
+      "antigravity-acp",
+      "brain",
+      "brain-logs",
+      ".system_generated",
+      "swarm",
+    );
+    await NodeFSP.mkdir(decoyLogsSwarmDir, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(decoyLogsSwarmDir, "swarm.json"),
+      JSON.stringify({ swarm_id: "swarm-in-logs", backend: "local" }),
+      "utf8",
+    );
+
+    const response = await getSwarmBoards({
+      auth: "read",
+      stateDir: devStateDir,
+    });
+    expect(response.status).toBe(200);
+    const body = response.json as unknown as SwarmBoardsResponse;
+    expect(body.boards.map((board) => board.swarmId)).toEqual(["swarm-own"]);
+    expect(body.truncated).toBe(false);
+
+    const directScan = await scanSwarmBoards([devStateDir]);
+    expect(directScan.boards.map((board) => board.swarmId)).toEqual(["swarm-own"]);
+  });
+
+  it("truncates messages exceeding 2000 characters safely without splitting UTF-16 surrogate pairs", async () => {
+    const stateDir = await makeTempDir("swarm-msg-truncate-");
+    const exactLimitText = "a".repeat(2000);
+    const oversizedText = "x".repeat(2500);
+    const surrogateBoundaryText = `${"b".repeat(1998)}😀${"z".repeat(50)}`;
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-truncate",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-truncate", backend: "local" }),
+      boardJsonl: [
+        JSON.stringify({ seq: 1, agent: "a", text: "short", time: "2026-11-27 22:00:00" }),
+        JSON.stringify({ seq: 2, agent: "a", text: exactLimitText, time: "2026-11-27 22:01:00" }),
+        JSON.stringify({ seq: 3, agent: "a", text: oversizedText, time: "2026-11-27 22:02:00" }),
+        JSON.stringify({
+          seq: 4,
+          agent: "a",
+          text: surrogateBoundaryText,
+          time: "2026-11-27 22:03:00",
+        }),
+      ].join("\n"),
+    });
+
+    const result = await scanSwarmBoards([stateDir], { limit: 10, boardTail: 10 });
+    expect(result.truncated).toBe(false);
+    const messages = result.boards[0]?.messages ?? [];
+    expect(messages).toHaveLength(4);
+
+    expect(messages[0]?.text).toBe("short");
+    expect(messages[0]?.truncated).toBeUndefined();
+
+    expect(messages[1]?.text).toBe(exactLimitText);
+    expect(messages[1]?.truncated).toBeUndefined();
+
+    expect(messages[2]?.truncated).toBe(true);
+    expect(messages[2]?.text.length).toBe(2000);
+    expect(messages[2]?.text.endsWith("…")).toBe(true);
+
+    expect(messages[3]?.truncated).toBe(true);
+    expect(messages[3]?.text.length).toBe(1999);
+    expect(messages[3]?.text.endsWith("…")).toBe(true);
+    const beforeEllipsis = messages[3]!.text.charCodeAt(messages[3]!.text.length - 2);
+    expect(beforeEllipsis < 0xd800 || beforeEllipsis > 0xdbff).toBe(true);
+  });
+
+  it("enforces the 512KB total response byte budget across large boards while keeping newest boards and messages intact", async () => {
+    const stateDir = await makeTempDir("swarm-budget-");
+    const cjkPayload = "中".repeat(1900); // ~5.7KB UTF-8 per message
+    const baseTimeMs = Date.parse("2026-11-27T12:00:00.000Z");
+
+    // 4 boards × 60 messages × ~5.7KB ≈ 1.37MB total (well above 512KB budget)
+    for (let boardIndex = 1; boardIndex <= 4; boardIndex += 1) {
+      const lines: string[] = [];
+      for (let seq = 1; seq <= 60; seq += 1) {
+        lines.push(
+          JSON.stringify({
+            seq,
+            agent: "worker",
+            text: `b${boardIndex}-m${seq}-${cjkPayload}`,
+            time: "2026-11-27 22:00:00",
+          }),
+        );
+      }
+      await writeSwarmFixture({
+        stateDir,
+        brainId: `brain-budget-${boardIndex}`,
+        mtimeMs: baseTimeMs - boardIndex * 60_000,
+        swarmJson: JSON.stringify({ swarm_id: `swarm-budget-${boardIndex}`, backend: "local" }),
+        boardJsonl: `${lines.join("\n")}\n`,
+      });
+    }
+
+    const response = await getSwarmBoards({
+      auth: "read",
+      scanRoots: [stateDir],
+      query: "limit=20&boardTail=60",
+    });
+    expect(response.status).toBe(200);
+    const body = response.json as unknown as SwarmBoardsResponse;
+    const totalBytes = Buffer.byteLength(JSON.stringify(body), "utf8");
+
+    expect(totalBytes).toBeLessThanOrEqual(512 * 1024);
+    expect(body.truncated).toBe(true);
+    expect(body.boards.length).toBeGreaterThanOrEqual(1);
+    expect(body.boards.length).toBeLessThan(4);
+    // Newest board comes first and keeps all 60 messages (~350KB)
+    expect(body.boards[0]?.swarmId).toBe("swarm-budget-1");
+    expect(body.boards[0]?.messages).toHaveLength(60);
+    // Second board is trimmed to fit remaining budget, keeping newest tail messages
+    expect(body.boards[1]?.swarmId).toBe("swarm-budget-2");
+    expect(body.boards[1]?.truncatedBoard).toBe(true);
+    expect(body.boards[1]!.messages.length).toBeLessThan(60);
+    expect(body.boards[1]!.messages.at(-1)?.seq).toBe(60);
+  });
+
+  it("caches responses within TTL, bypasses cache on ?refresh=1, and returns 500 JSON on unexpected scanner errors", async () => {
+    const root = await makeTempDir("swarm-cache-");
+    let scanCalls = 0;
+    const stubScanner: typeof scanSwarmBoards = async (_roots, opts) => {
+      scanCalls += 1;
+      return {
+        scannedAt: `scan-${scanCalls}-${opts?.limit ?? 20}`,
+        boards: [],
+        truncated: false,
+      };
+    };
+
+    const cachedLayer = createSwarmBoardRouteLayer({
+      scanRoots: [root],
+      cacheTtlMs: 3_000,
+      scanBoards: stubScanner,
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+    const { handler, dispose } = HttpRouter.toWebHandler(cachedLayer, { disableLogger: true });
+    try {
+      const res1 = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      const body1 = (await res1.json()) as SwarmBoardsResponse;
+      expect(res1.status).toBe(200);
+      expect(scanCalls).toBe(1);
+
+      // Second request with identical params hits cache
+      const res2 = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      const body2 = (await res2.json()) as SwarmBoardsResponse;
+      expect(res2.status).toBe(200);
+      expect(body2.scannedAt).toBe(body1.scannedAt);
+      expect(scanCalls).toBe(1);
+
+      // Explicit ?refresh=1 bypasses cache and updates stored value
+      const res3 = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20&refresh=1`),
+      );
+      const body3 = (await res3.json()) as SwarmBoardsResponse;
+      expect(res3.status).toBe(200);
+      expect(body3.scannedAt).not.toBe(body1.scannedAt);
+      expect(scanCalls).toBe(2);
+
+      // Different limit uses distinct cache key
+      const res4 = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=5&boardTail=20`),
+      );
+      expect(res4.status).toBe(200);
+      expect(scanCalls).toBe(3);
+    } finally {
+      await dispose();
+    }
+
+    // Unexpected scanner rejection is caught by Effect.tryPromise -> orElseSucceed (500 JSON, not defect)
+    const failingLayer = createSwarmBoardRouteLayer({
+      scanRoots: [root],
+      cacheTtlMs: 0,
+      scanBoards: async () => {
+        throw new Error("simulated unexpected fs failure");
+      },
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+    const failing = HttpRouter.toWebHandler(failingLayer, { disableLogger: true });
+    try {
+      const errorResponse = await failing.handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}`),
+      );
+      expect(errorResponse.status).toBe(500);
+      const errorJson = (await errorResponse.json()) as Record<string, unknown>;
+      expect(errorJson.code).toBe("internal_error");
+    } finally {
+      await failing.dispose();
+    }
+  });
+});

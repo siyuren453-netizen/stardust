@@ -12,6 +12,7 @@ import {
   BookmarkIcon,
   ChartNoAxesColumnIcon,
   EllipsisIcon,
+  LayoutGridIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -64,6 +65,7 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
+import { useOverviewText } from "../../custom/i18n/overviewText";
 import {
   setCompactSidebar,
   setShowSidebarQuickBar,
@@ -273,6 +275,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
 }) {
   const uiText = useUiText();
   const customT = useCustomText();
+  const { t: overviewT } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -310,6 +313,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const handleUsageClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/usage" });
+  };
+  const handleOverviewClick = () => {
+    closeMobileSidebar();
+    void navigate({ href: "/overview" });
   };
   const handleArchivedClick = () => {
     closeMobileSidebar();
@@ -349,6 +356,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               icon={<IssueGlyph.issue />}
               label={gt("Issues", { $context: "sidebar link to the list of issues" })}
               onClick={handleIssuesClick}
+            />
+          ) : null}
+          {!compactSidebar ? (
+            <SidebarUtilityItem
+              icon={<LayoutGridIcon />}
+              label={overviewT("Panoramic overview")}
+              onClick={handleOverviewClick}
             />
           ) : null}
           <SidebarUtilityItem
@@ -391,6 +405,20 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           <PopoverPopup side="top" align="start" width="sm" padding="compact">
             <PopoverTitle>{customT("More tools")}</PopoverTitle>
             <div className="mt-2 flex flex-col gap-0.5">
+              {compactSidebar ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    handleOverviewClick();
+                  }}
+                >
+                  <LayoutGridIcon />
+                  <span>{overviewT("Panoramic overview")}</span>
+                </Button>
+              ) : null}
               {legacySidebarEnabled ? (
                 <Button
                   size="sm"
