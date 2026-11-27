@@ -28,6 +28,7 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
+import { isAvailableAssistant, matchesAssistant } from "../../custom/assistantHub.logic";
 import { basenameOfPath } from "../../pierre-icons";
 import {
   getProviderSkillsForSlashMenu,
@@ -35,6 +36,8 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useVisibleThreadShells } from "~/state/entities";
+import { useEnvironmentScope } from "~/state/session";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -65,6 +68,7 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
+  assistantMentionAvailable = false,
   environmentId,
   linkedEnvironments,
   gitCwd,
@@ -85,6 +89,7 @@ export function useComposerMenuItems({
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
+  readonly assistantMentionAvailable?: boolean;
   readonly environmentId: EnvironmentId;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
@@ -108,6 +113,7 @@ export function useComposerMenuItems({
   };
 }) {
   const gt = useGT();
+  const canSendToAssistant = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
@@ -212,6 +218,23 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...(assistantMentionAvailable && canSendToAssistant
+          ? environmentThreadShells
+              .filter(
+                (thread) =>
+                  thread.id !== activeThreadId &&
+                  isAvailableAssistant(thread, environmentId) &&
+                  matchesAssistant(thread, pathTriggerQuery),
+              )
+              .slice(0, 8)
+              .map((thread) => ({
+                id: `assistant:${thread.id}`,
+                type: "assistant" as const,
+                threadId: thread.id,
+                label: thread.title,
+                description: `${thread.assistantProfile?.role} ? ${thread.modelSelection.model}`,
+              }))
+          : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

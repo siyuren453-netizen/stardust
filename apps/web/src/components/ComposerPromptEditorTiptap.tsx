@@ -1,3 +1,7 @@
+import { assistantMentionAtStart } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useQuietThreadShell } from "../state/entities";
+import { useAssistantText } from "../custom/i18n/assistantText";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -293,7 +297,29 @@ const ComposerMentionExtension = Node.create({
   },
 });
 
-function ComposerMentionNodeView({ node }: NodeViewProps) {
+function ComposerMentionNodeView(props: NodeViewProps) {
+  const source = (props.node.attrs.source as string) ?? "";
+  const mention = assistantMentionAtStart(source);
+  if (mention !== null) return <AssistantMentionNode threadId={mention.threadId} />;
+  return <ComposerFileMentionNodeView {...props} />;
+}
+
+function AssistantMentionNode({ threadId }: { threadId: import("@t3tools/contracts").ThreadId }) {
+  const { environmentId } = use(ComposerContextActionsContext);
+  const thread = useQuietThreadShell(
+    environmentId === null ? null : scopeThreadRef(environmentId, threadId),
+  );
+  const t = useAssistantText();
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <ContextChip kind="mention" contentEditable={false}>
+        @{thread?.assistantProfile ? thread.title : t("Assistant")}
+      </ContextChip>
+    </NodeViewWrapper>
+  );
+}
+
+function ComposerFileMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";

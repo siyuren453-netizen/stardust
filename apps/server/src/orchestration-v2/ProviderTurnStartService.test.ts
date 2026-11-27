@@ -475,6 +475,9 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly memory?: MemoryState;
+  readonly assistantProfile?: OrchestrationV2ThreadProjection["thread"]["assistantProfile"];
+  readonly respondingAssistant?: OrchestrationV2ThreadProjection["runs"][number]["respondingAssistant"];
+  readonly assistantThreads?: ReadonlyArray<OrchestrationV2ThreadProjection["thread"]>;
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -547,6 +550,9 @@ function makeLocalCommandHarness(input: {
   const checkpointScopeId = CheckpointScopeId.make("scope-native-account-command");
   const messageId = MessageId.make("message-native-account-command");
   const run: OrchestrationV2ThreadProjection["runs"][number] = {
+    ...(input.respondingAssistant === undefined
+      ? {}
+      : { respondingAssistant: input.respondingAssistant }),
     ...(input.manualContinuation ? { manualContinuationOfRunId: RunId.make("stopped-run") } : {}),
     id: runId,
     threadId,
@@ -601,6 +607,8 @@ function makeLocalCommandHarness(input: {
   let projection: OrchestrationV2ThreadProjection = {
     thread: {
       id: threadId,
+      title: "Research desk",
+      ...(input.assistantProfile === undefined ? {} : { assistantProfile: input.assistantProfile }),
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
       runtimeMode: "full-access",
@@ -1409,6 +1417,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
+          listAssistantThreads: () => Effect.succeed(input.assistantThreads ?? []),
           getThreadRecords,
           getTurnStartContext,
           getRuntimeRecoveryProjection,
@@ -2379,6 +2388,60 @@ it("finds abandoned turns in a long history reading each record a bounded number
   const records = runs.length + attempts.length + providerTurns.length;
   expect(reads).toBeLessThanOrEqual(4 * records);
 });
+
+effectIt.effect(
+  "delivers the persistent or mentioned assistant profile with the actual question",
+  () =>
+    Effect.gen(function* () {
+      const profile = {
+        kind: "assistant",
+        role: "Research",
+        instructions: "Cite each source.",
+      } as const;
+      const direct = makeLocalCommandHarness({
+        text: "Find the report",
+        assistantProfile: profile,
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* direct.start;
+      expect(direct.startTurn.mock.calls[0]?.[0].message.text).toContain("Research desk");
+      expect(direct.startTurn.mock.calls[0]?.[0].message.text).toContain("Cite each source.");
+      const mentioned = makeLocalCommandHarness({
+        text: "@bot:research Find the report",
+        sideChat: { contextRun: "delivered" },
+        respondingAssistant: {
+          threadId: ThreadId.make("research"),
+          name: "Research desk",
+          profile,
+        },
+      });
+      yield* mentioned.start;
+      const text = mentioned.startTurn.mock.calls[0]?.[0].message.text;
+      expect(text).toContain("Research desk");
+      expect(text).toContain("Cite each source.");
+      expect(text).toContain("Find the report");
+      expect(text).not.toContain("@bot:research");
+      const butler = makeLocalCommandHarness({
+        text: "Ask the research desk to find the report",
+        assistantProfile: { kind: "butler", role: "Coordinator", instructions: "" },
+        assistantThreads: [
+          {
+            ...direct.projection().thread,
+            title: "Research desk",
+            assistantProfile: profile,
+            modelSelection: direct.projection().runs[0]!.modelSelection,
+          },
+        ],
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* butler.start;
+      const delegation = butler.startTurn.mock.calls[0]?.[0].message.text;
+      expect(delegation).toContain("delegate_task");
+      expect(delegation).toContain('"providerInstanceId":"codex-personal"');
+      expect(delegation).toContain('"name":"Research desk"');
+      expect(delegation).toContain("Cite each source.");
+    }),
+);
 
 effectIt.effect("sends new steering text when restarting a manual continuation", () =>
   Effect.gen(function* () {

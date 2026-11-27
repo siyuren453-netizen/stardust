@@ -15,6 +15,7 @@ import {
   type ModelSelection,
   type NodeId,
   type OrchestrationV2Command,
+  type OrchestrationV2AppThread,
   type OrchestrationV2CreationSource,
   type PlanId,
   type ProjectId,
@@ -92,6 +93,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 }
 
 export interface CreateThreadInput extends CommandMetadata {
+  readonly assistantProfile?: OrchestrationV2AppThread["assistantProfile"];
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
@@ -513,6 +515,8 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     threadId: input.threadId,
     projectId: input.projectId,
     title: input.title,
+    ...(input.assistantProfile === undefined ? {} : { assistantProfile: input.assistantProfile }),
+    ...(input.assistantProfile === undefined ? {} : { titleRenamed: true }),
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,

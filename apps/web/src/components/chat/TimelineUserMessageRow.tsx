@@ -1,3 +1,4 @@
+import { assistantMentionAtStart } from "@t3tools/contracts";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -507,7 +508,20 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const canOpenSender =
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const assistantMention =
+    userMessage.attribution === null ? assistantMentionAtStart(userMessage.text) : null;
+  const mentionedAssistant = useQuietThreadShell(
+    assistantMention === null
+      ? null
+      : scopeThreadRef(ctx.activeThreadEnvironmentId, assistantMention.threadId),
+  );
+  const resolvedContext = resolveUserMessageContext({
+    ...row.message,
+    text:
+      mentionedAssistant?.assistantProfile && assistantMention
+        ? `@${mentionedAssistant.title} ${assistantMention.message}`
+        : userMessage.text,
+  });
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const revertTurnCount = row.revertTurnCount;
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(

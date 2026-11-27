@@ -280,6 +280,7 @@ function omitOlderSettledShellsWith(
   const ancestorIds = hiddenChildAncestorIds(input.threads);
   const threads = input.threads.filter(
     (thread) =>
+      thread.assistantSummary !== undefined ||
       !isOlderSettledThreadShell(thread, beforeMs) ||
       thread.pinnedAt != null ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
@@ -395,6 +396,7 @@ function shellSubscriberThreadIds(
         : []
       : !options.omitOlderSettled ||
           beforeMs === undefined ||
+          entry.isAssistant === true ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
           entry.pinnedAt != null ||
           entry.snoozedUntil != null ||

@@ -1279,6 +1279,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
     composerTrigger,
+    assistantMentionAvailable:
+      !isSendDisabled &&
+      questionAttachmentTarget === null &&
+      composerTrigger?.kind === "path" &&
+      prompt.slice(0, composerTrigger.rangeStart).trim() === "",
     environmentId,
     linkedEnvironments,
     gitCwd,
@@ -2240,6 +2245,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         addComposerDraftReviewComment(composerDraftTarget, comment, {
           appendReference: false,
         });
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
+    if (item.type === "assistant") {
+      if (trigger.kind !== "path" || snapshot.value.slice(0, trigger.rangeStart).trim() !== "")
+        return;
+      const replacement = `@bot:${item.threadId} `;
+      const end = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, end, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, end),
+        })
+      ) {
         setComposerHighlightedItemId(null);
       }
       return;
