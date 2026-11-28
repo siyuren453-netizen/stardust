@@ -244,7 +244,12 @@ export function DraftWorkspaceNotice({
           </span>
           <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
-        <PopoverPopup side="top" align="start" padding="none" className="w-[22rem]">
+        <PopoverPopup
+          side="top"
+          align="start"
+          padding="none"
+          className="w-[min(22rem,calc(100vw-1.5rem))]"
+        >
           {view === "categories" ? (
             <div className="p-2" data-draft-category-view>
               <div className="mb-1 flex items-center gap-1">

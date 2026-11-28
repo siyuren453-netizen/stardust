@@ -976,7 +976,7 @@ export function QuotaTopbarView({
             <Button
               ref={anchorRef}
               variant="ghost-muted"
-              size="icon"
+              size="icon-sm"
               aria-label={copy("View quotas")}
               onClick={(event) => {
                 originRef.current = event.currentTarget;

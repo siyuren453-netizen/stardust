@@ -157,14 +157,7 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- These values can resize the breadcrumb text without resizing the list.
-    activeProjectName,
-    localizedThreadTitle,
-    parentThreadLink,
-    interfaceFont,
-    isRenamingTitle,
-  ]);
+  }, [activeProjectName, localizedThreadTitle, parentThreadLink, interfaceFont, isRenamingTitle]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
     if (
@@ -262,8 +255,7 @@ export const ChatHeader = memo(function ChatHeader({
       data-right-panel-open={rightPanelOpen}
       className={cn(
         "@container/quota-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
-        "max-md:pr-36",
+        rightPanelOpen ? "pr-10" : "md:pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -273,7 +265,12 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem
+              className={cn(
+                "shrink",
+                activeProject.isScratch && !isServerThread && "max-sm:hidden",
+              )}
+            >
               <SharedTooltipTrigger
                 render={
                   <button
@@ -300,7 +297,9 @@ export const ChatHeader = memo(function ChatHeader({
                 />
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator
+              className={cn(activeProject.isScratch && !isServerThread && "max-sm:hidden")}
+            >
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>

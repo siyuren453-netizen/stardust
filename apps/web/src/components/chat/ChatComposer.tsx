@@ -4143,7 +4143,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                     inboxStripCopy[inboxStripState(inboxRequest.reason)]
                                       .placeholder,
                                   )
-                                : (offeredPromptSuggestion ?? uiText(DEFAULT_COMPOSER_PLACEHOLDER))
+                                : (offeredPromptSuggestion ??
+                                  (isMobileViewport
+                                    ? gt("Tell Stardust your idea...")
+                                    : uiText(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

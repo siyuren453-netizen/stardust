@@ -305,13 +305,14 @@ export function CodexAutoSwitchCapsule({
         <PopoverTrigger
           render={
             <Button
-              size="micro"
+              size="xs-pill"
               variant={settings.codexQuotaPoolEnabled ? "outline" : "ghost-muted"}
+              data-codex-auto-switch-capsule=""
               aria-label={capsule.tooltip}
             >
               <ArrowRightLeftIcon />
               <span className="hidden sm:inline">{t("Smart switch")}</span>
-              <span className="tabular-nums opacity-80">{capsule.status}</span>
+              <span className="tabular-nums opacity-85">{capsule.status}</span>
             </Button>
           }
         />

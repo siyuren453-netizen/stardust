@@ -825,7 +825,7 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
         </>
       ) : null}
 
-      <div className="pointer-events-auto absolute right-0 bottom-0.5 z-30 opacity-35 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
+      <div className="pointer-events-auto absolute right-0 bottom-0.5 z-30 opacity-35 transition-opacity duration-150 pointer-coarse:opacity-55 hover:opacity-100 focus-within:opacity-100">
         <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
           <PopoverTrigger
             render={

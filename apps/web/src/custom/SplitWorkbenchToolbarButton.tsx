@@ -152,6 +152,10 @@ export function SplitWorkbenchToolbarButton() {
     ? `${t("Split workbench")} · ${t("Split pane count ({count})", { count: paneCount })}`
     : `${t("Split right")} (Alt+Shift+\\)`;
 
+  if (isMobile && !isSplit) {
+    return null;
+  }
+
   const menuTrigger = (
     <Button
       className="relative shrink-0 [-webkit-app-region:no-drag]"

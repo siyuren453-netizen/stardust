@@ -3748,7 +3748,11 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!splitPane && !inlineRightPanelOwnsTitleBar}
-      showSplitWorkbenchControl={!splitPane}
+      showTerminalControl={!(isMobileViewport && isDraftHeroState) || terminalUiState.terminalOpen}
+      showRightPanelControl={
+        !(isMobileViewport && isDraftHeroState && activeProjectIsScratch) || rightPanelOpen
+      }
+      showSplitWorkbenchControl={!splitPane && !isMobileViewport}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4038,7 +4042,7 @@ export default function ChatView(props: ChatViewProps) {
               className={cn(
                 "scrollbar-gutter-both",
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex items-start overflow-y-auto py-12"
+                  ? "pointer-events-none absolute inset-0 z-20 flex items-start overflow-y-auto py-6 sm:py-12"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
@@ -4049,9 +4053,9 @@ export default function ChatView(props: ChatViewProps) {
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
                   {isDraftHeroState ? (
-                    <div className="relative mb-3">
+                    <div className="relative mb-2 sm:mb-3">
                       <div
-                        className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
+                        className="pb-3 sm:pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
                         style={
                           forceExpandedMobileComposer
                             ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }

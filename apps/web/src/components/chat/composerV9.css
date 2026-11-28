@@ -1093,6 +1093,44 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     [data-composer-control-label] {
     display: none;
   }
+
+  html:root [data-chat-provider-model-picker="true"][data-v9-unified-model-btn="true"] {
+    max-width: 152px;
+    padding: 0 7px 0 4px;
+    gap: 4px;
+  }
+
+  html:root [data-chat-composer-footer="true"] {
+    padding: 4px 8px 8px;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 767px) {
+  html:root [data-chat-composer-form] button[type="submit"] {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+  }
+
+  html:root [data-v10-home-chips] {
+    margin-top: 10px;
+  }
+
+  html:root [data-v10-home-chips] [data-draft-workspace-notice] {
+    gap: 8px;
+  }
+
+  html:root [data-v10-home-chips] [data-draft-workspace-notice] button,
+  html:root [data-v10-home-chips] [data-draft-workspace-notice] [role="button"] {
+    height: 30px;
+    min-height: 30px;
+    min-width: 0;
+    padding: 0 11px;
+    border-radius: 999px;
+    font-size: 12px;
+  }
 }
 
 /* ==================== 8. Centered Session Stats Row & Glass Popovers (V9 .stats-*) ==================== */

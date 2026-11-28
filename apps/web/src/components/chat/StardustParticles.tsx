@@ -13,6 +13,7 @@ export function useStardustMotionPreference() {
 export function StardustParticles({ busy }: { busy: boolean }) {
   const [enabled] = useStardustMotionPreference();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const isMobile = useMediaQuery("max-md");
   const { theme, themeHalves, resolvedTheme } = useTheme();
   const darkStardust =
     resolvedTheme === "dark" &&
@@ -23,7 +24,8 @@ export function StardustParticles({ busy }: { busy: boolean }) {
   // Subscribe before querying so an AC transition cannot be lost during startup.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflects Electron power events into the backdrop
   useEffect(() => {
-    if (!enabled || reducedMotion || !darkStardust || !bridge?.getOnBatteryPower) return;
+    if (!enabled || reducedMotion || isMobile || !darkStardust || !bridge?.getOnBatteryPower)
+      return;
     let receivedEvent = false;
     let active = true;
     const unsubscribe = bridge.onBatteryPowerChange?.((value) => {
@@ -42,9 +44,9 @@ export function StardustParticles({ busy }: { busy: boolean }) {
       active = false;
       unsubscribe?.();
     };
-  }, [bridge, darkStardust, enabled, reducedMotion]);
+  }, [bridge, darkStardust, enabled, isMobile, reducedMotion]);
 
-  if (!enabled || reducedMotion || !darkStardust) return null;
+  if (!enabled || reducedMotion || isMobile || !darkStardust) return null;
   return <ParticleCanvas paused={busy || (bridge !== undefined && onBattery !== false)} />;
 }
 
@@ -65,6 +67,7 @@ function ParticleCanvas({ paused }: { paused: boolean }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pause the imperative loop without discarding particle positions
   useEffect(() => {
+    if (!canvas) return;
     engine.current?.setPaused(paused);
   }, [canvas, paused]);
 

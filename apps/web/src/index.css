@@ -160,7 +160,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-control-size: 1.75rem;
-  /* Room headers leave under the fixed top-right controls; .wco measures it instead. */
+  /* Room headers leave under the fixed top-right controls; .wco and mobile measure it instead. */
   --workspace-titlebar-controls-reserve: 7rem;
   --workspace-titlebar-controls-shield: 7rem;
   --workspace-titlebar-control-gap: 0.75rem;
@@ -2963,7 +2963,21 @@ html:not([data-theme-id])
       [role="combobox"],
       [role="tab"],
       [data-slot="sidebar-menu-button"]
-    ):not(:where([role="switch"], [data-slot="switch"], [data-slot^="context-chip"])) {
+    ):not(
+      :where(
+        [role="switch"],
+        [data-slot="switch"],
+        [data-slot^="context-chip"],
+        [data-quota-topbar] button,
+        [data-codex-auto-switch-capsule],
+        [data-v10-home-chips] button,
+        [data-chat-provider-model-picker],
+        [data-v9-sf-btn],
+        [data-pixel-pet-settings-trigger],
+        [data-panel-layout-controls] button,
+        [data-chat-composer-footer] button
+      )
+    ) {
       min-height: 40px;
       min-width: 40px;
     }
@@ -2979,6 +2993,38 @@ html:not([data-theme-id])
 
 /* The web phone surface reuses the existing md sidebar breakpoint. */
 @media (max-width: 767px) {
+  :root {
+    --workspace-titlebar-controls-reserve: calc(
+      var(--workspace-titlebar-controls-width, 3rem) + 0.5rem
+    );
+    --workspace-titlebar-controls-shield: max(3rem, var(--workspace-titlebar-controls-width, 0px));
+  }
+  html,
+  body {
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .messages-timeline-scroll {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .chat-markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chat-markdown pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  /* Drop per-message heavy backdrop blur on mobile so long threads scroll at 60/120fps on iOS. */
+  [data-user-message-bubble],
+  [data-message-role="assistant"] .chat-markdown {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
   [data-context-handoff] {
     min-width: 0;
     overflow-wrap: anywhere;

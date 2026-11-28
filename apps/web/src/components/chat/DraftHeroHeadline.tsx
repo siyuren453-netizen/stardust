@@ -87,7 +87,11 @@ export function DraftHeroHeadline({
   const uiText = useUiText();
   const [greeting] = useState(() => {
     const hour = new Date().getHours();
-    return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    return hour >= 5 && hour < 12
+      ? "Good morning"
+      : hour >= 12 && hour < 18
+        ? "Good afternoon"
+        : "Good evening";
   });
   const threads = useVisibleThreadShells();
   const boards = useTaskBoard((state) => state.data?.tasks);
@@ -378,9 +382,12 @@ export function DraftHeroHeadline({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col items-center" data-stardust-heading>
+    <div
+      className="mx-auto flex w-full max-w-5xl flex-col items-center px-2 sm:px-0"
+      data-stardust-heading
+    >
       <StardustHeroMark />
-      <h1 className="text-center text-2xl font-semibold tracking-tight">
+      <h1 className="text-center text-xl leading-snug font-semibold tracking-tight sm:text-2xl">
         <span className="block">
           {uiText("{greeting}, Stardust is ready.", { greeting: uiText(greeting) })}
         </span>
@@ -395,7 +402,7 @@ export function DraftHeroHeadline({
             : uiText("Which star shall we start from?")}
         </span>
       </h1>
-      <p className="mt-2 text-sm text-muted-foreground">
+      <p className="mt-1.5 text-center text-xs text-muted-foreground sm:mt-2 sm:text-sm">
         {hasContinuation
           ? uiText("Start something new, or continue below")
           : uiText("Hand your ideas to Stardust and watch them gather into galaxies.")}
@@ -404,7 +411,7 @@ export function DraftHeroHeadline({
         <div className="mt-2">{projectSelector}</div>
       ) : null}
       {!hasContinuation && scratchWorkspaceRoot !== null ? (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
+        <p className="mt-1.5 flex h-6 w-full items-center justify-center text-xs sm:mt-2 sm:text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
       ) : null}
