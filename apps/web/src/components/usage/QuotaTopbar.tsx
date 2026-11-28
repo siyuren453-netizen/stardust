@@ -2,7 +2,11 @@ import { UsageSegments } from "./UsageSegments";
 import { Toggle } from "../ui/toggle-group";
 import { useLocale } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import {
+  AuthProvidersManageScope,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   ArrowDownIcon,
@@ -51,8 +55,16 @@ import {
 } from "./quotaTopbarModel";
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { cn } from "../../lib/utils";
 import { quotaPlanLabel, quotaWindowLabel } from "./usageQuotaPresentation";
-import { QuotaWindowMeter } from "../../custom/CodexAutoSwitchControls";
+import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
+import {
+  formatQuotaAccountIdentity,
+  formatQuotaResetCountdown,
+  quotaRemainingTone,
+  resolveAccountUnavailableReason,
+  type QuotaRemainingTone,
+} from "./quotaPanelPresentation";
 import { Badge } from "../ui/badge";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import {
@@ -167,6 +179,7 @@ function QuotaIcon({
       data-driver={account.driver}
       data-remaining={remaining ?? undefined}
       data-apple-low={remaining !== null && remaining <= 30 ? "" : undefined}
+      data-critical={remaining !== null && remaining <= 10 ? "" : undefined}
       aria-hidden={compact || undefined}
       style={{ "--quota-progress": `${remaining ?? 0}%` } as CSSProperties}
     >
@@ -186,18 +199,144 @@ function QuotaIcon({
 /** The popup's open spring (apple.css, 360ms) plus a frame; deferred work starts after it settles. */
 const QUOTA_OPEN_SETTLE_MS = 380;
 
+/** Smoothly counts numeric percentage updates on the text node without triggering extra React renders. */
+function SmoothPercent({ value }: { readonly value: number | null }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const previousRef = useRef<number | null>(value);
+  const text = value === null ? "–" : `${value}%`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a finite 320ms rAF text-node transition only when the percentage changes
+  useEffect(() => {
+    const node = ref.current;
+    const from = previousRef.current;
+    previousRef.current = value;
+    if (!node || value === null) return;
+    if (
+      from === null ||
+      from === value ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      node.textContent = `${value}%`;
+      return;
+    }
+    const start = performance.now();
+    const duration = 320;
+    let frame = 0;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      node.textContent = `${Math.round(from + (value - from) * eased)}%`;
+      if (progress < 1) {
+        frame = requestAnimationFrame(step);
+      }
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return <span ref={ref}>{text}</span>;
+}
+
+const POOL_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  unavailable: "bg-muted-foreground/40",
+};
+
+const POOL_TEXT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "text-foreground",
+  warning: "text-warning-foreground",
+  critical: "text-destructive-foreground",
+  unavailable: "text-muted-foreground",
+};
+
+const POOL_DOT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  unavailable: "bg-muted-foreground/45",
+};
+
+function CodexPoolWindowBar({
+  window: usageWindow,
+  now,
+  delayMs,
+}: {
+  readonly window: ServerProviderUsageWindow;
+  readonly now: number;
+  readonly delayMs: number;
+}) {
+  const { locale, t: qt } = useQuotaPanelText();
+  const resetAt = usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
+  const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
+  const tone = quotaRemainingTone(percent);
+  const label =
+    usageWindow.kind === "session"
+      ? qt("5-hour")
+      : usageWindow.kind === "weekly"
+        ? qt("Weekly")
+        : quotaWindowLabel(usageWindow.label, locale === "zh-CN");
+  const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
+  return (
+    <div className="flex items-center gap-2 text-2xs tabular-nums">
+      <span className="w-12 shrink-0 truncate text-muted-foreground">{label}</span>
+      <span
+        className="quota-account-track quota-account-track-fluid"
+        role="progressbar"
+        aria-label={qt("{percent}% remaining", { percent })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+      >
+        <span
+          className={cn("quota-account-fill", POOL_BAR_TONE_CLASS[tone])}
+          style={
+            {
+              width: percent > 0 ? `max(3px, ${percent}%)` : "0%",
+              "--quota-bar-delay": `${delayMs}ms`,
+            } as CSSProperties
+          }
+        />
+      </span>
+      <span className={cn("w-8 shrink-0 text-right font-semibold", POOL_TEXT_TONE_CLASS[tone])}>
+        {percent}%
+      </span>
+      {resetsIn ? (
+        <span className="w-19 shrink-0 text-right whitespace-nowrap text-muted-foreground">
+          {resetsIn}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readonly now: number }) {
   const t = useCodexSwitchText();
+  const { t: qt } = useQuotaPanelText();
+  const sortedAccounts = pool.accounts.toSorted((a, b) => {
+    const aUnusable =
+      Boolean(a.blocked) ||
+      !pool.account.connected ||
+      !a.available ||
+      a.provider.usageLimits?.unavailable !== undefined ||
+      a.exhausted;
+    const bUnusable =
+      Boolean(b.blocked) ||
+      !pool.account.connected ||
+      !b.available ||
+      b.provider.usageLimits?.unavailable !== undefined ||
+      b.exhausted;
+    if (aUnusable !== bUnusable) return Number(aUnusable) - Number(bUnusable);
+    return (
+      Number(b.provider.instanceId === pool.activeInstanceId) -
+      Number(a.provider.instanceId === pool.activeInstanceId)
+    );
+  });
+
   return (
     <ul className="flex flex-col gap-1.5">
-      {pool.accounts
-        .toSorted(
-          (a, b) =>
-            Number(b.provider.instanceId === pool.activeInstanceId) -
-            Number(a.provider.instanceId === pool.activeInstanceId),
-        )
-        .map(
-          ({
+      {sortedAccounts.map(
+        (
+          {
             provider,
             available,
             blocked,
@@ -207,21 +346,81 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
             resetCredits,
             inPool,
             needsRefresh,
-          }) => {
-            const active = provider.instanceId === pool.activeInstanceId;
-            const unavailable =
-              !pool.account.connected ||
-              !available ||
-              provider.usageLimits?.unavailable !== undefined;
-            return (
-              <li
-                key={provider.instanceId}
-                className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-muted/25 px-2 py-1.5"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="me-auto min-w-0 truncate font-medium">
-                    {provider.displayName?.trim() || provider.instanceId}
-                  </span>
+          },
+          index,
+        ) => {
+          const active = provider.instanceId === pool.activeInstanceId;
+          const unavailable =
+            !pool.account.connected ||
+            !available ||
+            provider.usageLimits?.unavailable !== undefined;
+          const unusable = Boolean(blocked) || unavailable || exhausted;
+          const identity = formatQuotaAccountIdentity({
+            displayName: provider.displayName,
+            email: provider.auth.email,
+            plan: provider.auth.label,
+            driverLabel: "Codex",
+            fallbackKey: provider.instanceId,
+          });
+          const minRemaining =
+            !unusable && windows.length > 0
+              ? Math.min(
+                  ...windows.map((w) => {
+                    const resetAt = w.resetsAt === undefined ? Number.NaN : Date.parse(w.resetsAt);
+                    return resetAt <= now ? 100 : remainingPercent(w);
+                  }),
+                )
+              : null;
+          const dotTone = unusable ? "unavailable" : quotaRemainingTone(minRemaining);
+          const resolvedUnavailable = resolveAccountUnavailableReason({
+            limits: provider.usageLimits,
+            authStatus: provider.auth.status,
+            available: pool.account.connected && available,
+            message: provider.message,
+            unavailableReason: provider.unavailableReason,
+          });
+          const unusableReason = blocked
+            ? t(blocked)
+            : exhausted
+              ? qt("Quota exhausted")
+              : resolvedUnavailable
+                ? qt(resolvedUnavailable.key)
+                : t("Unavailable");
+          const rawReasonDetail = resolvedUnavailable?.rawDetail;
+          const rowDelay = `${Math.min(index, 7) * 28}ms`;
+          const barDelay = 50 + Math.min(index, 7) * 28;
+
+          return (
+            <li
+              key={provider.instanceId}
+              className={cn(
+                "quota-panel-reveal flex flex-col gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-2 transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none",
+                unusable ? "opacity-55" : "hover:bg-accent/55",
+              )}
+              style={{ "--quota-row-delay": rowDelay } as CSSProperties}
+            >
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={cn("size-1.5 shrink-0 rounded-full", POOL_DOT_TONE_CLASS[dotTone])}
+                  aria-hidden
+                />
+                <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                  {identity.name}
+                </span>
+                {identity.plan ? <span className="quota-plan-tag">{identity.plan}</span> : null}
+                {resetCredits && !unusable ? (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="quota-credit-tag" />}>
+                      {qt("Reset ×{count}", { count: resetCredits })}
+                    </TooltipTrigger>
+                    <TooltipPopup data-usage-portal side="top">
+                      {qt("{count} reset credits available to refill quota early.", {
+                        count: resetCredits,
+                      })}
+                    </TooltipPopup>
+                  </Tooltip>
+                ) : null}
+                <span className="ms-auto flex shrink-0 items-center gap-1">
                   {active ? (
                     <Badge size="sm" variant="secondary">
                       {t("Primary account")}
@@ -232,18 +431,39 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
                       {t("Outside the pool")}
                     </Badge>
                   ) : null}
-                  {blocked ? (
-                    <Badge size="sm" variant="error">
-                      {t(blocked)}
-                    </Badge>
-                  ) : unavailable ? (
-                    <Badge size="sm" variant="warning">
-                      {t("Unavailable")}
-                    </Badge>
-                  ) : exhausted ? (
-                    <Badge size="sm" variant="error">
-                      {t("Exhausted")}
-                    </Badge>
+                  {unusable ? (
+                    rawReasonDetail ? (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className={cn(
+                                "text-2xs font-medium whitespace-nowrap",
+                                blocked || exhausted
+                                  ? "text-destructive-foreground"
+                                  : "text-muted-foreground",
+                              )}
+                            />
+                          }
+                        >
+                          {unusableReason}
+                        </TooltipTrigger>
+                        <TooltipPopup data-usage-portal side="top">
+                          {qt("Details: {reason}", { reason: rawReasonDetail })}
+                        </TooltipPopup>
+                      </Tooltip>
+                    ) : (
+                      <span
+                        className={cn(
+                          "text-2xs font-medium whitespace-nowrap",
+                          blocked || exhausted
+                            ? "text-destructive-foreground"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {unusableReason}
+                      </span>
+                    )
                   ) : usingCredits ? (
                     <Badge size="sm" variant="secondary">
                       {t("Using workspace credits")}
@@ -257,37 +477,40 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
                       {t("Standby account")}
                     </Badge>
                   ) : null}
-                </div>
-                {windows.map((window) => (
-                  <QuotaWindowMeter
-                    key={window.id}
-                    window={window}
-                    threshold={pool.settings.codexQuotaPoolThreshold}
-                    now={now}
-                  />
-                ))}
-                {!blocked && !unavailable && needsRefresh ? (
-                  <small>{copy("Refresh due")}</small>
-                ) : null}
-                {!blocked && !unavailable && !exhausted && windows.length === 0 && !needsRefresh ? (
-                  <small>{t("No quota data")}</small>
-                ) : null}
-                {resetCredits ? (
-                  <small className="text-muted-foreground">
-                    {copy("Reset ×{count}", { count: resetCredits })}
-                  </small>
-                ) : null}
-              </li>
-            );
-          },
-        )}
+                </span>
+              </div>
+              {!unusable
+                ? windows.map((window) => (
+                    <CodexPoolWindowBar
+                      key={window.id}
+                      window={window}
+                      now={now}
+                      delayMs={barDelay}
+                    />
+                  ))
+                : null}
+              {!unusable && needsRefresh ? (
+                <small className="text-2xs text-muted-foreground">{copy("Refresh due")}</small>
+              ) : null}
+              {!unusable && windows.length === 0 && !needsRefresh ? (
+                <small className="text-2xs text-muted-foreground">{t("No quota data")}</small>
+              ) : null}
+            </li>
+          );
+        },
+      )}
     </ul>
   );
 }
 
+function poolRemainingNumber(account: QuotaAccount, kind: "session" | "weekly"): number | null {
+  const window = account.limits?.windows.find((candidate) => candidate.kind === kind);
+  return window ? remainingPercent(window) : null;
+}
+
 function poolRemaining(account: QuotaAccount, kind: "session" | "weekly") {
-  const window = account.limits?.windows.find((window) => window.kind === kind);
-  return window ? `${100 - window.usedPercent}%` : "–";
+  const value = poolRemainingNumber(account, kind);
+  return value === null ? "–" : `${value}%`;
 }
 
 function CodexPoolValues({
@@ -298,16 +521,24 @@ function CodexPoolValues({
   readonly hideWhenCompact?: boolean;
 }) {
   const t = useCodexSwitchText();
+  const sessionLeft = poolRemainingNumber(account, "session");
+  const weeklyLeft = poolRemainingNumber(account, "weekly");
   return (
     <span
       className={styles["codex-pool-values"]}
       data-hide-when-compact={hideWhenCompact || undefined}
     >
       <span>
-        {t("5h")} <b>{poolRemaining(account, "session")}</b>
+        {t("5h")}{" "}
+        <b data-tone={quotaRemainingTone(sessionLeft)}>
+          <SmoothPercent value={sessionLeft} />
+        </b>
       </span>
       <span>
-        {t("This week")} <b>{poolRemaining(account, "weekly")}</b>
+        {t("This week")}{" "}
+        <b data-tone={quotaRemainingTone(weeklyLeft)}>
+          <SmoothPercent value={weeklyLeft} />
+        </b>
       </span>
     </span>
   );
@@ -492,6 +723,14 @@ export function QuotaTopbarView({
           if (account.id === CODEX_QUOTA_POOL_ID) {
             const label = `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(account, "session")} · ${t("This week")} ${poolRemaining(account, "weekly")}`;
             const showBoth = preferences.windows[account.id] === undefined;
+            const sessionLeft = poolRemainingNumber(account, "session");
+            const weeklyLeft = poolRemainingNumber(account, "weekly");
+            const poolRemainingValues = [sessionLeft, weeklyLeft].filter(
+              (value): value is number => value !== null,
+            );
+            const poolMinRemaining =
+              poolRemainingValues.length > 0 ? Math.min(...poolRemainingValues) : status.remaining;
+            const poolTone = quotaRemainingTone(poolMinRemaining);
             return (
               <Tooltip key={account.id}>
                 <TooltipTrigger
@@ -501,6 +740,13 @@ export function QuotaTopbarView({
                       className={styles["quota-chip"]}
                       data-quota-id={account.id}
                       data-current={account.id === shown.followedId || undefined}
+                      data-tone={poolTone}
+                      data-low={
+                        (poolMinRemaining !== null && poolMinRemaining <= 30) || undefined
+                      }
+                      data-critical={
+                        (poolMinRemaining !== null && poolMinRemaining <= 10) || undefined
+                      }
                       aria-label={label}
                       aria-expanded={open && expanded === account.id}
                       onPointerDown={(event) => {
@@ -524,8 +770,9 @@ export function QuotaTopbarView({
                   <span
                     className={styles["codex-pool-chip-value"]}
                     data-compact-only={showBoth || undefined}
+                    data-tone={quotaRemainingTone(status.remaining)}
                   >
-                    {status.remaining === null ? "–" : `${status.remaining}%`}
+                    <SmoothPercent value={status.remaining} />
                   </span>
                   {!sharedWindow && window && !showBoth ? (
                     <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
@@ -566,7 +813,12 @@ export function QuotaTopbarView({
                     data-quota-driver={account.driver}
                     data-current={account.id === shown.followedId || undefined}
                     data-low={
-                      (status.state === "current" && (status.remaining ?? 100) <= 20) || undefined
+                      (status.state === "current" && (status.remaining ?? 100) <= 30) || undefined
+                    }
+                    data-critical={
+                      (status.state === "current" && (status.remaining ?? 100) <= 10) ||
+                      Boolean(blocked) ||
+                      undefined
                     }
                     data-stale={status.state !== "current" || undefined}
                     aria-label={label}
@@ -590,7 +842,7 @@ export function QuotaTopbarView({
                   </span>
                 ) : null}
                 <span className={styles["quota-chip-value"]}>
-                  {blocked ? t(blocked) : status.remaining === null ? "–" : `${status.remaining}%`}
+                  {blocked ? t(blocked) : <SmoothPercent value={status.remaining} />}
                 </span>
                 {!sharedWindow && window ? (
                   <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
@@ -873,12 +1125,17 @@ export function QuotaTopbarView({
               <>
                 <div className={styles["quota-list"]}>
                   {showCodexPool ? <CodexPoolDetails pool={codexPool} now={now} /> : null}
-                  {displayAccounts.map((account) => {
+                  {displayAccounts.map((account, accountIndex) => {
                     if (account.id === CODEX_QUOTA_POOL_ID && codexPool) {
                       return (
                         <div
                           key={account.id}
-                          className={styles["quota-account"]}
+                          className={cn(styles["quota-account"], "quota-panel-reveal")}
+                          style={
+                            {
+                              "--quota-row-delay": `${Math.min(accountIndex, 7) * 28}ms`,
+                            } as CSSProperties
+                          }
                           role="group"
                           aria-label={t("Codex smart account pool")}
                         >
@@ -912,7 +1169,12 @@ export function QuotaTopbarView({
                         : "";
                     return (
                       <div
-                        className={styles["quota-account"]}
+                        className={cn(styles["quota-account"], "quota-panel-reveal")}
+                        style={
+                          {
+                            "--quota-row-delay": `${Math.min(accountIndex, 7) * 28}ms`,
+                          } as CSSProperties
+                        }
                         data-focused={expanded === account.id || undefined}
                         key={account.id}
                         role="group"
@@ -939,7 +1201,12 @@ export function QuotaTopbarView({
                           <span
                             className={styles["quota-numbers"]}
                             data-low={
-                              (status.state === "current" && (status.remaining ?? 100) <= 20) ||
+                              (status.state === "current" && (status.remaining ?? 100) <= 30) ||
+                              undefined
+                            }
+                            data-critical={
+                              (status.state === "current" && (status.remaining ?? 100) <= 10) ||
+                              Boolean(blocked) ||
                               undefined
                             }
                           >
@@ -986,7 +1253,8 @@ export function QuotaTopbarView({
                                       <span>{name}</span>
                                       <span className={styles["quota-track"]}>
                                         <i
-                                          data-low={left <= 20 || undefined}
+                                          data-low={left <= 30 || undefined}
+                                          data-critical={left <= 10 || undefined}
                                           style={{ width: `${left}%` }}
                                         />
                                       </span>

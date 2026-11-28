@@ -98,13 +98,14 @@ describe("UsageLimitsPooled next refill", () => {
     await using screen = await render(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
     );
-    await expect.element(screen.getByText("↻ +30%", { exact: true })).toBeVisible();
-    await expect.element(screen.getByText("↻ +30% in 30m")).toBeVisible();
+    await expect.element(screen.getByText("Resets in 30m", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Next refill of ~30% in 30m")).toBeVisible();
 
     await screen.rerender(
       <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
     );
-    await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Next refill of ~\d+%/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Resets in /)).not.toBeInTheDocument();
   });
 });
 

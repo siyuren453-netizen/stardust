@@ -1,4 +1,3 @@
-import { QuotaNextRefill } from "./QuotaNextRefill";
 import "./limitsV9.css";
 import {
   DndContext,
@@ -29,7 +28,7 @@ import {
 } from "./usageResetCreditPresentation";
 import { t3LimitWindows } from "./usageQuotaPresentation";
 import { uiText as copy } from "~/i18n";
-import { codexQuotaBlockCopy, useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
+import { codexQuotaBlockCopy } from "../../custom/i18n/codexSwitchText";
 import { UsageResetTimeline } from "./UsageResetTimeline";
 import { StardustOrbitMeter, gapText, healthSentence } from "./UsageLimitsHealth";
 import {
@@ -76,7 +75,6 @@ import {
 import { collectLimitNotices, formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   AlertTriangleIcon,
   ClockIcon,
@@ -87,6 +85,7 @@ import {
 import {
   createContext,
   Fragment,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   use,
@@ -106,7 +105,22 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { ResetCreditDialog, useResetCredit } from "./UsageLimits";
+import {
+  formatQuotaDuration,
+  useQuotaPanelText,
+  type QuotaPanelTranslator,
+} from "../../custom/i18n/quotaPanelText";
+import {
+  collectUnavailablePoolAccounts,
+  formatQuotaAccountIdentity,
+  formatQuotaResetCountdown,
+  partitionWindowRows,
+  quotaRemainingTone,
+  quotaWindowDisplayTitle,
+  type QuotaRemainingTone,
+  type UnavailableReasonInfo,
+} from "./quotaPanelPresentation";
 
 function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -208,10 +222,11 @@ function SegmentPopover({
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
   const uiText = useUiText();
+  const { t } = useQuotaPanelText();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now);
+  const resetsIn = formatQuotaResetCountdown(window, now, t, "header");
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
@@ -250,7 +265,7 @@ function SegmentPopover({
         {window.resetsAt ? (
           <Row label="Resets">
             {formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)}
-            {resetsIn ? ` · ${resetsIn.replace("resets in ", "in ")}` : ""}
+            {resetsIn ? ` · ${resetsIn}` : ""}
           </Row>
         ) : null}
         {timeLeft !== null ? (
@@ -344,33 +359,64 @@ function ActiveSegmentPopover({
     </PopoverPopup>
   );
 }
-/**
- * The confirm is a sibling of the popover, not a child: dialogs stack under
- * popovers, and the popover closes as the confirm opens.
- */
-function PoolSegment({
-  account,
-  ...props
+const TONE_DOT_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  unavailable: "bg-muted-foreground/45",
+};
+
+const TONE_BAR_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  unavailable: "bg-muted-foreground/40",
+};
+
+const TONE_TEXT_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "text-foreground",
+  warning: "text-warning-foreground",
+  critical: "text-destructive-foreground",
+  unavailable: "text-muted-foreground",
+};
+
+function ResetCreditMicroTag({
+  count,
+  nextExpiresAt,
+  t,
 }: {
-  readonly account: LimitAccount;
-  readonly window: LimitPoolMember["window"];
-  readonly reset: LimitPoolWindow["resets"][number] | undefined;
-  readonly refillPercent: number;
-  readonly color: string;
-  readonly now: number;
-  readonly index: number;
-  readonly showAccountName: boolean;
+  readonly count: number;
+  readonly nextExpiresAt?: string | undefined;
+  readonly t: QuotaPanelTranslator;
 }) {
-  return account.redeem ? (
-    <RedeemableSegment account={account} redeemAt={account.redeem} {...props} />
-  ) : (
-    <SegmentTriggers account={account} redeem={null} {...props} />
+  const expiryDate =
+    nextExpiresAt && Number.isFinite(Date.parse(nextExpiresAt)) ? resetExpiry(nextExpiresAt) : null;
+  const tooltipCopy = expiryDate
+    ? t("{count} reset credits available (earliest expiry {date}). Click row to refill quota early.", {
+        count,
+        date: expiryDate,
+      })
+    : t("{count} reset credits available. Click row to refill quota early.", { count });
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="quota-credit-tag" />}>
+        {t("Reset ×{count}", { count })}
+      </TooltipTrigger>
+      <TooltipPopup data-usage-portal side="top">
+        {tooltipCopy}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
-function RedeemableSegment({
+
+/**
+ * The confirm dialog sits beside the popover because dialogs stack under popovers
+ * and the popover closes as the confirmation opens.
+ */
+function RedeemableAccountRow({
   redeemAt,
   ...props
-}: Omit<Parameters<typeof SegmentTriggers>[0], "redeem"> & {
+}: Omit<Parameters<typeof AccountLimitRowButton>[0], "redeem"> & {
   readonly redeemAt: NonNullable<LimitAccount["redeem"]>;
 }) {
   const credits = props.account.limits.resetCredits;
@@ -378,7 +424,7 @@ function RedeemableSegment({
   const redeem = useResetCredit(redeemAt.environmentId, credits?.availableCount);
   return (
     <>
-      <SegmentTriggers redeem={redeem} {...props} />
+      <AccountLimitRowButton redeem={redeem} {...props} />
       <ResetCreditDialog
         open={redeem.confirming}
         onOpenChange={redeem.setConfirming}
@@ -392,9 +438,8 @@ function RedeemableSegment({
         onConfirm={() => void redeem.redeem()}
         disabled={!redeem.canManageProviders}
       />
-      {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
       {redeem.busy || redeem.status ? (
-        <span role="status" className="col-span-full text-xs text-muted-foreground">
+        <span role="status" className="px-2 text-2xs text-muted-foreground">
           <AccountName account={props.account} className="font-medium text-foreground" />{" "}
           {redeem.busy ? copy("Applying quota reset…") : redeem.status}
         </span>
@@ -402,292 +447,425 @@ function RedeemableSegment({
     </>
   );
 }
-function SegmentTriggers({
+
+function AccountLimitRowButton({
   account,
   window,
   reset,
   redeem,
-  color,
   now,
   index,
-  showAccountName,
+  showResetColumn,
+  t,
 }: SegmentPayload & {
-  readonly refillPercent: number;
-  readonly color: string;
   readonly now: number;
   readonly index: number;
-  readonly showAccountName: boolean;
+  readonly showResetColumn: boolean;
+  readonly t: QuotaPanelTranslator;
 }) {
-  const uiText = useUiText();
   const popover = use(SegmentPopoverContext) ?? undefined;
   const payload: SegmentPayload = { account, window, reset, redeem };
   const remaining = remainingPercent(window);
-  const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef] = usePaceMark(timeLeft);
-  const resetsIn = formatResetsIn(window, now);
+  const tone = quotaRemainingTone(remaining);
+  const resetsIn = formatQuotaResetCountdown(window, now, t, "row");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
-  return (
-    <>
-      <PopoverTrigger
-        handle={popover}
-        payload={payload}
-        openOnHover
-        render={
-          <button
-            ref={segmentRef}
-            type="button"
-            style={{ gridColumn: index, gridRow: 1 }}
-            aria-label={`${account.displayName ?? (account.email ? accountInitials(account.email) : account.driver)}: ${remaining}% left${resetsIn ? `, ${resetsIn}` : ""}${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${credits ? `, ${credits} reset ${credits === 1 ? "credit" : "credits"} banked` : ""}`}
-            className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
-          />
-        }
-      >
-        <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
-          {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
-          <div className="absolute inset-0">
-            <div
-              aria-hidden
-              className="usage-grow absolute inset-y-0 left-0 rounded-md opacity-35"
-              style={{ width: `${100 - remaining}%`, backgroundColor: color }}
-            />
-          </div>
-        </div>
-        {timeLeft !== null ? (
-          <span
-            aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-            data-usage-pace
-            style={{ left: `${100 - timeLeft}%` }}
-          />
-        ) : null}
-        <span
-          aria-hidden
-          className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
-        >
-          {index}
-        </span>
-        <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
-          {showAccountName ? (
-            <AccountName
-              account={account}
-              className="min-w-0 truncate font-medium text-foreground"
-            />
-          ) : null}
-          {/* A single-account bar repeats the headline percentage. */}
-          {showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {remaining}%
-            </span>
-          ) : null}
-          {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
-              {resetsIn?.replace("resets in ", uiText("Resets in ")) ?? ""}
-              {credits ? (
-                <>
-                  {resetsIn ? (
-                    <span aria-hidden className="text-muted-foreground">
-                      {"\u00B7"}
-                    </span>
-                  ) : null}
-                  <span aria-hidden className="inline-flex items-center gap-0.5 font-semibold">
-                    <TicketIcon className="size-3" aria-hidden />
-                    {credits}
-                  </span>
-                </>
-              ) : null}
-            </span>
-          ) : null}
-        </div>
-      </PopoverTrigger>
-      <LegendRow payload={payload} color={color} now={now} index={index} />
-    </>
-  );
-}
-function LegendRow({
-  payload,
-  color,
-  now,
-  index,
-}: {
-  readonly payload: SegmentPayload;
-  readonly color: string;
-  readonly now: number;
-  readonly index: number;
-}) {
-  const uiText = useUiText();
-  const popover = use(SegmentPopoverContext) ?? undefined;
-  const { account, window } = payload;
-  const remaining = remainingPercent(window);
-  const resetsIn = formatResetsIn(window, now);
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const driverLabel = providerClients.get(account.driver)?.label ?? String(account.driver);
+  const identity = formatQuotaAccountIdentity({
+    displayName: account.displayName,
+    email: account.email,
+    plan: account.plan,
+    driverLabel,
+    fallbackKey: account.key,
+  });
+  const rowDelay = `${Math.min(index, 7) * 30}ms`;
+  const barDelay = `${60 + Math.min(index, 7) * 30}ms`;
+  const ariaLabel = `${t("{account}: {percent}% remaining", { account: identity.name, percent: remaining })}${identity.plan ? ` · ${identity.plan}` : ""}${resetsIn ? ` · ${resetsIn}` : ""}`;
+
   return (
     <PopoverTrigger
       handle={popover}
       payload={payload}
-      style={{ gridColumn: "1 / -1", gridRow: index + 1 }}
-      render={<Button variant="ghost" size="compact" />}
-      className="min-w-0 @2xl/pool:hidden"
-    >
-      <span className="relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-3xs leading-none font-semibold text-foreground/80 tabular-nums">
-        <span
-          aria-hidden
-          className="absolute inset-0 rounded-sm opacity-35"
-          style={{ backgroundColor: color }}
+      render={
+        <button
+          type="button"
+          className="quota-account-row quota-panel-reveal"
+          style={{ "--quota-row-delay": rowDelay } as CSSProperties}
+          aria-label={ariaLabel}
         />
-        <span className="sr-only">{uiText("Segment")}</span>
-        <span className="relative">{index}</span>
+      }
+    >
+      <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} aria-hidden />
+      <span className="min-w-0 truncate text-stardust-body font-medium text-foreground">
+        {identity.name}
       </span>
-      <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
-      <span className="shrink-0 font-semibold text-foreground tabular-nums">
-        {remaining}
-        {"%"}
-      </span>
-      <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
-        {resetsIn?.replace("resets in ", uiText("Resets in ")) ?? ""}
-        {credits ? (
-          <>
-            {resetsIn ? <span aria-hidden>{"\u00B7"}</span> : null}
-            <span
-              aria-hidden
-              className="inline-flex items-center gap-0.5 font-semibold text-foreground"
-            >
-              <TicketIcon className="size-3" aria-hidden />
-              {credits}
-            </span>
-            <span className="sr-only">
-              {credits}
-              {uiText("reset")}
-              {credits === 1 ? uiText("credit") : uiText("credits")}
-              {uiText("banked")}
-            </span>
-          </>
+      {identity.plan ? <span className="quota-plan-tag">{identity.plan}</span> : null}
+      {credits > 0 ? (
+        <ResetCreditMicroTag
+          count={credits}
+          nextExpiresAt={account.limits.resetCredits?.nextExpiresAt}
+          t={t}
+        />
+      ) : null}
+      <span className="ml-auto flex shrink-0 items-center gap-2.5">
+        <span
+          className="quota-account-track"
+          role="progressbar"
+          aria-label={t("{percent}% remaining", { percent: remaining })}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={remaining}
+        >
+          <span
+            className={cn("quota-account-fill", TONE_BAR_CLASS[tone])}
+            style={
+              {
+                width: remaining > 0 ? `max(3px, ${remaining}%)` : "0%",
+                "--quota-bar-delay": barDelay,
+              } as CSSProperties
+            }
+          />
+        </span>
+        <span className={cn("w-9 shrink-0 text-right text-xs font-semibold tabular-nums", TONE_TEXT_CLASS[tone])}>
+          {remaining}%
+        </span>
+        {showResetColumn ? (
+          <span className="w-21 shrink-0 text-right text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+            {resetsIn ?? ""}
+          </span>
         ) : null}
       </span>
     </PopoverTrigger>
   );
 }
-function PoolBar({
-  pool,
-  color,
-  now,
+
+function UnavailableAccountRow({
+  displayName,
+  email,
+  plan,
+  driverLabel,
+  fallbackKey,
+  reason,
+  resetHint,
+  index,
+  t,
 }: {
-  readonly pool: LimitPoolWindow;
-  readonly color: string;
-  readonly now: number;
+  readonly displayName: string | null;
+  readonly email: string | undefined;
+  readonly plan: string | undefined;
+  readonly driverLabel: string;
+  readonly fallbackKey: string;
+  readonly reason: UnavailableReasonInfo;
+  readonly resetHint?: string | null | undefined;
+  readonly index: number;
+  readonly t: QuotaPanelTranslator;
 }) {
-  const uiText = useUiText();
-  const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const identity = formatQuotaAccountIdentity({
+    displayName,
+    email,
+    plan,
+    driverLabel,
+    fallbackKey,
+  });
+  const reasonLabel = t(reason.key);
+  const tooltipDetail =
+    resetHint ??
+    (reason.rawDetail ? t("Details: {reason}", { reason: reason.rawDetail }) : null);
+  const reasonNode = (
+    <span
+      className={cn(
+        "ml-auto shrink-0 text-xs font-medium whitespace-nowrap",
+        reason.severity === "error" ? "text-destructive-foreground" : "text-muted-foreground",
+      )}
+    >
+      {reasonLabel}
+    </span>
+  );
   return (
-    <div className="@container/pool min-w-0">
-      <div
-        className="grid gap-x-1 gap-y-1"
-        style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
-      >
-        {pool.columns.map((member, position) =>
-          member.window ? (
-            <PoolSegment
-              key={member.account.key}
-              account={member.account}
-              window={member.window}
-              reset={restores.get(member.account.key)}
-              refillPercent={member.refillPercent}
-              color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
-              now={now}
-              index={position + 1}
-              showAccountName={pool.columns.length > 1}
-            />
-          ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
-            <div
-              key={member.account.key}
-              style={{ gridColumn: position + 1, gridRow: 1 }}
-              className="flex h-5 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed border-border text-3xs whitespace-nowrap text-muted-foreground @2xl/pool:h-8 @2xl/pool:justify-start @2xl/pool:px-2 @2xl/pool:text-xs"
-            >
-              <AccountName
-                account={member.account}
-                className="hidden min-w-0 truncate @2xl/pool:inline-flex"
-              />
-              {uiText("$0 cap")}
-            </div>
-          ) : null,
-        )}
-      </div>
+    <div
+      className="quota-account-row quota-panel-reveal"
+      data-unavailable=""
+      style={{ "--quota-row-delay": `${Math.min(index, 7) * 30}ms` } as CSSProperties}
+      aria-label={t("{account}: {reason}", { account: identity.name, reason: reasonLabel })}
+    >
+      <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" aria-hidden />
+      <span className="min-w-0 truncate text-stardust-body font-medium text-foreground/85">
+        {identity.name}
+      </span>
+      {identity.plan ? <span className="quota-plan-tag">{identity.plan}</span> : null}
+      {tooltipDetail ? (
+        <Tooltip>
+          <TooltipTrigger render={reasonNode} />
+          <TooltipPopup data-usage-portal side="top">
+            {tooltipDetail}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        reasonNode
+      )}
     </div>
   );
 }
+
+function PoolBar({
+  pool,
+  now,
+}: {
+  readonly pool: LimitPoolWindow;
+  readonly now: number;
+}) {
+  const { t } = useQuotaPanelText();
+  const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
+  const { active, unavailable } = partitionWindowRows(pool);
+  const showResetColumn = active.some(
+    (member) => formatQuotaResetCountdown(member.window, now, t, "row") !== null,
+  );
+  return (
+    <div className="quota-account-list min-w-0">
+      {active.map((member, index) => {
+        const rowProps = {
+          account: member.account,
+          window: member.window,
+          reset: restores.get(member.account.key),
+          now,
+          index,
+          showResetColumn,
+          t,
+        };
+        return member.account.redeem ? (
+          <RedeemableAccountRow
+            key={member.account.key}
+            redeemAt={member.account.redeem}
+            {...rowProps}
+          />
+        ) : (
+          <AccountLimitRowButton key={member.account.key} redeem={null} {...rowProps} />
+        );
+      })}
+      {unavailable.map((entry, offset) => {
+        const index = active.length + offset;
+        if (entry.kind === "exhausted") {
+          const { account, window } = entry.member;
+          const driverLabel = providerClients.get(account.driver)?.label ?? String(account.driver);
+          return (
+            <UnavailableAccountRow
+              key={account.key}
+              displayName={account.displayName}
+              email={account.email}
+              plan={account.plan}
+              driverLabel={driverLabel}
+              fallbackKey={account.key}
+              reason={{ key: "Quota exhausted", severity: "error" }}
+              resetHint={formatQuotaResetCountdown(window, now, t, "header")}
+              index={index}
+              t={t}
+            />
+          );
+        }
+        const { account } = entry;
+        const driverLabel = providerClients.get(account.driver)?.label ?? String(account.driver);
+        return (
+          <UnavailableAccountRow
+            key={account.key}
+            displayName={account.displayName}
+            email={account.email}
+            plan={account.plan}
+            driverLabel={driverLabel}
+            fallbackKey={account.key}
+            reason={{ key: "Spending limit reached", severity: "error" }}
+            index={index}
+            t={t}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function PoolWindowCard({
   pool,
-  color,
   now,
   label,
   description,
+  stale = false,
+  windowIndex = 0,
 }: {
   readonly pool: LimitPoolWindow;
-  readonly color: string;
   readonly now: number;
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
+  readonly stale?: boolean;
+  readonly windowIndex?: number;
 }) {
-  const uiText = useUiText();
+  const { locale, t } = useQuotaPanelText();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const earliestReset = nextRefill ?? pool.resets.find((reset) => reset.at > now);
   const elapsed = pool.members.map((m) => paceRemainingPercent(m.window, now));
   const timeUsed =
-    elapsed.length && elapsed.every((v) => v !== null)
+    !stale && elapsed.length > 0 && elapsed.every((v) => v !== null)
       ? 100 - elapsed.reduce<number>((sum, v) => sum + (v ?? 0), 0) / elapsed.length
       : null;
+  const elapsedPct = timeUsed === null ? null : Math.max(0, Math.min(100, Math.round(timeUsed)));
+  const timeLeftPct = elapsedPct === null ? null : 100 - elapsedPct;
   const ahead = timeUsed === null ? null : Math.round(pool.usedPercent - timeUsed);
+  const tone = stale ? "unavailable" : quotaRemainingTone(pool.remainingPercent);
+  const titleText = quotaWindowDisplayTitle(pool, label, locale, t);
+  const resetDuration = earliestReset ? formatQuotaDuration(earliestReset.at - now, t) : null;
+  const resetHeaderCopy = resetDuration ? t("Resets in {duration}", { duration: resetDuration }) : null;
+  const refillDuration = nextRefill ? formatQuotaDuration(nextRefill.at - now, t) : null;
+  const showRefillSummary =
+    !stale &&
+    pool.members.length > 1 &&
+    nextRefill !== undefined &&
+    refillDuration !== null &&
+    nextRefill.restoresPercent >= 5;
+  const refillTooltip =
+    pool.members.length > 1 && nextRefill && refillDuration
+      ? t("When {account} resets in {duration}, pooled quota recovers by ~{restore}%", {
+          account: formatQuotaAccountIdentity({
+            displayName: nextRefill.member.account.displayName,
+            email: nextRefill.member.account.email,
+            plan: nextRefill.member.account.plan,
+            driverLabel:
+              providerClients.get(nextRefill.member.account.driver)?.label ??
+              String(nextRefill.member.account.driver),
+            fallbackKey: nextRefill.member.account.key,
+          }).name,
+          duration: refillDuration,
+          restore: nextRefill.restoresPercent,
+        })
+      : null;
+  const { unavailable } = partitionWindowRows(pool);
+  const showAccountRows = pool.columns.length > 1 || unavailable.length > 0;
+  const cardDelay = `${Math.min(windowIndex, 7) * 45}ms`;
+
   return (
-    <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
-      <div className="flex flex-wrap items-baseline gap-2 text-xs">
-        {label !== null ? (
-          <span className="text-muted-foreground">
-            {quotaWindowLabel(label ?? pool.label, readUiLocale() === "zh-CN")}
-          </span>
+    <div
+      className="quota-panel-reveal flex flex-col gap-2.5 border-t border-border/50 pt-4 first-of-type:pt-3.5"
+      style={{ "--quota-row-delay": cardDelay } as CSSProperties}
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        {titleText !== null ? (
+          <span className="text-sm font-medium tracking-tight text-foreground">{titleText}</span>
         ) : null}
-        <strong className="text-base tabular-nums">
-          <UsageCount value={pool.remainingPercent} format={formatLimitPercent} />
-        </strong>
-        <span>{uiText("left")}</span>
-        {nextRefill ? (
-          <span className="ml-auto text-muted-foreground">
-            <QuotaNextRefill
-              window={pool}
-              now={now}
-              fallback={uiText("Resets {time}", {
-                time: new Date(nextRefill.at).toLocaleString(readUiLocale(), {
-                  weekday: "short",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-              })}
-            />
-          </span>
+        <span className="inline-flex items-baseline gap-1">
+          {locale === "zh-CN" ? (
+            <span className="text-xs font-medium text-muted-foreground">{t("Remaining")}</span>
+          ) : null}
+          <strong
+            className={cn(
+              "text-xl leading-none font-semibold tracking-tight tabular-nums",
+              TONE_TEXT_CLASS[tone],
+            )}
+          >
+            <UsageCount value={pool.remainingPercent} format={formatLimitPercent} />
+          </strong>
+          {locale !== "zh-CN" ? (
+            <span className="text-xs font-medium text-muted-foreground">{t("Remaining")}</span>
+          ) : null}
+        </span>
+        {resetHeaderCopy ? (
+          refillTooltip ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <time
+                    dateTime={earliestReset ? new Date(earliestReset.at).toISOString() : undefined}
+                    className="ml-auto cursor-default text-xs text-muted-foreground tabular-nums"
+                  />
+                }
+              >
+                {resetHeaderCopy}
+              </TooltipTrigger>
+              <TooltipPopup data-usage-portal side="top">
+                {refillTooltip}
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
+            <time
+              dateTime={earliestReset ? new Date(earliestReset.at).toISOString() : undefined}
+              className="ml-auto text-xs text-muted-foreground tabular-nums"
+            >
+              {resetHeaderCopy}
+            </time>
+          )
         ) : null}
       </div>
+
       <div
-        className="relative h-2 rounded-full bg-muted"
-        role="img"
-        aria-label={uiText("Used {used}%", { used: pool.usedPercent })}
+        className="quota-window-track"
+        role="progressbar"
+        aria-label={t("{percent}% remaining", { percent: pool.remainingPercent })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pool.remainingPercent}
       >
-        <div
-          className="usage-grow h-full rounded-full"
-          style={{ width: `${pool.usedPercent}%`, background: color }}
+        <span
+          className={cn("quota-bar-fill", TONE_BAR_CLASS[tone])}
+          style={
+            {
+              width: pool.remainingPercent > 0 ? `max(4px, ${pool.remainingPercent}%)` : "0%",
+              "--quota-bar-delay": `${40 + Math.min(windowIndex, 7) * 45}ms`,
+            } as CSSProperties
+          }
         />
-        {timeUsed !== null ? (
-          <span
-            data-usage-pace
-            className="absolute -top-0.5 h-3 w-px bg-foreground"
-            style={{ left: `${timeUsed}%` }}
-          />
+        {elapsedPct !== null && timeLeftPct !== null ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  data-usage-pace
+                  className="quota-pace-trigger"
+                  aria-label={t("Time elapsed {percent}%", { percent: elapsedPct })}
+                  style={{ left: `clamp(4px, ${timeLeftPct}%, calc(100% - 4px))` }}
+                />
+              }
+            >
+              <span className="quota-pace-tick" aria-hidden />
+            </TooltipTrigger>
+            <TooltipPopup data-usage-portal side="top">
+              <div className="flex flex-col gap-0.5 text-xs">
+                <span className="font-medium text-foreground">
+                  {t("Time elapsed {percent}%", { percent: elapsedPct })}
+                </span>
+                <span className="text-muted-foreground">
+                  {t("At an even pace, {percent}% should remain", { percent: timeLeftPct })}
+                </span>
+              </div>
+            </TooltipPopup>
+          </Tooltip>
         ) : null}
       </div>
+
       {ahead !== null ? (
-        <p className="text-2xs text-muted-foreground">
+        <p
+          className={cn(
+            "text-xs leading-snug",
+            ahead > 0 ? "text-warning-foreground" : "text-muted-foreground",
+          )}
+        >
           {ahead > 0
-            ? uiText("{percent}% ahead of elapsed time", { percent: ahead })
-            : uiText("Within the elapsed-time budget")}
+            ? showRefillSummary
+              ? t(
+                  "Faster than time by {percent}%, may run out early · ~{restore}% refills in {duration}",
+                  {
+                    percent: ahead,
+                    restore: nextRefill.restoresPercent,
+                    duration: refillDuration,
+                  },
+                )
+              : t("Faster than time by {percent}%, may run out early", { percent: ahead })
+            : t("At the current pace, it will last until reset")}
+        </p>
+      ) : showRefillSummary ? (
+        <p className="text-xs leading-snug text-muted-foreground">
+          {t("Next refill of ~{restore}% in {duration}", {
+            restore: nextRefill.restoresPercent,
+            duration: refillDuration,
+          })}
         </p>
       ) : null}
-      {pool.columns.length > 1 ? <PoolBar pool={pool} color={color} now={now} /> : null}
+
+      {showAccountRows ? <PoolBar pool={pool} now={now} /> : null}
       {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
     </div>
   );
@@ -713,7 +891,6 @@ function PoolResetButton({
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <AccountName account={account} className="min-w-0 truncate font-medium" />
-      <TicketIcon className="size-3.5" />
       <span>
         {uiText("{count} reset credits available", { count: credits?.availableCount ?? 0 })}
       </span>
@@ -1115,6 +1292,7 @@ function SortableLimitCard({
 
 function PoolSection({
   pool,
+  presentations,
   health,
   title,
   now,
@@ -1127,6 +1305,7 @@ function PoolSection({
   previewAffectedWindowIds,
 }: {
   readonly pool: LimitPool;
+  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly health?: PoolHealth | undefined;
   readonly title: string;
   readonly now: number;
@@ -1139,31 +1318,59 @@ function PoolSection({
   readonly previewAffectedWindowIds?: ReadonlySet<string> | undefined;
 }) {
   const uiText = useUiText();
-  const codexText = useCodexSwitchText();
+  const { t } = useQuotaPanelText();
   const apple = useAppleMaterialTheme();
-  const color = barColor(pool.driver);
   const label = title;
   const driverLabel = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const fullLabel =
     pool.id === undefined || label === driverLabel ? label : `${label} · ${driverLabel}`;
   const windows = t3LimitWindows(pool);
-  const blockedRows = pool.accounts.flatMap((account) => {
-    const blocked = codexQuotaBlockCopy(account.limits);
-    return blocked
-      ? [
-          <div key={account.key} className="flex flex-wrap justify-between gap-x-2 text-xs">
-            <AccountName account={account} />
-            <span className="text-destructive">{codexText(blocked)}</span>
-          </div>,
-        ]
-      : [];
-  });
+  const poolStale = pool.accounts.some((account) => quotaReadingStale(account.limits, now));
+  const unavailableAccounts = collectUnavailablePoolAccounts(pool, presentations);
   const blockedAccounts =
-    blockedRows.length > 0 ? <div className="space-y-1">{blockedRows}</div> : null;
+    unavailableAccounts.length > 0 ? (
+      <div className="space-y-0.5">
+        {unavailableAccounts.map((account) => {
+          const identity = formatQuotaAccountIdentity({
+            displayName: account.displayName,
+            email: account.email,
+            plan: account.plan,
+            driverLabel,
+            fallbackKey: account.key,
+          });
+          return (
+            <div
+              key={account.key}
+              className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs opacity-60"
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden />
+              <span className="min-w-0 truncate font-medium text-foreground">{identity.name}</span>
+              {identity.plan ? <span className="quota-plan-tag">{identity.plan}</span> : null}
+              <span
+                className={cn(
+                  "ml-auto shrink-0 text-2xs font-medium",
+                  account.reason.severity === "error"
+                    ? "text-destructive-foreground"
+                    : "text-muted-foreground",
+                )}
+              >
+                {t(account.reason.key)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
   const state = quotaForecastState(
     windows.flatMap((w) => w.members.map((m) => m.window)),
     now,
   );
+  const stateBadgeClass =
+    state === "early"
+      ? "bg-error-surface text-destructive-foreground"
+      : state === "tight"
+        ? "bg-warning-surface text-warning-foreground"
+        : "bg-success/12 text-success-foreground";
   const totalCredits = pool.accounts.reduce(
     (sum, account) =>
       sum + (account.redeem ? (account.limits.resetCredits?.availableCount ?? 0) : 0),
@@ -1225,9 +1432,9 @@ function PoolSection({
     <section
       data-usage-card
       id={`usage-limit-${limitPoolId(pool)}`}
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 text-card-foreground"
+      className="flex flex-col gap-3.5 rounded-xl border border-border/70 bg-card p-5 text-card-foreground shadow-xs"
     >
-      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+      <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
         <ProviderInstanceIcon
           driverKind={pool.driver}
           displayName={label}
@@ -1241,13 +1448,12 @@ function PoolSection({
             {fullLabel}
           </TooltipPopup>
         </Tooltip>
-        {windows.length ? (
-          <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs">
+        {windows.length > 0 && !poolStale ? (
+          <span className={cn("ml-auto rounded-full px-2 py-0.5 text-2xs font-medium", stateBadgeClass)}>
             {copy(quotaStateText[state])}
           </span>
         ) : null}
       </h2>
-      {blockedAccounts}
       {pool.accounts.map((account) =>
         account.redeem &&
         (account.limits.resetCredits?.availableCount ?? 0) > 0 &&
@@ -1262,20 +1468,45 @@ function PoolSection({
           />
         ) : null,
       )}
-      {windows.map((window) => {
+      {windows.map((window, windowIndex) => {
         const details =
           pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool) : undefined;
         return (
           <PoolWindowCard
             key={`${window.kind}:${window.id}`}
             pool={window}
-            color={color}
             now={now}
             label={details?.label}
             description={details?.description}
+            stale={poolStale}
+            windowIndex={windowIndex}
           />
         );
       })}
+      {unavailableAccounts.length > 0 ? (
+        <div
+          className={cn(
+            "quota-account-list min-w-0",
+            windows.length > 0 && "border-t border-border/50 pt-3",
+          )}
+          role="group"
+          aria-label={t("Unavailable accounts")}
+        >
+          {unavailableAccounts.map((account, index) => (
+            <UnavailableAccountRow
+              key={account.key}
+              displayName={account.displayName}
+              email={account.email}
+              plan={account.plan}
+              driverLabel={driverLabel}
+              fallbackKey={account.key}
+              reason={account.reason}
+              index={index}
+              t={t}
+            />
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -1716,6 +1947,7 @@ export function UsageLimitsPooled({
                     >
                       <PoolSection
                         pool={pool}
+                        presentations={presentations}
                         health={healthById.get(poolId)}
                         title={titles.get(poolId) ?? String(pool.driver)}
                         now={now}
@@ -1949,6 +2181,7 @@ export function UsageLimitsPooled({
               <Fragment key={poolId}>
                 <PoolSection
                   pool={pool}
+                  presentations={presentations}
                   health={healthById.get(poolId)}
                   title={titles.get(poolId) ?? String(pool.driver)}
                   now={now}
