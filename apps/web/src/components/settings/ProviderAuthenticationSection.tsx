@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
-import { isProviderSignInExpired } from "./providerStatus";
+import { isProviderSignInExpired, localizeProviderAuthMessage } from "./providerStatus";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -46,8 +46,9 @@ export function ProviderAuthenticationSection({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const target = { environmentId, input: { instanceId } };
-  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), messages);
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, commands);
@@ -107,7 +108,10 @@ export function ProviderAuthenticationSection({
             : usesCredentials
               ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
               : gt("Sign in on {environment}.", { environment: environmentLabel });
-  const statusMessage = auth?.phase === "failed" ? auth.message : null;
+  const statusMessage =
+    auth?.phase === "failed"
+      ? localizeProviderAuthMessage(auth.message, { signInExpired, resolve: messages })
+      : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
@@ -127,10 +131,11 @@ export function ProviderAuthenticationSection({
       if (result._tag === "Success") succeeded = true;
       else if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
+        const failureMessage =
+          failure instanceof Error ? (thrownErrorMessage(failure, m) ?? failure.message) : null;
         setError(
-          failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt("Provider sign-in failed. Try again."),
+          (failureMessage ? localizeProviderAuthMessage(failureMessage, { resolve: m }) : null) ??
+            gt("Provider sign-in failed. Try again."),
         );
       }
     } catch {

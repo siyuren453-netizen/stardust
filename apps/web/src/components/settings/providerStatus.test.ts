@@ -1,10 +1,13 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { decodeOptions, msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
+import zhTranslationsFile from "../../i18n/translations/zh.json";
 
 import {
   getProviderSummary,
   getProviderVersionAdvisoryPresentation,
   getProviderStatusKey,
+  localizeProviderAuthMessage,
 } from "./providerStatus";
 
 const provider: ServerProvider = {
@@ -67,6 +70,57 @@ describe("getProviderSummary", () => {
       detail:
         "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
     });
+  });
+
+  it("localizes expired sign-in details when a non-English message resolver is active", () => {
+    const zhCatalog = zhTranslationsFile as Record<string, unknown>;
+    const zhResolve = ((message: unknown) => {
+      if (typeof message !== "string") return String(message ?? "");
+      const decoded = decodeOptions(message) as
+        | { $_source?: string; $_hash?: string; method?: string }
+        | undefined;
+      if (decoded?.$_source) {
+        const entry = decoded.$_hash ? zhCatalog[decoded.$_hash] : undefined;
+        const template = typeof entry === "string" ? entry : decoded.$_source;
+        return decoded.method ? template.replace("{method}", decoded.method) : template;
+      }
+      const hashed = decodeOptions(msg(message, { $format: "ICU" })) as
+        | { $_hash?: string }
+        | undefined;
+      const entry = hashed?.$_hash ? zhCatalog[hashed.$_hash] : undefined;
+      return typeof entry === "string" ? entry : message;
+    }) as Parameters<typeof getProviderSummary>[1];
+
+    expect(
+      getProviderSummary(
+        {
+          ...provider,
+          status: "error",
+          auth: {
+            status: "unauthenticated",
+            email: "expired@example.com",
+            label: "ChatGPT Business Subscription",
+          },
+          message:
+            "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+        },
+        zhResolve,
+      ),
+    ).toEqual({
+      headline: "登录已失效 · ChatGPT Business Subscription",
+      detail: "登录已失效或已被撤销，请重新登录以继续使用此账号。",
+    });
+
+    expect(
+      localizeProviderAuthMessage("OAuth session expired. Please sign in again.", {
+        signInExpired: true,
+        resolve: zhResolve,
+      }),
+    ).toBe("登录已失效或已被撤销，请重新登录以继续使用此账号。");
+
+    expect(
+      localizeProviderAuthMessage("CLI returned exit code 2.", { resolve: zhResolve }),
+    ).toBe("CLI returned exit code 2.");
   });
 });
 

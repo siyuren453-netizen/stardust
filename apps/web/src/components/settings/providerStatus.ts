@@ -67,6 +67,83 @@ export function isProviderSignInExpired(
   );
 }
 
+const KNOWN_PROVIDER_AUTH_MESSAGES: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly source: string;
+  readonly message: ReturnType<typeof msg>;
+}> = [
+  {
+    pattern:
+      /^Codex sign-in has expired or been revoked\. Sign in again to continue using this account\.$/i,
+    source:
+      "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+    message: msg(
+      "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+    ),
+  },
+  {
+    pattern: /^Your ChatGPT connection expired(?: or was disconnected)?\. Sign in again\.$/i,
+    source: "Your ChatGPT connection expired or was disconnected. Sign in again.",
+    message: msg("Your ChatGPT connection expired or was disconnected. Sign in again."),
+  },
+  {
+    pattern: /^Google sign-in expired\. Start sign-in again\.$/i,
+    source: "Google sign-in expired. Start sign-in again.",
+    message: msg("Google sign-in expired. Start sign-in again."),
+  },
+  {
+    pattern: /^This sign-in code expired\. Start again\.$/i,
+    source: "This sign-in code expired. Start again.",
+    message: msg("This sign-in code expired. Start again."),
+  },
+  {
+    pattern: /^Sign in with ChatGPT to use (?:managed )?Codex\.$/i,
+    source: "Sign in with ChatGPT to use Codex.",
+    message: msg("Sign in with ChatGPT to use Codex."),
+  },
+  {
+    pattern: /^Sign in with Google to use Antigravity\.$/i,
+    source: "Sign in with Google to use Antigravity.",
+    message: msg("Sign in with Google to use Antigravity."),
+  },
+];
+
+const GENERIC_SIGN_IN_EXPIRED_SOURCE =
+  "Sign-in has expired or been revoked. Sign in again to continue using this account.";
+const GENERIC_SIGN_IN_EXPIRED_MESSAGE = msg(
+  "Sign-in has expired or been revoked. Sign in again to continue using this account.",
+);
+
+const SIGN_IN_EXPIRED_MESSAGE_PATTERN =
+  /\b(?:sign-?in|session|token|connection|auth(?:entication)?|account)\b.*\b(?:expired|revoked|invalidated)\b|\b(?:expired|revoked|invalidated)\b.*\b(?:sign in again|re-?authenticate|account)\b/i;
+
+/**
+ * Localizes server-authored provider authentication failure notices for non-English UIs
+ * while preserving the exact English server copy in English locales.
+ */
+export function localizeProviderAuthMessage(
+  message: string | null | undefined,
+  options?: {
+    readonly signInExpired?: boolean | undefined;
+    readonly resolve?: MessageResolver | undefined;
+  },
+): string | null {
+  const trimmed = message?.trim();
+  if (!trimmed) return null;
+  const resolve = options?.resolve ?? m;
+  for (const entry of KNOWN_PROVIDER_AUTH_MESSAGES) {
+    if (entry.pattern.test(trimmed)) {
+      const translated = resolve(entry.message);
+      return translated !== entry.source ? translated : trimmed;
+    }
+  }
+  if (options?.signInExpired || SIGN_IN_EXPIRED_MESSAGE_PATTERN.test(trimmed)) {
+    const translated = resolve(GENERIC_SIGN_IN_EXPIRED_MESSAGE);
+    return translated !== GENERIC_SIGN_IN_EXPIRED_SOURCE ? translated : trimmed;
+  }
+  return trimmed;
+}
+
 export function getProviderSummary(
   provider: ServerProvider | undefined,
   resolve: MessageResolver = m,
@@ -100,14 +177,17 @@ export function getProviderSummary(
         headline: authLabel
           ? resolve(msg("Sign-in expired · {method}", { method: authLabel }))
           : resolve(msg("Sign-in expired")),
-        detail: provider.message ?? null,
+        detail: localizeProviderAuthMessage(provider.message, {
+          signInExpired: true,
+          resolve,
+        }),
       };
     }
     return {
       headline: authLabel
         ? resolve(msg("Not authenticated · {method}", { method: authLabel }))
         : resolve(msg("Not authenticated")),
-      detail: provider.message ?? null,
+      detail: localizeProviderAuthMessage(provider.message, { resolve }),
     };
   }
   if (isAntigravitySignInUnchecked(provider)) {

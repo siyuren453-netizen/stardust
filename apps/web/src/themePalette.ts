@@ -800,7 +800,228 @@ const STANDARD_STATUS_COLORS = {
   },
 } as const;
 
-function standardStatusColors(canvas: ThemeRgbColor): {
+const STATUS_FOREGROUND_MIN_CONTRAST = 4.5;
+const STATUS_FOREGROUND_TARGET_CONTRAST = 4.6;
+const MESSAGE_ACTION_MIN_SURFACE_CONTRAST = 2.5;
+const MESSAGE_ACTION_TARGET_SURFACE_CONTRAST = 3;
+const MESSAGE_ACTION_FOREGROUND_MIN_CONTRAST = 4.5;
+
+function resolveThemeRgbOn(
+  value: string,
+  backdrop: ThemeRgbColor,
+  round = false,
+): ThemeRgbColor | null {
+  const parsed = parseThemeColor(value);
+  if (!parsed) return null;
+  const rgb = themeOklchToRgb(parsed.color, round);
+  return parsed.alpha < 1 ? mixThemeRgbColors(backdrop, rgb, parsed.alpha) : rgb;
+}
+
+function minContrastOnSurfaces(
+  color: ThemeRgbColor,
+  surfaces: ReadonlyArray<ThemeRgbColor>,
+): number {
+  return Math.min(...surfaces.map((surface) => themeContrastRatio(color, surface)));
+}
+
+function contrastDirectionForSurfaces(
+  surfaces: ReadonlyArray<ThemeRgbColor>,
+): "lighter" | "darker" {
+  const blackContrast = minContrastOnSurfaces(THEME_BLACK_FOREGROUND, surfaces);
+  const whiteContrast = minContrastOnSurfaces(THEME_WHITE_FOREGROUND, surfaces);
+  return blackContrast >= whiteContrast ? "darker" : "lighter";
+}
+
+function meetsContrastAgainstSurfaces(
+  value: string,
+  surfaces: ReadonlyArray<ThemeRgbColor>,
+  minContrast: number,
+): boolean {
+  const parsed = parseThemeColor(value);
+  if (!parsed) return false;
+  // Check both unrounded CSS rendering and 8-bit quantized values so colors stay safe across tools.
+  for (const round of [false, true]) {
+    const baseRgb = themeOklchToRgb(parsed.color, round);
+    for (const surface of surfaces) {
+      const composited =
+        parsed.alpha < 1 ? mixThemeRgbColors(surface, baseRgb, parsed.alpha) : baseRgb;
+      if (themeContrastRatio(composited, surface) < minContrast) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function solveRoleColorForSurfaces(
+  seedColor: string,
+  fallbackColor: string,
+  surfaces: ReadonlyArray<ThemeRgbColor>,
+  minContrast: number,
+  targetContrast: number,
+  direction: "lighter" | "darker",
+  minChroma = 0,
+): string {
+  const trySolve = (candidate: string, requiredChroma: number): string | null => {
+    const parsed = parseThemeColor(candidate);
+    if (!parsed || parsed.color.C < requiredChroma) return null;
+    const solved = solveOklchLightness(parsed.color, surfaces, targetContrast, direction);
+    const formatted = themeOklchToThemeColor(solved);
+    return meetsContrastAgainstSurfaces(formatted, surfaces, minContrast) ? formatted : null;
+  };
+  return (
+    trySolve(seedColor, minChroma) ??
+    trySolve(fallbackColor, 0) ??
+    themeRgbToThemeColor(
+      direction === "lighter" ? THEME_WHITE_FOREGROUND : THEME_BLACK_FOREGROUND,
+    )
+  );
+}
+
+function deriveActionHoverColor(
+  actionColor: string,
+  actionForeground: ThemeRgbColor,
+): string | null {
+  const parsed = parseThemeColor(actionColor);
+  if (!parsed) return null;
+  const selected = themeOklchToRgb(parsed.color);
+  const towardOpposite =
+    actionForeground === THEME_LIGHT_FOREGROUND || actionForeground === THEME_WHITE_FOREGROUND
+      ? THEME_BLACK_FOREGROUND
+      : THEME_WHITE_FOREGROUND;
+  const actionHover = mixThemeRgbColors(selected, towardOpposite, 0.12);
+  return formatOklchThemeColor(themeRgbToOklch(actionHover), parsed.alpha);
+}
+
+/**
+ * Guards semantic status text and primary action roles before writing CSS variables so
+ * custom or previously saved themes (e.g. dark themes with inverted foregrounds or
+ * surface-matching action colors) stay clearly readable without mutating stored files.
+ */
+export function guardThemeColorsContrast(colors: ThemeColors): ThemeColors {
+  const parsedCanvas = parseThemeColor(colors.canvas);
+  const canvasRgb = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
+  const surfaceRgb = resolveThemeRgbOn(colors.surface, canvasRgb, false) ?? canvasRgb;
+  const surfaces = [canvasRgb, surfaceRgb];
+  const isDarkSurface = themeRelativeLuminance(surfaceRgb) < 0.179;
+  const statusDirection = contrastDirectionForSurfaces(surfaces);
+  const surfaceDirection = contrastDirectionForSurfaces([surfaceRgb]);
+  const standardStatus = STANDARD_STATUS_COLORS[isDarkSurface ? "dark" : "light"];
+
+  let updates: Partial<Record<ThemeColorRole, string>> | null = null;
+  const setRole = (role: ThemeColorRole, value: string) => {
+    if (colors[role] === value) return;
+    updates ??= {};
+    updates[role] = value;
+  };
+
+  if (
+    !meetsContrastAgainstSurfaces(
+      colors.errorForeground,
+      surfaces,
+      STATUS_FOREGROUND_MIN_CONTRAST,
+    )
+  ) {
+    setRole(
+      "errorForeground",
+      solveRoleColorForSurfaces(
+        colors.error,
+        standardStatus.errorForeground,
+        surfaces,
+        STATUS_FOREGROUND_MIN_CONTRAST,
+        STATUS_FOREGROUND_TARGET_CONTRAST,
+        statusDirection,
+        0.04,
+      ),
+    );
+  }
+
+  if (
+    !meetsContrastAgainstSurfaces(
+      colors.warningForeground,
+      surfaces,
+      STATUS_FOREGROUND_MIN_CONTRAST,
+    )
+  ) {
+    setRole(
+      "warningForeground",
+      solveRoleColorForSurfaces(
+        colors.warning,
+        standardStatus.warningForeground,
+        surfaces,
+        STATUS_FOREGROUND_MIN_CONTRAST,
+        STATUS_FOREGROUND_TARGET_CONTRAST,
+        statusDirection,
+        0.04,
+      ),
+    );
+  }
+
+  let effectiveMessageAction = colors.messageAction;
+  let messageActionChanged = false;
+  if (
+    !meetsContrastAgainstSurfaces(
+      colors.messageAction,
+      [surfaceRgb],
+      MESSAGE_ACTION_MIN_SURFACE_CONTRAST,
+    )
+  ) {
+    const canonicalAccent = toCanonicalThemeColor(colors.accent);
+    if (
+      canonicalAccent &&
+      meetsContrastAgainstSurfaces(
+        canonicalAccent,
+        [surfaceRgb],
+        MESSAGE_ACTION_MIN_SURFACE_CONTRAST,
+      )
+    ) {
+      effectiveMessageAction = canonicalAccent;
+    } else {
+      const standardAccent = getStandardThemeColors(isDarkSurface ? "dark" : "light").accent;
+      effectiveMessageAction = solveRoleColorForSurfaces(
+        colors.accent,
+        standardAccent,
+        [surfaceRgb],
+        MESSAGE_ACTION_MIN_SURFACE_CONTRAST,
+        MESSAGE_ACTION_TARGET_SURFACE_CONTRAST,
+        surfaceDirection,
+        0.02,
+      );
+    }
+    setRole("messageAction", effectiveMessageAction);
+    messageActionChanged = true;
+  }
+
+  const effectiveActionRgb =
+    resolveThemeRgbOn(effectiveMessageAction, surfaceRgb, false) ?? surfaceRgb;
+  if (
+    messageActionChanged ||
+    !meetsContrastAgainstSurfaces(
+      colors.messageActionForeground,
+      [effectiveActionRgb],
+      MESSAGE_ACTION_FOREGROUND_MIN_CONTRAST,
+    )
+  ) {
+    const nextActionForegroundRgb = readableThemeForeground(effectiveActionRgb);
+    setRole("messageActionForeground", themeRgbToThemeColor(nextActionForegroundRgb));
+    if (messageActionChanged) {
+      const nextActionHover = deriveActionHoverColor(
+        effectiveMessageAction,
+        nextActionForegroundRgb,
+      );
+      if (nextActionHover) {
+        setRole("messageActionHover", nextActionHover);
+      }
+    }
+  }
+
+  return updates ? { ...colors, ...updates } : colors;
+}
+
+function standardStatusColors(
+  canvas: ThemeRgbColor,
+  extraSurfaces: ReadonlyArray<ThemeRgbColor> = [],
+): {
   error: string;
   errorForeground: string;
   errorSurface: string;
@@ -818,7 +1039,12 @@ function standardStatusColors(canvas: ThemeRgbColor): {
       parseThemeRgbColor(foreground, canvas),
       themeRgbToOklch,
       (color) =>
-        solveOklchLightness(color, [surface], 4.6, appearance === "dark" ? "lighter" : "darker"),
+        solveOklchLightness(
+          color,
+          [canvas, ...extraSurfaces, surface],
+          STATUS_FOREGROUND_TARGET_CONTRAST,
+          appearance === "dark" ? "lighter" : "darker",
+        ),
       themeOklchToThemeColor,
     );
   const errorSurface = surfaceOf(standard.error);
@@ -868,18 +1094,30 @@ export function createVividThemeColors(
   const textRgb = themeOklchToRgb(text);
   const textMutedRgb = standardMutedThemeText(canvasRgb, textRgb);
 
-  const action: ThemeOklch = {
+  const sidebar = surfaceAt(0.045, tintC * 1.4);
+  const sidebarRgb = themeOklchToRgb(sidebar);
+  const surface = surfaceAt(0.015);
+  const surfaceRgb = themeOklchToRgb(surface);
+
+  const actionBase: ThemeOklch = {
     L: Math.min(0.85, Math.max(0.35, accent.L + (dark ? 0.06 : -0.02))),
     C: Math.max(accent.C * 0.9, 0.06),
     h: (hue + 50) % 360,
   };
+  const action =
+    themeContrastRatio(themeOklchToRgb(actionBase), surfaceRgb) >=
+    MESSAGE_ACTION_MIN_SURFACE_CONTRAST
+      ? actionBase
+      : solveOklchLightness(
+          actionBase,
+          [surfaceRgb],
+          MESSAGE_ACTION_TARGET_SURFACE_CONTRAST,
+          dark ? "lighter" : "darker",
+        );
   const actionRgb = themeOklchToRgb(action);
   const actionForeground = readableThemeForeground(actionRgb);
   const accentForeground = readableThemeForeground(accentRgb);
 
-  const sidebar = surfaceAt(0.045, tintC * 1.4);
-  const sidebarRgb = themeOklchToRgb(sidebar);
-  const surface = surfaceAt(0.015);
   const surfaceRaised = surfaceAt(0.05);
   const surfaceRaisedRgb = themeOklchToRgb(surfaceRaised);
   const surfaceOverlay = surfaceAt(0.075);
@@ -910,7 +1148,7 @@ export function createVividThemeColors(
 
   return {
     ...defaults,
-    ...standardStatusColors(canvasRgb),
+    ...standardStatusColors(canvasRgb, [surfaceRgb]),
     canvas: themeRgbToThemeColor(canvasRgb),
     chrome: themeRgbToThemeColor(canvasRgb),
     toolbar: themeRgbToThemeColor(canvasRgb),
@@ -1067,8 +1305,17 @@ export function updateThemeColorFamily(
     );
   const statusColors = () => {
     const surface = mixThemeRgbColors(canvas, selectedOnCanvas, canvasIsDark ? 0.16 : 0.08);
+    const cardSurface = resolveThemeRgbOn(colors.surface, canvas, false) ?? canvas;
+    const statusTargets = [canvas, cardSurface, surface];
     return {
-      foreground: selectedToneOn(surface),
+      foreground: themeOklchToThemeColor(
+        solveOklchLightness(
+          parsedSelected.color,
+          statusTargets,
+          STATUS_FOREGROUND_TARGET_CONTRAST,
+          contrastDirectionForSurfaces(statusTargets),
+        ),
+      ),
       surface: colorOf(surface),
     };
   };
@@ -1739,12 +1986,13 @@ export function applyThemeColorPreview(
   const root = document.documentElement;
   if (!root?.style) return;
 
+  const guardedColors = guardThemeColorsContrast(colors);
   root.dataset.themeId = THEME_PREVIEW_ID;
   root.classList.toggle("dark", appearance === "dark");
-  for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
+  for (const [role, value] of Object.entries(guardedColors) as Array<[ThemeColorRole, string]>) {
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
-  applyContextChipVariables(root, colors);
+  applyContextChipVariables(root, guardedColors);
   applyThemeCss(css);
   setThemePreviewAppearance(appearance);
 }
@@ -1763,7 +2011,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   if (palette) {
     root.dataset.themeId = palette.id;
     const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
-    const colors = getThemeColorsForMode(palette, mode) ?? palette.colors;
+    const colors = guardThemeColorsContrast(getThemeColorsForMode(palette, mode) ?? palette.colors);
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }

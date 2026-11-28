@@ -13339,5 +13339,12 @@
       "t": "RedactedSensitiveText"
     },
     ". Please sign in again."
-  ]
+  ],
+  "eba395ecdca8ccf2": "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+  "a0abe9ae514cd145": "Sign-in has expired or been revoked. Sign in again to continue using this account.",
+  "0548813dbb009f0b": "Your ChatGPT connection expired or was disconnected. Sign in again.",
+  "14859e291bc10e81": "Google sign-in expired. Start sign-in again.",
+  "0840be5c518a1e84": "This sign-in code expired. Start again.",
+  "cec5f35727337698": "Sign in with ChatGPT to use Codex.",
+  "2d55db14ecfef4aa": "Sign in with Google to use Antigravity."
 }
