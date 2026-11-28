@@ -17,7 +17,12 @@ import {
 export { quotaAccounts, type QuotaAccount } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
-import { codexQuotaBlockCopy } from "../../custom/i18n/codexSwitchText";
+import {
+  CODEX_ACCOUNT_AUTH_ISSUE_COPY,
+  codexAccountAuthIssueCopy,
+  codexQuotaBlockCopy,
+  type CodexAccountAuthIssueKey,
+} from "../../custom/i18n/codexSwitchText";
 import { quotaReadingStale } from "./usageQuotaPresentation";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
@@ -71,7 +76,8 @@ export function codexQuotaPool(
   const settings = serverConfig.settings ?? DEFAULT_SERVER_SETTINGS;
   const accounts = providers.map((provider) => {
     const limits = provider.usageLimits;
-    const blocked = quotaBlockReason(limits);
+    const authIssue = codexAccountAuthIssueCopy(provider);
+    const blocked = authIssue ? undefined : quotaBlockReason(limits);
     const available =
       provider.installed &&
       provider.auth.status === "authenticated" &&
@@ -94,6 +100,7 @@ export function codexQuotaPool(
     return {
       provider,
       available,
+      authIssue,
       blocked,
       windows: exhausted ? [] : windows,
       usingCredits,
@@ -149,6 +156,16 @@ export function codexQuotaPool(
 
 export type CodexQuotaPool = NonNullable<ReturnType<typeof codexQuotaPool>>;
 
+export function codexPoolAuthSummary(
+  pool: Pick<CodexQuotaPool, "accounts"> | null | undefined,
+): CodexAccountAuthIssueKey | undefined {
+  if (!pool || pool.accounts.length === 0) return undefined;
+  if (!pool.accounts.every((entry) => entry.authIssue !== undefined)) return undefined;
+  return pool.accounts.some((entry) => entry.authIssue === CODEX_ACCOUNT_AUTH_ISSUE_COPY.expired)
+    ? CODEX_ACCOUNT_AUTH_ISSUE_COPY.expired
+    : CODEX_ACCOUNT_AUTH_ISSUE_COPY.unauthenticated;
+}
+
 export function mergeCodexQuotaPins(
   preferences: QuotaPreferences,
   accounts: readonly QuotaAccount[],
@@ -158,10 +175,9 @@ export function mergeCodexQuotaPins(
       .filter((account) => account.driver === "codex" && account.id !== CODEX_QUOTA_POOL_ID)
       .map(({ id }) => id),
   );
-  const pins =
-    preferences.pins && [
-      ...new Set(preferences.pins.map((id) => (codexIds.has(id) ? CODEX_QUOTA_POOL_ID : id))),
-    ];
+  const pins = preferences.pins && [
+    ...new Set(preferences.pins.map((id) => (codexIds.has(id) ? CODEX_QUOTA_POOL_ID : id))),
+  ];
   const legacyKind = [...(preferences.pins ?? []), ...codexIds]
     .filter((id) => codexIds.has(id))
     .map((id) => preferences.windows[id]?.split(":", 1)[0])
@@ -275,10 +291,7 @@ export function quotaWindow(
   account: QuotaAccount,
   preferences: QuotaPreferences,
 ): ServerProviderUsageWindow | null {
-  if (
-    quotaBlockReason(account.limits) ||
-    account.limits?.unavailable?.reason === "unsupported"
-  )
+  if (quotaBlockReason(account.limits) || account.limits?.unavailable?.reason === "unsupported")
     return null;
   const wanted = preferences.windows[account.id];
   if (wanted) return account.limits?.windows.find((w) => `${w.kind}:${w.id}` === wanted) ?? null;
@@ -330,6 +343,7 @@ export function createQuotaAccountsSelector() {
         provider.displayName,
         provider.accentColor,
         provider.auth,
+        provider.message,
         provider.usageLimits,
       ]),
     ]);

@@ -13329,5 +13329,17 @@
     " herunter und installiert sie lokal."
   ],
   "ff35411fcb2fa2c1": "Alle archivierten Threads werden aus Stardust gelöscht. Anbietersitzungen bleiben erhalten.",
-  "ffae2a353bd9c06b": "Der Agent liest hier die Logs und den Quellcode von Stardust und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht."
+  "ffae2a353bd9c06b": "Der Agent liest hier die Logs und den Quellcode von Stardust und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

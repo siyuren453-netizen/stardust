@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
+  codexPoolAuthSummary,
   codexQuotaPool,
   mergeCodexQuotaPins,
   quotaAccounts,
@@ -228,6 +229,72 @@ describe("quota topbar data", () => {
       "Rate limit reached",
     ]);
     expect(pool.accounts[3]?.exhausted).toBe(true);
+  });
+
+  it("excludes expired and signed-out Codex logins from pool percentages and tags them clearly", () => {
+    const healthy = provider({
+      instanceId: ProviderInstanceId.make("codex-ok"),
+      auth: { status: "authenticated", email: "ok@example.invalid" },
+      continuation: { groupKey: "shared-codex" },
+    });
+    const expired = provider({
+      instanceId: ProviderInstanceId.make("codex-expired"),
+      status: "error",
+      auth: {
+        status: "unauthenticated",
+        email: "expired@example.invalid",
+        label: "ChatGPT Plus Subscription",
+      },
+      message:
+        "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+      continuation: { groupKey: "shared-codex" },
+      // Even if stale windows were still present, an unauthenticated account must never count.
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: healthy.usageLimits!.windows.map((window) => ({ ...window, usedPercent: 0 })),
+      },
+    });
+    const neverSignedIn = provider({
+      instanceId: ProviderInstanceId.make("codex-unsigned"),
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: "Codex CLI is not authenticated. Run `codex login` and try again.",
+      continuation: { groupKey: "shared-codex" },
+      usageLimits: undefined,
+    });
+
+    const mixed = codexQuotaPool(
+      present([healthy, expired, neverSignedIn]),
+      EnvironmentId.make("env"),
+      healthy.instanceId,
+      now,
+    )!;
+    expect(mixed.account.limits?.windows.map((window) => window.usedPercent)).toEqual([28, 38]);
+    expect(
+      mixed.accounts.map(({ authIssue, windows }) => ({ authIssue, count: windows.length })),
+    ).toEqual([
+      { authIssue: undefined, count: 2 },
+      { authIssue: "Sign-in expired", count: 0 },
+      { authIssue: "Not signed in", count: 0 },
+    ]);
+    expect(codexPoolAuthSummary(mixed)).toBeUndefined();
+
+    const allExpired = codexQuotaPool(
+      present([expired, neverSignedIn]),
+      EnvironmentId.make("env"),
+      expired.instanceId,
+      now,
+    )!;
+    expect(allExpired.account.limits).toBeUndefined();
+    expect(codexPoolAuthSummary(allExpired)).toBe("Sign-in expired");
+
+    const allUnsigned = codexQuotaPool(
+      present([neverSignedIn]),
+      EnvironmentId.make("env"),
+      neverSignedIn.instanceId,
+      now,
+    )!;
+    expect(codexPoolAuthSummary(allUnsigned)).toBe("Not signed in");
   });
 
   it.each([true, false])(
@@ -557,8 +624,12 @@ describe("quota topbar order", () => {
       withUsed("d", 50),
     ];
     const order = (followed: string | null, sortByRemaining = true) =>
-      sortQuotaAccounts(accounts, { ...DEFAULT_QUOTA_PREFERENCES, sortByRemaining }, now, followed)
-        .map(({ id }) => id);
+      sortQuotaAccounts(
+        accounts,
+        { ...DEFAULT_QUOTA_PREFERENCES, sortByRemaining },
+        now,
+        followed,
+      ).map(({ id }) => id);
     expect(order(null)).toEqual(["b", "d", "a", "c", "depleted"]);
     expect(order("a")).toEqual(["a", "b", "d", "c", "depleted"]);
     expect(order("depleted")).toEqual(["b", "d", "a", "c", "depleted"]);

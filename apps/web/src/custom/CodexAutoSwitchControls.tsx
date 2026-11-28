@@ -30,6 +30,7 @@ import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../hooks/u
 import { cn } from "../lib/utils";
 import { useEnvironmentScope } from "../state/session";
 import {
+  codexAccountAuthIssueCopy,
   codexQuotaBlockCopy,
   useCodexSwitchText,
   type CodexSwitchCopyKey,
@@ -156,7 +157,8 @@ function CodexAccountPoolList({
           provider,
           now,
         );
-        const blocked = codexQuotaBlockCopy(provider.usageLimits);
+        const authIssue = codexAccountAuthIssueCopy(provider);
+        const blocked = authIssue ? undefined : codexQuotaBlockCopy(provider.usageLimits);
         return (
           <li
             key={provider.instanceId}
@@ -172,7 +174,11 @@ function CodexAccountPoolList({
                     {t("Active")}
                   </Badge>
                 ) : null}
-                {!available ? (
+                {authIssue ? (
+                  <Badge size="sm" variant="error">
+                    {t(authIssue)}
+                  </Badge>
+                ) : !available ? (
                   <Badge size="sm" variant="warning">
                     {t("Unavailable")}
                   </Badge>
@@ -187,11 +193,13 @@ function CodexAccountPoolList({
                 ) : null}
               </div>
             </div>
-            {!blocked &&
+            {available &&
+              !authIssue &&
+              !blocked &&
               windows.map((window) => (
                 <QuotaWindowMeter key={window.id} window={window} threshold={threshold} now={now} />
               ))}
-            {available && !blocked && percent === null ? (
+            {available && !authIssue && !blocked && percent === null ? (
               <p className="text-2xs text-muted-foreground">{t("No quota data")}</p>
             ) : null}
           </li>
@@ -270,15 +278,18 @@ export function CodexAutoSwitchCapsule({
   if (codexProviders.length < 2) return null;
 
   const active = codexProviders.find(({ instanceId }) => instanceId === activeInstanceId);
-  const blocked = codexQuotaBlockCopy(active?.usageLimits);
+  const authIssue = codexAccountAuthIssueCopy(active);
+  const blocked = authIssue ? undefined : codexQuotaBlockCopy(active?.usageLimits);
   const activeQuota = active && accountQuota(active, now);
   const status = !settings.codexQuotaPoolEnabled
     ? t("Off")
-    : blocked
-      ? t(blocked)
-      : activeQuota?.available && activeQuota.percent !== null
-        ? `${activeQuota.percent}%`
-        : t("Auto");
+    : authIssue
+      ? t(authIssue)
+      : blocked
+        ? t(blocked)
+        : activeQuota?.available && activeQuota.percent !== null
+          ? `${activeQuota.percent}%`
+          : t("Auto");
   const controls = { settings, canWriteSettings, onUpdate };
 
   return (

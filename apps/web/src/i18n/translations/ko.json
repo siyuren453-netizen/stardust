@@ -13258,5 +13258,17 @@
     "을(를) 로컬에 다운로드하여 설치합니다."
   ],
   "ff35411fcb2fa2c1": "보관된 스레드는 Stardust에서 삭제됩니다. 제공자 세션은 유지됩니다.",
-  "ffae2a353bd9c06b": "에이전트가 이곳에서 Stardust의 로그와 소스를 읽고, 수정 사항을 적용하거나 무언가를 게시하기 전에 확인을 요청합니다."
+  "ffae2a353bd9c06b": "에이전트가 이곳에서 Stardust의 로그와 소스를 읽고, 수정 사항을 적용하거나 무언가를 게시하기 전에 확인을 요청합니다.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

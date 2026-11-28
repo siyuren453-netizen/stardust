@@ -9,6 +9,8 @@ import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -960,5 +962,198 @@ it.layer(layerTest)("CodexDriver", (it) => {
 
       yield* Queue.take(probes);
     }),
+  );
+
+  it.effect(
+    "attaches a CLI re-login controller for existing-mode Codex shadow homes and refreshes snapshots",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-cli-relogin-" });
+        const sharedHome = NodePath.join(tempDir, "shared-codex");
+        const shadowHome = NodePath.join(tempDir, "shadow-codex");
+        yield* fs.makeDirectory(shadowHome, { recursive: true });
+        yield* fs.writeFileString(
+          NodePath.join(shadowHome, "models_cache.json"),
+          JSON.stringify({ fetched_at: "2026-01-01T00:00:00.000Z" }),
+        );
+        let signedIn = false;
+        const loginCommands: Array<{
+          readonly args: ReadonlyArray<string>;
+          readonly codexHome: string | undefined;
+        }> = [];
+        const probeCount = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (!ChildProcess.isStandardCommand(command)) {
+              return yield* Effect.die("Expected standard command");
+            }
+            if (command.args[0] === "login") {
+              loginCommands.push({
+                args: command.args,
+                codexHome: command.options.env?.CODEX_HOME,
+              });
+              signedIn = true;
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(5001),
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.void,
+                stdin: Sink.drain,
+                stdout: Stream.encodeText(
+                  Stream.make("Open https://auth.openai.com/oauth/authorize?state=relogin\n"),
+                ),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }
+            // Minimal app-server probe response that flips from expired -> authenticated after login.
+            const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+            const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+            const send = (frame: unknown) =>
+              Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+            yield* Deferred.succeed(probeCount, undefined).pipe(Effect.ignore);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(5002),
+              exitCode: Deferred.await(exited),
+              isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
+              kill: () =>
+                Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                  Effect.andThen(Queue.end(output)),
+                  Effect.asVoid,
+                ),
+              unref: Effect.void,
+              stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.forEach(
+                  (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                    .split("\n")
+                    .filter(Boolean),
+                  (line) => {
+                    const frame = JSON.parse(line) as {
+                      readonly id?: number;
+                      readonly method: string;
+                    };
+                    if (frame.id === undefined) return Effect.void;
+                    switch (frame.method) {
+                      case "initialize":
+                        return send({
+                          id: frame.id,
+                          result: {
+                            codexHome: shadowHome,
+                            platformFamily: "unix",
+                            platformOs: "linux",
+                            userAgent: "codex/0.172.0",
+                          },
+                        });
+                      case "account/read":
+                        return send({
+                          id: frame.id,
+                          result: {
+                            account: {
+                              type: "chatgpt",
+                              email: "account@example.com",
+                              planType: "plus",
+                            },
+                            requiresOpenaiAuth: true,
+                          },
+                        });
+                      case "skills/list":
+                        return send({ id: frame.id, result: { data: [] } });
+                      case "model/list":
+                        return send({ id: frame.id, result: { data: [] } });
+                      case "config/read":
+                        return send({ id: frame.id, result: { config: {}, origins: {} } });
+                      case "account/rateLimits/read":
+                        return signedIn
+                          ? send({
+                              id: frame.id,
+                              result: {
+                                rateLimits: {
+                                  limitId: "codex",
+                                  planType: "plus",
+                                  primary: {
+                                    usedPercent: 12,
+                                    windowDurationMins: 300,
+                                    resetsAt: 2e9,
+                                  },
+                                },
+                                rateLimitsByLimitId: null,
+                                rateLimitResetCredits: null,
+                                accountId: null,
+                              },
+                            })
+                          : send({
+                              id: frame.id,
+                              error: {
+                                code: -32603,
+                                message: "401 Unauthorized: refresh_token_reused",
+                              },
+                            });
+                      default:
+                        return send({ id: frame.id, result: {} });
+                    }
+                  },
+                  { discard: true },
+                ),
+              ),
+              stdout: Stream.fromQueue(output),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-existing-shadow"),
+          displayName: "Codex shadow",
+          enabled: true,
+          environment: [],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            setupMode: "existing",
+            binaryPath: "codex",
+            homePath: sharedHome,
+            shadowHomePath: shadowHome,
+          },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.empty,
+          }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        expect(instance.auth).toBeDefined();
+        yield* Deferred.await(probeCount);
+        const before = yield* instance.snapshot.refresh;
+        expect(before.setup).toEqual({ canAuthenticate: true, canInstall: false });
+        expect(before.status).toBe("error");
+        expect(before.auth.status).toBe("unauthenticated");
+        expect(before.auth.email).toBe("account@example.com");
+
+        yield* instance.auth!.start("owner-1");
+        const completed = Option.getOrThrow(
+          yield* instance.auth!.subscribe("owner-1").pipe(
+            Stream.filter((state) => state.phase === "succeeded"),
+            Stream.runHead,
+          ),
+        );
+        expect(completed.phase).toBe("succeeded");
+        expect(loginCommands).toEqual([{ args: ["login"], codexHome: shadowHome }]);
+
+        const after = yield* instance.snapshot.getSnapshot;
+        expect(after.status).toBe("ready");
+        expect(after.auth.status).toBe("authenticated");
+        expect(after.auth.email).toBe("account@example.com");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(SpawnExecutableResolution, async (command) => command),
+        Effect.scoped,
+      ),
   );
 });

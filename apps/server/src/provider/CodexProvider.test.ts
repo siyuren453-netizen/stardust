@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
@@ -17,12 +18,15 @@ import { CodexSettings, type ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
+import * as CodexErrors from "effect-codex-app-server/errors";
 import {
   applyConfiguredCodexServiceTier,
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
+  CODEX_SIGN_IN_EXPIRED_MESSAGE,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
+  isCodexAuthInvalidationError,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
   resolvePlanDefaultCodexServiceTier,
@@ -645,4 +649,222 @@ it.effect("derives plan-aware service_tier launch args without clobbering explic
     );
     assert.strictEqual(codexHomeLaunchArgs(path, directLayout, "", "pro"), "");
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it("distinguishes explicit auth invalidation errors from transient, rate-limit, and proxy errors", () => {
+  const authErrors: ReadonlyArray<unknown> = [
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage:
+        'Failed to refresh token: 401 Unauthorized: {"error":{"code":"refresh_token_reused"}}',
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "refresh_token_invalidated",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "refresh_token_expired",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "invalid_grant",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "token_expired",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "unexpected status 401",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "Authentication required; please re-authenticate.",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "Session signed out; please sign in again.",
+    }),
+    { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } },
+    { error: { code: "refresh_token_reused" } },
+  ];
+  for (const candidate of authErrors) {
+    assert.isTrue(isCodexAuthInvalidationError(candidate), JSON.stringify(candidate));
+  }
+
+  const nonAuthErrors: ReadonlyArray<unknown> = [
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "HTTP 503 Service Unavailable",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "HTTP 502 Bad Gateway",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "429 Too Many Requests: rate_limit_reached",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "ETIMEDOUT connecting to api.openai.com",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "HTTP 407 Proxy Authentication Required",
+    }),
+    new CodexErrors.CodexAppServerRequestError({
+      code: -32603,
+      errorMessage: "HTTP 403 Forbidden",
+    }),
+    new CodexErrors.CodexAppServerSpawnError({ command: "codex", cause: new Error("ENOENT") }),
+    { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 504 } } },
+    { codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 429 } } },
+  ];
+  for (const candidate of nonAuthErrors) {
+    assert.isFalse(isCodexAuthInvalidationError(candidate), JSON.stringify(candidate));
+  }
+});
+
+it.effect(
+  "marks Codex unauthenticated and preserves email/plan when remote rate-limits report token invalidation",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-probe-auth-" });
+        yield* fs.writeFileString(
+          path.join(codexHome, "models_cache.json"),
+          JSON.stringify({ fetched_at: "2026-01-01T00:00:00.000Z" }),
+        );
+        const makeSpawner = (rateLimitsError: {
+          readonly code: number;
+          readonly message: string;
+        }) =>
+          ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+              const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+              const send = (frame: unknown) =>
+                Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(901_000_001),
+                exitCode: Deferred.await(exited),
+                isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
+                kill: () =>
+                  Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+                    Effect.andThen(Queue.end(output)),
+                    Effect.asVoid,
+                  ),
+                unref: Effect.void,
+                stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                  Effect.forEach(
+                    (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                      .split("\n")
+                      .filter(Boolean),
+                    (line) => {
+                      const frame = JSON.parse(line) as {
+                        readonly id?: number;
+                        readonly method: string;
+                      };
+                      if (frame.id === undefined) return Effect.void;
+                      switch (frame.method) {
+                        case "initialize":
+                          return send({
+                            id: frame.id,
+                            result: {
+                              codexHome,
+                              platformFamily: "unix",
+                              platformOs: "linux",
+                              userAgent: "codex/0.172.0",
+                            },
+                          });
+                        case "account/read":
+                          return send({
+                            id: frame.id,
+                            result: {
+                              account: {
+                                type: "chatgpt",
+                                email: "revoked@example.com",
+                                planType: "plus",
+                              },
+                              requiresOpenaiAuth: true,
+                            },
+                          });
+                        case "skills/list":
+                          return send({ id: frame.id, result: { data: [] } });
+                        case "model/list":
+                          return send({ id: frame.id, result: { data: [] } });
+                        case "config/read":
+                          return send({ id: frame.id, result: { config: {}, origins: {} } });
+                        case "account/rateLimits/read":
+                          return send({ id: frame.id, error: rateLimitsError });
+                        default:
+                          return send({ id: frame.id, result: {} });
+                      }
+                    },
+                    { discard: true },
+                  ),
+                ),
+                stdout: Stream.fromQueue(output),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }),
+          );
+
+        const expired = yield* checkCodexProviderStatus(
+          decodeCodexSettings({}),
+          undefined,
+          {},
+        ).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            makeSpawner({
+              code: -32603,
+              message:
+                '401 Unauthorized: {"error":{"code":"refresh_token_reused","message":"Your refresh token has already been used."}}',
+            }),
+          ),
+        );
+        assert.strictEqual(expired.status, "error");
+        assert.strictEqual(expired.auth.status, "unauthenticated");
+        assert.strictEqual(expired.auth.email, "revoked@example.com");
+        assert.strictEqual(expired.auth.label, "ChatGPT Plus Subscription");
+        assert.strictEqual(expired.message, CODEX_SIGN_IN_EXPIRED_MESSAGE);
+        assert.deepStrictEqual(expired.models, []);
+        assert.strictEqual(expired.usageLimits?.unavailable?.reason, "probeFailed");
+        assert.strictEqual(
+          expired.usageLimits?.unavailable?.message,
+          CODEX_SIGN_IN_EXPIRED_MESSAGE,
+        );
+
+        // Transient 5xx errors must NOT downgrade a valid login to unauthenticated.
+        const transient = yield* checkCodexProviderStatus(
+          decodeCodexSettings({}),
+          undefined,
+          {},
+        ).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            makeSpawner({
+              code: -32603,
+              message: "HTTP 503 Service Unavailable: upstream timeout",
+            }),
+          ),
+        );
+        assert.strictEqual(transient.status, "ready");
+        assert.strictEqual(transient.auth.status, "authenticated");
+        assert.strictEqual(transient.auth.email, "revoked@example.com");
+        assert.strictEqual(transient.usageLimits?.unavailable?.reason, "probeFailed");
+      }),
+    ).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(SpawnExecutableResolution, async (command) => command),
+      Effect.provide(NodeServices.layer),
+    ),
 );

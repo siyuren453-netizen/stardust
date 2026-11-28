@@ -13327,5 +13327,17 @@
     " локально."
   ],
   "ff35411fcb2fa2c1": "Все архивные треды будут удалены из Stardust. Сеансы провайдера сохранятся.",
-  "ffae2a353bd9c06b": "Агент читает здесь логи и исходный код Stardust и спрашивает, прежде чем применить исправление или что-либо опубликовать."
+  "ffae2a353bd9c06b": "Агент читает здесь логи и исходный код Stardust и спрашивает, прежде чем применить исправление или что-либо опубликовать.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

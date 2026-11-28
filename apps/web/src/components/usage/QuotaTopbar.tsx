@@ -57,6 +57,7 @@ import { Badge } from "../ui/badge";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import {
   CODEX_QUOTA_POOL_ID,
+  codexPoolAuthSummary,
   codexQuotaPool,
   mergeCodexQuotaPins,
   type CodexQuotaPool,
@@ -200,6 +201,7 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
           ({
             provider,
             available,
+            authIssue,
             blocked,
             windows,
             usingCredits,
@@ -232,7 +234,11 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
                       {t("Outside the pool")}
                     </Badge>
                   ) : null}
-                  {blocked ? (
+                  {authIssue ? (
+                    <Badge size="sm" variant="error">
+                      {t(authIssue)}
+                    </Badge>
+                  ) : blocked ? (
                     <Badge size="sm" variant="error">
                       {t(blocked)}
                     </Badge>
@@ -490,8 +496,11 @@ export function QuotaTopbarView({
           const window = quotaWindow(account, preferences),
             status = quotaState(account, window, now);
           if (account.id === CODEX_QUOTA_POOL_ID) {
-            const label = `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(account, "session")} · ${t("This week")} ${poolRemaining(account, "weekly")}`;
-            const showBoth = preferences.windows[account.id] === undefined;
+            const poolAuthIssue = codexPoolAuthSummary(codexPool);
+            const label = poolAuthIssue
+              ? `${t("Codex smart account pool")} · ${t(poolAuthIssue)}`
+              : `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(account, "session")} · ${t("This week")} ${poolRemaining(account, "weekly")}`;
+            const showBoth = !poolAuthIssue && preferences.windows[account.id] === undefined;
             return (
               <Tooltip key={account.id}>
                 <TooltipTrigger
@@ -522,12 +531,18 @@ export function QuotaTopbarView({
                   ) : null}
                   {showBoth ? <CodexPoolValues account={account} hideWhenCompact /> : null}
                   <span
-                    className={styles["codex-pool-chip-value"]}
+                    className={
+                      poolAuthIssue ? styles["quota-chip-value"] : styles["codex-pool-chip-value"]
+                    }
                     data-compact-only={showBoth || undefined}
                   >
-                    {status.remaining === null ? "–" : `${status.remaining}%`}
+                    {poolAuthIssue
+                      ? t(poolAuthIssue)
+                      : status.remaining === null
+                        ? "–"
+                        : `${status.remaining}%`}
                   </span>
-                  {!sharedWindow && window && !showBoth ? (
+                  {!poolAuthIssue && !sharedWindow && window && !showBoth ? (
                     <span className={styles["quota-chip-window"]}>{windowName(window, true)}</span>
                   ) : null}
                 </TooltipTrigger>
@@ -765,7 +780,9 @@ export function QuotaTopbarView({
                               <UsageSegments
                                 aria-label={
                                   copy("Quota window ") +
-                                  (account.alias ? `${account.title} · ${account.alias}` : account.title)
+                                  (account.alias
+                                    ? `${account.title} · ${account.alias}`
+                                    : account.title)
                                 }
                                 value={window ? [`${window.kind}:${window.id}`] : []}
                                 onValueChange={(values) => {

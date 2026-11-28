@@ -13329,5 +13329,17 @@
     " en local."
   ],
   "ff35411fcb2fa2c1": "Tous les fils archivés sont supprimés de Stardust. Les sessions du fournisseur sont conservées.",
-  "ffae2a353bd9c06b": "L’agent lit ici les journaux et le code source de Stardust, et demande avant d’appliquer un correctif ou de publier quoi que ce soit."
+  "ffae2a353bd9c06b": "L’agent lit ici les journaux et le code source de Stardust, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

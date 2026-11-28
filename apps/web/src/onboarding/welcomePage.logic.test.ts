@@ -150,6 +150,13 @@ describe("cliTerminalStep", () => {
         auth: { status: "unauthenticated" },
       }),
     ).toBe("wait");
+    // Existing CLI mode also advertises in-app sign-in, without managed installation.
+    expect(
+      step({
+        setup: { canAuthenticate: true, canInstall: false },
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe("open");
     expect(step({ installed: false, status: "warning", auth: { status: "unknown" } })).toBe("wait");
     expect(step({ installed: false, status: "error", auth: { status: "unknown" } })).toBe("open");
     expect(step({ auth: { status: "unauthenticated" } })).toBe("open");
