@@ -13,6 +13,8 @@ import {
 } from "../../custom/i18n/quotaPanelText";
 import {
   collectUnavailablePoolAccounts,
+  filterRedundantLimitNotices,
+  formatLimitNoticeProvider,
   formatQuotaAccountIdentity,
   formatQuotaResetCountdown,
   partitionWindowRows,
@@ -260,5 +262,37 @@ describe("quotaPanelPresentation", () => {
       ["Codex · blocked (Business · Fast)", "Credits exhausted"],
       ["Codex · loggedout (Plus)", "Session expired"],
     ]);
+  });
+
+  it("filters bottom notices already surfaced in pool cards and shortens remaining provider names", () => {
+    const displayed = [
+      {
+        key: "env:codex-expired",
+        displayName: "Codex · kvz2nb6zs4 (Business · Fast)",
+        email: "kvz2nb6zs4@example.invalid",
+        plan: "ChatGPT Business Subscription",
+        reason: { key: "Session expired" as const, severity: "muted" as const },
+      },
+    ];
+    const envLabels = new Set(["Desk"]);
+    const rawNotices = [
+      "Codex · kvz2nb6zs4 (Business · Fast): Sign in again to continue using this account.",
+      "Desk · Codex · kvz2nb6zs4 (Business · Fast): Sign in again to continue using this account.",
+      "Antigravity: Not authenticated.",
+      "Codex · another123 (Plus · Fast): Could not read limits.",
+    ];
+
+    expect(filterRedundantLimitNotices(rawNotices, displayed, envLabels)).toEqual([
+      "Antigravity: Not authenticated.",
+      "Codex · another123 (Plus · Fast): Could not read limits.",
+    ]);
+
+    expect(formatLimitNoticeProvider("Antigravity", envLabels)).toBe("Antigravity");
+    expect(formatLimitNoticeProvider("Codex · another123 (Plus · Fast)", envLabels)).toBe(
+      "another123",
+    );
+    expect(formatLimitNoticeProvider("Desk · Codex · another123 (Plus · Fast)", envLabels)).toBe(
+      "Desk · another123",
+    );
   });
 });

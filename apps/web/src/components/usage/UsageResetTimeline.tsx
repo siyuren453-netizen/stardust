@@ -1,23 +1,124 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useGT } from "gt-react";
-import { limitPoolId, type LimitPool } from "@t3tools/shared/usageLimits";
-import { readUiLocale } from "~/i18n";
+import { limitPoolId, type LimitAccount, type LimitPool } from "@t3tools/shared/usageLimits";
+import { readUiLocale, type UiLocale } from "~/i18n";
 import { useUiText } from "~/i18n/useUiText";
-import { limitPoolTitles } from "./limitPoolTitle";
 import {
+  quotaPanelText,
+  useQuotaPanelText,
+  type QuotaPanelTranslator,
+} from "../../custom/i18n/quotaPanelText";
+import { limitPoolTitles } from "./limitPoolTitle";
+import { formatQuotaAccountIdentity, quotaWindowDisplayTitle } from "./quotaPanelPresentation";
+import {
+  pooledForecastWindow,
   quotaForecast,
   quotaReadingStale,
-  quotaWindowLabel,
+  selectPoolAnchorReset,
   t3LimitWindows,
 } from "./usageQuotaPresentation";
 
 const LABEL_TIER_GAP = 8;
 const LABEL_ABOVE_BASE_OFFSET = 13;
-const LABEL_BELOW_BASE_OFFSET = 20;
+const LABEL_BELOW_BASE_OFFSET = 23;
 const LABEL_TIER_STEP = 16;
-const DEFAULT_NON_V9_ROW_HEIGHT = 78;
-const DEFAULT_NON_V9_CENTER_OFFSET = 39;
+const DEFAULT_NON_V9_ROW_HEIGHT = 88;
+const DEFAULT_NON_V9_CENTER_OFFSET = 42;
 const RESET_POINT_SPACING = 15;
+const MIN_VISUAL_GAP_WIDTH = 16;
+
+export function formatResetTimelineStamp(at: number, locale: string = readUiLocale()): string {
+  const date = new Date(at);
+  const day = date.toLocaleDateString(locale, { weekday: "short" });
+  const time = date.toLocaleTimeString(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  return `${day} ${time}`;
+}
+
+export interface TimelineEvent {
+  readonly key: string;
+  readonly at: number;
+  readonly kind: string;
+  readonly label: string;
+  readonly remaining: number;
+  readonly account: LimitAccount;
+  readonly runOut: number | null;
+}
+
+export interface TimelineLaneEvents {
+  /** Key reset events rendered as dots & gaps on the timeline track. */
+  readonly events: readonly TimelineEvent[];
+  /** Full account-level reset events shown when the user opens row details. */
+  readonly detailEvents: readonly TimelineEvent[];
+}
+
+export function buildResetTimelineEvents(
+  pool: LimitPool,
+  now: number,
+  endAt: number,
+  locale: UiLocale = readUiLocale(),
+  qt: QuotaPanelTranslator = (key, values) => quotaPanelText(key, values, locale),
+): TimelineLaneEvents {
+  const groups = t3LimitWindows(pool);
+  const multiAccount = pool.accounts.length > 1;
+  const detailEvents: TimelineEvent[] = [];
+  const trackEvents: TimelineEvent[] = [];
+
+  for (const group of groups) {
+    const label = quotaWindowDisplayTitle(group, undefined, locale, qt) ?? group.label;
+    const poolForecastWindow = multiAccount ? pooledForecastWindow(group, now) : null;
+    const poolRunOut = poolForecastWindow ? quotaForecast(poolForecastWindow, now).runOutAt : null;
+
+    const groupMemberEvents: TimelineEvent[] = [];
+    for (const member of group.members) {
+      const at = Date.parse(member.window.resetsAt ?? "");
+      if (!(at > now && at < endAt)) continue;
+      const runOut = multiAccount
+        ? poolRunOut
+        : quotaReadingStale(member.account.limits, now)
+          ? null
+          : quotaForecast(member.window, now).runOutAt;
+      const event: TimelineEvent = {
+        key: `${group.id}:${member.account.key}`,
+        at,
+        kind: member.window.kind,
+        label,
+        remaining: group.remainingPercent,
+        account: member.account,
+        runOut,
+      };
+      detailEvents.push(event);
+      groupMemberEvents.push(event);
+    }
+
+    if (groupMemberEvents.length === 0) continue;
+
+    if (!multiAccount) {
+      trackEvents.push(...groupMemberEvents);
+      continue;
+    }
+
+    // Multi-account pool: plot only the single key reset node per window kind
+    // (earliest upcoming refill/reset within the 7-day range) so 8+ accounts
+    // do not stack overlapping dots across the rail.
+    const anchorReset = selectPoolAnchorReset(group, now, { ignoreStale: true });
+    const anchorEvent =
+      (anchorReset && anchorReset.at < endAt
+        ? groupMemberEvents.find(
+            (entry) => entry.account.key === anchorReset.member.account.key && entry.at === anchorReset.at,
+          )
+        : undefined) ?? groupMemberEvents.toSorted((a, b) => a.at - b.at)[0]!;
+    trackEvents.push(anchorEvent);
+  }
+
+  return {
+    events: trackEvents.toSorted((a, b) => a.at - b.at),
+    detailEvents: detailEvents.toSorted((a, b) => a.at - b.at),
+  };
+}
 
 function groupResetPoints<T extends { readonly at: number }>(
   events: readonly T[],
@@ -74,6 +175,7 @@ export function layoutResetTimelineLabels(
   bounds: { readonly left: number; readonly width: number },
 ): TimelineLabelLayout {
   const rightEdge = bounds.left + bounds.width;
+  const dayWidth = bounds.width / 7;
   const tiers: Array<Array<{ readonly start: number; readonly end: number }>> = [];
   let aboveLevels = 0;
   let belowLevels = 0;
@@ -81,7 +183,13 @@ export function layoutResetTimelineLabels(
   const items = events.map((entry): PlacedTimelineLabel => {
     const labelWidth = estimateTimelineLabelWidth(entry.text);
     const fitsRight = entry.eventX + 10 + labelWidth <= rightEdge - 4;
-    const right = !fitsRight;
+    const fitsLeft = entry.eventX - 10 - labelWidth >= bounds.left + 4;
+    const dayIndex = Math.max(0, Math.min(6, Math.floor((entry.eventX - bounds.left) / dayWidth)));
+    const dayRightEdge = bounds.left + (dayIndex + 1) * dayWidth;
+    const nearDayBoundary =
+      dayRightEdge - entry.eventX < dayWidth * 0.45 &&
+      entry.eventX + 10 + labelWidth > dayRightEdge - 4;
+    const right = !fitsRight || (nearDayBoundary && fitsLeft);
     const textX = right ? entry.eventX - 10 : entry.eventX + 10;
     const spanStart = right ? Math.max(bounds.left + 4, textX - labelWidth) : textX;
     const spanEnd = right ? textX : Math.min(rightEdge - 4, textX + labelWidth);
@@ -173,6 +281,7 @@ export function UsageResetTimeline({
 }) {
   const text = useUiText();
   const gt = useGT();
+  const { locale, t: qt } = useQuotaPanelText();
   const id = useId();
   const gapLabel = (milliseconds: number) => {
     if (milliseconds >= 86_400_000) {
@@ -224,40 +333,18 @@ export function UsageResetTimeline({
     };
   }, [selectedId]);
   const { dates, x, left, width } = resetTimelineGeometry(now, v9);
-  const stamp = (at: number) =>
-    new Date(at).toLocaleString(readUiLocale(), {
-      weekday: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
+  const stamp = (at: number) => formatResetTimelineStamp(at, locale);
   const titles = limitPoolTitles(pools);
   const lanes = pools
-    .map((pool) => ({
-      pool,
-      name: titles.get(limitPoolId(pool)) ?? String(pool.driver),
-      events: t3LimitWindows(pool)
-        .flatMap((group) =>
-          group.members.flatMap((member) => {
-            const at = Date.parse(member.window.resetsAt ?? "");
-            if (!(at > now && at < dates[7]!)) return [];
-            return [
-              {
-                key: `${group.id}:${member.account.key}`,
-                at,
-                kind: member.window.kind,
-                label: quotaWindowLabel(group.label, readUiLocale() === "zh-CN"),
-                remaining: group.remainingPercent,
-                account: member.account,
-                runOut: quotaReadingStale(member.account.limits, now)
-                  ? null
-                  : quotaForecast(member.window, now).runOutAt,
-              },
-            ];
-          }),
-        )
-        .toSorted((a, b) => a.at - b.at),
-    }))
+    .map((pool) => {
+      const built = buildResetTimelineEvents(pool, now, dates[7]!, locale, qt);
+      return {
+        pool,
+        name: titles.get(limitPoolId(pool)) ?? String(pool.driver),
+        events: built.events,
+        detailEvents: built.detailEvents,
+      };
+    })
     .filter((lane) => lane.events.length > 0);
   if (!lanes.length) return null;
 
@@ -345,7 +432,7 @@ export function UsageResetTimeline({
       rowBottom,
     });
   }
-  const height = v9 ? Math.max(140, 72 + lanes.length * v9RowHeight) : cursorY + 7;
+  const height = v9 ? Math.max(140, 72 + lanes.length * v9RowHeight) : cursorY + 18;
   const selected = rows.find((row) => row.laneId === selectedId);
 
   const rowProps = (lane: (typeof rows)[number]) => {
@@ -388,13 +475,19 @@ export function UsageResetTimeline({
       }}
     >
       <h4>{selected.title}</h4>
-      {groupResetPoints(selected.events, (at) => Math.floor(at / 60_000), 1).map((events) => {
+      {groupResetPoints(selected.detailEvents, (at) => Math.floor(at / 60_000), 1).map((events) => {
         const labels = [...new Set(events.map((event) => event.label))].join(" / ");
         const accounts = [...new Map(events.map(({ account }) => [account.key, account])).values()];
-        const names = accounts.map(
-          (account) =>
-            account.displayName ??
-            `${selected.name} ${selected.pool.accounts.indexOf(account) + 1}`,
+        const names = accounts.map((account) =>
+          account.displayName
+            ? formatQuotaAccountIdentity({
+                displayName: account.displayName,
+                email: account.email,
+                plan: account.plan,
+                driverLabel: selected.name,
+                fallbackKey: account.key,
+              }).name
+            : `${selected.name} ${selected.pool.accounts.indexOf(account) + 1}`,
         );
         const event = events[0]!;
         return (
@@ -402,7 +495,9 @@ export function UsageResetTimeline({
             <i
               aria-hidden="true"
               data-gap={
-                (selected.hasGap && selected.gap !== undefined && events.includes(selected.gap)) ||
+                (selected.hasGap &&
+                  selected.gap !== undefined &&
+                  events.some((entry) => entry.at === selected.gap?.at && entry.kind === selected.gap?.kind)) ||
                 undefined
               }
             />
@@ -443,7 +538,7 @@ export function UsageResetTimeline({
       </button>
     </div>
   ) : null;
-  const hint = gt("Click a row for details. Click again or press Esc to close.");
+  const hint = qt("Click a row for details");
 
   if (v9) {
     const L = left;
@@ -733,7 +828,7 @@ export function UsageResetTimeline({
         <span>{text("Dots show resets. Stripes show time without quota.")}</span>
       </h2>
       <section data-usage-card className="usage-reset-timeline">
-        <div className="usage-timeline-readout" role="status" data-usage-readout>
+        <div className="sr-only" role="status" data-usage-readout>
           {hint}
         </div>
         <div className="usage-timeline-chart">
@@ -761,7 +856,7 @@ export function UsageResetTimeline({
                   y2="6"
                   stroke="var(--destructive)"
                   strokeWidth="1.6"
-                  opacity=".55"
+                  opacity=".65"
                 />
               </pattern>
             </defs>
@@ -775,7 +870,7 @@ export function UsageResetTimeline({
                     width={width / 7}
                     height={height}
                     rx={8}
-                    fill="var(--usage-today, color-mix(in srgb, var(--primary) 12%, var(--card)))"
+                    fill="var(--usage-today, color-mix(in srgb, var(--foreground) 4.5%, var(--card)))"
                   />
                 ) : (
                   <line x1={x(at)} x2={x(at)} y1={4} y2={height} stroke="var(--border)" />
@@ -785,7 +880,7 @@ export function UsageResetTimeline({
                   y={18}
                   fontSize={11}
                   fontWeight={i === 0 ? 600 : 500}
-                  fill={i === 0 ? "var(--primary)" : "var(--muted-foreground)"}
+                  fill={i === 0 ? "var(--foreground)" : "var(--muted-foreground)"}
                 >
                   {i === 0
                     ? text("Today")
@@ -805,7 +900,7 @@ export function UsageResetTimeline({
               x2={nowX}
               y1={28}
               y2={height}
-              stroke="var(--primary)"
+              stroke="var(--usage-now, color-mix(in srgb, var(--foreground) 55%, var(--card)))"
               strokeWidth={1.5}
               strokeDasharray="3 3"
             />
@@ -815,7 +910,7 @@ export function UsageResetTimeline({
               textAnchor={nowLabelRight ? "end" : "start"}
               fontSize={10.5}
               fontWeight={600}
-              fill="var(--primary)"
+              fill="var(--foreground)"
             >
               {text("Now")}{" "}
               {new Date(now).toLocaleTimeString(readUiLocale(), {
@@ -835,7 +930,7 @@ export function UsageResetTimeline({
               const gapLabelY =
                 belowLevels === 0
                   ? cy + 25
-                  : cy + LABEL_BELOW_BASE_OFFSET + (belowLevels - 1) * LABEL_TIER_STEP + 15;
+                  : cy + LABEL_BELOW_BASE_OFFSET + (belowLevels - 1) * LABEL_TIER_STEP + 16;
               const hasResetCredits = lane.pool.accounts.some(
                 (account) =>
                   account.redeem && (account.limits.resetCredits?.availableCount ?? 0) > 0,
@@ -843,14 +938,34 @@ export function UsageResetTimeline({
               const showPreview = Boolean(
                 resetPreview && resetPreview.poolId === laneId && resetPreview.fillsGap && early,
               );
-              const gapStartX = early && early.runOut !== null ? x(Math.max(now, early.runOut)) : 0;
-              const gapEndX = early && early.runOut !== null ? x(early.at) : 0;
+              const rawGapStartX =
+                early && early.runOut !== null ? x(Math.max(now, early.runOut)) : 0;
+              const rawGapEndX = early && early.runOut !== null ? x(early.at) : 0;
+              const rawGapWidth = Math.max(0, rawGapEndX - rawGapStartX);
+              const gapStartX =
+                early && early.runOut !== null
+                  ? rawGapWidth < MIN_VISUAL_GAP_WIDTH
+                    ? Math.max(nowX, rawGapEndX - MIN_VISUAL_GAP_WIDTH)
+                    : rawGapStartX
+                  : 0;
+              const gapWidth =
+                early && early.runOut !== null
+                  ? Math.max(
+                      Math.min(MIN_VISUAL_GAP_WIDTH, Math.max(10, rawGapEndX - nowX)),
+                      rawGapEndX - gapStartX,
+                    )
+                  : 0;
+              const gapEndX = gapStartX + gapWidth;
               const gapLabelX = Math.max(
-                left + 72,
+                left + 64,
                 Math.min(left + width - 72, (gapStartX + gapEndX) / 2),
               );
+              const activeTrackEndX =
+                early && early.runOut !== null ? gapStartX : x(lane.events.at(-1)!.at);
+              const activeTrackWidth = Math.max(0, activeTrackEndX - nowX);
               return (
                 <g key={laneId} {...rowProps(lane)}>
+                  <title>{hint}</title>
                   <rect
                     data-timeline-row-hit
                     x={0}
@@ -876,34 +991,36 @@ export function UsageResetTimeline({
                       })}
                     </text>
                   </g>
-                  <line
-                    x1={nowX}
-                    x2={left + width}
-                    y1={cy}
-                    y2={cy}
-                    stroke="var(--border)"
-                    strokeWidth={6}
-                    strokeLinecap="round"
+                  <rect
+                    x={nowX}
+                    y={cy - 3}
+                    width={Math.max(0, left + width - nowX)}
+                    height={6}
+                    rx={3}
+                    fill="var(--usage-track, color-mix(in srgb, var(--foreground) 12%, var(--card)))"
                   />
-                  <line
-                    x1={nowX}
-                    x2={x(Math.max(now, early?.runOut ?? lane.events.at(-1)!.at))}
-                    y1={cy}
-                    y2={cy}
-                    stroke="var(--usage-lane, color-mix(in srgb, var(--primary) 60%, var(--card)))"
-                    strokeWidth={6}
-                    strokeLinecap="round"
-                  />
+                  {activeTrackWidth > 2 ? (
+                    <rect
+                      x={nowX}
+                      y={cy - 3}
+                      width={activeTrackWidth}
+                      height={6}
+                      rx={3}
+                      fill="var(--usage-lane, color-mix(in srgb, var(--foreground) 34%, var(--card)))"
+                    />
+                  ) : null}
                   {early && early.runOut !== null ? (
                     <>
                       <rect
                         data-timeline-gap
                         x={gapStartX}
-                        y={cy - 6}
-                        width={Math.max(0, gapEndX - gapStartX)}
-                        height={12}
-                        rx={3}
+                        y={cy - 5}
+                        width={gapWidth}
+                        height={10}
+                        rx={4}
                         fill={`url(#${id})`}
+                        stroke="var(--usage-gap-stroke, var(--destructive))"
+                        strokeWidth={1}
                         opacity={showPreview ? 0.28 : 1}
                       />
                       {showPreview && resetPreview ? (
@@ -912,9 +1029,9 @@ export function UsageResetTimeline({
                             data-timeline-gap-preview
                             className="usage-timeline-gap-preview"
                             x={gapStartX}
-                            y={cy - 6}
-                            width={Math.max(8, gapEndX - gapStartX)}
-                            height={12}
+                            y={cy - 5}
+                            width={Math.max(8, gapWidth)}
+                            height={10}
                             rx={4}
                           />
                           <text
@@ -924,7 +1041,7 @@ export function UsageResetTimeline({
                             textAnchor="middle"
                             fontSize={11}
                             fontWeight={600}
-                            fill="var(--success-foreground, var(--primary))"
+                            fill="var(--success-foreground, var(--foreground))"
                           >
                             {text("Preview: fill gap with {label}", { label: resetPreview.label })}
                           </text>
@@ -937,7 +1054,7 @@ export function UsageResetTimeline({
                           textAnchor="middle"
                           fontSize={11}
                           fontWeight={600}
-                          fill="var(--destructive)"
+                          fill="var(--destructive-foreground, var(--destructive))"
                         >
                           {gapLabel(early.at - early.runOut)}
                         </text>
@@ -984,9 +1101,9 @@ export function UsageResetTimeline({
                           data-reset-at={e.at}
                           cx={placement.eventX}
                           cy={cy}
-                          r={6}
-                          fill="var(--card)"
-                          stroke="var(--primary)"
+                          r={5.5}
+                          fill="var(--usage-reset-dot, var(--foreground))"
+                          stroke="var(--card)"
                           strokeWidth={2.5}
                         />
                         <text

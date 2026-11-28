@@ -290,3 +290,69 @@ export function collectUnavailablePoolAccounts(
 
   return results;
 }
+
+function splitEnvironmentPrefix(
+  rawSubject: string,
+  environmentLabels?: ReadonlySet<string>,
+): { readonly envPrefix: string | null; readonly name: string } {
+  const trimmed = rawSubject.trim();
+  if (!environmentLabels || environmentLabels.size === 0) {
+    return { envPrefix: null, name: trimmed };
+  }
+  for (const label of environmentLabels) {
+    const prefix = `${label} · `;
+    if (trimmed.startsWith(prefix)) {
+      return { envPrefix: label, name: trimmed.slice(prefix.length).trim() };
+    }
+  }
+  return { envPrefix: null, name: trimmed };
+}
+
+/** Formats a LimitNotices provider subject using the same clean short-name rules as quota rows. */
+export function formatLimitNoticeProvider(
+  rawProvider: string,
+  environmentLabels?: ReadonlySet<string>,
+): string {
+  const { envPrefix, name } = splitEnvironmentPrefix(rawProvider, environmentLabels);
+  const formatted = formatQuotaAccountIdentity({
+    displayName: name,
+    fallbackKey: name,
+  }).name;
+  return envPrefix ? `${envPrefix} · ${formatted}` : formatted;
+}
+
+/**
+ * Drops bottom LimitNotices for accounts already surfaced in the unavailable footer of a
+ * pool card above, while keeping unrelated provider notices (e.g. Antigravity) intact.
+ */
+export function filterRedundantLimitNotices(
+  notices: readonly string[],
+  displayedUnavailable: readonly UnavailablePoolAccount[],
+  environmentLabels?: ReadonlySet<string>,
+): readonly string[] {
+  if (displayedUnavailable.length === 0) return notices;
+  const shownNames = new Set<string>();
+  for (const account of displayedUnavailable) {
+    const raw = account.displayName?.trim();
+    if (raw) {
+      shownNames.add(raw.toLowerCase());
+      const short = formatQuotaAccountIdentity({
+        displayName: raw,
+        email: account.email,
+        plan: account.plan,
+        fallbackKey: account.key,
+      }).name;
+      if (short) shownNames.add(short.toLowerCase());
+    }
+  }
+  if (shownNames.size === 0) return notices;
+  return notices.filter((notice) => {
+    const rawSubject = notice.split(": ", 1)[0] ?? "";
+    const { name } = splitEnvironmentPrefix(rawSubject, environmentLabels);
+    const normalized = formatQuotaAccountIdentity({
+      displayName: name,
+      fallbackKey: name,
+    }).name;
+    return !shownNames.has(name.toLowerCase()) && !shownNames.has(normalized.toLowerCase());
+  });
+}

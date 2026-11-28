@@ -108,10 +108,18 @@ html[data-interface-style="macos"] [data-panel-layout-controls] [aria-pressed="t
 }
 html[data-interface-style="macos"] [data-liquid-quota-popup] {
   border-radius: 18px;
-  background: var(--liquid-material);
-  border-color: var(--liquid-edge);
-  backdrop-filter: blur(28px) saturate(1.3);
-  -webkit-backdrop-filter: blur(28px) saturate(1.3);
+  background: color-mix(in srgb, var(--popover) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 90%, var(--foreground) 10%);
+  box-shadow:
+    0 16px 40px -12px rgb(0 0 0 / 28%),
+    inset 0 0 0 0.5px var(--liquid-highlight);
+  backdrop-filter: blur(20px) saturate(1.25);
+  -webkit-backdrop-filter: blur(20px) saturate(1.25);
+}
+html[data-interface-style="macos"][data-stardust-perf="quiet"] [data-liquid-quota-popup] {
+  background: var(--popover);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 html[data-interface-style="macos"] [data-preview-panel-mode="inline"] {
   margin: 8px 8px 8px 0;
@@ -158,9 +166,13 @@ html[data-interface-style="macos"]
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  html[data-interface-style="macos"] [data-panel-layout-controls],
-  html[data-interface-style="macos"] [data-liquid-quota-popup] {
+  html[data-interface-style="macos"] [data-panel-layout-controls] {
     background: var(--liquid-material);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html[data-interface-style="macos"] [data-liquid-quota-popup] {
+    background: var(--popover);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
