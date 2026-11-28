@@ -908,11 +908,12 @@ export function guardThemeColorsContrast(colors: ThemeColors): ThemeColors {
   const surfaceDirection = contrastDirectionForSurfaces([surfaceRgb]);
   const standardStatus = STANDARD_STATUS_COLORS[isDarkSurface ? "dark" : "light"];
 
-  let updates: Partial<Record<ThemeColorRole, string>> | null = null;
+  const updates: Partial<Record<ThemeColorRole, string>> = {};
+  let hasUpdates = false;
   const setRole = (role: ThemeColorRole, value: string) => {
     if (colors[role] === value) return;
-    updates ??= {};
     updates[role] = value;
+    hasUpdates = true;
   };
 
   if (
@@ -1015,7 +1016,7 @@ export function guardThemeColorsContrast(colors: ThemeColors): ThemeColors {
     }
   }
 
-  return updates ? { ...colors, ...updates } : colors;
+  return hasUpdates ? { ...colors, ...updates } : colors;
 }
 
 function standardStatusColors(

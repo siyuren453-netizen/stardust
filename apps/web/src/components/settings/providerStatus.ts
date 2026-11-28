@@ -70,7 +70,7 @@ export function isProviderSignInExpired(
 const KNOWN_PROVIDER_AUTH_MESSAGES: ReadonlyArray<{
   readonly pattern: RegExp;
   readonly source: string;
-  readonly message: ReturnType<typeof msg>;
+  readonly message: string;
 }> = [
   {
     pattern:
