@@ -48,6 +48,26 @@ describe("getProviderSummary", () => {
       detail: "Run codex login.",
     });
   });
+
+  it("distinguishes expired logins that preserve account identity from never-signed-in providers", () => {
+    expect(
+      getProviderSummary({
+        ...provider,
+        status: "error",
+        auth: {
+          status: "unauthenticated",
+          email: "expired@example.com",
+          label: "ChatGPT Plus Subscription",
+        },
+        message:
+          "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+      }),
+    ).toEqual({
+      headline: "Sign-in expired · ChatGPT Plus Subscription",
+      detail:
+        "Codex sign-in has expired or been revoked. Sign in again to continue using this account.",
+    });
+  });
 });
 
 describe("Antigravity with unchecked sign-in", () => {

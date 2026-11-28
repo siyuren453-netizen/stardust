@@ -57,6 +57,16 @@ export function getProviderStatusKey(provider: ServerProvider | undefined): Prov
   return provider?.status ?? "warning";
 }
 
+export function isProviderSignInExpired(
+  provider: Pick<ServerProvider, "auth" | "message"> | undefined,
+): boolean {
+  if (provider?.auth.status !== "unauthenticated") return false;
+  return Boolean(
+    provider.auth.email?.trim() ||
+    /\b(?:expired|revoked|invalidated)\b/i.test(provider.message ?? ""),
+  );
+}
+
 export function getProviderSummary(
   provider: ServerProvider | undefined,
   resolve: MessageResolver = m,
@@ -85,6 +95,14 @@ export function getProviderSummary(
   }
   if (provider.auth.status === "unauthenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
+    if (isProviderSignInExpired(provider)) {
+      return {
+        headline: authLabel
+          ? resolve(msg("Sign-in expired · {method}", { method: authLabel }))
+          : resolve(msg("Sign-in expired")),
+        detail: provider.message ?? null,
+      };
+    }
     return {
       headline: authLabel
         ? resolve(msg("Not authenticated · {method}", { method: authLabel }))

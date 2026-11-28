@@ -1,5 +1,9 @@
 import { useLocale } from "gt-react";
-import type { ProviderUsageAccessStatus, ServerProviderUsageLimits } from "@t3tools/contracts";
+import type {
+  ProviderUsageAccessStatus,
+  ServerProvider,
+  ServerProviderUsageLimits,
+} from "@t3tools/contracts";
 
 import { readUiLocale, type UiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
@@ -19,6 +23,8 @@ const CODEX_SWITCH_ZH_CN = {
   Active: "当前",
   Exhausted: "额度用完",
   Unavailable: "不可用",
+  "Sign-in expired": "登录已失效",
+  "Not signed in": "未登录",
   "Credits exhausted": "余额已用完",
   "Spending limit reached": "已达支出上限",
   "Rate limit reached": "请求太频繁",
@@ -106,6 +112,27 @@ export function codexQuotaBlockCopy(limits: ServerProviderUsageLimits | undefine
   return status !== undefined && status !== "allowed" ? BLOCKED_QUOTA_COPY[status] : undefined;
 }
 
+export const CODEX_ACCOUNT_AUTH_ISSUE_COPY = {
+  expired: "Sign-in expired",
+  unauthenticated: "Not signed in",
+} as const satisfies Record<"expired" | "unauthenticated", CodexSwitchCopyKey>;
+
+export type CodexAccountAuthIssueKey =
+  (typeof CODEX_ACCOUNT_AUTH_ISSUE_COPY)[keyof typeof CODEX_ACCOUNT_AUTH_ISSUE_COPY];
+
+export function codexAccountAuthIssueCopy(
+  provider: Pick<ServerProvider, "auth" | "message"> | undefined,
+): CodexAccountAuthIssueKey | undefined {
+  if (provider?.auth.status !== "unauthenticated") return undefined;
+  if (
+    provider.auth.email?.trim() ||
+    /\b(?:expired|revoked|invalidated)\b/i.test(provider.message ?? "")
+  ) {
+    return CODEX_ACCOUNT_AUTH_ISSUE_COPY.expired;
+  }
+  return CODEX_ACCOUNT_AUTH_ISSUE_COPY.unauthenticated;
+}
+
 export function codexQuotaAutoSwitchHint(
   limits: ServerProviderUsageLimits | undefined,
   autoSwitchEnabled: boolean,
@@ -129,12 +156,19 @@ export function codexAutoSwitchCapsuleStatus(input: {
   readonly limits: ServerProviderUsageLimits | undefined;
   readonly available: boolean;
   readonly percent: number | null;
+  readonly authIssue?: CodexAccountAuthIssueKey | undefined;
   readonly t?: CodexSwitchText;
 }): { readonly status: string; readonly tooltip: string } {
   const t = input.t ?? codexSwitchText;
-  const status = input.limits?.access?.status;
+  const status = input.authIssue ? undefined : input.limits?.access?.status;
   const blocked = status !== undefined && status !== "allowed" ? status : undefined;
   if (!input.enabled) {
+    if (input.authIssue !== undefined) {
+      return {
+        status: `${t("Off")} · ${t(input.authIssue)}`,
+        tooltip: t(input.authIssue),
+      };
+    }
     if (blocked !== undefined) {
       return {
         status: `${t("Off")} · ${t(BLOCKED_QUOTA_COPY[blocked])}`,
@@ -142,6 +176,12 @@ export function codexAutoSwitchCapsuleStatus(input: {
       };
     }
     return { status: t("Off"), tooltip: t("Codex auto-switch") };
+  }
+  if (input.authIssue !== undefined) {
+    return {
+      status: t(input.authIssue),
+      tooltip: t(input.authIssue),
+    };
   }
   if (blocked !== undefined) {
     return {

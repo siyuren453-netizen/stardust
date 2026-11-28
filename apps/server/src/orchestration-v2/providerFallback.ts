@@ -338,7 +338,8 @@ export function codexQuotaPoolStartCandidates(
   const source = input.providers.find((provider) => provider.instanceId === input.sourceInstanceId);
   if (source === undefined) return [];
   const current = evaluateCodexFallbackHealth(source, 0, 0, input.now);
-  const exhausted = current.exhausted || input.blockedInstanceIds.has(input.sourceInstanceId);
+  const exhausted =
+    !current.available || current.exhausted || input.blockedInstanceIds.has(input.sourceInstanceId);
   const remaining = current.bottleneckRemainingPercent;
   if (
     !exhausted &&

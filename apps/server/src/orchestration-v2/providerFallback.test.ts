@@ -575,4 +575,46 @@ describe("Codex quota pool", () => {
       }),
     ).toEqual([]);
   });
+
+  it("switches away from an expired Codex source account and excludes unauthenticated candidates", () => {
+    const group = "codex-shared";
+    const expiredSource = {
+      ...makeCodexProvider({
+        instanceId: "expired-source",
+        continuationGroup: group,
+        windows: [session(5)],
+      }),
+      status: "error" as const,
+      auth: { status: "unauthenticated" as const, email: "expired@example.com" },
+    };
+    const expiredCandidate = {
+      ...makeCodexProvider({
+        instanceId: "expired-candidate",
+        continuationGroup: group,
+        windows: [session(0)],
+      }),
+      status: "error" as const,
+      auth: { status: "unauthenticated" as const, email: "other@example.com" },
+    };
+    const healthy = makeCodexProvider({
+      instanceId: "healthy",
+      continuationGroup: group,
+      windows: [session(30)],
+    });
+    const providers = [expiredSource, expiredCandidate, healthy];
+
+    expect(codexQuotaPoolMembers(expiredSource.instanceId, providers)).toEqual([
+      healthy.instanceId,
+    ]);
+    expect(
+      codexQuotaPoolStartCandidates({
+        sourceInstanceId: expiredSource.instanceId,
+        candidates: [expiredCandidate.instanceId, healthy.instanceId],
+        providers,
+        blockedInstanceIds: new Set(),
+        threshold: 100,
+        now,
+      }),
+    ).toEqual([healthy.instanceId]);
+  });
 });

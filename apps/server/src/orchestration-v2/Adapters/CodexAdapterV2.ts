@@ -26,6 +26,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  isCodexAuthInvalidationError,
 } from "../../provider/CodexProvider.ts";
 import {
   codexAccountRateLimitSnapshot,
@@ -2076,7 +2077,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "onAuthInvalidated" | "resolveRuntime" | "compatibility" | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2140,6 +2141,8 @@ export interface CodexAdapterV2Options {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  /** Triggered when a live turn fails with an explicit auth/token invalidation error. */
+  readonly onAuthInvalidated?: Effect.Effect<void>;
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
@@ -5782,6 +5785,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
             if (!payload.willRetry) {
+              if (adapterOptions.onAuthInvalidated && isCodexAuthInvalidationError(payload.error)) {
+                yield* adapterOptions.onAuthInvalidated.pipe(Effect.ignoreCause({ log: true }));
+              }
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
@@ -8027,6 +8033,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
+            if (
+              adapterOptions.onAuthInvalidated &&
+              payload.turn.error &&
+              isCodexAuthInvalidationError(payload.turn.error)
+            ) {
+              yield* adapterOptions.onAuthInvalidated.pipe(Effect.ignoreCause({ log: true }));
+            }
             if (context.writerHandoff !== undefined || !(yield* retryCapacityFailure(terminal))) {
               yield* finalizeCodexTurn(terminal);
             }

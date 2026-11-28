@@ -13329,5 +13329,17 @@
     " localmente."
   ],
   "ff35411fcb2fa2c1": "As threads arquivadas são excluídas do Stardust. As sessões do provedor são mantidas.",
-  "ffae2a353bd9c06b": "O agente lê os logs e o código-fonte do Stardust aqui e pergunta antes de aplicar uma correção ou publicar qualquer coisa."
+  "ffae2a353bd9c06b": "O agente lê os logs e o código-fonte do Stardust aqui e pergunta antes de aplicar uma correção ou publicar qualquer coisa.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

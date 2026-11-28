@@ -1030,4 +1030,55 @@ describe("makeManagedServerProvider", () => {
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect("clears retained usage windows when a probe marks the account unauthenticated", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const activeLimits = {
+          checkedAt: "2026-04-10T00:00:01.000Z",
+          windows: [
+            { id: "primary", kind: "session", label: "Session", usedPercent: 25 },
+            { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 40 },
+          ],
+        } as const;
+        const expiredLimits = {
+          checkedAt: "2026-04-10T00:05:00.000Z",
+          windows: [],
+          unavailable: {
+            reason: "probeFailed",
+            message: "Codex sign-in has expired or been revoked.",
+          },
+        } as const;
+        const probeSnapshot = yield* Ref.make<ServerProvider>({
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", email: "user@example.com", workspaceId: "ws-1" },
+          usageLimits: activeLimits,
+        });
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(probeSnapshot),
+          refreshOnInterval: false,
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, activeLimits);
+
+        yield* Ref.set(probeSnapshot, {
+          ...refreshedSnapshot,
+          status: "error",
+          auth: { status: "unauthenticated", email: "user@example.com" },
+          usageLimits: expiredLimits,
+        });
+        const next = yield* provider.refresh;
+        assert.strictEqual(next.status, "error");
+        assert.strictEqual(next.auth.status, "unauthenticated");
+        assert.strictEqual(next.auth.email, "user@example.com");
+        assert.strictEqual(next.auth.workspaceId, undefined);
+        assert.deepStrictEqual(next.usageLimits, expiredLimits);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

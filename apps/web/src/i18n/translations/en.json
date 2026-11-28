@@ -13341,5 +13341,17 @@
     " locally."
   ],
   "ff35411fcb2fa2c1": "Any archived threads are deleted from Stardust. Provider sessions are kept.",
-  "ffae2a353bd9c06b": "The agent reads Stardust's logs and source here, and asks before it applies a fix or posts anything."
+  "ffae2a353bd9c06b": "The agent reads Stardust's logs and source here, and asks before it applies a fix or posts anything.",
+  "aeac5eaf4b20f6a4": "Sign-in expired · {method}",
+  "364cae9e608a63d4": "Sign-in expired",
+  "1298d7403c6ad16c": "Sign-in expired. Please sign in again.",
+  "2cf284a7b130b411": "Sign in again",
+  "eef6c064dff3d9d9": [
+    "Sign-in expired for ",
+    {
+      "i": 1,
+      "t": "RedactedSensitiveText"
+    },
+    ". Please sign in again."
+  ]
 }

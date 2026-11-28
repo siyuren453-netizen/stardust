@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind, ProviderSetupError } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -59,6 +60,7 @@ import {
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -181,6 +183,7 @@ export const CodexDriver: ProviderDriver<
       });
     const clock = yield* Clock.Clock;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const driverScope = yield* Scope.Scope;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
@@ -208,6 +211,15 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const stampSnapshot: typeof stampIdentity = (draft) =>
+      stampIdentity({
+        ...draft,
+        setup: { canAuthenticate: true, canInstall: false },
+        auth: {
+          ...draft.auth,
+          canLogout: true,
+        },
+      });
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
         (cause) =>
@@ -262,6 +274,11 @@ export const CodexDriver: ProviderDriver<
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        onAuthInvalidated: Effect.suspend(() => snapshot.refresh).pipe(
+          Effect.ignoreCause({ log: true }),
+          Effect.forkIn(driverScope),
+          Effect.asVoid,
+        ),
         models: Effect.suspend(() => snapshot.getSnapshot).pipe(
           Effect.map((value) => value.models),
         ),
@@ -286,7 +303,7 @@ export const CodexDriver: ProviderDriver<
         Effect.zipWith(
           checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
           currentCatalog,
-          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
+          (draft, catalog) => stampSnapshot(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
         ),
       ),
@@ -304,7 +321,7 @@ export const CodexDriver: ProviderDriver<
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),
           currentCatalog,
-          (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
+          (draft, catalog) => stampSnapshot(applyCodexModelCatalog(draft, catalog)),
         ),
       checkProvider,
       refreshOnInterval: (snapshot) => {
@@ -374,6 +391,30 @@ export const CodexDriver: ProviderDriver<
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    const cliAuth = yield* makeCodexCliAuth({
+      instanceId,
+      enabled: effectiveConfig.enabled,
+      binaryPath: effectiveConfig.binaryPath,
+      codexHomePath: accountKey,
+      processEnv,
+      explicitEnvironment: environment,
+      cwd: process.cwd(),
+      onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
+        snapshot.refresh.pipe(
+          Effect.flatMap((provider) =>
+            !signedIn || provider.auth.status === "authenticated"
+              ? Effect.void
+              : Effect.fail(
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: provider.message ?? "Could not verify the Codex sign-in. Try again.",
+                  }),
+                ),
+          ),
+        ),
+      onCancelled: effectiveConfig.enabled ? snapshot.refresh.pipe(Effect.asVoid) : Effect.void,
+    });
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
@@ -440,6 +481,7 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      auth: cliAuth,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

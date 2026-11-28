@@ -26,6 +26,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
+import { isProviderSignInExpired } from "./providerStatus";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -67,6 +68,8 @@ export function ProviderAuthenticationSection({
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
+  const signInExpired = !active && !signedIn && isProviderSignInExpired(provider);
+  const isCodexCli = provider.driver === "codex";
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -95,13 +98,15 @@ export function ProviderAuthenticationSection({
             : gt("Finish signing in in your browser.")
     : signedIn
       ? gt("Signed in.")
-      : isDiscovering
-        ? gt("Discovering sign-in methods…")
-        : needsExternalSetup
-          ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
-          : usesCredentials
-            ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
-            : gt("Sign in on {environment}.", { environment: environmentLabel });
+      : signInExpired
+        ? gt("Sign-in expired. Please sign in again.")
+        : isDiscovering
+          ? gt("Discovering sign-in methods…")
+          : needsExternalSetup
+            ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+            : usesCredentials
+              ? gt("Connect on {environment} to load models.", { environment: environmentLabel })
+              : gt("Sign in on {environment}.", { environment: environmentLabel });
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const draftId = `${auth?.flowId ?? ""}:${interaction?.id ?? ""}`;
@@ -192,8 +197,25 @@ export function ProviderAuthenticationSection({
               />
             </T>
           </span>
+        ) : signInExpired && provider.auth.email?.trim() ? (
+          <span role={"status"} className="text-destructive">
+            <T>
+              Sign-in expired for{" "}
+              <RedactedSensitiveText
+                key={provider.auth.email}
+                value={provider.auth.email}
+                ariaLabel={gt("Toggle account email visibility")}
+                revealTooltip={gt("Click to reveal email")}
+                hideTooltip={gt("Click to hide email")}
+                className="max-w-full truncate"
+              />
+              . Please sign in again.
+            </T>
+          </span>
         ) : (
-          <span role={"status"}>{accountDescription}</span>
+          <span role={"status"} className={signInExpired ? "text-destructive" : undefined}>
+            {accountDescription}
+          </span>
         )
       }
       status={
@@ -321,14 +343,18 @@ export function ProviderAuthenticationSection({
                 }
               >
                 {signedIn
-                  ? gt("Change account")
-                  : auth?.phase === "failed" || auth?.phase === "cancelled"
-                    ? usesCredentials
-                      ? gt("Retry connection")
-                      : gt("Retry sign-in")
-                    : usesCredentials
-                      ? gt("Connect")
-                      : gt("Sign in")}
+                  ? isCodexCli
+                    ? gt("Sign in again")
+                    : gt("Change account")
+                  : signInExpired
+                    ? gt("Sign in again")
+                    : auth?.phase === "failed" || auth?.phase === "cancelled"
+                      ? usesCredentials
+                        ? gt("Retry connection")
+                        : gt("Retry sign-in")
+                      : usesCredentials
+                        ? gt("Connect")
+                        : gt("Sign in")}
               </Button>
             ) : null}
             {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (

@@ -72,7 +72,112 @@ type CodexRateLimitsProbe =
       readonly ordinaryUsageAllowed?: boolean | null | undefined;
       readonly accountId?: string | null | undefined;
     }
-  | { readonly failure: string };
+  | { readonly failure: string; readonly authInvalidated?: boolean };
+
+export const CODEX_SIGN_IN_EXPIRED_MESSAGE =
+  "Codex sign-in has expired or been revoked. Sign in again to continue using this account.";
+
+const CODEX_AUTH_INVALIDATION_CODES = new Set([
+  "unauthorized",
+  "invalid_grant",
+  "invalid_refresh_token",
+  "refresh_token_reused",
+  "refresh_token_invalidated",
+  "refresh_token_expired",
+  "token_expired",
+  "token_invalidated",
+  "token_revoked",
+  "authentication_required",
+  "reauthentication_required",
+  "reauthenticationrequired",
+  "invalid_token",
+  "account_deactivated",
+]);
+
+const CODEX_PROXY_AUTH_ERROR_PATTERN =
+  /\bproxy authentication required\b|\b(?:http|status)[^\n\r0-9]{0,12}407\b/iu;
+
+const CODEX_AUTH_INVALIDATION_CODE_PATTERN =
+  /\b(?:refresh_token_reused|refresh_token_invalidated|refresh_token_expired|invalid_refresh_token|invalid_grant|token_expired|token_invalidated|token_revoked|authentication_required|reauthentication_required|invalid_token|account_deactivated)\b/iu;
+
+const CODEX_HTTP_401_PATTERN =
+  /(?:\b(?:http|status|unexpected\s+status|response\s+status|status\s+code)\b[^\n\r0-9]{0,16}401\b|\b401\s+unauthorized\b)/iu;
+
+const CODEX_AUTH_INVALIDATION_TEXT_PATTERN =
+  /\b(?:unauthorized|not authenticated|authentication failed|re-?authenticate|re-?authentication required|signed out|sign in again|log in again|login required|chatgpt authentication required|refresh token (?:was )?(?:already used|expired|invalid|invalidated|revoked)|access token (?:could not be refreshed|expired|invalid|invalidated|revoked)|(?<!proxy\s)authentication required)\b/iu;
+
+function extractEmbeddedJsonObject(raw: string): string | undefined {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return undefined;
+  return raw.slice(start, end + 1);
+}
+
+/**
+ * Distinguishes explicit remote auth/token revocation from transient timeouts, 5xx,
+ * rate limits, or proxy errors so stale local auth.json never masks an expired login.
+ */
+export function isCodexAuthInvalidationError(value: unknown): boolean {
+  const seen = new Set<unknown>();
+  const visit = (current: unknown, depth: number): boolean => {
+    if (depth === 0 || current === null || current === undefined) return false;
+    if (typeof current === "string") {
+      const trimmed = current.trim();
+      if (trimmed.length === 0 || CODEX_PROXY_AUTH_ERROR_PATTERN.test(trimmed)) return false;
+      if (CODEX_AUTH_INVALIDATION_CODES.has(trimmed.toLowerCase())) return true;
+      if (
+        CODEX_AUTH_INVALIDATION_CODE_PATTERN.test(trimmed) ||
+        CODEX_HTTP_401_PATTERN.test(trimmed) ||
+        CODEX_AUTH_INVALIDATION_TEXT_PATTERN.test(trimmed)
+      ) {
+        return true;
+      }
+      const embedded = extractEmbeddedJsonObject(trimmed);
+      if (embedded !== undefined) {
+        try {
+          return visit(JSON.parse(embedded), depth - 1);
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+    if (typeof current !== "object" || seen.has(current)) return false;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    const status = record.httpStatusCode ?? record.status ?? record.statusCode;
+    if (status === 407) return false;
+    if (status === 401) return true;
+    for (const key of ["code", "error_code", "type"]) {
+      const field = record[key];
+      if (
+        typeof field === "string" &&
+        CODEX_AUTH_INVALIDATION_CODES.has(field.trim().toLowerCase())
+      ) {
+        return true;
+      }
+    }
+    for (const key of [
+      "error",
+      "codexErrorInfo",
+      "data",
+      "cause",
+      "additionalDetails",
+      "errorMessage",
+      "message",
+      "detail",
+      "stderr",
+      "httpConnectionFailed",
+      "responseStreamConnectionFailed",
+      "responseStreamDisconnected",
+      "responseTooManyFailedAttempts",
+    ]) {
+      if (key in record && visit(record[key], depth - 1)) return true;
+    }
+    return false;
+  };
+  return visit(value, 7);
+}
 
 const CodexRoutingConfig = Schema.Struct({
   model_provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -157,6 +262,7 @@ const CODEX_PRESENTATION = {
 
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
+  readonly authInvalidated?: boolean;
   readonly endpoint?: string | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
@@ -759,7 +865,10 @@ const readCodexRateLimits = (
     ),
     Effect.catch((error) =>
       Effect.logDebug("Codex rate-limit read failed.", { cause: error }).pipe(
-        Effect.as<CodexRateLimitsProbe>({ failure: codexRateLimitsFailureMessage(error) }),
+        Effect.as<CodexRateLimitsProbe>({
+          failure: codexRateLimitsFailureMessage(error),
+          ...(isCodexAuthInvalidationError(error) ? { authInvalidated: true } : {}),
+        }),
       ),
     ),
   );
@@ -806,17 +915,28 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
+  const [skillsResponse, modelsProbe, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
+      (accountResponse.account?.type === "chatgpt"
         ? requestCodexChatGptModels({
             client,
             codexHome: initialize.codexHome,
             spawnedAtMs,
             deadlineMs,
           })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs)
+      ).pipe(
+        Effect.map((models) => ({ models, authInvalidated: false })),
+        Effect.catchIf(isCodexAuthInvalidationError, (error) =>
+          Effect.logDebug("Codex model catalog read reported invalid auth.", { cause: error }).pipe(
+            Effect.as({
+              models: undefined as ReadonlyArray<ServerProviderModel> | undefined,
+              authInvalidated: true,
+            }),
+          ),
+        ),
+      ),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -846,14 +966,18 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     { concurrency: "unbounded" },
   );
 
+  const authInvalidated =
+    modelsProbe.authInvalidated ||
+    (rateLimits !== undefined && "failure" in rateLimits && rateLimits.authInvalidated === true);
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
+    ...(authInvalidated ? { authInvalidated: true } : {}),
     endpoint: config ? codexCustomEndpoint(config) : undefined,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
-    models,
+    models: modelsProbe.models,
     serviceTier: config?.service_tier ?? undefined,
     daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
     // An unread config cannot rule out an API key with the programs turned off.
@@ -1007,8 +1131,69 @@ const makePendingCodexProvider = Effect.fn("CodexProvider.makePendingCodexProvid
 
 const quotePath = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
+const CodexCachedAuthFile = Schema.fromJsonString(
+  Schema.Struct({
+    tokens: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          id_token: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeCodexCachedAuthFile = Schema.decodeUnknownOption(CodexCachedAuthFile);
+
+const CodexCachedIdTokenClaims = Schema.fromJsonString(
+  Schema.Struct({
+    email: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    "https://api.openai.com/auth": Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          chatgpt_plan_type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeCodexCachedIdTokenClaims = Schema.decodeUnknownOption(CodexCachedIdTokenClaims);
+
+const readCachedCodexAuthIdentity = Effect.fn("CodexProvider.readCachedCodexAuthIdentity")(
+  function* (codexHomePath: string | undefined) {
+    if (!codexHomePath) return {};
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const raw = yield* fileSystem
+      .readFileString(path.join(codexHomePath, "auth.json"))
+      .pipe(Effect.option);
+    if (Option.isNone(raw)) return {};
+    const authFile = decodeCodexCachedAuthFile(raw.value);
+    if (Option.isNone(authFile)) return {};
+    const idToken = authFile.value.tokens?.id_token;
+    if (!idToken) return {};
+    const parts = idToken.split(".");
+    if (parts.length < 2 || !parts[1]) return {};
+    let payloadJson: string;
+    try {
+      payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
+    } catch {
+      return {};
+    }
+    const claims = decodeCodexCachedIdTokenClaims(payloadJson);
+    if (Option.isNone(claims)) return {};
+    const email = claims.value.email?.trim() || undefined;
+    const planType = claims.value["https://api.openai.com/auth"]?.chatgpt_plan_type?.trim();
+    const label = codexPlanLabel(planType);
+    return {
+      type: "chatgpt",
+      ...(label ? { label } : {}),
+      ...(email ? { email } : {}),
+    };
+  },
+);
+
 function accountProbeStatus(
-  { account, rateLimits }: CodexAppServerProviderSnapshot,
+  { account, authInvalidated, rateLimits }: CodexAppServerProviderSnapshot,
   codexHome: string | undefined,
 ): {
   readonly status: Exclude<ServerProviderState, "disabled">;
@@ -1022,6 +1207,23 @@ function accountProbeStatus(
   const authEmail = codexAccountEmail(account.account);
   const workspaceId =
     rateLimits && "accountId" in rateLimits ? rateLimits.accountId?.trim() : undefined;
+  const expired =
+    authInvalidated === true ||
+    (rateLimits !== undefined && "failure" in rateLimits && rateLimits.authInvalidated === true);
+
+  if (expired) {
+    return {
+      status: "error",
+      auth: {
+        status: "unauthenticated",
+        ...(account.account?.type ? { type: account.account.type } : {}),
+        ...(authLabel ? { label: authLabel } : {}),
+        ...(authEmail ? { email: authEmail } : {}),
+      },
+      message: CODEX_SIGN_IN_EXPIRED_MESSAGE,
+    };
+  }
+
   const auth = {
     status: account.account ? ("authenticated" as const) : ("unknown" as const),
     ...(account.account?.type ? { type: account.account?.type } : {}),
@@ -1121,6 +1323,11 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           environment: resolvedEnvironment,
         })
       : null;
+    const authExpired = installed && !managedAuth && isCodexAuthInvalidationError(error);
+    const expandedHomePath = codexSettings.homePath
+      ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
+      : undefined;
+    const cachedAuth = authExpired ? yield* readCachedCodexAuthIdentity(expandedHomePath) : {};
     return buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
@@ -1131,13 +1338,24 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         installed,
         version,
         status: "error",
-        auth: { status: "unknown" },
-        message: installed
-          ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
-            (codexSettings.binaryPath === "codex"
-              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
-              : " Make sure the configured executable exists and can be run."),
+        auth: authExpired ? { status: "unauthenticated", ...cachedAuth } : { status: "unknown" },
+        message: authExpired
+          ? CODEX_SIGN_IN_EXPIRED_MESSAGE
+          : installed
+            ? `Codex app-server provider probe failed: ${error.message}.`
+            : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+              (codexSettings.binaryPath === "codex"
+                ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+                : " Make sure the configured executable exists and can be run."),
+        ...(authExpired
+          ? {
+              usageLimits: makeUnavailableUsageLimits({
+                checkedAt,
+                reason: "probeFailed",
+                message: CODEX_SIGN_IN_EXPIRED_MESSAGE,
+              }),
+            }
+          : {}),
       },
     });
   }
@@ -1172,20 +1390,26 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   const usageLimits =
     !snapshot.nativeUsage && !accountStatus.message
       ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
-      : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
+      : accountStatus.auth.status === "unauthenticated"
         ? makeUnavailableUsageLimits({
             checkedAt,
             reason: "probeFailed",
             ...(accountStatus.message ? { message: accountStatus.message } : {}),
-            ...(snapshot.rateLimits ? { message: snapshot.rateLimits.failure } : {}),
           })
-        : codexRateLimitsToLimits({
-            snapshot: snapshot.rateLimits.snapshot,
-            rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
-            resetCredits: snapshot.rateLimits.resetCredits,
-            ordinaryUsageAllowed: snapshot.rateLimits.ordinaryUsageAllowed,
-            checkedAt,
-          });
+        : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
+          ? makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              ...(accountStatus.message ? { message: accountStatus.message } : {}),
+              ...(snapshot.rateLimits ? { message: snapshot.rateLimits.failure } : {}),
+            })
+          : codexRateLimitsToLimits({
+              snapshot: snapshot.rateLimits.snapshot,
+              rateLimitsByLimitId: snapshot.rateLimits.rateLimitsByLimitId,
+              resetCredits: snapshot.rateLimits.resetCredits,
+              ordinaryUsageAllowed: snapshot.rateLimits.ordinaryUsageAllowed,
+              checkedAt,
+            });
 
   const usagePlanType =
     snapshot.rateLimits && "snapshot" in snapshot.rateLimits
@@ -1200,12 +1424,15 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
-    models: pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
-      applyPreferredCodexDefaultModel,
-      (models) => applyConfiguredCodexServiceTier(models, effectiveServiceTier),
-      (models) => applyConfiguredCodexCyberAccess(models, snapshot),
-    ),
+    models:
+      accountStatus.auth.status === "unauthenticated"
+        ? emptyModels
+        : pipe(
+            appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
+            applyPreferredCodexDefaultModel,
+            (models) => applyConfiguredCodexServiceTier(models, effectiveServiceTier),
+            (models) => applyConfiguredCodexCyberAccess(models, snapshot),
+          ),
     skills: snapshot.skills,
     slashCommands: [
       COMPACT_SLASH_COMMAND,
@@ -1223,7 +1450,12 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? "warning" : accountStatus.status,
+      status:
+        accountStatus.status === "error"
+          ? "error"
+          : snapshot.models === undefined
+            ? "warning"
+            : accountStatus.status,
       auth: snapshot.endpoint
         ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
         : accountStatus.auth,
