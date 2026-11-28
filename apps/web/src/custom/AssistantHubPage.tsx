@@ -16,8 +16,8 @@ import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
-  BotIcon,
   CheckIcon,
+  ChevronRightIcon,
   ListTodoIcon,
   PlusIcon,
   SearchIcon,
@@ -28,7 +28,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "../components/ui/dialog";
+import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import {
   Select,
@@ -61,7 +61,12 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
-import { AssistantAvatar } from "./AssistantAvatar";
+import {
+  AssistantAvatar,
+  clearBotGaze,
+  updateBotGazeFromPointer,
+  type AssistantAvatarMood,
+} from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
 import {
@@ -127,6 +132,24 @@ function TaskFamilyState({ roots, empty }: { roots: ScopedThreadRef[]; empty: bo
 
 type AssistantGroup = ReturnType<typeof buildAssistantGroups<EnvironmentThreadShell>>[number];
 
+function deriveAssistantMood(
+  history: ReadonlyArray<EnvironmentThreadShell>,
+  unread: boolean,
+): AssistantAvatarMood {
+  let hasWaiting = false;
+  let hasError = false;
+  for (const thread of history) {
+    const status = classifyPanoramicThreadStatus(thread);
+    if (status?.column === "running") return "working";
+    if (status?.column === "needs_you") hasWaiting = true;
+    if (status?.column === "error") hasError = true;
+  }
+  if (hasWaiting) return "waiting";
+  if (hasError) return "error";
+  if (unread) return "unread";
+  return "idle";
+}
+
 function AssistantRow({
   group,
   selected,
@@ -139,6 +162,7 @@ function AssistantRow({
   index: number;
 }) {
   const t = useAssistantText();
+  const rowRef = useRef<HTMLButtonElement | null>(null);
   const { assistant, history, latestActivityAt } = group;
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
@@ -151,58 +175,58 @@ function AssistantRow({
   );
   const butler = assistant.assistantProfile?.kind === "butler";
   const latestReply = latestAssistantReplyPreview(history);
+  const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
+  const mood = deriveAssistantMood(history, unread);
   return (
     <button
+      ref={rowRef}
       type="button"
       onClick={onOpen}
+      onPointerMove={(event) =>
+        updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
+      }
+      onPointerLeave={() => clearBotGaze(rowRef.current)}
       aria-current={selected ? "true" : undefined}
       style={{ animationDelay: `${Math.min(index, 7) * 30}ms` }}
       className={cn(
-        "group/assistant-card assistant-hub-enter flex w-full cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-start outline-none transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:scale-[0.985] motion-reduce:animate-none motion-reduce:transform-none motion-reduce:transition-colors",
+        "group/assistant-card assistant-hub-enter relative flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2 text-start outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:animate-none motion-reduce:transition-none",
         selected
-          ? "border-primary/30 bg-primary/[0.08] shadow-2xs dark:border-primary/35 dark:bg-primary/[0.13]"
-          : "border-transparent bg-transparent hover:-translate-y-px hover:border-border/60 hover:bg-card/85 hover:shadow-2xs dark:hover:bg-card/65",
+          ? "bg-accent/85 text-foreground dark:bg-accent/70"
+          : "bg-transparent hover:bg-accent/45",
       )}
     >
-      <span
-        className={cn(
-          "mt-0.5 shrink-0 rounded-full transition-shadow duration-150",
-          selected && "ring-2 ring-primary/20",
-        )}
-      >
-        <AssistantAvatar preset={butler ? "butler" : assistant.assistantProfile?.preset} />
-      </span>
+      {selected ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-2.5 start-0 w-0.5 rounded-full bg-primary"
+        />
+      ) : null}
+      <AssistantAvatar
+        preset={butler ? "butler" : assistant.assistantProfile?.preset}
+        seed={assistant.id}
+        mood={mood}
+      />
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="flex items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
-              {assistant.title}
-            </span>
-            <Badge variant={butler ? "info" : "secondary"} size="sm">
-              {butler ? t("Ask me") : t("Specialist")}
-            </Badge>
+          <span className="truncate text-stardust-body font-medium leading-snug tracking-tight text-foreground">
+            {assistant.title}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground/85">
+          <span className="flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground/70">
             <time dateTime={latestActivityAt}>
               {formatDayAwareTimestamp(latestActivityAt, timestampFormat)}
             </time>
             {unread && (
               <span
-                className="size-2 rounded-full bg-primary"
+                className="size-1.5 rounded-full bg-primary"
                 role="img"
                 aria-label={t("Unread reply")}
               />
             )}
           </span>
         </span>
-        {assistant.assistantProfile?.role ? (
-          <span className="block truncate text-2xs leading-snug text-muted-foreground/80">
-            {assistant.assistantProfile.role}
-          </span>
-        ) : null}
-        {latestReply ? (
-          <span className="block truncate text-xs leading-relaxed text-foreground/75 dark:text-foreground/70">
-            {latestReply}
+        {subtitle ? (
+          <span className="block truncate text-xs leading-snug text-muted-foreground/80">
+            {subtitle}
           </span>
         ) : null}
       </span>
@@ -247,6 +271,68 @@ function DelegatedTaskRow({
   );
 }
 
+function QuickAddPresetRow({
+  preset,
+  name,
+  role,
+  added,
+  disabled,
+  onAdd,
+}: {
+  preset: (typeof SPECIALIST_PRESETS)[number];
+  name: string;
+  role: string;
+  added: boolean;
+  disabled: boolean;
+  onAdd: (preset: (typeof SPECIALIST_PRESETS)[number]) => void;
+}) {
+  const t = useAssistantText();
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <SharedTooltipTrigger
+      label={role}
+      side="right"
+      render={
+        <button
+          ref={rowRef}
+          type="button"
+          disabled={disabled}
+          onClick={() => onAdd(preset)}
+          onPointerMove={(event) => {
+            if (!disabled) {
+              updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY);
+            }
+          }}
+          onPointerLeave={() => clearBotGaze(rowRef.current)}
+          className={cn(
+            "group/preset flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            disabled
+              ? "cursor-default text-muted-foreground/55 opacity-60"
+              : "cursor-pointer text-foreground/85 hover:bg-accent/55 hover:text-foreground",
+          )}
+        />
+      }
+    >
+      <AssistantAvatar preset={preset} size="sm" />
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0 text-xs font-medium">{name}</span>
+        <span className="min-w-0 truncate text-2xs text-muted-foreground/65">{role}</span>
+      </span>
+      {added ? (
+        <>
+          <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
+          <span className="sr-only">{t("Added")}</span>
+        </>
+      ) : (
+        <PlusIcon
+          className="size-3.5 shrink-0 text-muted-foreground/45 transition-colors duration-150 group-hover/preset:text-foreground"
+          aria-hidden
+        />
+      )}
+    </SharedTooltipTrigger>
+  );
+}
+
 function QuickAddAssistants({
   installed,
   enabled,
@@ -260,58 +346,46 @@ function QuickAddAssistants({
 }) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
+  const [expanded, setExpanded] = useState(true);
+  const availableCount = SPECIALIST_PRESETS.filter((preset) => !installed.has(preset)).length;
+  if (availableCount === 0) return null;
   return (
-    <section className="@container rounded-xl border border-border/60 bg-card/75 p-3 shadow-2xs dark:bg-card/45">
-      <h2 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground/90">
-        <BotIcon className="size-4 text-info-foreground" aria-hidden />
-        {t("Quick-add specialist assistants")}
-      </h2>
-      <div
-        className={cn(
-          "grid grid-cols-1 gap-1.5",
-          locale === "zh" ? "@min-[14.75rem]:grid-cols-2" : "@min-[23rem]:grid-cols-2",
-        )}
+    <section className="mt-3 border-t border-border/50 pt-3">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((current) => !current)}
+        className="mb-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-start text-2xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        {SPECIALIST_PRESETS.map((preset) => {
-          const { name, profile } = createAssistantPreset(preset, locale);
-          const added = installed.has(preset);
-          const disabled = added || !enabled || creating;
-          return (
-            <SharedTooltipTrigger
-              key={preset}
-              label={profile.role}
-              side="top"
-              render={
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onAdd(preset)}
-                  className={cn(
-                    "group/preset flex h-8 w-full min-w-0 items-center gap-2 rounded-full border px-2 text-start text-xs font-medium outline-none transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transform-none motion-reduce:transition-colors",
-                    disabled
-                      ? "cursor-default border-border/40 bg-muted/35 text-muted-foreground/75 opacity-70"
-                      : "cursor-pointer border-border/55 bg-muted/40 text-foreground/90 hover:-translate-y-px hover:border-border hover:bg-card hover:text-foreground hover:shadow-xs active:translate-y-0 active:scale-[0.98] dark:bg-muted/25 dark:hover:bg-card/90",
-                  )}
-                />
-              }
-            >
-              <AssistantAvatar preset={preset} small interactive={!disabled} />
-              <span className="min-w-0 flex-1 truncate">{name}</span>
-              {added ? (
-                <>
-                  <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
-                  <span className="sr-only">{t("Added")}</span>
-                </>
-              ) : (
-                <PlusIcon
-                  className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors duration-150 group-hover/preset:text-foreground"
-                  aria-hidden
-                />
-              )}
-            </SharedTooltipTrigger>
-          );
-        })}
-      </div>
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+        />
+        <span className="min-w-0 flex-1 truncate">{t("Quick-add specialist assistants")}</span>
+      </button>
+      {expanded ? (
+        <div className="flex flex-col gap-0.5">
+          {SPECIALIST_PRESETS.map((preset) => {
+            const { name, profile } = createAssistantPreset(preset, locale);
+            const added = installed.has(preset);
+            const disabled = added || !enabled || creating;
+            return (
+              <QuickAddPresetRow
+                key={preset}
+                preset={preset}
+                name={name}
+                role={profile.role}
+                added={added}
+                disabled={disabled}
+                onAdd={onAdd}
+              />
+            );
+          })}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -588,16 +662,8 @@ export function AssistantHubPage() {
               />
             </div>
           )}
-          <div className="space-y-2.5">
+          <div className="space-y-0.5">
             {pinned && renderAssistantRow(pinned, 0)}
-            {showPresets && (
-              <QuickAddAssistants
-                installed={installed}
-                enabled={canCreate && !!defaultModel}
-                creating={creating}
-                onAdd={(preset) => void quickAdd(preset)}
-              />
-            )}
             {rows.map((group, index) => renderAssistantRow(group, index + (pinned ? 1 : 0)))}
             {results.tasks.map(({ thread, assistant }, index) => (
               <DelegatedTaskRow
@@ -608,6 +674,14 @@ export function AssistantHubPage() {
               />
             ))}
           </div>
+          {showPresets && (
+            <QuickAddAssistants
+              installed={installed}
+              enabled={canCreate && !!defaultModel}
+              creating={creating}
+              onAdd={(preset) => void quickAdd(preset)}
+            />
+          )}
           {filter !== "Assistant" && (
             <TaskFamilyState
               roots={taskRoots}
@@ -671,7 +745,9 @@ export function AssistantHubPage() {
           }}
         >
           <DialogPopup>
-            <DialogTitle>{t("New assistant")}</DialogTitle>
+            <DialogHeader>
+              <DialogTitle>{t("New assistant")}</DialogTitle>
+            </DialogHeader>
             <AssistantProfileForm
               key={environmentId}
               environmentId={environmentId}

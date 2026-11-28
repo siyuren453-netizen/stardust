@@ -11,6 +11,9 @@ export const HiddenThreadContext = createContext(false);
 
 export const SplitChatPaneContext = createContext<string | null>(null);
 
+/** True when SplitWorkbenchHost renders the pane's unified tab bar so ChatView suppresses its own top header. */
+export const SplitManagedHeaderContext = createContext(false);
+
 export function splitChatPaneId(target: EventTarget | null): string | null {
   return target instanceof Element
     ? (target.closest("[data-split-chat-pane]")?.getAttribute("data-split-chat-pane") ?? null)

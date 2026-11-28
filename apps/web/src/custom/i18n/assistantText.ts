@@ -35,7 +35,6 @@ const chinese = {
   "Could not load all delegated tasks": "部分交办任务读取失败",
   "Quick-add specialist assistants": "快速添置常用专职助手",
   Added: "已添加",
-  "Ask me": "问我",
   Default: "默认",
   "Materials and rules": "资料与规矩",
   "Reference materials": "参考资料",
@@ -55,6 +54,7 @@ const chinese = {
   "Update the environment to enable assistant settings and new conversations.":
     "更新此环境后即可编辑助手设定和新开对话。",
   Save: "保存",
+  "Poke assistant": "戳一下助手",
   "Hi, I'm {name}. Here's what I can help with: {role}": "你好，我是{name}。我会负责{role}。",
 } as const;
 

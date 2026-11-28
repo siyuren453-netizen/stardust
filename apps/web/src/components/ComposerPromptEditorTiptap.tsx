@@ -158,6 +158,7 @@ import {
 } from "./composerAttachmentInsertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { THREAD_PLACEMENT_DRAG_TYPE } from "../sidebarThreadPlacement";
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
@@ -1625,6 +1626,8 @@ function ComposerPromptEditorTiptapInner(
         },
         handleDrop: (view, event, _slice, moved) => {
           const data = event.dataTransfer;
+          // Sidebar thread drags carry a text/plain title for the split workbench, not prompt text.
+          if (data?.types.includes(THREAD_PLACEMENT_DRAG_TYPE)) return true;
           // Files and drags that start inside the editor keep ProseMirror's own drop.
           if (moved || view.dragging || !data || data.files.length > 0) return false;
           const target = view.posAtCoords({ left: event.clientX, top: event.clientY });

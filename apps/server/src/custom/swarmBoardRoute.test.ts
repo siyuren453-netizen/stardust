@@ -23,6 +23,9 @@ import {
   type SwarmBoardMessage,
   type SwarmBoardSummary,
   type SwarmBoardsResponse,
+  discoverSwarmAppDataRoots,
+  resolveSwarmAppDataRootByKey,
+  swarmRootKey,
 } from "./swarmBoardRoute.ts";
 
 const tempDirs: string[] = [];
@@ -114,11 +117,13 @@ async function getSwarmBoards(input: {
   readonly auth: "unauthenticated" | "no-scope" | "read";
   readonly scanRoots?: ReadonlyArray<string>;
   readonly stateDir?: string;
+  readonly appDataRoots?: ReadonlyArray<string>;
   readonly cacheTtlMs?: number;
   readonly query?: string;
 }) {
   let routeLayer = createSwarmBoardRouteLayer({
     scanRoots: input.scanRoots,
+    appDataRoots: input.appDataRoots ?? [],
     cacheTtlMs: input.cacheTtlMs ?? 0,
   }).pipe(Layer.provideMerge(makeAuthLayer(input.auth)));
   if (input.stateDir !== undefined) {
@@ -616,5 +621,93 @@ describe("GET /api/custom/swarm-boards", () => {
     } finally {
       await failing.dispose();
     }
+  });
+
+  it("scans standalone Antigravity app data roots, dedupes by realpath, and exposes opaque rootKey plus native board availability", async () => {
+    const stateDir = await makeTempDir("swarm-native-state-");
+    const geminiHome = await makeTempDir("swarm-native-gemini-");
+    const providerSwarmDir = await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-provider",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-provider", backend: "local" }),
+      boardJsonl: `${JSON.stringify({ seq: 1, agent: "coordinator", text: "p", time: "t" })}
+`,
+    });
+    const geminiSwarmDir = NodePath.join(
+      geminiHome,
+      "brain",
+      "brain-gemini",
+      ".system_generated",
+      "swarm",
+    );
+    await NodeFSP.mkdir(geminiSwarmDir, { recursive: true });
+    await NodeFSP.writeFile(
+      NodePath.join(geminiSwarmDir, "swarm.json"),
+      JSON.stringify({ swarm_id: "swarm-gemini", backend: "local" }),
+      "utf8",
+    );
+    const nativeDir = NodePath.join(
+      geminiHome,
+      "builtin",
+      "plugins",
+      "swarm",
+      "sidecars",
+      "swarm_board",
+    );
+    await NodeFSP.mkdir(nativeDir, { recursive: true });
+    for (const name of ["main.mjs", "index.html", "app.js", "hive.js", "styles.css"]) {
+      await NodeFSP.writeFile(NodePath.join(nativeDir, name), "", "utf8");
+    }
+
+    const response = await getSwarmBoards({
+      auth: "read",
+      stateDir,
+      appDataRoots: [geminiHome, `${geminiHome}${NodePath.sep}`],
+    });
+    expect(response.status).toBe(200);
+    const body = response.json as unknown as SwarmBoardsResponse;
+    expect(body.boards.map((board) => board.swarmId).toSorted()).toEqual([
+      "swarm-gemini",
+      "swarm-provider",
+    ]);
+    const geminiReal = await NodeFSP.realpath(geminiHome);
+    const providerAppData = await NodeFSP.realpath(
+      NodePath.resolve(providerSwarmDir, "../../../.."),
+    );
+    const gemini = body.boards.find((board) => board.swarmId === "swarm-gemini")!;
+    const provider = body.boards.find((board) => board.swarmId === "swarm-provider")!;
+    expect(gemini.rootKey).toBe(swarmRootKey(geminiReal));
+    expect(gemini.rootKey).toMatch(/^[0-9a-f]{16}$/);
+    expect(provider.rootKey).toBe(swarmRootKey(providerAppData));
+    expect(JSON.stringify(body)).not.toContain(geminiReal.replaceAll("\\", "\\\\"));
+    expect(gemini.nativeAvailable).toBe(true);
+    expect(provider.nativeAvailable).toBe(true);
+
+    const roots = await discoverSwarmAppDataRoots({
+      roots: [stateDir],
+      appDataRoots: [geminiHome, geminiHome],
+    });
+    expect(roots).toHaveLength(2);
+    expect(roots.find((root) => root.appDataDir === providerAppData)?.nativeBoardDir).toBe(
+      await NodeFSP.realpath(nativeDir),
+    );
+    expect(
+      (
+        await resolveSwarmAppDataRootByKey(gemini.rootKey, {
+          roots: [],
+          appDataRoots: [geminiHome],
+        })
+      )?.appDataDir,
+    ).toBe(geminiReal);
+    expect(
+      await resolveSwarmAppDataRootByKey("0000000000000000", {
+        roots: [stateDir],
+        appDataRoots: [geminiHome],
+      }),
+    ).toBeNull();
+
+    const isolated = await scanSwarmBoards([stateDir]);
+    expect(isolated.boards.map((board) => board.swarmId)).toEqual(["swarm-provider"]);
+    expect(isolated.boards[0]?.nativeAvailable).toBe(false);
   });
 });

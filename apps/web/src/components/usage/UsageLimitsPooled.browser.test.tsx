@@ -7,11 +7,16 @@ import {
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { wcagContrast } from "culori/fn";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
-import { readAppearanceModePreference, readThemePreference, setAppearanceMode, setTheme } from "~/hooks/useTheme";
+import {
+  readAppearanceModePreference,
+  readThemePreference,
+  setAppearanceMode,
+  setTheme,
+} from "~/hooks/useTheme";
 
 import { render } from "../../../test/render";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
@@ -106,6 +111,97 @@ describe("UsageLimitsPooled next refill", () => {
     );
     await expect.element(screen.getByText(/Next refill of ~\d+%/)).not.toBeInTheDocument();
     await expect.element(screen.getByText(/Resets in /)).not.toBeInTheDocument();
+  });
+
+  it("collapses per-account rows and pool unavailable accounts by default and toggles cleanly", async () => {
+    const previousTheme = readThemePreference();
+    const previousMode = readAppearanceModePreference(previousTheme);
+    try {
+      setTheme("harbor");
+      setAppearanceMode("dark");
+      function codexAccount(
+        instanceId: string,
+        displayName: string,
+        usedPercent: number,
+        resetsAt: string,
+      ): ServerProvider {
+        return {
+          ...managedChatGpt(instanceId, displayName),
+          auth: { status: "authenticated", label: "ChatGPT Business Subscription" },
+          usageLimits: {
+            checkedAt,
+            windows: [
+              {
+                id: "weekly",
+                label: "Weekly",
+                kind: "weekly",
+                usedPercent,
+                windowDurationMins: 10080,
+                resetsAt,
+              },
+            ],
+          },
+        };
+      }
+      const expired: ServerProvider = {
+        ...managedChatGpt("codex-expired", "Codex · expired99 (Plus)"),
+        status: "error",
+        auth: { status: "unauthenticated", label: "ChatGPT Plus Subscription" },
+        message: "OAuth token expired (401)",
+        usageLimits: undefined,
+      };
+      const presentations = new Map([
+        [
+          EnvironmentId.make("desk"),
+          {
+            entry: { target: { label: "Desk" } },
+            serverConfig: {
+              providers: [
+                codexAccount(
+                  "c1",
+                  "Codex · 3456172159 (Business · Fast)",
+                  10,
+                  "2026-10-28T17:00:00.000Z",
+                ),
+                codexAccount("c2", "Codex · 91.hoodies (Plus)", 90, "2026-10-27T17:00:00.000Z"),
+                expired,
+              ],
+            },
+          },
+        ],
+      ]);
+      await using screen = await render(
+        <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+      );
+
+      const accountsToggle = screen.getByRole("button", { name: "Show 2 accounts", exact: true });
+      await expect.element(accountsToggle).toHaveAttribute("aria-expanded", "false");
+      await expect.element(screen.getByText("3456172159")).not.toBeInTheDocument();
+      await expect.element(screen.getByText("91.hoodies")).not.toBeInTheDocument();
+
+      const unavailableToggle = screen.getByRole("button", {
+        name: "Show 1 unavailable account",
+        exact: true,
+      });
+      await expect.element(unavailableToggle).toHaveAttribute("aria-expanded", "false");
+      await expect.element(screen.getByText("expired99")).not.toBeInTheDocument();
+
+      await userEvent.click(accountsToggle);
+      await expect.element(screen.getByText("3456172159")).toBeVisible();
+      await expect.element(screen.getByText("91.hoodies")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Hide 2 accounts", exact: true }));
+      await expect.element(screen.getByText("3456172159")).not.toBeInTheDocument();
+
+      await userEvent.click(unavailableToggle);
+      await expect.element(screen.getByText("expired99")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Hide 1 unavailable account", exact: true }),
+      );
+      await expect.element(screen.getByText("expired99")).not.toBeInTheDocument();
+    } finally {
+      setTheme(previousTheme);
+      setAppearanceMode(previousMode);
+    }
   });
 });
 

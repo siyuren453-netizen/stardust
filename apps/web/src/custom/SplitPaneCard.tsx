@@ -5,17 +5,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { T } from "gt-react";
-import {
-  ArrowLeftRightIcon,
-  ArrowUpRightIcon,
-  ChevronDownIcon,
-  Columns2Icon,
-  Maximize2Icon,
-  Minimize2Icon,
-  WifiOffIcon,
-  XIcon,
-} from "lucide-react";
-import { useState } from "react";
+import { PlusIcon, WifiOffIcon } from "lucide-react";
+import { type PointerEvent as ReactPointerEvent, useState } from "react";
 
 import ChatView from "../components/ChatView";
 import {
@@ -23,13 +14,12 @@ import {
   HiddenThreadContext,
   SplitChatPaneContext,
 } from "../components/chat/backgroundThread";
-import { ComposerHandleContext } from "../composerHandleContext";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Spinner } from "../components/ui/spinner";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { ComposerHandleContext } from "../composerHandleContext";
 import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
 import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../state/entities";
@@ -38,16 +28,21 @@ import { environmentUnreachableAtom, useEnvironmentPresentation } from "../state
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
+import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
+import { SplitPaneTabBar } from "./SplitPaneTabBar";
 import {
-  SemanticEdgeGlow,
-  resolveSemanticEdgeGlowTone,
-  type SemanticEdgeGlowTone,
-} from "./SemanticEdgeGlow";
-import { isSameSplitPaneTarget, type SplitPaneSlot, type SplitPaneTarget } from "./splitWorkbench";
+  isSameSplitPaneTarget,
+  type SplitDirection,
+  type SplitPaneSlot,
+  type SplitPaneTabGroup,
+  type SplitPaneTarget,
+} from "./splitWorkbench";
 
-type PaneThreadStatusKind = "attention" | "error" | "running" | "done" | "idle";
+export type PaneThreadStatusKind = "attention" | "error" | "running" | "done" | "idle";
 
-function resolvePaneThreadStatus(thread: EnvironmentThreadShell | null): PaneThreadStatusKind {
+export function resolvePaneThreadStatus(
+  thread: EnvironmentThreadShell | null,
+): PaneThreadStatusKind {
   if (!thread) return "idle";
   const active = classifyPersonalActiveThread(thread);
   if (active?.kind === "attention") return "attention";
@@ -56,7 +51,7 @@ function resolvePaneThreadStatus(thread: EnvironmentThreadShell | null): PaneThr
   return resolveSemanticEdgeGlowTone(thread) === "done" ? "done" : "idle";
 }
 
-function statusDotClassName(kind: PaneThreadStatusKind): string {
+export function statusDotClassName(kind: PaneThreadStatusKind): string {
   switch (kind) {
     case "attention":
       return "bg-warning";
@@ -79,25 +74,8 @@ const STATUS_SHORT_LABEL_KEYS = new Map<PaneThreadStatusKind, SplitWorkbenchCopy
   ["idle", "Idle"],
 ]);
 
-const GLOW_BADGE_LABEL_KEYS = new Map<SemanticEdgeGlowTone, SplitWorkbenchCopyKey>([
-  ["attention", "Edge glow attention"],
-  ["error", "Edge glow error"],
-  ["done", "Edge glow done"],
-]);
-
 function statusShortLabelKey(kind: PaneThreadStatusKind): SplitWorkbenchCopyKey {
   return STATUS_SHORT_LABEL_KEYS.get(kind)!;
-}
-
-function glowBadgeVariant(tone: SemanticEdgeGlowTone): "warning" | "error" | "success" | null {
-  if (tone === "attention") return "warning";
-  if (tone === "error") return "error";
-  if (tone === "done") return "success";
-  return null;
-}
-
-function glowBadgeLabelKey(tone: SemanticEdgeGlowTone): SplitWorkbenchCopyKey | null {
-  return GLOW_BADGE_LABEL_KEYS.get(tone) ?? null;
 }
 
 interface RankedThreadChoice {
@@ -158,13 +136,14 @@ function rankThreadChoices(
   return { prioritized, recent };
 }
 
-function SplitThreadPickerList({
+export function SplitThreadPickerList({
   threads,
   projectTitleByKey,
   connectedEnvironmentIds,
   currentTarget,
   primaryTarget,
   allSecondarySlots,
+  mode = "secondary",
   onSelect,
   onClear,
 }: {
@@ -174,6 +153,7 @@ function SplitThreadPickerList({
   readonly currentTarget: SplitPaneTarget | null;
   readonly primaryTarget: SplitPaneTarget | null;
   readonly allSecondarySlots: ReadonlyArray<SplitPaneSlot>;
+  readonly mode?: "secondary" | "primary" | "tab";
   readonly onSelect: (target: SplitPaneTarget) => void;
   readonly onClear?: (() => void) | undefined;
 }) {
@@ -193,8 +173,9 @@ function SplitThreadPickerList({
       threadId: choice.thread.id,
       ...(choice.thread.title.trim().length > 0 ? { title: choice.thread.title.trim() } : {}),
     };
-    const isSelected = isSameSplitPaneTarget(currentTarget, candidateTarget);
     const isPrimary = isSameSplitPaneTarget(primaryTarget, candidateTarget);
+    const isSelected =
+      mode === "primary" ? isPrimary : isSameSplitPaneTarget(currentTarget, candidateTarget);
     const inOtherSplit =
       !isSelected &&
       allSecondarySlots.some((slot) => isSameSplitPaneTarget(slot.target, candidateTarget));
@@ -203,10 +184,9 @@ function SplitThreadPickerList({
       <li key={`${choice.thread.environmentId}:${choice.thread.id}`}>
         <button
           type="button"
-          disabled={isPrimary}
           onClick={() => onSelect(candidateTarget)}
           className={cn(
-            "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+            "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             isSelected ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-accent/70",
           )}
         >
@@ -239,11 +219,7 @@ function SplitThreadPickerList({
                     {t(statusShortLabelKey(choice.status))}
                   </span>
                 ) : null}
-                {isPrimary ? (
-                  <Badge size="sm" variant="secondary">
-                    {t("In primary")}
-                  </Badge>
-                ) : inOtherSplit ? (
+                {isPrimary || inOtherSplit ? (
                   <Badge size="sm" variant="outline">
                     {t("In split")}
                   </Badge>
@@ -277,7 +253,7 @@ function SplitThreadPickerList({
           {query.trim().length > 0 ? t("No matching threads") : t("No threads available")}
         </p>
       ) : (
-        <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
+        <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
           {prioritized.length > 0 ? (
             <div>
               <div className="px-2 pb-1 text-3xs font-medium text-muted-foreground">
@@ -312,22 +288,50 @@ function SplitPaneThreadBody({
   slotId,
   environmentId,
   threadId,
-  onSwitchThread,
+  draftId,
+  canCreateNewThread,
+  onNewThread,
+  onClearPane,
   onClosePane,
   hidden,
 }: {
   readonly slotId: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly onSwitchThread: () => void;
+  readonly draftId?: DraftId | undefined;
+  readonly canCreateNewThread: boolean;
+  readonly onNewThread: () => void;
+  readonly onClearPane: () => void;
   readonly onClosePane: () => void;
   readonly hidden: boolean;
 }) {
   const { t } = useSplitWorkbenchText();
   const uiText = useUiText();
-  const threadState = useEnvironmentThread(environmentId, threadId);
-  const { presentation } = useEnvironmentPresentation(environmentId);
-  const environmentUnreachable = useAtomValue(environmentUnreachableAtom(environmentId));
+  const draftIdByRef = useComposerDraftStore((store) =>
+    store.getDraftIdByRef(scopeThreadRef(environmentId, threadId)),
+  );
+  const effectiveDraftId = draftId ?? draftIdByRef ?? null;
+  const draftSession = useComposerDraftStore((store) =>
+    effectiveDraftId === null ? null : store.getDraftSession(effectiveDraftId),
+  );
+  const draftRedirect = useComposerDraftStore((store) =>
+    effectiveDraftId === null ? null : store.getPromotedDraftRedirect(effectiveDraftId),
+  );
+
+  const isLiveDraft = draftSession !== null && effectiveDraftId !== null;
+  const resolvedEnvId = draftRedirect?.environmentId ?? environmentId;
+  const resolvedThreadId = draftRedirect?.threadId ?? threadId;
+
+  const threadState = useEnvironmentThread(
+    isLiveDraft ? null : resolvedEnvId,
+    isLiveDraft ? null : resolvedThreadId,
+  );
+  const { presentation } = useEnvironmentPresentation(
+    isLiveDraft ? draftSession.environmentId : resolvedEnvId,
+  );
+  const environmentUnreachable = useAtomValue(
+    environmentUnreachableAtom(isLiveDraft ? draftSession.environmentId : resolvedEnvId),
+  );
   const hiddenThreadKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const connectionPhase = presentation?.connection.phase;
   const environmentDisconnected =
@@ -336,11 +340,15 @@ function SplitPaneThreadBody({
       connectionPhase !== "connected" &&
       connectionPhase !== "connecting");
   const unavailable =
-    hiddenThreadKeys.has(threadKey({ environmentId, threadId })) ||
+    hiddenThreadKeys.has(threadKey({ environmentId: resolvedEnvId, threadId: resolvedThreadId })) ||
     threadState.status === "deleted" ||
     (Option.isNone(threadState.data) && Option.isSome(threadState.error));
 
-  if (environmentDisconnected || unavailable || Option.isNone(threadState.data)) {
+  if (
+    !isLiveDraft &&
+    draftRedirect === null &&
+    (environmentDisconnected || unavailable || Option.isNone(threadState.data))
+  ) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center">
         {environmentDisconnected ? (
@@ -355,7 +363,7 @@ function SplitPaneThreadBody({
               <T>This thread is on an environment this app is not connected to.</T>
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-              <Button size="xs" variant="outline" onClick={onSwitchThread}>
+              <Button size="xs" variant="outline" onClick={onClearPane}>
                 {t("Switch thread")}
               </Button>
               <Button size="xs" variant="ghost-muted" onClick={onClosePane}>
@@ -370,7 +378,12 @@ function SplitPaneThreadBody({
               {t("Thread was deleted or disconnected.")}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-              <Button size="xs" variant="outline" onClick={onSwitchThread}>
+              {canCreateNewThread ? (
+                <Button size="xs" variant="outline" onClick={onNewThread}>
+                  {t("New conversation")}
+                </Button>
+              ) : null}
+              <Button size="xs" variant="outline" onClick={onClearPane}>
                 {t("Switch thread")}
               </Button>
               <Button size="xs" variant="ghost-muted" onClick={onClosePane}>
@@ -389,17 +402,27 @@ function SplitPaneThreadBody({
   }
 
   return (
-    <div data-side-chat-pane={threadId} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div data-side-chat-pane={resolvedThreadId} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <BackgroundThreadContext value>
         <HiddenThreadContext value={hidden}>
           <SplitChatPaneContext value={slotId}>
             <ComposerHandleContext value={null}>
-              <ChatView
-                environmentId={environmentId}
-                threadId={threadId}
-                routeKind="server"
-                embedded="split"
-              />
+              {isLiveDraft ? (
+                <ChatView
+                  environmentId={draftSession.environmentId}
+                  threadId={draftSession.threadId}
+                  routeKind="draft"
+                  draftId={effectiveDraftId}
+                  embedded="split"
+                />
+              ) : (
+                <ChatView
+                  environmentId={resolvedEnvId}
+                  threadId={resolvedThreadId}
+                  routeKind="server"
+                  embedded="split"
+                />
+              )}
             </ComposerHandleContext>
           </SplitChatPaneContext>
         </HiddenThreadContext>
@@ -409,316 +432,217 @@ function SplitPaneThreadBody({
 }
 
 interface SplitPaneCardProps {
-  readonly slot: SplitPaneSlot;
+  readonly group: SplitPaneTabGroup;
   readonly paneIndex: number;
   readonly isActive: boolean;
   readonly isMaximized: boolean;
+  readonly isTopEdge: boolean;
+  readonly canSplit: boolean;
+  readonly canCreateNewThread: boolean;
+  readonly defaultProjectTitle: string | null;
   readonly hidden?: boolean;
-  readonly positionClassName?: string | undefined;
   readonly edgeGlowEnabled: boolean;
   readonly primaryTarget: SplitPaneTarget | null;
   readonly allSecondarySlots: ReadonlyArray<SplitPaneSlot>;
-  readonly siblingPanes: ReadonlyArray<{
-    readonly id: string;
-    readonly index: number;
-    readonly title: string | null;
-  }>;
   readonly reserveTitlebarControlsRight: boolean;
   readonly reserveSidebarControlLeft: boolean;
-  readonly onFocusPane: (slotId: string) => void;
-  readonly onSelectThread: (slotId: string, target: SplitPaneTarget) => void;
-  readonly onClearPane: (slotId: string) => void;
-  readonly onPromoteToPrimary: (slotId: string) => void;
-  readonly onSwapWithPane: (slotId: string, otherSlotId: string) => void;
-  readonly onToggleMaximize: (slotId: string) => void;
-  readonly onClosePane: (slotId: string) => void;
+  readonly tabInsertIndex?: number | null;
+  readonly onFocusPane: (paneId: string) => void;
+  readonly onActivateTab: (paneId: string, tabIndex: number) => void;
+  readonly onNewThread: (paneId: string) => void;
+  readonly onSelectThread: (paneId: string, target: SplitPaneTarget) => void;
+  readonly onCloseTab: (paneId: string, tabIndex: number) => void;
+  readonly onCloseOtherTabs: (paneId: string, keepIndex: number) => void;
+  readonly onCloseTabsToRight: (paneId: string, fromIndex: number) => void;
+  readonly onSplitTab: (paneId: string, tabIndex: number, direction: SplitDirection) => void;
+  readonly onClearPane: (paneId: string) => void;
+  readonly onSplitPane: (paneId: string, direction: SplitDirection) => void;
+  readonly onToggleMaximize: (paneId: string) => void;
+  readonly onClosePane: (paneId: string) => void;
+  readonly onStartTabDrag: (
+    paneId: string,
+    tabIndex: number,
+    label: string,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
+  readonly onStartPaneDrag: (
+    paneId: string,
+    label: string,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
 }
 
 export function SplitPaneCard({
-  slot,
+  group,
   paneIndex,
   isActive,
   isMaximized,
+  isTopEdge,
+  canSplit,
+  canCreateNewThread,
+  defaultProjectTitle,
   hidden = false,
-  positionClassName,
   edgeGlowEnabled,
   primaryTarget,
   allSecondarySlots,
-  siblingPanes,
   reserveTitlebarControlsRight,
   reserveSidebarControlLeft,
+  tabInsertIndex = null,
   onFocusPane,
+  onActivateTab,
+  onNewThread,
   onSelectThread,
+  onCloseTab,
+  onCloseOtherTabs,
+  onCloseTabsToRight,
+  onSplitTab,
   onClearPane,
-  onPromoteToPrimary,
-  onSwapWithPane,
+  onSplitPane,
   onToggleMaximize,
   onClosePane,
+  onStartTabDrag,
+  onStartPaneDrag,
 }: SplitPaneCardProps) {
   const { t } = useSplitWorkbenchText();
   const threads = useVisibleThreadShells();
   const projects = useProjects();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
+
+  const activeTab = group.tabs[group.activeTabIndex] ?? group.tabs[0] ?? null;
   const targetRef =
-    slot.target !== null
-      ? scopeThreadRef(slot.target.environmentId as EnvironmentId, slot.target.threadId as ThreadId)
+    activeTab !== null
+      ? scopeThreadRef(activeTab.environmentId as EnvironmentId, activeTab.threadId as ThreadId)
       : null;
   const threadShell = useQuietThreadShell(targetRef);
-  const isPrimary = isSameSplitPaneTarget(primaryTarget, slot.target);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [swapMenuOpen, setSwapMenuOpen] = useState(false);
+  const isDuplicatePrimary = isSameSplitPaneTarget(primaryTarget, activeTab);
 
+  const threadByKey = new Map(
+    threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const),
+  );
   const projectTitleByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
   );
   const connectedSet = new Set(connectedEnvironmentIds);
   const glowTone = resolveSemanticEdgeGlowTone(threadShell);
-  const statusKind = resolvePaneThreadStatus(threadShell);
-  const displayTitle =
-    threadShell?.title.trim() ||
-    slot.target?.title?.trim() ||
-    t("Split pane {index}", { index: paneIndex });
-  const projectTitle = threadShell
-    ? (projectTitleByKey.get(`${threadShell.environmentId}:${threadShell.projectId}`) ?? null)
-    : null;
-  const badgeVariant = glowBadgeVariant(glowTone);
-  const badgeLabel = glowBadgeLabelKey(glowTone);
 
   return (
     <SemanticEdgeGlow
       tone={glowTone}
       enabled={edgeGlowEnabled}
       framed
-      className={cn(
-        "min-h-0 min-w-0",
-        isActive && (!edgeGlowEnabled || glowTone === "none") && "border-foreground/25",
-        hidden && "hidden",
-        positionClassName,
-      )}
+      edgeToEdge
+      className="min-h-0 min-w-0 flex-1"
     >
       <section
         aria-label={t("Split pane {index}", { index: paneIndex })}
         data-slot="split-pane-card"
-        data-pane-id={slot.id}
-        data-split-chat-pane={slot.id}
+        data-pane-id={group.id}
+        data-pane-focus-root={group.id}
+        data-pane-active={isActive ? "true" : "false"}
+        data-split-chat-pane={group.id}
+        tabIndex={-1}
         inert={hidden}
-        onPointerDownCapture={() => onFocusPane(slot.id)}
-        onFocusCapture={() => onFocusPane(slot.id)}
-        className="@container flex min-h-0 flex-1 flex-col bg-background"
+        onPointerDownCapture={() => onFocusPane(group.id)}
+        onFocusCapture={() => onFocusPane(group.id)}
+        className="@container relative flex min-h-0 flex-1 flex-col bg-background outline-none"
       >
-        <header
-          className={cn(
-            "flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/95 px-2.5",
-            reserveSidebarControlLeft && "pl-(--workspace-titlebar-content-left)",
-            reserveTitlebarControlsRight &&
-              "pr-(--workspace-titlebar-controls-reserve) @max-[320px]:mt-(--workspace-topbar-height) @max-[320px]:pr-2.5",
-          )}
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <Popover open={switcherOpen} onOpenChange={setSwitcherOpen}>
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("Switch thread")}
-                    className="flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    slot.target === null
-                      ? "bg-muted-foreground/35"
-                      : statusDotClassName(statusKind),
-                  )}
-                />
-                <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                  {slot.target === null ? t("Select a thread") : displayTitle}
-                </span>
-                {projectTitle ? (
-                  <span className="hidden max-w-28 shrink-0 truncate text-3xs text-muted-foreground @lg:inline">
-                    {projectTitle}
+        <SplitPaneTabBar
+          paneId={group.id}
+          tabs={group.tabs}
+          activeTabIndex={group.activeTabIndex}
+          isActive={isActive}
+          isSplitActive
+          isMaximized={isMaximized}
+          isTopEdge={isTopEdge}
+          canSplit={canSplit}
+          canCreateNewThread={canCreateNewThread}
+          reserveTitlebarControlsRight={reserveTitlebarControlsRight}
+          reserveSidebarControlLeft={reserveSidebarControlLeft}
+          threadByKey={threadByKey}
+          projectTitleByKey={projectTitleByKey}
+          tabInsertIndex={tabInsertIndex}
+          onActivateTab={(index) => onActivateTab(group.id, index)}
+          onNewThread={() => onNewThread(group.id)}
+          onCloseTab={(index) => onCloseTab(group.id, index)}
+          onCloseOtherTabs={(keepIndex) => onCloseOtherTabs(group.id, keepIndex)}
+          onCloseTabsToRight={(fromIndex) => onCloseTabsToRight(group.id, fromIndex)}
+          onSplitTab={(tabIndex, direction) => onSplitTab(group.id, tabIndex, direction)}
+          onSplitPane={(direction) => onSplitPane(group.id, direction)}
+          onToggleMaximize={() => onToggleMaximize(group.id)}
+          onClosePane={() => onClosePane(group.id)}
+          onStartTabDrag={onStartTabDrag}
+          onStartPaneDrag={onStartPaneDrag}
+        />
+
+        {activeTab === null ? (
+          <div
+            data-slot="split-pane-landing"
+            className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-5"
+          >
+            <div className="flex w-full max-w-[380px] flex-col items-center gap-3">
+              <div className="w-full space-y-2.5 rounded-xl border border-border/70 bg-card/55 p-3 shadow-xs">
+                <button
+                  type="button"
+                  data-slot="split-pane-new-thread"
+                  disabled={!canCreateNewThread}
+                  onClick={() => onNewThread(group.id)}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-border/75 bg-background px-3 py-2 text-left outline-none transition-colors hover:border-primary/45 hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+                >
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/12 text-primary">
+                    <PlusIcon aria-hidden className="size-3.5" />
                   </span>
-                ) : null}
-                <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              </PopoverTrigger>
-              <PopoverPopup side="bottom" align="start" width="md" padding="compact">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-medium text-foreground">
+                      {t("New conversation")}
+                    </span>
+                    <span className="block truncate text-3xs text-muted-foreground">
+                      {defaultProjectTitle
+                        ? t("Start new conversation in {project}", {
+                            project: defaultProjectTitle,
+                          })
+                        : t("Empty pane hint")}
+                    </span>
+                  </span>
+                </button>
+
+                <div className="h-px bg-border/60" />
+
                 <SplitThreadPickerList
                   threads={threads}
                   projectTitleByKey={projectTitleByKey}
                   connectedEnvironmentIds={connectedSet}
-                  currentTarget={slot.target}
+                  currentTarget={null}
                   primaryTarget={primaryTarget}
                   allSecondarySlots={allSecondarySlots}
-                  onSelect={(nextTarget) => {
-                    onSelectThread(slot.id, nextTarget);
-                    setSwitcherOpen(false);
-                  }}
-                  onClear={() => {
-                    onClearPane(slot.id);
-                    setSwitcherOpen(false);
-                  }}
+                  onSelect={(nextTarget) => onSelectThread(group.id, nextTarget)}
                 />
-              </PopoverPopup>
-            </Popover>
-
-            {edgeGlowEnabled && badgeVariant && badgeLabel ? (
-              <span className="hidden shrink-0 @lg:inline-flex">
-                <Badge size="sm" variant={badgeVariant}>
-                  {t(badgeLabel)}
-                </Badge>
-              </span>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-            {slot.target !== null && !isPrimary ? (
-              <SharedTooltipTrigger
-                render={<span className="flex shrink-0" />}
-                label={t("Open in primary")}
-                side="bottom"
-              >
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={t("Open in primary")}
-                  onClick={() => onPromoteToPrimary(slot.id)}
-                >
-                  <ArrowUpRightIcon aria-hidden />
-                </Button>
-              </SharedTooltipTrigger>
-            ) : null}
-
-            {siblingPanes.length === 1 ? (
-              <SharedTooltipTrigger
-                render={<span className="flex shrink-0" />}
-                label={t("Swap with pane {index}", { index: siblingPanes[0]!.index })}
-                side="bottom"
-              >
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={t("Swap panes")}
-                  onClick={() => onSwapWithPane(slot.id, siblingPanes[0]!.id)}
-                >
-                  <ArrowLeftRightIcon aria-hidden />
-                </Button>
-              </SharedTooltipTrigger>
-            ) : siblingPanes.length > 1 ? (
-              <Popover open={swapMenuOpen} onOpenChange={setSwapMenuOpen}>
-                <SharedTooltipTrigger
-                  render={<span className="flex shrink-0" />}
-                  label={t("Swap panes")}
-                  side="bottom"
-                >
-                  <PopoverTrigger
-                    render={
-                      <Button size="icon-xs" variant="ghost-muted" aria-label={t("Swap panes")}>
-                        <ArrowLeftRightIcon aria-hidden />
-                      </Button>
-                    }
-                  />
-                </SharedTooltipTrigger>
-                <PopoverPopup side="bottom" align="end" width="sm" padding="compact">
-                  <div className="space-y-1">
-                    {siblingPanes.map((sibling) => (
-                      <button
-                        key={sibling.id}
-                        type="button"
-                        onClick={() => {
-                          onSwapWithPane(slot.id, sibling.id);
-                          setSwapMenuOpen(false);
-                        }}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        <span className="shrink-0 font-medium">
-                          {t("Swap with pane {index}", { index: sibling.index })}
-                        </span>
-                        {sibling.title ? (
-                          <span className="min-w-0 truncate text-3xs text-muted-foreground">
-                            {sibling.title}
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
-
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
-                onClick={() => onToggleMaximize(slot.id)}
-              >
-                {isMaximized ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-              </Button>
-            </SharedTooltipTrigger>
-
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={t("Close pane")}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={t("Close pane")}
-                onClick={() => onClosePane(slot.id)}
-              >
-                <XIcon aria-hidden />
-              </Button>
-            </SharedTooltipTrigger>
-          </div>
-        </header>
-
-        {slot.target === null ? (
-          <div className="scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
-            <div className="w-full max-w-sm space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
-              <div className="flex items-start gap-2.5">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/60 bg-background text-muted-foreground">
-                  <Columns2Icon aria-hidden className="size-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-xs font-semibold text-foreground">{t("Select a thread")}</h2>
-                </div>
               </div>
-              <SplitThreadPickerList
-                threads={threads}
-                projectTitleByKey={projectTitleByKey}
-                connectedEnvironmentIds={connectedSet}
-                currentTarget={null}
-                primaryTarget={primaryTarget}
-                allSecondarySlots={allSecondarySlots}
-                onSelect={(nextTarget) => onSelectThread(slot.id, nextTarget)}
-              />
+
+              <Button size="xs" variant="ghost-muted" onClick={() => onClosePane(group.id)}>
+                {t("Close pane")}
+              </Button>
             </div>
           </div>
-        ) : isPrimary ? (
+        ) : isDuplicatePrimary ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
             <p className="text-sm text-muted-foreground">
               {t("This thread is open in the primary pane.")}
             </p>
-            <Button size="xs" variant="outline" onClick={() => setSwitcherOpen(true)}>
+            <Button size="xs" variant="outline" onClick={() => onClearPane(group.id)}>
               {t("Switch thread")}
             </Button>
           </div>
         ) : (
           <SplitPaneThreadBody
-            key={`${encodeURIComponent(slot.target.environmentId)}/${encodeURIComponent(slot.target.threadId)}`}
-            slotId={slot.id}
-            environmentId={slot.target.environmentId as EnvironmentId}
-            threadId={slot.target.threadId as ThreadId}
-            onSwitchThread={() => setSwitcherOpen(true)}
-            onClosePane={() => onClosePane(slot.id)}
+            key={activeTab.threadId}
+            slotId={group.id}
+            environmentId={activeTab.environmentId as EnvironmentId}
+            threadId={activeTab.threadId as ThreadId}
+            draftId={activeTab.draftId as DraftId | undefined}
+            canCreateNewThread={canCreateNewThread}
+            onNewThread={() => onNewThread(group.id)}
+            onClearPane={() => onClearPane(group.id)}
+            onClosePane={() => onClosePane(group.id)}
             hidden={hidden}
           />
         )}

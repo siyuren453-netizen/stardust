@@ -1,5 +1,12 @@
 import { readWorkbench } from "../components/workbench/workPresets";
 import {
+  getActivePaneTab,
+  getAllOpenSplitTargets,
+  getSplitWorkbenchSnapshot,
+  isSameSplitPaneTarget,
+  PRIMARY_PANE_ID,
+} from "../custom/splitWorkbench";
+import {
   scopedProjectKey,
   scopeProjectRef,
   scopeThreadRef,
@@ -119,6 +126,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       prompt?: string;
       /** Always create a fresh local draft, preserving any populated draft. */
       forceNew?: boolean;
+      /** Navigate the primary router to the created draft. Defaults to true. */
+      navigate?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -360,8 +369,9 @@ export function createNewThreadHandler(router: AnyRouter) {
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
-          routeTargetAfterWrites?.kind === "draft" &&
-          routeTargetAfterWrites.draftId === emptyStoredDraftThread.draftId
+          options?.navigate === false ||
+          (routeTargetAfterWrites?.kind === "draft" &&
+            routeTargetAfterWrites.draftId === emptyStoredDraftThread.draftId)
         ) {
           return opened;
         }
@@ -407,6 +417,18 @@ export function createNewThreadHandler(router: AnyRouter) {
     const draftId = newDraftId();
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
+    const splitState = getSplitWorkbenchSnapshot();
+    // Navigating replaces the primary pane's active tab, so only that tab may drop its draft.
+    const replacedPrimaryTab =
+      options?.navigate === false ? null : getActivePaneTab(splitState, PRIMARY_PANE_ID);
+    const storedDraftOpenInPane =
+      storedDraftThread !== null &&
+      getAllOpenSplitTargets(splitState).some(
+        (tab) =>
+          tab !== replacedPrimaryTab &&
+          (tab.draftId === storedDraftThread.draftId ||
+            isSameSplitPaneTarget(tab, storedDraftThread)),
+      );
     return (async () => {
       const defaultEnvMode = options?.envMode === undefined ? resolveDefaultEnvMode() : null;
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
@@ -422,6 +444,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           : {}),
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+        ...(storedDraftOpenInPane ? { preservePreviousDraft: true } : {}),
       });
       const presets = readWorkbench().scopes[projectRef.environmentId];
       const preset = presets?.selectedId ? presets.presets[presets.selectedId] : undefined;
@@ -448,11 +471,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
-      await router.navigate({
-        to: "/draft/$draftId",
-        params: { draftId },
-        replace: options?.replace ?? false,
-      });
+      if (options?.navigate !== false) {
+        await router.navigate({
+          to: "/draft/$draftId",
+          params: { draftId },
+          replace: options?.replace ?? false,
+        });
+      }
       return { draftId, threadId };
     })();
   };

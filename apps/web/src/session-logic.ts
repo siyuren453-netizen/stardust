@@ -250,6 +250,106 @@ const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"
   "subagent",
 ]);
 
+const CODEX_OPENVIKING_SUMMARY_LINE =
+  /^\s*(?:>\s*)?(?:<(?:sub|small|em|i)\b[^>]*>\s*)?(?:[*_`~]+\s*)?OpenViking(?:[*_`~]+)?\s*[·•・]/u;
+const CODEX_OPENVIKING_EXPANDED_TAIL_LINE = /^(?:\s+(?:[★◷◆▤⚙⌕]\s|viking:\/\/)|Codex lookups\s*$)/u;
+const MARKDOWN_HORIZONTAL_RULE_LINE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/u;
+const MARKDOWN_CODE_FENCE_LINE = /^\s*(?:```|~~~)/u;
+const CODEX_MCP_STARTUP_TIMEOUT =
+  /MCP client for `[^`\r\n]+` timed out after \d+(?:\.\d+)? seconds?\b/u;
+
+function hasUnclosedCodeFence(lines: ReadonlyArray<string>, beforeIndex: number): boolean {
+  let open = false;
+  for (let index = 0; index < beforeIndex; index += 1) {
+    if (MARKDOWN_CODE_FENCE_LINE.test(lines[index]!)) open = !open;
+  }
+  return open;
+}
+
+export function stripCodexOpenVikingFooter(text: string): string {
+  if (!text.includes("OpenViking")) return text;
+  const lines = text.split(/\r?\n/u);
+  let end = lines.length;
+  while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+
+  let stripped = false;
+  while (end > 0) {
+    let cursor = end - 1;
+    while (
+      cursor > 0 &&
+      (lines[cursor]!.trim() === "" || CODEX_OPENVIKING_EXPANDED_TAIL_LINE.test(lines[cursor]!))
+    ) {
+      cursor -= 1;
+    }
+    if (
+      !CODEX_OPENVIKING_SUMMARY_LINE.test(lines[cursor]!) ||
+      hasUnclosedCodeFence(lines, cursor)
+    ) {
+      break;
+    }
+    stripped = true;
+    end = cursor;
+    while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+    if (end > 0 && MARKDOWN_HORIZONTAL_RULE_LINE.test(lines[end - 1]!)) {
+      end -= 1;
+      while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+    }
+  }
+  if (!stripped) return text;
+  return lines.slice(0, end).join("\n").trimEnd();
+}
+
+export function isCodexTimelineNoiseText(text: string): boolean {
+  return (
+    CODEX_MCP_STARTUP_TIMEOUT.test(text) ||
+    text.split(/\r?\n/u).some((line) => CODEX_OPENVIKING_SUMMARY_LINE.test(line))
+  );
+}
+
+export function isCodexTimelineNoiseTurnItem(item: OrchestrationV2TurnItem): boolean {
+  switch (item.type) {
+    case "notification":
+      return [item.summary, item.detail].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "system_notice":
+      return [item.title, item.message].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "error":
+      return [item.title, item.failure.message].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "assistant_message": {
+      const sanitized = stripCodexOpenVikingFooter(item.text);
+      return (
+        sanitized !== item.text &&
+        sanitized.trim().length === 0 &&
+        (item.attachments?.length ?? 0) === 0
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+export function isCodexTimelineNoiseWorkEntry(entry: WorkLogEntry): boolean {
+  const item = entry.projectedItem?.item ?? entry.structuredPayload;
+  if (item !== undefined) {
+    return isCodexTimelineNoiseTurnItem(item);
+  }
+  if (
+    entry.itemType === "system_notice" ||
+    entry.itemType === "notification" ||
+    entry.itemType === "error"
+  ) {
+    return [entry.label, entry.detail].some(
+      (text) => text != null && isCodexTimelineNoiseText(text),
+    );
+  }
+  return false;
+}
+
 const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "fork",
   "thread_created",
@@ -594,6 +694,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   );
   for (const row of input.visibleTurnItems) {
     const { item } = row;
+    if (isCodexTimelineNoiseTurnItem(item)) {
+      if (item.type === "assistant_message") committedMessageIds.add(item.messageId);
+      continue;
+    }
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (
@@ -630,10 +734,12 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
+      const text =
+        item.type === "assistant_message" ? stripCodexOpenVikingFooter(item.text) : item.text;
       const message: ChatMessage = {
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
-        text: item.text,
+        text,
         ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
         ...((item.attachments?.length ?? 0) > 0
           ? {
@@ -765,16 +871,27 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     ...foldedAnswerRunIdByMessageId.keys(),
   ]);
   for (const message of input.anchoredMessages ?? []) {
+    const text =
+      message.role === "assistant" ? stripCodexOpenVikingFooter(message.text) : message.text;
+    if (
+      message.role === "assistant" &&
+      text !== message.text &&
+      text.trim().length === 0 &&
+      (message.attachments?.length ?? 0) === 0
+    ) {
+      continue;
+    }
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);
+    const sanitizedMessage = text === message.text ? message : { ...message, text };
     const entry: TimelineEntry = {
-      id: message.id,
+      id: sanitizedMessage.id,
       kind: "message",
-      createdAt: message.createdAt,
-      message,
+      createdAt: sanitizedMessage.createdAt,
+      message: sanitizedMessage,
     };
     const insertionIndex = entries.findIndex(
-      (candidate) => candidate.createdAt > message.createdAt,
+      (candidate) => candidate.createdAt > sanitizedMessage.createdAt,
     );
     if (insertionIndex === -1) {
       entries.push(entry);
@@ -784,13 +901,24 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   }
 
   for (const message of input.optimisticMessages) {
+    const text =
+      message.role === "assistant" ? stripCodexOpenVikingFooter(message.text) : message.text;
+    if (
+      message.role === "assistant" &&
+      text !== message.text &&
+      text.trim().length === 0 &&
+      (message.attachments?.length ?? 0) === 0
+    ) {
+      continue;
+    }
     if (message.inputIntent !== "queued_turn" && !retainedMessageIds.has(message.id)) {
       retainedMessageIds.add(message.id);
+      const sanitizedMessage = text === message.text ? message : { ...message, text };
       entries.push({
-        id: message.id,
+        id: sanitizedMessage.id,
         kind: "message",
-        createdAt: message.createdAt,
-        message,
+        createdAt: sanitizedMessage.createdAt,
+        message: sanitizedMessage,
       });
     }
   }
@@ -942,6 +1070,8 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
+    !isCodexTimelineNoiseTurnItem(previousItem.item) &&
+    !isCodexTimelineNoiseTurnItem(item.item) &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
       mcpAppFromToolItem(previousItem.item) === undefined) &&
@@ -1014,6 +1144,12 @@ function reuseTimelineEntries(
       item.item.type === "assistant_message" &&
       isStreamingTurnItemTextUpdate(previousItem, item)
     ) {
+      if (
+        isCodexTimelineNoiseTurnItem(previousItem.item) ||
+        isCodexTimelineNoiseTurnItem(item.item)
+      ) {
+        return null;
+      }
       replacements.set(previousItem, item);
       continue;
     }
@@ -1057,7 +1193,7 @@ function reuseTimelineEntries(
       projectedItem: row,
       message: {
         ...entry.message,
-        text: row.item.text,
+        text: stripCodexOpenVikingFooter(row.item.text),
         updatedAt: DateTime.formatIso(row.item.updatedAt),
       },
     };

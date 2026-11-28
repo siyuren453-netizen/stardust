@@ -327,6 +327,15 @@ import {
 } from "../threadCategories";
 import { ThreadCategoryPickerDialog } from "./sidebar/ThreadCategoryPicker";
 import { THREAD_PLACEMENT_DRAG_TYPE, useThreadPlacementStore } from "../sidebarThreadPlacement";
+import { splitWorkbenchText } from "../custom/i18n/splitWorkbenchText";
+import {
+  getSplitWorkbenchSnapshot,
+  isSplitWorkbenchChromeVisible,
+  openTabInPane,
+  openThreadFromSidebar,
+  PRIMARY_PANE_ID,
+  splitPane,
+} from "../custom/splitWorkbench";
 import {
   ThreadMoveProvider,
   ThreadProjectDropTarget,
@@ -845,6 +854,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
           event.stopPropagation();
           event.dataTransfer.setData(THREAD_PLACEMENT_DRAG_TYPE, threadKey);
+          event.dataTransfer.setData("text/plain", thread.title.trim());
           event.dataTransfer.effectAllowed = "move";
         }}
         className={cn(
@@ -2183,13 +2193,40 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       await actionHandlers.get(clicked)?.();
     })();
   };
-  const navigateToThread = (threadRef: ScopedThreadRef) => {
+  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: { readonly forcePrimary?: boolean },
+  ) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
     setSelectionAnchor(scopedThreadKey(threadRef));
     if (isMobile) {
       setOpenMobile(false);
+    }
+    if (
+      !isMobile &&
+      !options?.forcePrimary &&
+      isSplitWorkbenchChromeVisible(getSplitWorkbenchSnapshot())
+    ) {
+      const shell = readThreadShell(threadRef);
+      const outcome = openThreadFromSidebar({
+        environmentId: threadRef.environmentId,
+        threadId: threadRef.threadId,
+        ...(shell?.title ? { title: shell.title } : {}),
+      });
+      if (outcome.handledInPane) {
+        return Promise.resolve();
+      }
+      return router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(
+          scopeThreadRef(
+            outcome.navigateTo.environmentId as EnvironmentId,
+            outcome.navigateTo.threadId as ThreadId,
+          ),
+        ),
+      });
     }
     return router.navigate({
       to: "/$environmentId/$threadId",
@@ -2204,7 +2241,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     }).pathname;
     if (targetPathname === router.state.location.pathname) return;
     try {
-      await navigateToThread(threadRef);
+      await navigateToThread(threadRef, { forcePrimary: true });
       if (targetPathname !== router.state.location.pathname) {
         clearPendingFileDrop(dropId);
       }
@@ -2222,7 +2259,6 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
     const isShiftClick = event.shiftKey;
     const threadKey = scopedThreadKey(threadRef);
-    const currentSelectionCount = useThreadSelectionStore.getState().selectedThreadKeys.size;
     if (isModClick) {
       event.preventDefault();
       toggleThreadSelection(threadKey);
@@ -2237,17 +2273,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     if (isTrailingDoubleClick(event.detail)) {
       return;
     }
-    if (currentSelectionCount > 0) {
-      clearSelection();
-    }
-    setSelectionAnchor(threadKey);
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
-    });
+    void navigateToThread(threadRef);
   };
   const handleMultiSelectContextMenu = async (position: { x: number; y: number }) => {
     const api = readLocalApi();
@@ -2629,6 +2655,20 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     );
     const clicked = await api.contextMenu.show(
       [
+        ...(!isMobile
+          ? [
+              {
+                id: "open-in-split-right",
+                label: splitWorkbenchText("Open in split right"),
+                icon: "columns-2",
+              },
+              {
+                id: "open-in-new-tab",
+                label: splitWorkbenchText("Open in new tab"),
+                icon: "plus",
+              },
+            ]
+          : []),
         ...(thread.branch
           ? [
               {
@@ -2660,6 +2700,39 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       ],
       position,
     );
+    if (clicked === "open-in-split-right") {
+      const activePane = getSplitWorkbenchSnapshot().activePaneId ?? PRIMARY_PANE_ID;
+      splitPane(activePane, "horizontal", {
+        environmentId: threadRef.environmentId,
+        threadId: threadRef.threadId,
+        ...(thread.title ? { title: thread.title } : {}),
+      });
+      return;
+    }
+    if (clicked === "open-in-new-tab") {
+      const activePane = getSplitWorkbenchSnapshot().activePaneId ?? PRIMARY_PANE_ID;
+      const outcome = openTabInPane(
+        activePane,
+        {
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+          ...(thread.title ? { title: thread.title } : {}),
+        },
+        { newTab: true },
+      );
+      if (outcome.navigatePrimaryTo) {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(
+            scopeThreadRef(
+              outcome.navigatePrimaryTo.environmentId as EnvironmentId,
+              outcome.navigatePrimaryTo.threadId as ThreadId,
+            ),
+          ),
+        });
+      }
+      return;
+    }
     if (clicked === "set-category") {
       openThreadCategoryPicker({ threadKey, title: thread.title });
       return;
@@ -4237,6 +4310,27 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     setSelectionAnchor(scopedThreadKey(threadRef));
     if (isMobile) {
       setOpenMobile(false);
+    }
+    if (!isMobile && isSplitWorkbenchChromeVisible(getSplitWorkbenchSnapshot())) {
+      const shell = readThreadShell(threadRef);
+      const outcome = openThreadFromSidebar({
+        environmentId: threadRef.environmentId,
+        threadId: threadRef.threadId,
+        ...(shell?.title ? { title: shell.title } : {}),
+      });
+      if (outcome.handledInPane) {
+        return;
+      }
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(
+          scopeThreadRef(
+            outcome.navigateTo.environmentId as EnvironmentId,
+            outcome.navigateTo.threadId as ThreadId,
+          ),
+        ),
+      });
+      return;
     }
     void navigate({
       to: "/$environmentId/$threadId",

@@ -1,35 +1,20 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/models";
-import { useNavigate } from "@tanstack/react-router";
 import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  LayersIcon,
-  LayoutGridIcon,
-  ListIcon,
-  NetworkIcon,
-  SearchIcon,
-  UsersIcon,
-  XIcon,
-} from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+  presentThreadShell,
+  threadRuntimeCanArchive,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import { LayersIcon, SearchIcon, XIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { getTriggerDisplayModelName } from "../components/chat/providerIconUtils";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../components/ui/alert-dialog";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import {
   Select,
@@ -40,41 +25,94 @@ import {
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
-import { QuotaTopbar } from "../components/usage/QuotaTopbar";
 import { isElectron } from "../env";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { getProjectDisplayTitle } from "../i18n/projectTitle";
+import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { cn } from "../lib/utils";
-import { useProjects, useQuietThreadShells } from "../state/entities";
+import {
+  deriveProviderEntriesByEnvironment,
+  type ProviderInstanceEntry,
+} from "../providerInstances";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
+import { useConnectedEnvironmentIds, useEnvironmentProviders } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
-import {
-  PanoramicRelationshipGraph,
-  PanoramicTransitionContainer,
-} from "./PanoramicRelationshipGraph";
-import { PANORAMIC_COLUMN_META, PanoramicThreadCard } from "./PanoramicThreadCard";
+import { PanoramicFlowCanvas, type PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
 import { SwarmBoardView, fetchSwarmBoards, type SwarmBoardsPayload } from "./SwarmBoardView";
-import { useOverviewText } from "./i18n/overviewText";
+import { useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import { useGroupChatRoomsState } from "./orchestratorRooms";
 import {
-  PANORAMIC_COLUMN_ORDER,
-  buildPanoramicDashboard,
+  buildAssistantsPanoramicData,
+  buildSessionsPanoramicData,
   dispatchOpenInSplitEvent,
-  groupPanoramicRoots,
-  matchesPanoramicStatusFilter,
-  type PanoramicStatusFilter,
-  type PanoramicThreadNode,
-  type PanoramicViewMode,
+  shortModelName,
+  type PanoramicBucketFilter,
+  type PanoramicSessionGroupBy,
+  type PanoramicTab,
+  type PanoramicTimeRange,
 } from "./panoramicDashboard.logic";
 
-type OverviewTab = "threads" | "swarm";
+const ALL_AGENTS_VALUE = "__all__";
+const SWARM_POLL_INTERVAL_MS = 8_000;
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = Object.freeze([]);
 
-interface ArchiveSubtasksDialogState {
-  readonly parentKey: string;
-  readonly targets: readonly EnvironmentThreadShell[];
+const TIME_RANGE_ITEMS: readonly {
+  readonly id: PanoramicTimeRange;
+  readonly labelKey: OverviewCopyKey;
+}[] = [
+  { id: "today", labelKey: "Time today" },
+  { id: "7d", labelKey: "Time 7d" },
+  { id: "30d", labelKey: "Time 30d" },
+  { id: "all", labelKey: "Time all" },
+];
+
+function inferFallbackDriverKind(rawId: string): ProviderDriverKind {
+  const lower = rawId.toLowerCase();
+  if (lower.includes("claude")) return ProviderDriverKind.make("claudeAgent");
+  if (lower.includes("antigravity") || lower.includes("gemini")) {
+    return ProviderDriverKind.make("antigravity");
+  }
+  if (lower.includes("anthropic")) return ProviderDriverKind.make("anthropic");
+  if (lower.includes("openrouter")) return ProviderDriverKind.make("openrouter");
+  if (lower.includes("ollama")) return ProviderDriverKind.make("ollama");
+  return ProviderDriverKind.make("codex");
 }
 
-const ALL_PROJECTS_VALUE = "__all__";
-const SWARM_POLL_INTERVAL_MS = 8_000;
-const ARCHIVE_FADEOUT_DELAY_MS = 160;
+function resolveThreadProviderInfo(
+  thread: EnvironmentThreadShell,
+  providerEntriesByEnv: ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>>,
+): PanoramicProviderDisplay {
+  const instanceId =
+    thread.runtime?.providerInstanceId ??
+    thread.modelSelection?.instanceId ??
+    thread.providerInstanceId;
+  const entry = providerEntriesByEnv.get(thread.environmentId)?.get(String(instanceId));
+  const rawModel = thread.modelSelection?.model ?? "";
+
+  if (entry) {
+    const matchedModel = entry.models.find(
+      (model) => model.slug === rawModel || model.aliases?.includes(rawModel),
+    );
+    const modelDisplayName = matchedModel
+      ? getTriggerDisplayModelName(matchedModel, entry.driverKind)
+      : shortModelName(rawModel);
+    return {
+      driverKind: entry.driverKind,
+      displayName: entry.displayName,
+      accentColor: entry.accentColor,
+      acpRegistryAgentId: entry.acpRegistryAgentId,
+      acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      modelDisplayName,
+    };
+  }
+
+  const fallbackName = thread.runtime?.providerName?.trim() || String(instanceId);
+  return {
+    driverKind: inferFallbackDriverKind(String(instanceId)),
+    displayName: fallbackName,
+    modelDisplayName: shortModelName(rawModel),
+  };
+}
 
 function requestSwarmBoards(input: {
   readonly abortRef: { current: AbortController | null };
@@ -120,30 +158,114 @@ function requestSwarmBoards(input: {
     });
 }
 
-function waitMs(durationMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(resolve, durationMs);
-  });
+function KpiFilterCard({
+  count,
+  label,
+  dotClass,
+  selected,
+  onClick,
+}: {
+  readonly count: number;
+  readonly label: string;
+  readonly dotClass?: string | undefined;
+  readonly selected: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={cn(
+        "flex min-w-20 cursor-pointer flex-col items-start rounded-lg border px-3 py-2 text-left outline-none transition-[background-color,border-color,color] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        selected
+          ? "border-primary/50 bg-primary/14 text-foreground dark:border-info/50 dark:bg-info/16"
+          : "border-transparent bg-transparent text-foreground hover:bg-accent/45",
+      )}
+    >
+      <span className="text-xl font-semibold leading-none tabular-nums">{count}</span>
+      <span className="mt-1.5 inline-flex items-center gap-1.5 text-2xs leading-none text-muted-foreground">
+        {dotClass ? <span aria-hidden className={cn("size-1.5 rounded-full", dotClass)} /> : null}
+        <span>{label}</span>
+      </span>
+    </button>
+  );
+}
+
+function KpiMetricBlock({
+  value,
+  label,
+}: {
+  readonly value: string | number;
+  readonly label: string;
+}) {
+  return (
+    <div className="flex flex-col items-start px-2 py-1">
+      <span className="text-xl font-semibold leading-none tabular-nums text-foreground">
+        {value}
+      </span>
+      <span className="mt-1.5 text-2xs leading-none text-muted-foreground">{label}</span>
+    </div>
+  );
+}
+
+function FilterCheckbox({
+  checked,
+  label,
+  onCheckedChange,
+}: {
+  readonly checked: boolean;
+  readonly label: string;
+  readonly onCheckedChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <label
+      htmlFor={id}
+      className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none hover:text-foreground"
+    >
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(value) => onCheckedChange(value === true)}
+      />
+      <span>{label}</span>
+    </label>
+  );
 }
 
 export function PanoramicOverviewPage() {
-  const { t, locale } = useOverviewText();
+  const { t } = useOverviewText();
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
-  const threads = useQuietThreadShells();
+  const liveThreads = useQuietThreadShells();
   const projects = useProjects();
-  const { archiveThread } = useThreadActions();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const providersByEnvironment = useEnvironmentProviders();
+  const serverConfigs = useServerConfigs();
+  const groupRoomsState = useGroupChatRoomsState();
+  const { archiveThread, unarchiveThread } = useThreadActions();
 
-  const [activeTab, setActiveTab] = useState<OverviewTab>("threads");
-  const [query, setQuery] = useState("");
-  const [selectedProjectKey, setSelectedProjectKey] = useState<string>(ALL_PROJECTS_VALUE);
-  const [statusFilter, setStatusFilter] = useState<PanoramicStatusFilter>("all");
-  const [viewMode, setViewMode] = useState<PanoramicViewMode>("tree");
+  const [activeTab, setActiveTab] = useState<PanoramicTab>("sessions");
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [archiveDialog, setArchiveDialog] = useState<ArchiveSubtasksDialogState | null>(null);
-  const [fadingOutKeys, setFadingOutKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [archivingParentKey, setArchivingParentKey] = useState<string | null>(null);
 
+  // Sessions tab filter state
+  const [sessionGroupBy, setSessionGroupBy] = useState<PanoramicSessionGroupBy>("project");
+  const [sessionTimeRange, setSessionTimeRange] = useState<PanoramicTimeRange>("all");
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(ALL_AGENTS_VALUE);
+  const [sessionIncludeArchived, setSessionIncludeArchived] = useState(false);
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<PanoramicBucketFilter>("all");
+  const [sessionQuery, setSessionQuery] = useState("");
+
+  // Assistants tab filter state
+  const [assistantTimeRange, setAssistantTimeRange] = useState<PanoramicTimeRange>("all");
+  const [includeAssistantChats, setIncludeAssistantChats] = useState(true);
+  const [includeIdleAssistants, setIncludeIdleAssistants] = useState(true);
+  const [assistantIncludeArchived, setAssistantIncludeArchived] = useState(false);
+  const [assistantStatusFilter, setAssistantStatusFilter] = useState<PanoramicBucketFilter>("all");
+  const [assistantQuery, setAssistantQuery] = useState("");
+
+  // Swarm tab state
   const [swarmPayload, setSwarmPayload] = useState<SwarmBoardsPayload | null>(null);
   const [swarmLoading, setSwarmLoading] = useState(false);
   const [swarmError, setSwarmError] = useState<string | null>(null);
@@ -151,6 +273,13 @@ export function PanoramicOverviewPage() {
   const swarmAbortRef = useRef<AbortController | null>(null);
   const swarmInFlightRef = useRef(false);
   const swarmLastFetchedAtRef = useRef<number | null>(null);
+
+  const shouldLoadArchived =
+    (activeTab === "sessions" && sessionIncludeArchived) ||
+    (activeTab === "assistants" && assistantIncludeArchived);
+  const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots(
+    shouldLoadArchived ? connectedEnvironmentIds : EMPTY_ENVIRONMENT_IDS,
+  );
 
   const handleManualSwarmRefresh = async () => {
     await requestSwarmBoards({
@@ -220,36 +349,101 @@ export function PanoramicOverviewPage() {
     };
   }, [activeTab, swarmAutoRefresh]);
 
+  const providerEntriesByEnv = deriveProviderEntriesByEnvironment(
+    [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
+      const settings = serverConfigs.get(environmentId)?.settings;
+      return settings !== undefined
+        ? ([environmentId, providers, settings] as const)
+        : ([environmentId, providers] as const);
+    }),
+  );
+
   const noProjectTitle = t("No project");
-  const normalizedProjects = projects.map((project) => {
-    const title = getProjectDisplayTitle(project, noProjectTitle);
-    return title === project.title ? project : { ...project, title };
-  });
   const projectsByKey = new Map<string, EnvironmentProject>();
-  for (const project of normalizedProjects) {
-    projectsByKey.set(`${project.environmentId}:${project.id}`, project);
+  const normalizedProjects: EnvironmentProject[] = [];
+  for (const project of projects) {
+    const title = getProjectDisplayTitle(project, noProjectTitle);
+    const normalized = title === project.title ? project : { ...project, title };
+    const key = `${normalized.environmentId}:${normalized.id}`;
+    projectsByKey.set(key, normalized);
+    normalizedProjects.push(normalized);
+  }
+  if (shouldLoadArchived) {
+    for (const entry of archivedSnapshots) {
+      for (const project of entry.snapshot.projects) {
+        const key = `${entry.environmentId}:${project.id}`;
+        if (projectsByKey.has(key)) continue;
+        const scoped: EnvironmentProject = { ...project, environmentId: entry.environmentId };
+        const title = getProjectDisplayTitle(scoped, noProjectTitle);
+        const normalized = title === scoped.title ? scoped : { ...scoped, title };
+        projectsByKey.set(key, normalized);
+        normalizedProjects.push(normalized);
+      }
+    }
   }
 
-  const dashboard = buildPanoramicDashboard({
-    threads,
+  const mergedThreads: EnvironmentThreadShell[] = [...liveThreads];
+  if (shouldLoadArchived && archivedSnapshots.length > 0) {
+    const seenThreadKeys = new Set(
+      liveThreads.map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+    );
+    for (const entry of archivedSnapshots) {
+      for (const rawThread of entry.snapshot.threads) {
+        const key = scopedThreadKey(scopeThreadRef(entry.environmentId, rawThread.id));
+        if (seenThreadKeys.has(key)) continue;
+        seenThreadKeys.add(key);
+        mergedThreads.push(presentThreadShell(entry.environmentId, rawThread));
+      }
+    }
+  }
+
+  const resolveProviderDisplay = (thread: EnvironmentThreadShell): PanoramicProviderDisplay =>
+    resolveThreadProviderInfo(thread, providerEntriesByEnv);
+
+  const sessionsData = buildSessionsPanoramicData({
+    threads: mergedThreads,
     projects: normalizedProjects,
-    query,
-    projectKey: selectedProjectKey === ALL_PROJECTS_VALUE ? null : selectedProjectKey,
-    statusFilter,
-    viewMode,
+    groupRooms: groupRoomsState.rooms,
+    resolveAgent: (thread) => {
+      const instanceId =
+        thread.runtime?.providerInstanceId ??
+        thread.modelSelection?.instanceId ??
+        thread.providerInstanceId;
+      const display = resolveProviderDisplay(thread);
+      return { id: String(instanceId), label: display.displayName };
+    },
+    groupBy: sessionGroupBy,
+    timeRange: sessionTimeRange,
+    agentId: selectedAgentId === ALL_AGENTS_VALUE ? null : selectedAgentId,
+    includeArchived: sessionIncludeArchived,
+    statusFilter: sessionStatusFilter,
+    query: sessionQuery,
+    nowMs,
   });
 
-  const activeThreadCount = dashboard.summaryCounts.running + dashboard.summaryCounts.attention;
-  const swarmCount = swarmPayload?.boards.length ?? 0;
-  const hasActiveFilter =
-    query.trim().length > 0 ||
-    selectedProjectKey !== ALL_PROJECTS_VALUE ||
-    statusFilter !== "all";
+  const assistantsData = buildAssistantsPanoramicData({
+    threads: mergedThreads,
+    projects: normalizedProjects,
+    timeRange: assistantTimeRange,
+    includeAssistantChats,
+    includeIdleAssistants,
+    includeArchived: assistantIncludeArchived,
+    statusFilter: assistantStatusFilter,
+    query: assistantQuery,
+    nowMs,
+  });
 
   const handleOpenThread = (thread: EnvironmentThreadShell) => {
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  };
+
+  const handleOpenAssistant = (assistant: EnvironmentThreadShell) => {
+    void navigate({
+      to: "/bots",
+      search: { host: assistant.environmentId, assistant: assistant.id },
     });
   };
 
@@ -270,441 +464,520 @@ export function PanoramicOverviewPage() {
     });
   };
 
-  const handleToggleProjectFilter = (projectKey: string) => {
-    setSelectedProjectKey((current) =>
-      current === projectKey ? ALL_PROJECTS_VALUE : projectKey,
-    );
-  };
-
-  const handleStatusPillClick = (next: PanoramicStatusFilter) => {
-    setStatusFilter((current) => (next !== "all" && current === next ? "all" : next));
-  };
-
-  const handleResetFilters = () => {
-    setQuery("");
-    setSelectedProjectKey(ALL_PROJECTS_VALUE);
-    setStatusFilter("all");
-  };
-
-  const handleRequestArchiveCompleted = (
-    parentNode: PanoramicThreadNode,
-    targets: readonly PanoramicThreadNode[],
-  ) => {
-    if (targets.length === 0 || archivingParentKey !== null) return;
-    setArchiveDialog({
-      parentKey: parentNode.key,
-      targets: targets.map((node) => node.thread),
-    });
-  };
-
-  const handleConfirmArchiveCompleted = async () => {
-    if (archiveDialog === null || archivingParentKey !== null) return;
-    const { parentKey, targets } = archiveDialog;
-    const targetKeys = targets.map((thread) =>
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-    );
-
-    setArchiveDialog(null);
-    setArchivingParentKey(parentKey);
-    setFadingOutKeys((current) => {
-      const next = new Set(current);
-      for (const key of targetKeys) next.add(key);
-      return next;
-    });
-
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reducedMotion && typeof window !== "undefined") {
-      await waitMs(ARCHIVE_FADEOUT_DELAY_MS);
-    }
-
-    let failedCount = 0;
-    for (const thread of targets) {
-      const result = await archiveThread(scopeThreadRef(thread.environmentId, thread.id));
+  const handleToggleArchive = async (thread: EnvironmentThreadShell) => {
+    const ref = scopeThreadRef(thread.environmentId, thread.id);
+    if (thread.archivedAt != null) {
+      const result = await unarchiveThread(ref);
       if (result._tag === "Failure") {
-        failedCount += 1;
+        toastManager.add({ type: "error", title: t("Thread unarchive failed") });
       }
+      return;
     }
-
-    setArchivingParentKey(null);
-    setFadingOutKeys((current) => {
-      const next = new Set(current);
-      for (const key of targetKeys) next.delete(key);
-      return next;
-    });
-
-    if (failedCount > 0) {
-      toastManager.add({
-        type: "error",
-        title: t("Archive completed children failed"),
-      });
+    if (!threadRuntimeCanArchive(thread.runtime)) {
+      toastManager.add({ type: "info", title: t("Thread archive active blocked") });
+      return;
+    }
+    const result = await archiveThread(ref);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: t("Thread archive failed") });
     }
   };
 
-  const selectedProjectTitle =
-    selectedProjectKey === ALL_PROJECTS_VALUE
-      ? t("All projects")
-      : (dashboard.projectOptions.find((option) => option.key === selectedProjectKey)?.title ??
-        t("All projects"));
+  const handleSessionStatusClick = (next: PanoramicBucketFilter) => {
+    setSessionStatusFilter((current) => (next !== "all" && current === next ? "all" : next));
+  };
 
-  const statusPills: readonly {
-    readonly id: PanoramicStatusFilter;
+  const handleAssistantStatusClick = (next: PanoramicBucketFilter) => {
+    setAssistantStatusFilter((current) => (next !== "all" && current === next ? "all" : next));
+  };
+
+  const handleResetSessionFilters = () => {
+    setSessionTimeRange("all");
+    setSelectedAgentId(ALL_AGENTS_VALUE);
+    setSessionStatusFilter("all");
+    setSessionQuery("");
+  };
+
+  const handleResetAssistantFilters = () => {
+    setAssistantTimeRange("all");
+    setIncludeAssistantChats(true);
+    setIncludeIdleAssistants(true);
+    setAssistantStatusFilter("all");
+    setAssistantQuery("");
+  };
+
+  const selectedAgentLabel =
+    selectedAgentId === ALL_AGENTS_VALUE
+      ? t("All agents")
+      : (sessionsData.agentOptions.find((option) => option.id === selectedAgentId)?.label ??
+        t("All agents"));
+
+  const hasSessionFilter =
+    sessionTimeRange !== "all" ||
+    selectedAgentId !== ALL_AGENTS_VALUE ||
+    sessionStatusFilter !== "all" ||
+    sessionQuery.trim().length > 0;
+
+  const hasAssistantFilter =
+    assistantTimeRange !== "all" ||
+    !includeAssistantChats ||
+    !includeIdleAssistants ||
+    assistantStatusFilter !== "all" ||
+    assistantQuery.trim().length > 0;
+
+  const swarmCount = swarmPayload?.boards.length ?? 0;
+
+  const subtitle =
+    activeTab === "sessions"
+      ? t("Sessions overview subtitle")
+      : activeTab === "assistants"
+        ? t("Assistants overview subtitle")
+        : t("Swarm overview subtitle");
+
+  const tabs: readonly {
+    readonly id: PanoramicTab;
     readonly label: string;
-    readonly count: number;
-    readonly dotClass: string | null;
-    readonly countClass: string;
+    readonly count?: number | undefined;
   }[] = [
+    { id: "sessions", label: t("Sessions overview") },
+    { id: "assistants", label: t("Assistants overview") },
     {
-      id: "all",
-      label: t("All statuses"),
-      count: dashboard.summaryCounts.total,
-      dotClass: null,
-      countClass: "text-foreground/80",
-    },
-    {
-      id: "running",
-      label: t("Running summary"),
-      count: dashboard.summaryCounts.running,
-      dotClass: "bg-primary",
-      countClass:
-        dashboard.summaryCounts.running > 0 ? "text-primary" : "text-muted-foreground/70",
-    },
-    {
-      id: "attention",
-      label: t("Needs attention summary"),
-      count: dashboard.summaryCounts.attention,
-      dotClass: dashboard.summaryCounts.error > 0 ? "bg-destructive" : "bg-warning",
-      countClass:
-        dashboard.summaryCounts.error > 0
-          ? "text-destructive-foreground"
-          : dashboard.summaryCounts.needsYou > 0
-            ? "text-warning-foreground"
-            : "text-muted-foreground/70",
-    },
-    {
-      id: "done",
-      label: t("Completed summary"),
-      count: dashboard.summaryCounts.done,
-      dotClass: "bg-success",
-      countClass: "text-muted-foreground",
+      id: "swarm",
+      label: t("Swarm collaboration"),
+      count: swarmCount > 0 ? swarmCount : undefined,
     },
   ];
-
-  const transitionKey = `${statusFilter}:${selectedProjectKey}:${viewMode}`;
-  const visibleFlatColumns = PANORAMIC_COLUMN_ORDER.filter((columnId) =>
-    matchesPanoramicStatusFilter(columnId, statusFilter),
-  );
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
-          <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
-            <h1 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-              <LayoutGridIcon className="hidden size-4 shrink-0 text-primary @min-[24rem]/quota-header:block" />
-              {t("Panoramic board")}
-            </h1>
-
+        <WorkspacePageHeader
+          electron={isElectron}
+          showQuota={false}
+          className="border-b border-border/60 bg-card/45"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-4">
             <div
               role="tablist"
               aria-label={t("Panoramic board")}
-              className="[-webkit-app-region:no-drag] inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-card/65 p-0.5"
+              className="[-webkit-app-region:no-drag] flex h-full shrink-0 items-center gap-4"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "threads"}
-                onClick={() => {
-                  setActiveTab("threads");
-                  setNowMs(Date.now());
-                }}
-                className={cn(
-                  "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                  activeTab === "threads"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <LayersIcon className="size-3.5 shrink-0" />
-                <span className="@max-[17rem]/quota-header:sr-only">{t("Threads")}</span>
-                <Badge size="sm" variant={activeThreadCount > 0 ? "info" : "secondary"}>
-                  {dashboard.totalVisibleThreads}
-                </Badge>
-              </button>
+              {tabs.map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setNowMs(Date.now());
+                    }}
+                    className={cn(
+                      "relative inline-flex h-9 cursor-pointer items-center gap-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                      selected
+                        ? "font-semibold text-foreground"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count !== undefined ? (
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs font-medium tabular-nums text-muted-foreground">
+                        {tab.count}
+                      </span>
+                    ) : null}
+                    {selected ? (
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary"
+                      />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "swarm"}
-                onClick={() => {
-                  setActiveTab("swarm");
-                  setNowMs(Date.now());
-                }}
-                className={cn(
-                  "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                  activeTab === "swarm"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <UsersIcon className="size-3.5 shrink-0" />
-                <span
-                  className={
-                    locale === "zh-CN"
-                      ? "@max-[19.5rem]/quota-header:sr-only"
-                      : "@max-[24rem]/quota-header:sr-only"
-                  }
-                >
-                  {t("Swarm collaboration")}
-                </span>
-                <Badge size="sm" variant={swarmCount > 0 ? "success" : "secondary"}>
-                  {swarmCount}
-                </Badge>
-              </button>
-            </div>
+            <p className="hidden min-w-0 truncate text-xs text-muted-foreground md:block">
+              {subtitle}
+            </p>
           </div>
-          <div className="@container/quota-header flex min-w-0 flex-1 justify-end">
-            <div className="hidden min-w-0 max-w-full @min-[9rem]/quota-header:block">
-              <QuotaTopbar />
-            </div>
+
+          <div className="[-webkit-app-region:no-drag] ml-auto shrink-0">
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={t("Close panoramic board")}
+              onClick={() => void navigateToMainApp()}
+            >
+              <XIcon />
+            </Button>
           </div>
         </WorkspacePageHeader>
 
-        {activeTab === "threads" ? (
+        {activeTab === "sessions" ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* Compact summary status filter bar + search/project/view controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 bg-background/95 px-4 py-2 sm:px-6">
+            {/* Row 2: Sessions KPI strip */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/50 bg-card/30 px-4 py-2.5 sm:px-5">
               <div
                 role="group"
                 aria-label={t("Filter by status")}
-                className="flex flex-wrap items-center gap-1"
+                className="flex flex-wrap items-center gap-1.5"
               >
-                {statusPills.map((pill, index) => {
-                  const selected = statusFilter === pill.id;
-                  return (
-                    <Fragment key={pill.id}>
-                      {index > 0 ? (
-                        <span aria-hidden className="px-0.5 text-2xs text-border select-none">
-                          ·
-                        </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => handleStatusPillClick(pill.id)}
-                        className={cn(
-                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium outline-none transition-[background-color,color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-colors motion-reduce:active:scale-100",
-                          selected
-                            ? "border-border/85 bg-card text-foreground shadow-xs dark:border-border dark:bg-accent"
-                            : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                        )}
-                      >
-                        {pill.dotClass ? (
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full transition-opacity duration-150",
-                              pill.dotClass,
-                              pill.count === 0 && !selected && "opacity-45",
-                            )}
-                          />
-                        ) : null}
-                        <span>{pill.label}</span>
-                        <span
-                          className={cn(
-                            "text-2xs font-semibold tabular-nums transition-colors duration-150",
-                            selected ? "text-foreground" : pill.countClass,
-                          )}
-                        >
-                          {pill.count}
-                        </span>
-                      </button>
-                    </Fragment>
-                  );
-                })}
+                <KpiFilterCard
+                  count={sessionsData.kpi.total}
+                  label={t("KPI sessions")}
+                  selected={sessionStatusFilter === "all"}
+                  onClick={() => handleSessionStatusClick("all")}
+                />
+                <KpiFilterCard
+                  count={sessionsData.kpi.needsYou}
+                  label={t("KPI needs you")}
+                  dotClass="bg-warning"
+                  selected={sessionStatusFilter === "needs_you"}
+                  onClick={() => handleSessionStatusClick("needs_you")}
+                />
+                <KpiFilterCard
+                  count={sessionsData.kpi.running}
+                  label={t("KPI in progress")}
+                  dotClass="bg-success"
+                  selected={sessionStatusFilter === "running"}
+                  onClick={() => handleSessionStatusClick("running")}
+                />
+                <KpiFilterCard
+                  count={sessionsData.kpi.done}
+                  label={t("KPI completed")}
+                  dotClass="bg-muted-foreground/60"
+                  selected={sessionStatusFilter === "done"}
+                  onClick={() => handleSessionStatusClick("done")}
+                />
               </div>
 
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="flex w-48 items-center gap-1.5 sm:w-64">
-                  <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <div className="relative min-w-0 flex-1">
-                    <Input
-                      size="compact"
-                      type="search"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      placeholder={t("Search threads placeholder")}
-                      aria-label={t("Search threads")}
-                    />
-                    {query.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-5">
+                <KpiMetricBlock
+                  value={sessionsData.totalGroups}
+                  label={
+                    sessionGroupBy === "project" ? t("Total projects") : t("Total conversations")
+                  }
+                />
+                <KpiMetricBlock value={sessionsData.totalSubagents} label={t("Total subagents")} />
+                <KpiMetricBlock
+                  value={sessionsData.runningSubagents}
+                  label={t("Subagents running")}
+                />
+              </div>
+            </div>
+
+            {/* Row 3: Sessions compact filter bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 bg-card/20 px-4 py-2 sm:px-5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div
+                  role="group"
+                  aria-label={t("Grouping mode")}
+                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
+                >
+                  {(
+                    [
+                      { id: "project", labelKey: "Group by project" },
+                      { id: "conversation", labelKey: "Group by conversation" },
+                    ] as const
+                  ).map((option) => {
+                    const selected = sessionGroupBy === option.id;
+                    return (
                       <button
+                        key={option.id}
                         type="button"
-                        aria-label={t("Clear search")}
-                        onClick={() => setQuery("")}
-                        className="absolute top-1/2 right-2 z-10 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                        aria-pressed={selected}
+                        onClick={() => setSessionGroupBy(option.id)}
+                        className={cn(
+                          "h-6 cursor-pointer rounded-sm px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                          selected
+                            ? "bg-accent text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
                       >
-                        <XIcon className="size-3" />
+                        {t(option.labelKey)}
                       </button>
-                    ) : null}
-                  </div>
+                    );
+                  })}
+                </div>
+
+                <div
+                  role="group"
+                  aria-label={t("Time range")}
+                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
+                >
+                  {TIME_RANGE_ITEMS.map((item) => {
+                    const selected = sessionTimeRange === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setSessionTimeRange(item.id);
+                          setNowMs(Date.now());
+                        }}
+                        className={cn(
+                          "h-6 cursor-pointer rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                          selected
+                            ? "bg-accent text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {t(item.labelKey)}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <Select
-                  value={selectedProjectKey}
-                  onValueChange={(value) => setSelectedProjectKey(value ?? ALL_PROJECTS_VALUE)}
+                  value={selectedAgentId}
+                  onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
                 >
                   <SelectTrigger
                     size="compact"
-                    aria-label={t("Filter by project")}
-                    className="w-36 shrink-0 sm:w-40"
+                    aria-label={t("Filter by agent")}
+                    className="w-36 shrink-0"
                   >
-                    <SelectValue>{selectedProjectTitle}</SelectValue>
+                    <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                    <SelectValue>{selectedAgentLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    <SelectItem value={ALL_PROJECTS_VALUE}>{t("All projects")}</SelectItem>
-                    {dashboard.projectOptions.map((project) => (
-                      <SelectItem key={project.key} value={project.key}>
-                        {project.title} ({project.count})
+                    <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
+                    {sessionsData.agentOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {option.label} ({option.count})
                       </SelectItem>
                     ))}
                   </SelectPopup>
                 </Select>
 
-                <div
-                  role="group"
-                  aria-label={t("Threads")}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-card/50 p-0.5"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === "tree"}
-                    onClick={() => setViewMode("tree")}
-                    className={cn(
-                      "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                      viewMode === "tree"
-                        ? "bg-background text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <NetworkIcon className="size-3" />
-                    <span>{t("Relationship graph")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={viewMode === "flat"}
-                    onClick={() => setViewMode("flat")}
-                    className={cn(
-                      "inline-flex h-6 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                      viewMode === "flat"
-                        ? "bg-background text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <ListIcon className="size-3" />
-                    <span>{t("Status board")}</span>
-                  </button>
-                </div>
+                <FilterCheckbox
+                  checked={sessionIncludeArchived}
+                  label={t("Include archived")}
+                  onCheckedChange={setSessionIncludeArchived}
+                />
 
-                {hasActiveFilter ? (
-                  <Button size="xs" variant="ghost-muted" onClick={handleResetFilters}>
+                {hasSessionFilter ? (
+                  <Button size="xs" variant="ghost-muted" onClick={handleResetSessionFilters}>
                     {t("Clear filters")}
                   </Button>
                 ) : null}
               </div>
+
+              <div className="flex w-52 items-center gap-1.5 sm:w-64">
+                <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="relative min-w-0 flex-1">
+                  <Input
+                    size="compact"
+                    type="search"
+                    value={sessionQuery}
+                    onChange={(event) => setSessionQuery(event.target.value)}
+                    placeholder={t("Search sessions placeholder")}
+                    aria-label={t("Search sessions placeholder")}
+                  />
+                  {sessionQuery.length > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={t("Clear search")}
+                      onClick={() => setSessionQuery("")}
+                      className="absolute top-1/2 right-2 z-10 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
 
-            {dashboard.totalFilteredThreads === 0 && hasActiveFilter ? (
-              <div className="panoramic-switch flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-                <p className="text-sm font-medium text-foreground">{t("No matching threads")}</p>
-                <p className="text-xs text-muted-foreground">{t("No matching threads hint")}</p>
-                <Button size="xs" variant="outline" onClick={handleResetFilters}>
-                  {t("Clear filters")}
-                </Button>
+            {sessionsData.groups.length === 0 ? (
+              <div className="panoramic-graph flex flex-1 flex-col items-center justify-center gap-2 bg-muted/15 px-6 py-12 text-center dark:bg-background">
+                <p className="text-sm font-medium text-foreground">
+                  {hasSessionFilter ? t("No matching threads") : t("No sessions yet")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {hasSessionFilter ? t("No matching threads hint") : t("No sessions hint")}
+                </p>
+                {hasSessionFilter ? (
+                  <Button size="xs" variant="outline" onClick={handleResetSessionFilters}>
+                    {t("Clear filters")}
+                  </Button>
+                ) : null}
               </div>
-            ) : viewMode === "tree" ? (
-              <PanoramicRelationshipGraph
-                groups={groupPanoramicRoots(dashboard.columns)}
+            ) : (
+              <PanoramicFlowCanvas
+                mode="sessions"
+                data={sessionsData}
+                groupBy={sessionGroupBy}
                 projectsByKey={projectsByKey}
-                selectedProjectKey={
-                  selectedProjectKey === ALL_PROJECTS_VALUE ? null : selectedProjectKey
-                }
-                archivableCompletedByParent={dashboard.archivableCompletedByParent}
-                fadingOutKeys={fadingOutKeys}
-                archivingParentKey={archivingParentKey}
-                transitionKey={transitionKey}
+                resolveProviderDisplay={resolveProviderDisplay}
                 nowMs={nowMs}
                 onOpenThread={handleOpenThread}
                 onOpenSplit={handleOpenInSplit}
-                onToggleProjectFilter={handleToggleProjectFilter}
-                onRequestArchiveCompleted={handleRequestArchiveCompleted}
+                onToggleArchive={(thread) => void handleToggleArchive(thread)}
               />
-            ) : (
-              <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 xl:overflow-hidden">
-                <PanoramicTransitionContainer
-                  key={transitionKey}
-                  className={cn(
-                    "grid grid-cols-1 gap-3 xl:h-full",
-                    visibleFlatColumns.length === 1
-                      ? "mx-auto max-w-2xl"
-                      : visibleFlatColumns.length === 2
-                        ? "md:grid-cols-2"
-                        : "md:grid-cols-2 xl:grid-cols-4",
-                  )}
-                >
-                  {visibleFlatColumns.map((columnId) => {
-                    const meta = PANORAMIC_COLUMN_META[columnId];
-                    const items = dashboard.columns[columnId];
-                    return (
-                      <section
-                        key={columnId}
-                        className="flex min-h-48 flex-col rounded-xl border border-border/60 bg-card/35 xl:min-h-0"
-                      >
-                        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              aria-hidden
-                              className={cn("size-2 shrink-0 rounded-full", meta.dotClass)}
-                            />
-                            <h2 className="text-xs font-semibold text-foreground">
-                              {t(meta.titleKey)}
-                            </h2>
-                          </div>
-                          <span className="text-2xs font-semibold tabular-nums text-muted-foreground">
-                            {items.length}
-                          </span>
-                        </header>
+            )}
+          </div>
+        ) : activeTab === "assistants" ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Row 2: Assistants KPI strip */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/50 bg-card/30 px-4 py-2.5 sm:px-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-4 pr-2">
+                  <KpiMetricBlock value={assistantsData.initiatorCount} label={t("KPI people")} />
+                  <KpiMetricBlock
+                    value={`${assistantsData.activeAssistantCount}/${assistantsData.totalAssistantCount}`}
+                    label={t("KPI assistants")}
+                  />
+                </div>
 
-                        <div className="flex min-h-0 flex-1 flex-col gap-2 p-2.5 xl:overflow-y-auto">
-                          {items.length === 0 ? (
-                            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 py-8 text-center text-2xs text-muted-foreground">
-                              {columnId === "error" ? (
-                                <AlertCircleIcon className="size-4 opacity-50" />
-                              ) : columnId === "done" ? (
-                                <CheckCircle2Icon className="size-4 opacity-50" />
-                              ) : null}
-                              <span>{t("No threads in this column")}</span>
-                            </div>
-                          ) : (
-                            items.map((node, index) => (
-                              <PanoramicThreadCard
-                                key={node.key}
-                                node={node}
-                                viewMode="flat"
-                                {...(index < 6 ? { staggerIndex: index } : {})}
-                                isArchiving={fadingOutKeys.has(node.key)}
-                                nowMs={nowMs}
-                                onOpenThread={handleOpenThread}
-                                onOpenSplit={handleOpenInSplit}
-                              />
-                            ))
-                          )}
-                        </div>
-                      </section>
+                <div
+                  role="group"
+                  aria-label={t("Filter by status")}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <KpiFilterCard
+                    count={assistantsData.kpi.total}
+                    label={t("KPI sessions")}
+                    selected={assistantStatusFilter === "all"}
+                    onClick={() => handleAssistantStatusClick("all")}
+                  />
+                  <KpiFilterCard
+                    count={assistantsData.kpi.needsYou}
+                    label={t("KPI waiting short")}
+                    dotClass="bg-warning"
+                    selected={assistantStatusFilter === "needs_you"}
+                    onClick={() => handleAssistantStatusClick("needs_you")}
+                  />
+                  <KpiFilterCard
+                    count={assistantsData.kpi.running}
+                    label={t("KPI running short")}
+                    dotClass="bg-success"
+                    selected={assistantStatusFilter === "running"}
+                    onClick={() => handleAssistantStatusClick("running")}
+                  />
+                  <KpiFilterCard
+                    count={assistantsData.kpi.done}
+                    label={t("KPI has result")}
+                    dotClass="bg-muted-foreground/60"
+                    selected={assistantStatusFilter === "done"}
+                    onClick={() => handleAssistantStatusClick("done")}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Row 3: Assistants compact filter bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 bg-card/20 px-4 py-2 sm:px-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <div
+                  role="group"
+                  aria-label={t("Time range")}
+                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
+                >
+                  {TIME_RANGE_ITEMS.map((item) => {
+                    const selected = assistantTimeRange === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setAssistantTimeRange(item.id);
+                          setNowMs(Date.now());
+                        }}
+                        className={cn(
+                          "h-6 cursor-pointer rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                          selected
+                            ? "bg-accent text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {t(item.labelKey)}
+                      </button>
                     );
                   })}
-                </PanoramicTransitionContainer>
+                </div>
+
+                <FilterCheckbox
+                  checked={includeAssistantChats}
+                  label={t("Include assistant chats")}
+                  onCheckedChange={setIncludeAssistantChats}
+                />
+                <FilterCheckbox
+                  checked={includeIdleAssistants}
+                  label={t("Include idle assistants")}
+                  onCheckedChange={setIncludeIdleAssistants}
+                />
+                <FilterCheckbox
+                  checked={assistantIncludeArchived}
+                  label={t("Include archived")}
+                  onCheckedChange={setAssistantIncludeArchived}
+                />
+
+                {hasAssistantFilter ? (
+                  <Button size="xs" variant="ghost-muted" onClick={handleResetAssistantFilters}>
+                    {t("Clear filters")}
+                  </Button>
+                ) : null}
               </div>
+
+              <div className="flex w-52 items-center gap-1.5 sm:w-64">
+                <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="relative min-w-0 flex-1">
+                  <Input
+                    size="compact"
+                    type="search"
+                    value={assistantQuery}
+                    onChange={(event) => setAssistantQuery(event.target.value)}
+                    placeholder={t("Search assistants placeholder")}
+                    aria-label={t("Search assistants placeholder")}
+                  />
+                  {assistantQuery.length > 0 ? (
+                    <button
+                      type="button"
+                      aria-label={t("Clear search")}
+                      onClick={() => setAssistantQuery("")}
+                      className="absolute top-1/2 right-2 z-10 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            {assistantsData.assistants.length === 0 ? (
+              <div className="panoramic-graph flex flex-1 flex-col items-center justify-center gap-2 bg-muted/15 px-6 py-12 text-center dark:bg-background">
+                <p className="text-sm font-medium text-foreground">
+                  {assistantsData.totalAssistantCount === 0
+                    ? t("No assistants configured")
+                    : t("No matching assistants")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {assistantsData.totalAssistantCount === 0
+                    ? t("No assistants hint")
+                    : t("No matching threads hint")}
+                </p>
+                {assistantsData.totalAssistantCount > 0 && hasAssistantFilter ? (
+                  <Button size="xs" variant="outline" onClick={handleResetAssistantFilters}>
+                    {t("Clear filters")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <PanoramicFlowCanvas
+                mode="assistants"
+                data={assistantsData}
+                projectsByKey={projectsByKey}
+                resolveProviderDisplay={resolveProviderDisplay}
+                nowMs={nowMs}
+                onOpenThread={handleOpenThread}
+                onOpenAssistant={handleOpenAssistant}
+                onOpenSplit={handleOpenInSplit}
+                onToggleArchive={(thread) => void handleToggleArchive(thread)}
+              />
             )}
           </div>
         ) : (
@@ -719,30 +992,6 @@ export function PanoramicOverviewPage() {
           />
         )}
       </div>
-
-      <AlertDialog
-        open={archiveDialog !== null}
-        onOpenChange={(open) => {
-          if (!open) setArchiveDialog(null);
-        }}
-      >
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Archive completed children")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("Archive completed children confirm", {
-                count: archiveDialog?.targets.length ?? 0,
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline">{t("Cancel")}</Button>} />
-            <Button variant="default" onClick={() => void handleConfirmArchiveCompleted()}>
-              {t("Confirm archive")}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
-      </AlertDialog>
     </SidebarInset>
   );
 }

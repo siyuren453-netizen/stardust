@@ -52,9 +52,25 @@ export function resolveSemanticEdgeGlowTone(
   return hasUnseenBackgroundDone(thread) ? "done" : "none";
 }
 
-function edgeGlowSurfaceClassName(tone: SemanticEdgeGlowTone, framed: boolean): string {
+function edgeGlowSurfaceClassName(
+  tone: SemanticEdgeGlowTone,
+  framed: boolean,
+  edgeToEdge: boolean,
+): string {
   if (!framed) {
     return "";
+  }
+  if (edgeToEdge) {
+    switch (tone) {
+      case "attention":
+        return "shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--warning)_58%,transparent)]";
+      case "error":
+        return "shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--destructive)_58%,transparent)]";
+      case "done":
+        return "shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--success)_58%,transparent)]";
+      case "none":
+        return "shadow-none";
+    }
   }
   switch (tone) {
     case "attention":
@@ -72,12 +88,14 @@ export function SemanticEdgeGlow({
   tone,
   enabled = true,
   framed = true,
+  edgeToEdge = false,
   className,
   children,
 }: {
   readonly tone: SemanticEdgeGlowTone;
   readonly enabled?: boolean;
   readonly framed?: boolean;
+  readonly edgeToEdge?: boolean;
   readonly className?: string;
   readonly children: ReactNode;
 }) {
@@ -90,8 +108,10 @@ export function SemanticEdgeGlow({
       className={cn(
         "relative flex min-h-0 min-w-0 flex-col",
         framed &&
-          "overflow-hidden rounded-lg border bg-background transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none",
-        edgeGlowSurfaceClassName(effectiveTone, framed),
+          (edgeToEdge
+            ? "overflow-hidden bg-background transition-[box-shadow] duration-200 motion-reduce:transition-none"
+            : "overflow-hidden rounded-lg border bg-background transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none"),
+        edgeGlowSurfaceClassName(effectiveTone, framed, edgeToEdge),
         className,
       )}
     >

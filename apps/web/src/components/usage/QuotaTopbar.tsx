@@ -2,10 +2,7 @@ import { UsageSegments } from "./UsageSegments";
 import { Toggle } from "../ui/toggle-group";
 import { useLocale } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
@@ -13,6 +10,7 @@ import {
   ArrowLeftIcon,
   ArrowUpIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   GaugeIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
@@ -44,6 +42,7 @@ import {
   QuotaPreferencesSchema,
   createQuotaTopbarSelector,
   hasQuotaDetails,
+  orderAccountQuotaWindows,
   quotaBlockReason,
   quotaPins,
   quotaShownIds,
@@ -57,7 +56,7 @@ import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { quotaPlanLabel, quotaWindowLabel } from "./usageQuotaPresentation";
-import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
+import { quotaPanelText, useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
 import {
   formatQuotaAccountIdentity,
   formatQuotaResetCountdown,
@@ -77,6 +76,20 @@ import {
 
 function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact = false) {
   if (window.id === "3p-weekly") return copy("Claude/GPT shared · wk");
+  if (compact && window.id.startsWith("gemini-")) {
+    if (window.kind === "weekly" && /^Gemini\s*·\s*Weekly$/i.test(window.label)) {
+      return quotaPanelText("Gemini · {window}", { window: copy("wk") });
+    }
+    if (
+      window.kind === "session" &&
+      window.windowDurationMins &&
+      /^Gemini\s*·\s*(?:session|5h|5[- ]hours?|five[- ]hours?)$/i.test(window.label)
+    ) {
+      return quotaPanelText("Gemini · {window}", {
+        window: copy("{count}h", { count: window.windowDurationMins / 60 }),
+      });
+    }
+  }
   if (window.kind === "weekly" && /^(weekly|week)$/i.test(window.label))
     return copy(compact ? "wk" : "Weekly");
   if (window.kind === "monthly" && /^(monthly|month)$/i.test(window.label))
@@ -267,7 +280,8 @@ function CodexPoolWindowBar({
   readonly delayMs: number;
 }) {
   const { locale, t: qt } = useQuotaPanelText();
-  const resetAt = usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
+  const resetAt =
+    usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
   const tone = quotaRemainingTone(percent);
   const label =
@@ -310,7 +324,17 @@ function CodexPoolWindowBar({
   );
 }
 
-function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readonly now: number }) {
+function CodexPoolDetails({
+  pool,
+  now,
+  expanded,
+  onExpandedChange,
+}: {
+  readonly pool: CodexQuotaPool;
+  readonly now: number;
+  readonly expanded: boolean;
+  readonly onExpandedChange: (expanded: boolean) => void;
+}) {
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
   const sortedAccounts = pool.accounts.toSorted((a, b) => {
@@ -333,7 +357,12 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
     );
   });
 
-  return (
+  const poolAuthIssue = codexPoolAuthSummary(pool);
+  const summaryWindows = pool.account.limits?.windows ?? [];
+  const collapsible = sortedAccounts.length > 1;
+  const showAccountList = !collapsible || expanded;
+
+  const accountList = showAccountList ? (
     <ul className="flex flex-col gap-1">
       {sortedAccounts.map(
         (
@@ -496,6 +525,55 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
         },
       )}
     </ul>
+  ) : null;
+
+  if (!collapsible) return accountList;
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div
+        data-codex-pool-summary=""
+        className="flex flex-col gap-1 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-2"
+      >
+        {poolAuthIssue ? (
+          <span className="text-xs font-medium text-destructive-foreground">
+            {t(poolAuthIssue)}
+          </span>
+        ) : summaryWindows.length > 0 ? (
+          summaryWindows.map((window, index) => (
+            <CodexPoolWindowBar
+              key={window.id}
+              window={window}
+              now={now}
+              delayMs={30 + index * 25}
+            />
+          ))
+        ) : (
+          <span className="text-2xs text-muted-foreground">{t("No quota data")}</span>
+        )}
+      </div>
+      <button
+        type="button"
+        data-codex-pool-toggle=""
+        aria-expanded={expanded}
+        onClick={() => onExpandedChange(!expanded)}
+        className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent/60 hover:text-foreground active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-9 motion-reduce:transition-colors motion-reduce:active:scale-100"
+      >
+        <ChevronRightIcon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+        />
+        <span>
+          {expanded
+            ? qt("Hide {count} accounts", { count: sortedAccounts.length })
+            : qt("Show {count} accounts", { count: sortedAccounts.length })}
+        </span>
+      </button>
+      {accountList}
+    </div>
   );
 }
 
@@ -588,6 +666,7 @@ export function QuotaTopbarView({
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
   // Which top-bar chip opened the panel (for aria-expanded); rows no longer collapse.
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
   const [feedback, setFeedback] = useState("");
   // V9: the panel grows out of (and shrinks back into) whichever chip or button opened it.
   const topbarRef = useRef<HTMLDivElement>(null);
@@ -660,15 +739,18 @@ export function QuotaTopbarView({
     if (open && expanded === id && view === "overview") {
       applyTransformOrigin(from);
       setOpen(false);
+      setCodexAccountsExpanded(false);
       onOpenChange?.(false);
       return;
     }
     setView("overview");
     setExpanded(id);
+    if (id !== CODEX_QUOTA_POOL_ID) setCodexAccountsExpanded(false);
     if (open) {
       applyTransformOrigin(from);
       return;
     }
+    setCodexAccountsExpanded(false);
     setOpen(true);
     onOpenChange?.(true);
     if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
@@ -740,14 +822,12 @@ export function QuotaTopbarView({
                       data-current={account.id === shown.followedId || undefined}
                       data-tone={poolTone}
                       data-low={
-                        (!poolAuthIssue &&
-                          poolMinRemaining !== null &&
-                          poolMinRemaining <= 30) ||
+                        (!poolAuthIssue && poolMinRemaining !== null && poolMinRemaining <= 30) ||
                         undefined
                       }
                       data-critical={
-                        (Boolean(poolAuthIssue) ||
-                          (poolMinRemaining !== null && poolMinRemaining <= 10)) ||
+                        Boolean(poolAuthIssue) ||
+                        (poolMinRemaining !== null && poolMinRemaining <= 10) ||
                         undefined
                       }
                       aria-label={label}
@@ -878,12 +958,14 @@ export function QuotaTopbarView({
           }
           if (!next) {
             applyTransformOrigin();
+            setCodexAccountsExpanded(false);
           }
           setOpen(next);
           onOpenChange?.(next);
           if (next) {
             setView("overview");
             setExpanded(null);
+            setCodexAccountsExpanded(false);
             setFeedback("");
             onRefresh(true);
           }
@@ -974,6 +1056,7 @@ export function QuotaTopbarView({
                     onClick={() => {
                       applyTransformOrigin();
                       setOpen(false);
+                      setCodexAccountsExpanded(false);
                       onOpenChange?.(false);
                     }}
                   >
@@ -1034,7 +1117,10 @@ export function QuotaTopbarView({
                                     });
                                 }}
                               >
-                                {account.limits.windows.map((w) => (
+                                {orderAccountQuotaWindows(
+                                  account.driver,
+                                  account.limits.windows,
+                                ).map((w) => (
                                   <Toggle
                                     key={`${w.kind}:${w.id}`}
                                     value={`${w.kind}:${w.id}`}
@@ -1131,7 +1217,14 @@ export function QuotaTopbarView({
             ) : (
               <>
                 <div className={styles["quota-list"]}>
-                  {showCodexPool ? <CodexPoolDetails pool={codexPool} now={now} /> : null}
+                  {showCodexPool ? (
+                    <CodexPoolDetails
+                      pool={codexPool}
+                      now={now}
+                      expanded={codexAccountsExpanded}
+                      onExpandedChange={setCodexAccountsExpanded}
+                    />
+                  ) : null}
                   {displayAccounts.map((account, accountIndex) => {
                     if (account.id === CODEX_QUOTA_POOL_ID && codexPool) {
                       return (
@@ -1153,14 +1246,21 @@ export function QuotaTopbarView({
                           >
                             {t("Codex smart account pool")}
                           </Button>
-                          <CodexPoolDetails pool={codexPool} now={now} />
+                          <div className="mt-1.5">
+                            <CodexPoolDetails
+                              pool={codexPool}
+                              now={now}
+                              expanded={codexAccountsExpanded}
+                              onExpandedChange={setCodexAccountsExpanded}
+                            />
+                          </div>
                         </div>
                       );
                     }
                     const window = quotaWindow(account, preferences),
                       status = quotaState(account, window, now);
                     const blocked = quotaBlockReason(account.limits);
-                    const windows =
+                    const rawWindows =
                       account.limits?.unavailable?.reason === "unsupported"
                         ? []
                         : account.limits?.windows.length
@@ -1168,6 +1268,7 @@ export function QuotaTopbarView({
                           : window
                             ? [window]
                             : [];
+                    const windows = orderAccountQuotaWindows(account.driver, rawWindows);
                     const showRows = status.state !== "unknown" && windows.length > 0;
                     const note = !account.connected
                       ? copy("Offline · showing cached data")

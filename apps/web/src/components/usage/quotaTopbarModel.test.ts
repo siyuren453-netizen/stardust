@@ -13,6 +13,7 @@ import {
   codexPoolAuthSummary,
   codexQuotaPool,
   mergeCodexQuotaPins,
+  orderAccountQuotaWindows,
   quotaAccounts,
   createQuotaAccountsSelector,
   createQuotaTopbarSelector,
@@ -125,6 +126,10 @@ describe("quota topbar data", () => {
     const environmentId = EnvironmentId.make("env");
     const pool = codexQuotaPool(presentations, environmentId, first.instanceId, now)!;
     expect(pool.account.limits?.windows.map((window) => window.usedPercent)).toEqual([30, 50]);
+    expect(pool.account.limits?.windows.map((window) => window.resetsAt)).toEqual([
+      new Date(now + 3600000).toISOString(),
+      new Date(now + 86400000).toISOString(),
+    ]);
     expect(pool.accounts.map(({ windows }) => windows.length)).toEqual([2, 2, 0, 0, 2, 0]);
     expect(
       pool.accounts.find(({ provider }) => provider.instanceId === excluded.instanceId)?.inPool,
@@ -402,6 +407,62 @@ describe("quota topbar data", () => {
     expect(
       quotaWindow(a, { ...DEFAULT_QUOTA_PREFERENCES, windows: { [a.id]: "weekly:removed" } }),
     ).toBeNull();
+  });
+  it("prefers Antigravity Gemini windows over exhausted shared third-party buckets", () => {
+    const agy = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude & GPT (shared) · 5-hour",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 1,
+            windowDurationMins: 300,
+            resetsAt: new Date(now + 3600000).toISOString(),
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10080,
+            resetsAt: new Date(now + 86400000).toISOString(),
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 19,
+            windowDurationMins: 10080,
+            resetsAt: new Date(now + 2 * 86400000).toISOString(),
+          },
+        ],
+      },
+    });
+    const [account] = quotaAccounts(present([agy]));
+    const picked = quotaWindow(account!, DEFAULT_QUOTA_PREFERENCES);
+    expect(picked?.id).toBe("gemini-weekly");
+    expect(quotaState(account!, picked, now)).toEqual({ remaining: 81, state: "current" });
+    expect(
+      orderAccountQuotaWindows(account!.driver, account!.limits!.windows).map((w) => w.id),
+    ).toEqual(["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]);
+    // An explicit user window override is still respected.
+    expect(
+      quotaWindow(account!, {
+        ...DEFAULT_QUOTA_PREFERENCES,
+        windows: { [account!.id]: "weekly:3p-weekly" },
+      })?.id,
+    ).toBe("3p-weekly");
   });
   it("keeps cached windows after probe failure, but clears unsupported quotas", () => {
     const base = provider();

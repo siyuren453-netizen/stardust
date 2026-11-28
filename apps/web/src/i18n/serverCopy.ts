@@ -63,7 +63,7 @@ const serverMessages = new Map([
     "其他 AI 工具缓存；先核对所属软件，本工具不直接删除",
     "Cache from another AI tool. Verify which tool owns it before cleaning up.",
   ],
-  ["星尘浏览器缓存；运行中的缓存保留", "Stardust browser cache. In-use cache is protected."],
+  ["T3 浏览器缓存；运行中的缓存保留", "Stardust browser cache. In-use cache is protected."],
   [
     "应用备份或回滚包；未核对当前安装引用前保留",
     "App backup or rollback. Verify references from the current installation first.",
@@ -263,7 +263,7 @@ const serverMessages = new Map([
     "Only rebuildable items in approved locations are permanently deleted. Stardust checks paths, contents, usage, and volume reserves again before cleanup.",
   ],
   [
-    "移入同卷废纸篓，不立即释放空间。星尘不自动清空；至少保留7天，期间可从记录恢复。手动清空系统废纸篓会使恢复失效。",
+    "移入同卷废纸篓，不立即释放空间。T3不自动清空；至少保留7天，期间可从记录恢复。手动清空系统废纸篓会使恢复失效。",
     "Moves items to Trash on the same volume. Space stays occupied. Stardust keeps the files for at least 7 days and provides recovery from history. Emptying system Trash makes recovery unavailable.",
   ],
   [

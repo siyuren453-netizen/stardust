@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - bounded read-only file tail reads and lstat symlink guards require direct Node fs/path APIs.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
@@ -67,6 +69,8 @@ export interface SwarmBoardMessage {
 export interface SwarmBoardSummary {
   readonly swarmId: string;
   readonly conversationId: string;
+  readonly rootKey: string;
+  readonly nativeAvailable: boolean;
   readonly title: string;
   readonly backend: string;
   readonly createdAt: string | null;
@@ -96,6 +100,7 @@ export interface SwarmBoardsResponse {
 }
 
 interface ScanSwarmBoardsOptions {
+  readonly appDataRoots?: ReadonlyArray<string> | undefined;
   readonly limit?: number | undefined;
   readonly boardTail?: number | undefined;
   readonly nowMs?: number | undefined;
@@ -143,7 +148,7 @@ function truncateMessageText(raw: string): {
   return { text: `${raw.slice(0, cut)}…`, truncated: true };
 }
 
-function isPathInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
+export function isPathInsideRoot(rootRealPath: string, candidateRealPath: string): boolean {
   const relative = NodePath.relative(rootRealPath, candidateRealPath);
   return relative === "" || (!relative.startsWith("..") && !NodePath.isAbsolute(relative));
 }
@@ -417,7 +422,7 @@ function parseMembers(raw: unknown): {
 async function readSingleSwarmDir(input: {
   readonly swarmDir: string;
   readonly brainId: string;
-  readonly rootRealPath: string;
+  readonly root: SwarmAppDataRoot;
   readonly boardTail: number;
   readonly fallbackNowMs: number;
 }): Promise<{ readonly summary: SwarmBoardSummary; readonly updatedAtMs: number } | null> {
@@ -430,15 +435,16 @@ async function readSingleSwarmDir(input: {
   } catch {
     return null;
   }
-  if (!isPathInsideRoot(input.rootRealPath, swarmRealPath)) {
+  const rootRealPath = input.root.appDataDir;
+  if (!isPathInsideRoot(rootRealPath, swarmRealPath)) {
     return null;
   }
 
   const [swarmFile, planFile, membersFile, boardFile] = await Promise.all([
-    readRealJsonFile(NodePath.join(swarmRealPath, "swarm.json"), input.rootRealPath),
-    readRealJsonFile(NodePath.join(swarmRealPath, "plan.json"), input.rootRealPath),
-    readRealJsonFile(NodePath.join(swarmRealPath, "members.json"), input.rootRealPath),
-    readBoardTail(NodePath.join(swarmRealPath, "board.jsonl"), input.rootRealPath, input.boardTail),
+    readRealJsonFile(NodePath.join(swarmRealPath, "swarm.json"), rootRealPath),
+    readRealJsonFile(NodePath.join(swarmRealPath, "plan.json"), rootRealPath),
+    readRealJsonFile(NodePath.join(swarmRealPath, "members.json"), rootRealPath),
+    readBoardTail(NodePath.join(swarmRealPath, "board.jsonl"), rootRealPath, input.boardTail),
   ]);
 
   if (swarmFile === null && planFile === null && membersFile === null && boardFile === null) {
@@ -490,6 +496,8 @@ async function readSingleSwarmDir(input: {
     summary: {
       swarmId,
       conversationId: input.brainId,
+      rootKey: input.root.rootKey,
+      nativeAvailable: input.root.nativeBoardDir !== null,
       title,
       backend,
       createdAt,
@@ -611,6 +619,98 @@ function applyResponseByteBudget(input: {
   };
 }
 
+export interface SwarmScanSources {
+  readonly roots: ReadonlyArray<string>;
+  readonly appDataRoots: ReadonlyArray<string>;
+}
+
+export interface SwarmAppDataRoot {
+  readonly rootKey: string;
+  readonly appDataDir: string;
+  readonly nativeBoardDir: string | null;
+}
+
+const NATIVE_BOARD_REQUIRED_FILES = ["main.mjs", "index.html", "app.js", "hive.js", "styles.css"];
+
+export function swarmRootKey(appDataRealPath: string): string {
+  return NodeCrypto.createHash("sha256").update(appDataRealPath).digest("hex").slice(0, 16);
+}
+
+export function defaultGeminiAntigravityDir(): string {
+  return NodePath.join(NodeOS.homedir(), ".gemini", "antigravity");
+}
+
+export async function discoverNativeSwarmBoardDir(appDataDir: string): Promise<string | null> {
+  const boardDir = NodePath.join(
+    appDataDir,
+    "builtin",
+    "plugins",
+    "swarm",
+    "sidecars",
+    "swarm_board",
+  );
+  try {
+    const realBoardDir = await NodeFSP.realpath(boardDir);
+    const stats = await Promise.all(
+      NATIVE_BOARD_REQUIRED_FILES.map((name) => NodeFSP.stat(NodePath.join(realBoardDir, name))),
+    );
+    return stats.every((stat) => stat.isFile()) ? realBoardDir : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAppDataCandidate(rawDir: string): Promise<string | null> {
+  if (!(await statRealDirectory(rawDir))) return null;
+  if (!(await statRealDirectory(NodePath.join(rawDir, "brain")))) return null;
+  try {
+    return await NodeFSP.realpath(rawDir);
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverSwarmAppDataRoots(
+  sources: SwarmScanSources,
+): Promise<ReadonlyArray<SwarmAppDataRoot>> {
+  const appDataDirs = new Set<string>();
+  for (const providerRoot of await resolveAntigravityProviderRoots(sources.roots)) {
+    for (const profile of await readDirNamesBounded(providerRoot, MAX_PROFILES_PER_ROOT)) {
+      const appDataDir = await resolveAppDataCandidate(
+        NodePath.join(providerRoot, profile, "antigravity-acp"),
+      );
+      if (appDataDir !== null) appDataDirs.add(appDataDir);
+    }
+  }
+  for (const rawRoot of sources.appDataRoots) {
+    const trimmed = rawRoot.trim();
+    if (trimmed.length === 0) continue;
+    const appDataDir = await resolveAppDataCandidate(NodePath.resolve(trimmed));
+    if (appDataDir !== null) appDataDirs.add(appDataDir);
+  }
+
+  const discovered = await Promise.all(
+    [...appDataDirs].map(async (appDataDir) => ({
+      appDataDir,
+      ownBoardDir: await discoverNativeSwarmBoardDir(appDataDir),
+    })),
+  );
+  const fallbackBoardDir = discovered.find((entry) => entry.ownBoardDir !== null)?.ownBoardDir;
+  return discovered.map((entry) => ({
+    rootKey: swarmRootKey(entry.appDataDir),
+    appDataDir: entry.appDataDir,
+    nativeBoardDir: entry.ownBoardDir ?? fallbackBoardDir ?? null,
+  }));
+}
+
+export async function resolveSwarmAppDataRootByKey(
+  rootKey: string,
+  sources: SwarmScanSources,
+): Promise<SwarmAppDataRoot | null> {
+  const roots = await discoverSwarmAppDataRoots(sources);
+  return roots.find((root) => root.rootKey === rootKey) ?? null;
+}
+
 export async function scanSwarmBoards(
   roots: ReadonlyArray<string>,
   options: ScanSwarmBoardsOptions = {},
@@ -618,39 +718,33 @@ export async function scanSwarmBoards(
   const limit = normalizeLimit(options.limit);
   const boardTail = normalizeBoardTail(options.boardTail);
   const nowMs = options.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
-  const providerRoots = await resolveAntigravityProviderRoots(roots);
+  const appDataRoots = await discoverSwarmAppDataRoots({
+    roots,
+    appDataRoots: options.appDataRoots ?? [],
+  });
 
   const bySwarmId = new Map<
     string,
     { readonly summary: SwarmBoardSummary; readonly updatedAtMs: number }
   >();
 
-  for (const providerRoot of providerRoots) {
-    const profiles = await readDirNamesBounded(providerRoot, MAX_PROFILES_PER_ROOT);
-    for (const profile of profiles) {
-      const profileDir = NodePath.join(providerRoot, profile);
-      const acpDir = NodePath.join(profileDir, "antigravity-acp");
-      if (!(await statRealDirectory(acpDir))) continue;
-      const brainRoot = NodePath.join(acpDir, "brain");
-      if (!(await statRealDirectory(brainRoot))) continue;
-
-      const brainIds = await readDirNamesBounded(brainRoot, MAX_BRAINS_PER_PROFILE);
-      for (const brainId of brainIds) {
-        const sysGenDir = NodePath.join(brainRoot, brainId, ".system_generated");
-        if (!(await statRealDirectory(sysGenDir))) continue;
-        const swarmDir = NodePath.join(sysGenDir, "swarm");
-        const parsed = await readSingleSwarmDir({
-          swarmDir,
-          brainId,
-          rootRealPath: providerRoot,
-          boardTail,
-          fallbackNowMs: nowMs,
-        });
-        if (parsed === null) continue;
-        const existing = bySwarmId.get(parsed.summary.swarmId);
-        if (!existing || parsed.updatedAtMs > existing.updatedAtMs) {
-          bySwarmId.set(parsed.summary.swarmId, parsed);
-        }
+  for (const root of appDataRoots) {
+    const brainRoot = NodePath.join(root.appDataDir, "brain");
+    const brainIds = await readDirNamesBounded(brainRoot, MAX_BRAINS_PER_PROFILE);
+    for (const brainId of brainIds) {
+      const sysGenDir = NodePath.join(brainRoot, brainId, ".system_generated");
+      if (!(await statRealDirectory(sysGenDir))) continue;
+      const parsed = await readSingleSwarmDir({
+        swarmDir: NodePath.join(sysGenDir, "swarm"),
+        brainId,
+        root,
+        boardTail,
+        fallbackNowMs: nowMs,
+      });
+      if (parsed === null) continue;
+      const existing = bySwarmId.get(parsed.summary.swarmId);
+      if (!existing || parsed.updatedAtMs > existing.updatedAtMs) {
+        bySwarmId.set(parsed.summary.swarmId, parsed);
       }
     }
   }
@@ -675,6 +769,31 @@ function resolveDefaultScanRootsFromStateDir(stateDir: string): readonly string[
   return [NodePath.join(NodePath.resolve(stateDir), "providers", "antigravity")];
 }
 
+export interface SwarmScanSourceOptions {
+  readonly scanRoots?: ReadonlyArray<string> | undefined;
+  readonly appDataRoots?: ReadonlyArray<string> | undefined;
+}
+
+export const resolveSwarmScanSources = Effect.fnUntraced(function* (
+  options: SwarmScanSourceOptions | undefined,
+) {
+  if (options?.scanRoots !== undefined) {
+    const sources: SwarmScanSources = {
+      roots: options.scanRoots,
+      appDataRoots: options.appDataRoots ?? [],
+    };
+    return sources;
+  }
+  const configOption = yield* Effect.serviceOption(ServerConfig);
+  const sources: SwarmScanSources = {
+    roots: Option.isSome(configOption)
+      ? resolveDefaultScanRootsFromStateDir(configOption.value.stateDir)
+      : [],
+    appDataRoots: options?.appDataRoots ?? [defaultGeminiAntigravityDir()],
+  };
+  return sources;
+});
+
 class SwarmScanError {
   readonly _tag = "SwarmScanError";
   readonly cause: unknown;
@@ -689,11 +808,11 @@ interface SwarmBoardCacheEntry {
 }
 
 function buildSwarmBoardCacheKey(
-  roots: ReadonlyArray<string>,
+  sources: SwarmScanSources,
   limit: number,
   boardTail: number,
 ): string {
-  return `${limit}\u0000${boardTail}\u0000${roots.join("\u0000")}`;
+  return [limit, boardTail, ...sources.roots, "", ...sources.appDataRoots].join("\u0000");
 }
 
 function jsonError(status: number, error: string, code: string) {
@@ -702,6 +821,7 @@ function jsonError(status: number, error: string, code: string) {
 
 export function createSwarmBoardRouteLayer(options?: {
   readonly scanRoots?: ReadonlyArray<string> | undefined;
+  readonly appDataRoots?: ReadonlyArray<string> | undefined;
   readonly cacheTtlMs?: number | undefined;
   readonly scanBoards?: typeof scanSwarmBoards | undefined;
 }) {
@@ -729,18 +849,9 @@ export function createSwarmBoardRouteLayer(options?: {
       const refreshParam = parsedUrl.searchParams.get("refresh")?.trim().toLowerCase();
       const bypassCache = refreshParam === "1" || refreshParam === "true";
 
-      let roots: readonly string[];
-      if (options?.scanRoots !== undefined) {
-        roots = options.scanRoots;
-      } else {
-        const configOption = yield* Effect.serviceOption(ServerConfig);
-        roots = Option.isSome(configOption)
-          ? resolveDefaultScanRootsFromStateDir(configOption.value.stateDir)
-          : [];
-      }
-
+      const sources = yield* resolveSwarmScanSources(options);
       const nowMs = yield* Clock.currentTimeMillis;
-      const cacheKey = buildSwarmBoardCacheKey(roots, limit, boardTail);
+      const cacheKey = buildSwarmBoardCacheKey(sources, limit, boardTail);
 
       if (cacheTtlMs > 0 && !bypassCache) {
         const cached = cache.get(cacheKey);
@@ -757,7 +868,13 @@ export function createSwarmBoardRouteLayer(options?: {
       }
 
       const payload = yield* Effect.tryPromise({
-        try: () => runScan(roots, { limit, boardTail, nowMs }),
+        try: () =>
+          runScan(sources.roots, {
+            appDataRoots: sources.appDataRoots,
+            limit,
+            boardTail,
+            nowMs,
+          }),
         catch: (cause) => new SwarmScanError(cause),
       });
 

@@ -25,9 +25,10 @@ import { newThreadId } from "../lib/utils";
 import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { formatDateTimeTimestamp } from "../timestampFormat";
-import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
 import { useAssistantText } from "./i18n/assistantText";
+import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 export function AssistantConversation({
   assistant,
@@ -99,16 +100,20 @@ export function AssistantConversation({
     value: item.id,
     label: `${item.id === assistant.id ? t("First conversation") : item.title} · ${formatDateTimeTimestamp(item.createdAt, timestampFormat)}`,
   }));
+  const activeStatus = classifyPanoramicThreadStatus(active);
+  const activeMood: AssistantAvatarMood =
+    activeStatus?.column === "running"
+      ? "working"
+      : activeStatus?.column === "needs_you"
+        ? "waiting"
+        : activeStatus?.column === "error"
+          ? "error"
+          : "idle";
   const header = (
     <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/60 bg-background/80 px-3 py-2 backdrop-blur-sm dark:bg-background/65 sm:px-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <AssistantAvatar preset={preset} />
-        <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">
-          {assistant.title}
-        </h2>
-        <Badge variant={profile.kind === "butler" ? "info" : "secondary"} size="sm">
-          {profile.kind === "butler" ? t("Ask me") : t("Specialist")}
-        </Badge>
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <AssistantAvatar preset={preset} seed={assistant.id} mood={activeMood} pokeable />
+        <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">{assistant.title}</h2>
         <SharedTooltipTrigger
           label={active.modelSelection.model}
           render={
@@ -180,11 +185,11 @@ export function AssistantConversation({
     </header>
   );
   const greeting = (
-    <div className="assistant-hub-enter mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 items-start gap-3 rounded-xl border border-border/60 bg-card/85 p-3.5 text-sm shadow-2xs sm:w-[calc(100%-2.5rem)] motion-reduce:animate-none">
-      <AssistantAvatar preset={preset} />
+    <div className="assistant-hub-enter mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 items-center gap-3.5 rounded-2xl border border-border/55 bg-card/75 px-4 py-3.5 text-sm shadow-2xs sm:w-[calc(100%-2.5rem)] motion-reduce:animate-none">
+      <AssistantAvatar preset={preset} seed={assistant.id} size="lg" mood={activeMood} pokeable />
       <div className="min-w-0 space-y-1">
         <div className="font-semibold tracking-tight">{assistant.title}</div>
-        <p className="wrap-anywhere leading-relaxed text-card-foreground/90">
+        <p className="wrap-anywhere leading-relaxed text-card-foreground/85">
           {t("Hi, I'm {name}. Here's what I can help with: {role}", {
             name: assistant.title,
             role: profile.role,

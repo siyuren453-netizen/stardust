@@ -36,6 +36,8 @@ import {
   selectMessageImageResources,
   createMessageAttachmentPreviewProjector,
   providerErrorPresentation,
+  isCodexTimelineNoiseText,
+  stripCodexOpenVikingFooter,
   type TimelineEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
@@ -652,6 +654,181 @@ describe("V2 session presentation", () => {
         optimisticMessages: [],
       }).map((entry) => entry.id),
     ).toEqual([workspacePreparationItem.id]);
+  });
+
+  it("hides OpenViking summaries and MCP startup timeouts without dropping real replies or diagnostics", () => {
+    const now = DateTime.makeUnsafe("2026-11-28T00:00:00.000Z");
+    const threadId = ThreadId.make("thread-codex-noise");
+    const runId = RunId.make("run-codex-noise");
+    const base = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const notice = (id: string, ordinal: number, message: string, title: string | null = null) => ({
+      ...base(id, ordinal),
+      title,
+      type: "system_notice" as const,
+      message,
+    });
+    const noise: ReadonlyArray<OrchestrationV2TurnItem> = [
+      notice(
+        "openviking",
+        0,
+        "OpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+      ),
+      notice(
+        "codex-apps-timeout",
+        1,
+        "MCP client for `codex_apps` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml.",
+        "MCP server codex_apps failed to start",
+      ),
+      notice(
+        "anysearch-timeout",
+        2,
+        "MCP client for `anysearch` timed out after 30 seconds.",
+        "MCP server anysearch failed to start",
+      ),
+      notice(
+        "context7-timeout",
+        3,
+        "MCP client for `context7` timed out after 30 seconds.",
+        "MCP server context7 failed to start",
+      ),
+      {
+        ...base("openviking-only-message", 4),
+        type: "assistant_message",
+        messageId: MessageId.make("msg-openviking-only"),
+        text: "---\nOpenViking · 3 sources · 1 preference",
+        streaming: false,
+      },
+    ];
+    const realNotice = notice(
+      "real-warning",
+      5,
+      "MCP client for `example_mcp` failed to start: handshaking failed",
+      "MCP server example_mcp failed to start",
+    );
+    const realError = {
+      ...base("real-error", 6),
+      type: "error" as const,
+      title: null,
+      status: "failed" as const,
+      failure: {
+        message: "Authentication failed for the Codex account.",
+        code: null,
+        class: "provider_error" as const,
+        retryable: false,
+      },
+    };
+    const userPromptDiscussingTimeout = {
+      ...base("user-msg", 7),
+      type: "user_message" as const,
+      messageId: MessageId.make("msg-user-timeout"),
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      inputIntent: "turn_start" as const,
+      text: "为什么会出现 MCP client for `codex_apps` timed out after 30 seconds？",
+      attachments: [],
+    };
+    const replyWithEnglishFooter = {
+      ...base("reply-en", 8),
+      type: "assistant_message" as const,
+      messageId: MessageId.make("msg-reply-en"),
+      phase: "final_answer" as const,
+      text: "你好，我是常驻管家。\n\n---\nOpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+      streaming: false,
+    };
+    const replyWithChineseFooter = {
+      ...base("reply-zh", 9),
+      type: "assistant_message" as const,
+      messageId: MessageId.make("msg-reply-zh"),
+      phase: "final_answer" as const,
+      text: "已隐藏 MCP client for `codex_apps` timed out after 30 seconds 的提示。\n\nOpenViking · 3 个来源 · 1 条偏好 · 2 条工作记忆",
+      streaming: false,
+    };
+    const allItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      ...noise,
+      realNotice,
+      realError,
+      userPromptDiscussingTimeout,
+      replyWithEnglishFooter,
+      replyWithChineseFooter,
+    ];
+    const visibleTurnItems = allItems.map((item, position) => ({
+      item,
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+    }));
+
+    expect(isCodexTimelineNoiseText((noise[0] as { message: string }).message)).toBe(true);
+    expect(stripCodexOpenVikingFooter(replyWithEnglishFooter.text)).toBe("你好，我是常驻管家。");
+
+    const derived = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems,
+      optimisticMessages: [],
+    });
+    expect(derived.map((entry) => entry.id)).toEqual([
+      realNotice.id,
+      realError.id,
+      userPromptDiscussingTimeout.messageId,
+      replyWithEnglishFooter.messageId,
+      replyWithChineseFooter.messageId,
+    ]);
+    const derivedMessages = derived.flatMap((entry) =>
+      entry.kind === "message" ? [entry.message.text] : [],
+    );
+    expect(derivedMessages).toEqual([
+      "为什么会出现 MCP client for `codex_apps` timed out after 30 seconds？",
+      "你好，我是常驻管家。",
+      "已隐藏 MCP client for `codex_apps` timed out after 30 seconds 的提示。",
+    ]);
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: visibleTurnItems.slice(0, noise.length),
+        optimisticMessages: [],
+      }),
+    ).toEqual([]);
+
+    const fixture = makeStreamingTimelineFixture("已完成改动。");
+    const initialInput = {
+      visibleTurnItems: fixture.visibleTurnItems,
+      optimisticMessages: [],
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(initialInput);
+    const withFooterInput = {
+      visibleTurnItems: fixture.visibleTurnItems.map((row) =>
+        row.item.type === "assistant_message" && row.item.id === "live-assistant-item"
+          ? {
+              ...row,
+              item: {
+                ...row.item,
+                text: "已完成改动。\n\n---\nOpenViking · 4 个来源 · 1 条偏好 · 3 条工作记忆",
+                updatedAt: DateTime.makeUnsafe(fixture.time(8)),
+              },
+            }
+          : row,
+      ),
+      optimisticMessages: [],
+    };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(withFooterInput, previous);
+    expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(withFooterInput));
+    const streamedReply = next.entries.at(-1);
+    if (streamedReply?.kind !== "message") throw new Error("Expected streamed assistant message");
+    expect(streamedReply.message.text).toBe("已完成改动。");
   });
 
   it.each(["pending", "running", "completed"] as const)(

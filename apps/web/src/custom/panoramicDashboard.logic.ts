@@ -15,25 +15,30 @@ import { overviewText, type OverviewCopyKey } from "./i18n/overviewText";
 
 export type PanoramicColumnId = "running" | "needs_you" | "done" | "error";
 
-export type PanoramicStatusFilter = "all" | "running" | "attention" | "done";
+export type PanoramicBucketFilter = "all" | "needs_you" | "running" | "done";
 
-export type PanoramicViewMode = "tree" | "flat";
+export type PanoramicBucket = "needs_you" | "running" | "done";
 
-export const PANORAMIC_COLUMN_ORDER: readonly PanoramicColumnId[] = [
-  "needs_you",
-  "error",
-  "running",
-  "done",
-];
+export type PanoramicTab = "sessions" | "assistants" | "swarm";
 
-export const DEFAULT_VISIBLE_COMPLETED_CHILDREN = 3;
+export type PanoramicSessionGroupBy = "project" | "conversation";
+
+export type PanoramicTimeRange = "today" | "7d" | "30d" | "all";
 
 export const OPEN_IN_SPLIT_EVENT = "stardust:open-in-split";
 
 export type PanoramicThreadInput = ActiveThreadHierarchyInput & {
   readonly modelSelection?: EnvironmentThreadShell["modelSelection"] | null | undefined;
+  readonly providerInstanceId?: EnvironmentThreadShell["providerInstanceId"] | undefined;
   readonly branch?: string | null | undefined;
   readonly createdAt?: string | undefined;
+  readonly latestUserMessageAt?: string | null | undefined;
+  readonly visibleItemCount?: number | undefined;
+  readonly itemCount?: number | undefined;
+  readonly assistantProfile?: EnvironmentThreadShell["assistantProfile"] | undefined;
+  readonly assistantConversationOf?: EnvironmentThreadShell["assistantConversationOf"] | undefined;
+  readonly assistantReply?: EnvironmentThreadShell["assistantReply"] | undefined;
+  readonly workflowRun?: EnvironmentThreadShell["workflowRun"] | undefined;
 };
 
 export interface PanoramicThreadStatus {
@@ -49,66 +54,314 @@ export interface PanoramicDescendantCounts {
   readonly error: number;
 }
 
-export interface PanoramicThreadNode<T extends PanoramicThreadInput = EnvironmentThreadShell> {
-  readonly key: string;
-  readonly thread: T;
-  readonly projectKey: string;
-  readonly projectTitle: string | null;
-  readonly parentTitle: string | null;
-  readonly ownStatus: PanoramicThreadStatus;
-  readonly effectiveColumn: PanoramicColumnId;
-  readonly effectiveUpdatedAtMs: number;
-  readonly children: readonly PanoramicThreadNode<T>[];
-  readonly descendantCounts: PanoramicDescendantCounts;
-}
-
-export interface PanoramicProjectOption {
-  readonly key: string;
-  readonly title: string;
+export interface PanoramicAgentOption {
+  readonly id: string;
+  readonly label: string;
   readonly count: number;
 }
 
-export interface PanoramicRootGroup<T extends PanoramicThreadInput = EnvironmentThreadShell> {
-  readonly key: string;
-  readonly title: string | null;
-  readonly roots: readonly PanoramicThreadNode<T>[];
-  readonly threadCount: number;
+export interface PanoramicFlowEdge {
+  readonly id: string;
+  readonly fromNodeId: string;
+  readonly toNodeId: string;
+  readonly stage: "left-to-mid" | "mid-to-right";
+  // Initiator->assistant edges are shared across sessions, so hover follows only
+  // the initiator recorded on each assistant->session edge.
+  readonly initiatorNodeId?: string | undefined;
 }
 
-export interface PanoramicSummaryCounts {
+export interface PanoramicFlowPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface PanoramicHoverChain {
+  readonly activeNodeIds: ReadonlySet<string>;
+  readonly activeEdgeIds: ReadonlySet<string>;
+}
+
+export interface PanoramicSessionChildItem<
+  T extends PanoramicThreadInput = EnvironmentThreadShell,
+> {
+  readonly nodeId: string;
+  readonly threadKey: string;
+  readonly thread: T;
+  readonly status: PanoramicThreadStatus;
+  readonly bucket: PanoramicBucket;
+  readonly kind: "subagent" | "child_session";
+  readonly updatedAtMs: number;
+}
+
+export interface PanoramicSessionItem<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly nodeId: string;
+  readonly threadKey: string;
+  readonly thread: T;
+  readonly projectKey: string;
+  readonly projectTitle: string | null;
+  readonly agentId: string;
+  readonly agentLabel: string;
+  readonly ownStatus: PanoramicThreadStatus;
+  readonly effectiveColumn: PanoramicColumnId;
+  readonly effectiveBucket: PanoramicBucket;
+  readonly startedAt: string | null;
+  readonly updatedAt: string;
+  readonly effectiveUpdatedAtMs: number;
+  readonly subagents: readonly PanoramicSessionChildItem<T>[];
+}
+
+export interface PanoramicSessionGroup<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly nodeId: string;
+  readonly key: string;
+  readonly kind: "project" | "room" | "assistant" | "workflow" | "standalone";
+  readonly title: string | null;
+  readonly projectKey: string | null;
+  readonly assistantThread: T | null;
+  readonly sessions: readonly PanoramicSessionItem<T>[];
+  readonly totalSessionCount: number;
+}
+
+export interface PanoramicBucketCounts {
   readonly total: number;
-  readonly running: number;
-  readonly attention: number;
   readonly needsYou: number;
-  readonly error: number;
+  readonly running: number;
   readonly done: number;
 }
 
-export interface PanoramicDashboardResult<T extends PanoramicThreadInput = EnvironmentThreadShell> {
-  readonly columns: Readonly<Record<PanoramicColumnId, readonly PanoramicThreadNode<T>[]>>;
-  readonly counts: Readonly<Record<PanoramicColumnId, number>>;
-  readonly summaryCounts: PanoramicSummaryCounts;
-  readonly archivableCompletedByParent: ReadonlyMap<string, readonly PanoramicThreadNode<T>[]>;
-  readonly totalVisibleThreads: number;
-  readonly totalFilteredThreads: number;
-  readonly projectOptions: readonly PanoramicProjectOption[];
+export interface SessionsPanoramicResult<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly groups: readonly PanoramicSessionGroup<T>[];
+  readonly edges: readonly PanoramicFlowEdge[];
+  readonly kpi: PanoramicBucketCounts;
+  readonly totalGroups: number;
+  readonly totalSessions: number;
+  readonly totalSubagents: number;
+  readonly runningSubagents: number;
+  readonly agentOptions: readonly PanoramicAgentOption[];
+  readonly totalAvailableSessions: number;
 }
 
-export interface PanoramicChildrenSplit<T extends PanoramicThreadInput = EnvironmentThreadShell> {
-  readonly active: readonly PanoramicThreadNode<T>[];
-  readonly completed: readonly PanoramicThreadNode<T>[];
-  readonly visible: readonly PanoramicThreadNode<T>[];
-  readonly hiddenCompleted: readonly PanoramicThreadNode<T>[];
-  readonly completedCount: number;
+export interface PanoramicInitiatorNode {
+  readonly nodeId: string;
+  readonly key: string;
+  readonly kind: "user" | "project";
+  readonly title: string | null;
+  readonly projectKey: string | null;
+  readonly sessionCount: number;
 }
 
-const EMPTY_DESCENDANT_COUNTS: PanoramicDescendantCounts = Object.freeze({
-  total: 0,
-  running: 0,
-  needsYou: 0,
-  done: 0,
-  error: 0,
-});
+export interface PanoramicAssistantSessionItem<
+  T extends PanoramicThreadInput = EnvironmentThreadShell,
+> {
+  readonly nodeId: string;
+  readonly threadKey: string;
+  readonly thread: T;
+  readonly assistantKey: string;
+  readonly initiatorNodeId: string;
+  readonly kind: "assistant_chat" | "delegated_task";
+  readonly projectKey: string;
+  readonly projectTitle: string | null;
+  readonly status: PanoramicThreadStatus;
+  readonly bucket: PanoramicBucket;
+  readonly startedAt: string | null;
+  readonly updatedAt: string;
+  readonly updatedAtMs: number;
+}
+
+export interface PanoramicAssistantRow<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly nodeId: string;
+  readonly assistantKey: string;
+  readonly assistant: T;
+  readonly status: PanoramicThreadStatus;
+  readonly bucket: PanoramicBucket;
+  readonly sessions: readonly PanoramicAssistantSessionItem<T>[];
+  readonly totalMatchingSessions: number;
+  readonly isActiveInPeriod: boolean;
+}
+
+export interface AssistantsPanoramicResult<
+  T extends PanoramicThreadInput = EnvironmentThreadShell,
+> {
+  readonly initiators: readonly PanoramicInitiatorNode[];
+  readonly assistants: readonly PanoramicAssistantRow<T>[];
+  readonly edges: readonly PanoramicFlowEdge[];
+  readonly initiatorCount: number;
+  readonly activeAssistantCount: number;
+  readonly totalAssistantCount: number;
+  readonly kpi: PanoramicBucketCounts;
+  readonly visibleSessionCount: number;
+}
+
+export interface PanoramicGroupRoomInput {
+  readonly id: string;
+  readonly name: string;
+  readonly participants: readonly {
+    readonly threadRef?: { readonly environmentId: string; readonly threadId: string } | undefined;
+  }[];
+}
+
+const DAY_MS = 86_400_000;
+
+export function shortModelName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const segments = trimmed.split("/");
+  return segments.at(-1) ?? trimmed;
+}
+
+export function extractModelEffort(
+  selection: EnvironmentThreadShell["modelSelection"] | null | undefined,
+): string | null {
+  const options = selection?.options;
+  if (!options || options.length === 0) return null;
+  for (const option of options) {
+    if (
+      (option.id === "reasoningEffort" || option.id === "effort") &&
+      typeof option.value === "string" &&
+      option.value.trim().length > 0
+    ) {
+      return option.value.trim();
+    }
+  }
+  return null;
+}
+
+export function formatCanvasTimestamp(
+  isoTimestamp: string | null | undefined,
+  nowMs: number,
+): string {
+  const targetMs = parseTimestampMs(isoTimestamp);
+  if (targetMs <= 0) return "";
+  const target = new Date(targetMs);
+  const now = new Date(nowMs);
+  const hours = String(target.getHours()).padStart(2, "0");
+  const minutes = String(target.getMinutes()).padStart(2, "0");
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  if (sameDay) {
+    return `${hours}:${minutes}`;
+  }
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  const day = String(target.getDate()).padStart(2, "0");
+  return `${month}-${day} ${hours}:${minutes}`;
+}
+
+export function isWithinTimeRange(
+  timestampMs: number,
+  timeRange: PanoramicTimeRange,
+  nowMs: number,
+): boolean {
+  if (timeRange === "all") return true;
+  if (timestampMs <= 0) return false;
+  if (timeRange === "today") {
+    const startOfDay = new Date(nowMs);
+    startOfDay.setHours(0, 0, 0, 0);
+    return timestampMs >= startOfDay.getTime();
+  }
+  const windowDays = timeRange === "7d" ? 7 : 30;
+  return timestampMs >= nowMs - windowDays * DAY_MS;
+}
+
+export function buildOrthogonalEdgePath(
+  from: PanoramicFlowPoint,
+  to: PanoramicFlowPoint,
+  cornerRadius = 10,
+): string {
+  const x1 = Number(from.x.toFixed(1));
+  const y1 = Number(from.y.toFixed(1));
+  const x2 = Number(to.x.toFixed(1));
+  const y2 = Number(to.y.toFixed(1));
+  const dy = y2 - y1;
+  if (Math.abs(dy) < 1) {
+    return `M ${x1} ${y1} L ${x2} ${y2}`;
+  }
+  const midX = Number(((x1 + x2) / 2).toFixed(1));
+  const dx1 = Math.max(0, midX - x1);
+  const dx2 = Math.max(0, x2 - midX);
+  const r = Number(Math.min(cornerRadius, Math.abs(dy) / 2, dx1, dx2).toFixed(1));
+  if (r < 0.5) {
+    return `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+  }
+  const dir = dy > 0 ? 1 : -1;
+  const bend1X = Number((midX - r).toFixed(1));
+  const bend1Y = Number((y1 + dir * r).toFixed(1));
+  const bend2Y = Number((y2 - dir * r).toFixed(1));
+  const bend2X = Number((midX + r).toFixed(1));
+  return `M ${x1} ${y1} L ${bend1X} ${y1} Q ${midX} ${y1} ${midX} ${bend1Y} L ${midX} ${bend2Y} Q ${midX} ${y2} ${bend2X} ${y2} L ${x2} ${y2}`;
+}
+
+export function resolveHoverChain(
+  hoveredNodeId: string | null,
+  edges: readonly PanoramicFlowEdge[],
+): PanoramicHoverChain {
+  if (hoveredNodeId === null) {
+    return {
+      activeNodeIds: new Set<string>(),
+      activeEdgeIds: new Set<string>(),
+    };
+  }
+
+  const activeNodeIds = new Set<string>([hoveredNodeId]);
+  const activeEdgeIds = new Set<string>();
+
+  const outgoing = new Map<string, PanoramicFlowEdge[]>();
+  const incoming = new Map<string, PanoramicFlowEdge[]>();
+  for (const edge of edges) {
+    const out = outgoing.get(edge.fromNodeId);
+    if (out) out.push(edge);
+    else outgoing.set(edge.fromNodeId, [edge]);
+
+    const inc = incoming.get(edge.toNodeId);
+    if (inc) inc.push(edge);
+    else incoming.set(edge.toNodeId, [edge]);
+  }
+
+  // Walk downstream from hovered node (left -> mid -> right).
+  const forwardQueue: { readonly nodeId: string; readonly fromNodeId: string | null }[] = [
+    { nodeId: hoveredNodeId, fromNodeId: null },
+  ];
+  const visitedForward = new Set<string>([hoveredNodeId]);
+  for (let index = 0; index < forwardQueue.length; index += 1) {
+    const current = forwardQueue[index]!;
+    for (const edge of outgoing.get(current.nodeId) ?? []) {
+      if (
+        edge.initiatorNodeId !== undefined &&
+        current.fromNodeId !== null &&
+        edge.initiatorNodeId !== current.fromNodeId
+      ) {
+        continue;
+      }
+      activeEdgeIds.add(edge.id);
+      activeNodeIds.add(edge.toNodeId);
+      if (!visitedForward.has(edge.toNodeId)) {
+        visitedForward.add(edge.toNodeId);
+        forwardQueue.push({ nodeId: edge.toNodeId, fromNodeId: current.nodeId });
+      }
+    }
+  }
+
+  // Walk upstream from hovered node (right -> mid -> left).
+  const backwardQueue: { readonly nodeId: string; readonly initiatorNodeId: string | undefined }[] =
+    [{ nodeId: hoveredNodeId, initiatorNodeId: undefined }];
+  const visitedBackward = new Set<string>([hoveredNodeId]);
+  for (let index = 0; index < backwardQueue.length; index += 1) {
+    const current = backwardQueue[index]!;
+    for (const edge of incoming.get(current.nodeId) ?? []) {
+      if (current.initiatorNodeId !== undefined && edge.fromNodeId !== current.initiatorNodeId) {
+        continue;
+      }
+      activeEdgeIds.add(edge.id);
+      activeNodeIds.add(edge.fromNodeId);
+      if (!visitedBackward.has(edge.fromNodeId)) {
+        visitedBackward.add(edge.fromNodeId);
+        backwardQueue.push({ nodeId: edge.fromNodeId, initiatorNodeId: edge.initiatorNodeId });
+      }
+    }
+  }
+
+  return { activeNodeIds, activeEdgeIds };
+}
 
 function parseTimestampMs(raw: string | null | undefined): number {
   if (!raw) return 0;
@@ -144,9 +397,13 @@ function resolveActiveStatus(labelKey: string, column: PanoramicColumnId): Panor
 
 export function classifyPanoramicThreadStatus(
   thread: PanoramicThreadInput,
+  options?: { readonly includeArchived?: boolean | undefined },
 ): PanoramicThreadStatus | null {
-  if (thread.deletedAt != null || thread.archivedAt != null) {
+  if (thread.deletedAt != null) {
     return null;
+  }
+  if (thread.archivedAt != null) {
+    return options?.includeArchived === true ? { column: "done", labelKey: "Archived" } : null;
   }
 
   const active = classifyPersonalActiveThread(thread);
@@ -173,6 +430,12 @@ export function classifyPanoramicThreadStatus(
   return { column: "done", labelKey: "Idle" };
 }
 
+export function columnToBucket(column: PanoramicColumnId): PanoramicBucket {
+  if (column === "running") return "running";
+  if (column === "needs_you" || column === "error") return "needs_you";
+  return "done";
+}
+
 function resolveChildParentKey(thread: PanoramicThreadInput): string | null {
   const lineage = thread.lineage;
   if (
@@ -190,6 +453,23 @@ function resolveChildParentKey(thread: PanoramicThreadInput): string | null {
     );
   }
   return null;
+}
+
+function resolveChildKind(thread: PanoramicThreadInput): "subagent" | "child_session" {
+  if (thread.lineage?.sideChat === true || thread.lineage?.workflowStep === true) {
+    return "child_session";
+  }
+  return "subagent";
+}
+
+function isUnusedAssistantPlaceholder(thread: PanoramicThreadInput): boolean {
+  if (thread.assistantProfile === undefined) return false;
+  return (
+    thread.latestRun === null &&
+    (thread.latestUserMessageAt ?? null) === null &&
+    thread.assistantReply === undefined &&
+    (thread.visibleItemCount ?? 0) === 0
+  );
 }
 
 function columnPriorityRank(column: PanoramicColumnId): number {
@@ -216,6 +496,7 @@ function matchesSingleThread<T extends PanoramicThreadInput>(
     readonly thread: T;
     readonly projectKey: string;
     readonly projectTitle: string | null;
+    readonly agentLabel?: string | undefined;
   },
   normalizedQuery: string,
 ): boolean {
@@ -227,504 +508,756 @@ function matchesSingleThread<T extends PanoramicThreadInput>(
     node.thread.modelSelection?.model ?? "",
     node.thread.runtime?.providerName ?? "",
     node.thread.runtime?.lastError ?? "",
+    node.agentLabel ?? "",
   ];
   return haystacks.some((field) => field.toLowerCase().includes(normalizedQuery));
 }
 
-function countTreeThreads<T extends PanoramicThreadInput>(
-  nodes: readonly PanoramicThreadNode<T>[],
-): number {
-  let count = 0;
-  for (const node of nodes) {
-    count += 1 + countTreeThreads(node.children);
-  }
-  return count;
+function matchesBucketFilter(bucket: PanoramicBucket, filter: PanoramicBucketFilter): boolean {
+  return filter === "all" || bucket === filter;
 }
 
-function sortNodesByRecency<T extends PanoramicThreadInput>(
-  nodes: PanoramicThreadNode<T>[],
-  preferStatusOrder = false,
-): PanoramicThreadNode<T>[] {
-  return nodes.toSorted((left, right) => {
-    if (preferStatusOrder) {
-      const rankDiff =
-        columnPriorityRank(left.effectiveColumn) - columnPriorityRank(right.effectiveColumn);
-      if (rankDiff !== 0) return rankDiff;
-    }
-    const timeDiff = right.effectiveUpdatedAtMs - left.effectiveUpdatedAtMs;
-    if (timeDiff !== 0) return timeDiff;
-    return left.thread.id.localeCompare(right.thread.id);
-  });
+function defaultAgentIdentity(thread: PanoramicThreadInput): {
+  readonly id: string;
+  readonly label: string;
+} {
+  const instanceId =
+    thread.runtime?.providerInstanceId ??
+    thread.modelSelection?.instanceId ??
+    thread.providerInstanceId ??
+    "unknown";
+  const label = thread.runtime?.providerName?.trim() || String(instanceId);
+  return { id: String(instanceId), label };
 }
 
-export function matchesPanoramicStatusFilter(
-  column: PanoramicColumnId,
-  filter: PanoramicStatusFilter,
-): boolean {
-  if (filter === "all") return true;
-  if (filter === "running") return column === "running";
-  if (filter === "attention") return column === "needs_you" || column === "error";
-  return column === "done";
-}
-
-function summarizeNodes<T extends PanoramicThreadInput>(
-  nodes: readonly PanoramicThreadNode<T>[],
-): PanoramicSummaryCounts {
-  let running = 0;
-  let needsYou = 0;
-  let error = 0;
-  let done = 0;
-
-  const visit = (list: readonly PanoramicThreadNode<T>[]) => {
-    for (const node of list) {
-      const col = node.ownStatus.column;
-      if (col === "running") running += 1;
-      else if (col === "needs_you") needsYou += 1;
-      else if (col === "error") error += 1;
-      else done += 1;
-      if (node.children.length > 0) {
-        visit(node.children);
-      }
-    }
-  };
-
-  visit(nodes);
-  const attention = needsYou + error;
-  return {
-    total: running + attention + done,
-    running,
-    attention,
-    needsYou,
-    error,
-    done,
-  };
-}
-
-function buildArchivableCompletedMap<T extends PanoramicThreadInput>(
-  roots: readonly PanoramicThreadNode<T>[],
-): ReadonlyMap<string, readonly PanoramicThreadNode<T>[]> {
-  const map = new Map<string, readonly PanoramicThreadNode<T>[]>();
-  const visit = (node: PanoramicThreadNode<T>) => {
-    if (node.children.length > 0) {
-      const archivable = collectArchivableCompletedSubtasks(node);
-      if (archivable.length > 0) {
-        map.set(node.key, archivable);
-      }
-      for (const child of node.children) {
-        visit(child);
-      }
-    }
-  };
-  for (const root of roots) {
-    visit(root);
-  }
-  return map;
-}
-
-function rebuildNodeWithChildren<T extends PanoramicThreadInput>(
-  node: PanoramicThreadNode<T>,
-  children: readonly PanoramicThreadNode<T>[],
-): PanoramicThreadNode<T> {
-  const sortedChildren = sortNodesByRecency([...children], true);
-  let total = 0;
-  let running = 0;
-  let needsYou = 0;
-  let done = 0;
-  let error = 0;
-  let maxUpdatedAtMs = parseTimestampMs(node.thread.updatedAt);
-
-  for (const child of sortedChildren) {
-    total += 1 + child.descendantCounts.total;
-    running += (child.ownStatus.column === "running" ? 1 : 0) + child.descendantCounts.running;
-    needsYou +=
-      (child.ownStatus.column === "needs_you" ? 1 : 0) + child.descendantCounts.needsYou;
-    done += (child.ownStatus.column === "done" ? 1 : 0) + child.descendantCounts.done;
-    error += (child.ownStatus.column === "error" ? 1 : 0) + child.descendantCounts.error;
-    if (child.effectiveUpdatedAtMs > maxUpdatedAtMs) {
-      maxUpdatedAtMs = child.effectiveUpdatedAtMs;
-    }
-  }
-
-  const descendantCounts: PanoramicDescendantCounts =
-    total === 0 ? EMPTY_DESCENDANT_COUNTS : { total, running, needsYou, done, error };
-  const effectiveColumn = deriveEffectiveColumn(node.ownStatus.column, descendantCounts);
-
-  return {
-    ...node,
-    effectiveColumn,
-    effectiveUpdatedAtMs: maxUpdatedAtMs,
-    children: sortedChildren,
-    descendantCounts,
-  };
-}
-
-function filterTreeByStatus<T extends PanoramicThreadInput>(
-  node: PanoramicThreadNode<T>,
-  statusFilter: PanoramicStatusFilter,
-): PanoramicThreadNode<T> | null {
-  if (statusFilter === "all") return node;
-  const filteredChildren: PanoramicThreadNode<T>[] = [];
-  for (const child of node.children) {
-    const kept = filterTreeByStatus(child, statusFilter);
-    if (kept !== null) filteredChildren.push(kept);
-  }
-  const selfMatches = matchesPanoramicStatusFilter(node.ownStatus.column, statusFilter);
-  if (!selfMatches && filteredChildren.length === 0) {
-    return null;
-  }
-  return rebuildNodeWithChildren(node, filteredChildren);
-}
-
-export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
+export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input: {
   readonly threads: readonly T[];
   readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
+  readonly groupRooms?: readonly PanoramicGroupRoomInput[] | undefined;
+  readonly resolveAgent?:
+    | ((thread: T) => { readonly id: string; readonly label: string })
+    | undefined;
+  readonly groupBy: PanoramicSessionGroupBy;
+  readonly timeRange: PanoramicTimeRange;
+  readonly agentId?: string | null | undefined;
+  readonly includeArchived?: boolean | undefined;
+  readonly statusFilter?: PanoramicBucketFilter | undefined;
   readonly query?: string | undefined;
-  readonly projectKey?: string | null | undefined;
-  readonly statusFilter?: PanoramicStatusFilter | undefined;
-  readonly viewMode?: PanoramicViewMode | undefined;
-}): PanoramicDashboardResult<T> {
-  const viewMode: PanoramicViewMode = input.viewMode ?? "tree";
-  const statusFilter: PanoramicStatusFilter = input.statusFilter ?? "all";
+  readonly nowMs: number;
+}): SessionsPanoramicResult<T> {
+  const includeArchived = input.includeArchived === true;
+  const statusFilter: PanoramicBucketFilter = input.statusFilter ?? "all";
   const normalizedQuery = (input.query ?? "").trim().toLowerCase();
-  const projectKeyFilter =
-    input.projectKey && input.projectKey.trim().length > 0 ? input.projectKey.trim() : null;
+  const agentFilter =
+    input.agentId && input.agentId.trim().length > 0 ? input.agentId.trim() : null;
+  const resolveAgent = input.resolveAgent ?? defaultAgentIdentity;
 
   const projectTitleByKey = new Map<string, string>();
   for (const project of input.projects) {
     projectTitleByKey.set(`${project.environmentId}:${project.id}`, project.title);
   }
 
-  interface BaseItem {
+  const roomByThreadKey = new Map<string, { readonly id: string; readonly name: string }>();
+  for (const room of input.groupRooms ?? []) {
+    for (const participant of room.participants) {
+      if (!participant.threadRef) continue;
+      const key = `${participant.threadRef.environmentId}:${participant.threadRef.threadId}`;
+      roomByThreadKey.set(key, { id: room.id, name: room.name });
+    }
+  }
+
+  interface Entry {
     readonly key: string;
     readonly thread: T;
     readonly projectKey: string;
     readonly projectTitle: string | null;
+    readonly agentId: string;
+    readonly agentLabel: string;
     readonly ownStatus: PanoramicThreadStatus;
     readonly parentKey: string | null;
     readonly updatedAtMs: number;
   }
 
-  const visibleByKey = new Map<string, BaseItem>();
-  const projectCounts = new Map<string, number>();
+  const entriesByKey = new Map<string, Entry>();
+  const assistantsByKey = new Map<string, T>();
 
   for (const thread of input.threads) {
-    const ownStatus = classifyPanoramicThreadStatus(thread);
+    if (thread.deletedAt != null) continue;
+    if (thread.assistantProfile !== undefined) {
+      assistantsByKey.set(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), thread);
+    }
+    const ownStatus = classifyPanoramicThreadStatus(thread, { includeArchived });
     if (ownStatus === null) continue;
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const projectKey = `${thread.environmentId}:${thread.projectId}`;
-    const projectTitle = projectTitleByKey.get(projectKey) ?? null;
-    visibleByKey.set(key, {
+    const agent = resolveAgent(thread);
+    entriesByKey.set(key, {
       key,
       thread,
       projectKey,
-      projectTitle,
+      projectTitle: projectTitleByKey.get(projectKey) ?? null,
+      agentId: agent.id,
+      agentLabel: agent.label,
       ownStatus,
       parentKey: resolveChildParentKey(thread),
-      updatedAtMs: parseTimestampMs(thread.updatedAt),
+      updatedAtMs: Math.max(parseTimestampMs(thread.updatedAt), parseTimestampMs(thread.createdAt)),
     });
-    projectCounts.set(projectKey, (projectCounts.get(projectKey) ?? 0) + 1);
   }
 
-  const projectOptions: PanoramicProjectOption[] = [];
-  const seenProjectKeys = new Set<string>();
-  for (const project of input.projects) {
-    const key = `${project.environmentId}:${project.id}`;
-    if (seenProjectKeys.has(key)) continue;
-    seenProjectKeys.add(key);
-    const count = projectCounts.get(key) ?? 0;
-    if (count > 0) {
-      projectOptions.push({ key, title: project.title, count });
-    }
-  }
-  projectOptions.sort(
-    (left, right) => right.count - left.count || left.title.localeCompare(right.title),
-  );
-
-  const columnsMutable: Record<PanoramicColumnId, PanoramicThreadNode<T>[]> = {
-    running: [],
-    needs_you: [],
-    done: [],
-    error: [],
-  };
-
-  if (viewMode === "flat") {
-    const preStatusNodes: PanoramicThreadNode<T>[] = [];
-    for (const item of visibleByKey.values()) {
-      if (projectKeyFilter !== null && item.projectKey !== projectKeyFilter) continue;
-      if (!matchesSingleThread(item, normalizedQuery)) continue;
-      const parentItem = item.parentKey ? visibleByKey.get(item.parentKey) : undefined;
-      const node: PanoramicThreadNode<T> = {
-        key: item.key,
-        thread: item.thread,
-        projectKey: item.projectKey,
-        projectTitle: item.projectTitle,
-        parentTitle: parentItem ? parentItem.thread.title.trim() || null : null,
-        ownStatus: item.ownStatus,
-        effectiveColumn: item.ownStatus.column,
-        effectiveUpdatedAtMs: item.updatedAtMs,
-        children: [],
-        descendantCounts: EMPTY_DESCENDANT_COUNTS,
-      };
-      preStatusNodes.push(node);
-      if (matchesPanoramicStatusFilter(node.effectiveColumn, statusFilter)) {
-        columnsMutable[node.effectiveColumn].push(node);
-      }
-    }
-
-    for (const col of PANORAMIC_COLUMN_ORDER) {
-      columnsMutable[col] = sortNodesByRecency(columnsMutable[col]);
-    }
-
-    const totalFilteredThreads =
-      columnsMutable.running.length +
-      columnsMutable.needs_you.length +
-      columnsMutable.done.length +
-      columnsMutable.error.length;
-
-    return {
-      columns: columnsMutable,
-      counts: {
-        running: columnsMutable.running.length,
-        needs_you: columnsMutable.needs_you.length,
-        done: columnsMutable.done.length,
-        error: columnsMutable.error.length,
-      },
-      summaryCounts: summarizeNodes(preStatusNodes),
-      archivableCompletedByParent: new Map(),
-      totalVisibleThreads: visibleByKey.size,
-      totalFilteredThreads,
-      projectOptions,
-    };
-  }
-
-  // Tree mode: attach children to visible parents while breaking cycles safely.
-  const childrenByParent = new Map<string, BaseItem[]>();
+  const childrenByParent = new Map<string, Entry[]>();
   const attachedChildren = new Set<string>();
 
-  for (const item of visibleByKey.values()) {
+  for (const entry of entriesByKey.values()) {
     if (
-      item.parentKey === null ||
-      !visibleByKey.has(item.parentKey) ||
-      item.parentKey === item.key
+      entry.parentKey === null ||
+      !entriesByKey.has(entry.parentKey) ||
+      entry.parentKey === entry.key
     ) {
       continue;
     }
-    // Walk ancestors to prevent cycles from hiding any component.
-    let cursorKey: string | null = item.parentKey;
+    let cursorKey: string | null = entry.parentKey;
     let createsCycle = false;
-    const seen = new Set<string>([item.key]);
+    const seen = new Set<string>([entry.key]);
     while (cursorKey !== null) {
       if (seen.has(cursorKey)) {
         createsCycle = true;
         break;
       }
       seen.add(cursorKey);
-      cursorKey = visibleByKey.get(cursorKey)?.parentKey ?? null;
+      cursorKey = entriesByKey.get(cursorKey)?.parentKey ?? null;
     }
     if (createsCycle) continue;
 
-    attachedChildren.add(item.key);
-    const list = childrenByParent.get(item.parentKey);
-    if (list) {
-      list.push(item);
-    } else {
-      childrenByParent.set(item.parentKey, [item]);
-    }
+    attachedChildren.add(entry.key);
+    const list = childrenByParent.get(entry.parentKey);
+    if (list) list.push(entry);
+    else childrenByParent.set(entry.parentKey, [entry]);
   }
 
-  const buildNode = (
-    item: BaseItem,
-    parentTitle: string | null,
-    ancestorMatchesQuery: boolean,
-  ): PanoramicThreadNode<T> | null => {
-    const branchMatchesQuery = ancestorMatchesQuery || matchesSingleThread(item, normalizedQuery);
-    const keepSelf =
-      branchMatchesQuery && (projectKeyFilter === null || item.projectKey === projectKeyFilter);
-
-    const rawChildren = childrenByParent.get(item.key) ?? [];
-    const builtChildren: PanoramicThreadNode<T>[] = [];
-    for (const child of rawChildren) {
-      const childNode = buildNode(child, item.thread.title.trim() || null, branchMatchesQuery);
-      if (childNode !== null) {
-        builtChildren.push(childNode);
+  const collectDescendants = (parentKey: string): Entry[] => {
+    const collected: Entry[] = [];
+    const queue = [...(childrenByParent.get(parentKey) ?? [])];
+    for (let index = 0; index < queue.length; index += 1) {
+      const child = queue[index]!;
+      collected.push(child);
+      const nested = childrenByParent.get(child.key);
+      if (nested && nested.length > 0) {
+        queue.push(...nested);
       }
     }
+    return collected;
+  };
 
-    if (!keepSelf && builtChildren.length === 0) {
-      return null;
+  const agentCounts = new Map<string, { readonly label: string; count: number }>();
+  const candidateSessions: PanoramicSessionItem<T>[] = [];
+  let totalAvailableSessions = 0;
+
+  for (const entry of entriesByKey.values()) {
+    if (attachedChildren.has(entry.key)) continue;
+    const descendants = collectDescendants(entry.key);
+    // Keep never-used assistant profile stubs out of Sessions overview.
+    if (descendants.length === 0 && isUnusedAssistantPlaceholder(entry.thread)) {
+      continue;
+    }
+    totalAvailableSessions += 1;
+
+    const existingAgent = agentCounts.get(entry.agentId);
+    if (existingAgent) existingAgent.count += 1;
+    else agentCounts.set(entry.agentId, { label: entry.agentLabel, count: 1 });
+
+    let maxUpdatedAtMs = entry.updatedAtMs;
+    let runningDesc = 0;
+    let needsYouDesc = 0;
+    let errorDesc = 0;
+    let doneDesc = 0;
+
+    const childItems: PanoramicSessionChildItem<T>[] = descendants
+      .map((child) => {
+        if (child.updatedAtMs > maxUpdatedAtMs) {
+          maxUpdatedAtMs = child.updatedAtMs;
+        }
+        if (child.ownStatus.column === "running") runningDesc += 1;
+        else if (child.ownStatus.column === "needs_you") needsYouDesc += 1;
+        else if (child.ownStatus.column === "error") errorDesc += 1;
+        else doneDesc += 1;
+        return {
+          nodeId: `sub:${child.key}`,
+          threadKey: child.key,
+          thread: child.thread,
+          status: child.ownStatus,
+          bucket: columnToBucket(child.ownStatus.column),
+          kind: resolveChildKind(child.thread),
+          updatedAtMs: child.updatedAtMs,
+        };
+      })
+      .toSorted((left, right) => {
+        const rankDiff =
+          columnPriorityRank(left.status.column) - columnPriorityRank(right.status.column);
+        if (rankDiff !== 0) return rankDiff;
+        if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+        return left.thread.id.localeCompare(right.thread.id);
+      });
+
+    if (!isWithinTimeRange(maxUpdatedAtMs, input.timeRange, input.nowMs)) {
+      continue;
+    }
+    if (
+      agentFilter !== null &&
+      entry.agentId !== agentFilter &&
+      !descendants.some((child) => child.agentId === agentFilter)
+    ) {
+      continue;
     }
 
-    const sortedChildren = sortNodesByRecency(builtChildren, true);
-    let total = 0;
-    let running = 0;
-    let needsYou = 0;
-    let done = 0;
-    let error = 0;
-    let maxUpdatedAtMs = item.updatedAtMs;
-
-    for (const child of sortedChildren) {
-      total += 1 + child.descendantCounts.total;
-      running += (child.ownStatus.column === "running" ? 1 : 0) + child.descendantCounts.running;
-      needsYou +=
-        (child.ownStatus.column === "needs_you" ? 1 : 0) + child.descendantCounts.needsYou;
-      done += (child.ownStatus.column === "done" ? 1 : 0) + child.descendantCounts.done;
-      error += (child.ownStatus.column === "error" ? 1 : 0) + child.descendantCounts.error;
-      if (child.effectiveUpdatedAtMs > maxUpdatedAtMs) {
-        maxUpdatedAtMs = child.effectiveUpdatedAtMs;
-      }
+    const rootMatchesQuery = matchesSingleThread(entry, normalizedQuery);
+    const matchingChildKeys = new Set(
+      descendants
+        .filter((child) => matchesSingleThread(child, normalizedQuery))
+        .map((child) => child.key),
+    );
+    if (normalizedQuery.length > 0 && !rootMatchesQuery && matchingChildKeys.size === 0) {
+      continue;
     }
 
-    const descendantCounts: PanoramicDescendantCounts =
-      total === 0 ? EMPTY_DESCENDANT_COUNTS : { total, running, needsYou, done, error };
-    const effectiveColumn = deriveEffectiveColumn(item.ownStatus.column, descendantCounts);
+    const filteredChildren =
+      normalizedQuery.length === 0 || rootMatchesQuery
+        ? childItems
+        : childItems.filter((child) => matchingChildKeys.has(child.threadKey));
 
-    return {
-      key: item.key,
-      thread: item.thread,
-      projectKey: item.projectKey,
-      projectTitle: item.projectTitle,
-      parentTitle,
-      ownStatus: item.ownStatus,
+    const effectiveColumn = deriveEffectiveColumn(entry.ownStatus.column, {
+      total: descendants.length,
+      running: runningDesc,
+      needsYou: needsYouDesc,
+      done: doneDesc,
+      error: errorDesc,
+    });
+
+    candidateSessions.push({
+      nodeId: `session:${entry.key}`,
+      threadKey: entry.key,
+      thread: entry.thread,
+      projectKey: entry.projectKey,
+      projectTitle: entry.projectTitle,
+      agentId: entry.agentId,
+      agentLabel: entry.agentLabel,
+      ownStatus: entry.ownStatus,
       effectiveColumn,
+      effectiveBucket: columnToBucket(effectiveColumn),
+      startedAt: entry.thread.createdAt ?? entry.thread.latestRun?.startedAt ?? null,
+      updatedAt: entry.thread.updatedAt,
       effectiveUpdatedAtMs: maxUpdatedAtMs,
-      children: sortedChildren,
-      descendantCounts,
-    };
-  };
+      subagents: filteredChildren,
+    });
+  }
 
-  const preStatusRoots: PanoramicThreadNode<T>[] = [];
-  for (const item of visibleByKey.values()) {
-    if (attachedChildren.has(item.key)) continue;
-    const node = buildNode(item, null, false);
-    if (node !== null) {
-      preStatusRoots.push(node);
-      const filtered = filterTreeByStatus(node, statusFilter);
-      if (filtered !== null) {
-        columnsMutable[filtered.effectiveColumn].push(filtered);
+  let needsYouCount = 0;
+  let runningCount = 0;
+  let doneCount = 0;
+  for (const session of candidateSessions) {
+    if (session.effectiveBucket === "needs_you") needsYouCount += 1;
+    else if (session.effectiveBucket === "running") runningCount += 1;
+    else doneCount += 1;
+  }
+
+  const visibleSessions = candidateSessions
+    .filter((session) => matchesBucketFilter(session.effectiveBucket, statusFilter))
+    .toSorted((left, right) => {
+      const rankDiff =
+        columnPriorityRank(left.effectiveColumn) - columnPriorityRank(right.effectiveColumn);
+      if (rankDiff !== 0) return rankDiff;
+      if (right.effectiveUpdatedAtMs !== left.effectiveUpdatedAtMs) {
+        return right.effectiveUpdatedAtMs - left.effectiveUpdatedAtMs;
       }
-    }
-  }
+      return left.thread.id.localeCompare(right.thread.id);
+    });
 
-  for (const col of PANORAMIC_COLUMN_ORDER) {
-    columnsMutable[col] = sortNodesByRecency(columnsMutable[col]);
-  }
-
-  const totalFilteredThreads =
-    countTreeThreads(columnsMutable.running) +
-    countTreeThreads(columnsMutable.needs_you) +
-    countTreeThreads(columnsMutable.done) +
-    countTreeThreads(columnsMutable.error);
-
-  return {
-    columns: columnsMutable,
-    counts: {
-      running: columnsMutable.running.length,
-      needs_you: columnsMutable.needs_you.length,
-      done: columnsMutable.done.length,
-      error: columnsMutable.error.length,
-    },
-    summaryCounts: summarizeNodes(preStatusRoots),
-    archivableCompletedByParent: buildArchivableCompletedMap(preStatusRoots),
-    totalVisibleThreads: visibleByKey.size,
-    totalFilteredThreads,
-    projectOptions,
-  };
-}
-
-export function groupPanoramicRoots<T extends PanoramicThreadInput>(
-  columns: PanoramicDashboardResult<T>["columns"],
-): readonly PanoramicRootGroup<T>[] {
-  const groups = new Map<
+  const groupsMap = new Map<
     string,
     {
       readonly key: string;
+      readonly kind: PanoramicSessionGroup<T>["kind"];
       readonly title: string | null;
-      readonly roots: PanoramicThreadNode<T>[];
+      readonly projectKey: string | null;
+      readonly assistantThread: T | null;
+      readonly sessions: PanoramicSessionItem<T>[];
     }
   >();
-  for (const column of PANORAMIC_COLUMN_ORDER) {
-    for (const node of columns[column]) {
-      const group = groups.get(node.projectKey);
-      if (group) group.roots.push(node);
-      else {
-        groups.set(node.projectKey, {
-          key: node.projectKey,
-          title: node.projectTitle,
-          roots: [node],
+
+  for (const session of visibleSessions) {
+    let groupKey: string;
+    let kind: PanoramicSessionGroup<T>["kind"];
+    let title: string | null;
+    let projectKey: string | null = null;
+    let assistantThread: T | null = null;
+
+    if (input.groupBy === "project") {
+      groupKey = `project:${session.projectKey}`;
+      kind = "project";
+      title = session.projectTitle;
+      projectKey = session.projectKey;
+    } else {
+      const room = roomByThreadKey.get(session.threadKey);
+      const assistantOwnerId =
+        session.thread.assistantConversationOf ??
+        (session.thread.assistantProfile !== undefined ? session.thread.id : undefined);
+      const assistantOwnerKey =
+        assistantOwnerId !== undefined
+          ? scopedThreadKey(scopeThreadRef(session.thread.environmentId, assistantOwnerId))
+          : null;
+      const assistantOwner =
+        assistantOwnerKey !== null ? (assistantsByKey.get(assistantOwnerKey) ?? null) : null;
+
+      if (room !== undefined) {
+        groupKey = `room:${room.id}`;
+        kind = "room";
+        title = room.name;
+      } else if (assistantOwner !== null && assistantOwnerKey !== null) {
+        groupKey = `assistant-conv:${assistantOwnerKey}`;
+        kind = "assistant";
+        title = assistantOwner.title.trim() || null;
+        assistantThread = assistantOwner;
+      } else if (session.thread.workflowRun != null) {
+        groupKey = `workflow:${session.thread.workflowRun.workflow}`;
+        kind = "workflow";
+        title = session.thread.workflowRun.workflow;
+      } else {
+        groupKey = "standalone";
+        kind = "standalone";
+        title = null;
+      }
+    }
+
+    const existing = groupsMap.get(groupKey);
+    if (existing) {
+      existing.sessions.push(session);
+    } else {
+      groupsMap.set(groupKey, {
+        key: groupKey,
+        kind,
+        title,
+        projectKey,
+        assistantThread,
+        sessions: [session],
+      });
+    }
+  }
+
+  const groups: PanoramicSessionGroup<T>[] = [...groupsMap.values()]
+    .map((group) => ({
+      nodeId: `group:${group.key}`,
+      key: group.key,
+      kind: group.kind,
+      title: group.title,
+      projectKey: group.projectKey,
+      assistantThread: group.assistantThread,
+      sessions: group.sessions,
+      totalSessionCount: group.sessions.length,
+    }))
+    .toSorted((left, right) => {
+      const leftTop = left.sessions[0];
+      const rightTop = right.sessions[0];
+      const leftRank = leftTop ? columnPriorityRank(leftTop.effectiveColumn) : 4;
+      const rightRank = rightTop ? columnPriorityRank(rightTop.effectiveColumn) : 4;
+      if (leftRank !== rightRank) return leftRank - rightRank;
+      const leftUpdated = leftTop?.effectiveUpdatedAtMs ?? 0;
+      const rightUpdated = rightTop?.effectiveUpdatedAtMs ?? 0;
+      if (rightUpdated !== leftUpdated) return rightUpdated - leftUpdated;
+      return (left.title ?? left.key).localeCompare(right.title ?? right.key);
+    });
+
+  const edges: PanoramicFlowEdge[] = [];
+  let totalSubagents = 0;
+  let runningSubagents = 0;
+
+  for (const group of groups) {
+    for (const session of group.sessions) {
+      edges.push({
+        id: `${group.nodeId}->${session.nodeId}`,
+        fromNodeId: group.nodeId,
+        toNodeId: session.nodeId,
+        stage: "left-to-mid",
+      });
+      for (const child of session.subagents) {
+        totalSubagents += 1;
+        if (child.status.column === "running") {
+          runningSubagents += 1;
+        }
+        edges.push({
+          id: `${session.nodeId}->${child.nodeId}`,
+          fromNodeId: session.nodeId,
+          toNodeId: child.nodeId,
+          stage: "mid-to-right",
         });
       }
     }
   }
 
-  const resolvedGroups = [...groups.values()].map((group) => {
-    const sortedRoots = sortNodesByRecency(group.roots, true);
-    return {
-      key: group.key,
-      title: group.title,
-      roots: sortedRoots,
-      threadCount: countTreeThreads(sortedRoots),
-    };
-  });
+  const agentOptions: PanoramicAgentOption[] = [...agentCounts.entries()]
+    .map(([id, info]) => ({ id, label: info.label, count: info.count }))
+    .toSorted((left, right) => right.count - left.count || left.label.localeCompare(right.label));
 
-  return resolvedGroups.toSorted((left, right) => {
-    const leftTop = left.roots[0];
-    const rightTop = right.roots[0];
-    const leftRank = leftTop ? columnPriorityRank(leftTop.effectiveColumn) : 4;
-    const rightRank = rightTop ? columnPriorityRank(rightTop.effectiveColumn) : 4;
-    if (leftRank !== rightRank) return leftRank - rightRank;
-    const leftUpdated = leftTop?.effectiveUpdatedAtMs ?? 0;
-    const rightUpdated = rightTop?.effectiveUpdatedAtMs ?? 0;
-    if (leftUpdated !== rightUpdated) return rightUpdated - leftUpdated;
-    return (left.title ?? left.key).localeCompare(right.title ?? right.key);
-  });
-}
-
-export function splitPanoramicChildren<T extends PanoramicThreadInput>(
-  children: readonly PanoramicThreadNode<T>[],
-  maxVisibleCompleted = DEFAULT_VISIBLE_COMPLETED_CHILDREN,
-): PanoramicChildrenSplit<T> {
-  const active: PanoramicThreadNode<T>[] = [];
-  const completed: PanoramicThreadNode<T>[] = [];
-  for (const child of children) {
-    if (child.effectiveColumn === "done") {
-      completed.push(child);
-    } else {
-      active.push(child);
-    }
-  }
-  const limit = Math.max(0, maxVisibleCompleted);
   return {
-    active,
-    completed,
-    visible: [...active, ...completed.slice(0, limit)],
-    hiddenCompleted: completed.slice(limit),
-    completedCount: completed.length,
+    groups,
+    edges,
+    kpi: {
+      total: candidateSessions.length,
+      needsYou: needsYouCount,
+      running: runningCount,
+      done: doneCount,
+    },
+    totalGroups: groups.length,
+    totalSessions: visibleSessions.length,
+    totalSubagents,
+    runningSubagents,
+    agentOptions,
+    totalAvailableSessions,
   };
 }
 
-export function collectArchivableCompletedSubtasks<T extends PanoramicThreadInput>(
-  parentNode: PanoramicThreadNode<T>,
-): readonly PanoramicThreadNode<T>[] {
-  const collected: PanoramicThreadNode<T>[] = [];
-  const seen = new Set<string>();
+export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(input: {
+  readonly threads: readonly T[];
+  readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
+  readonly timeRange: PanoramicTimeRange;
+  readonly includeAssistantChats: boolean;
+  readonly includeIdleAssistants: boolean;
+  readonly includeArchived?: boolean | undefined;
+  readonly statusFilter?: PanoramicBucketFilter | undefined;
+  readonly query?: string | undefined;
+  readonly nowMs: number;
+}): AssistantsPanoramicResult<T> {
+  const includeArchived = input.includeArchived === true;
+  const statusFilter: PanoramicBucketFilter = input.statusFilter ?? "all";
+  const normalizedQuery = (input.query ?? "").trim().toLowerCase();
 
-  const collectCompletedSubtree = (node: PanoramicThreadNode<T>) => {
-    if (node.ownStatus.column !== "done" || node.effectiveColumn !== "done") {
-      return;
-    }
-    for (const child of node.children) {
-      collectCompletedSubtree(child);
-    }
-    if (!seen.has(node.key)) {
-      seen.add(node.key);
-      collected.push(node);
-    }
-  };
-
-  for (const child of parentNode.children) {
-    collectCompletedSubtree(child);
+  const projectTitleByKey = new Map<string, string>();
+  for (const project of input.projects) {
+    projectTitleByKey.set(`${project.environmentId}:${project.id}`, project.title);
   }
-  return collected;
+
+  const nonDeleted = input.threads.filter(
+    (thread) => thread.deletedAt == null && (includeArchived || thread.archivedAt == null),
+  );
+
+  const assistants = nonDeleted
+    .filter((thread) => thread.assistantProfile !== undefined)
+    .toSorted((left, right) => {
+      const butlerDiff =
+        Number(right.assistantProfile?.kind === "butler") -
+        Number(left.assistantProfile?.kind === "butler");
+      if (butlerDiff !== 0) return butlerDiff;
+      const timeDiff = parseTimestampMs(right.updatedAt) - parseTimestampMs(left.updatedAt);
+      if (timeDiff !== 0) return timeDiff;
+      return left.title.localeCompare(right.title);
+    });
+
+  const conversationsByAssistantKey = new Map<string, T[]>();
+  const childrenByParentKey = new Map<string, T[]>();
+
+  for (const thread of nonDeleted) {
+    if (thread.assistantConversationOf !== undefined) {
+      const ownerKey = scopedThreadKey(
+        scopeThreadRef(thread.environmentId, thread.assistantConversationOf),
+      );
+      const list = conversationsByAssistantKey.get(ownerKey);
+      if (list) list.push(thread);
+      else conversationsByAssistantKey.set(ownerKey, [thread]);
+    }
+    const parentKey = resolveChildParentKey(thread);
+    if (parentKey !== null) {
+      const list = childrenByParentKey.get(parentKey);
+      if (list) list.push(thread);
+      else childrenByParentKey.set(parentKey, [thread]);
+    }
+  }
+
+  const allAssistantHistoryKeys = new Set<string>();
+  for (const assistant of assistants) {
+    const aKey = scopedThreadKey(scopeThreadRef(assistant.environmentId, assistant.id));
+    allAssistantHistoryKeys.add(aKey);
+    for (const conv of conversationsByAssistantKey.get(aKey) ?? []) {
+      allAssistantHistoryKeys.add(scopedThreadKey(scopeThreadRef(conv.environmentId, conv.id)));
+    }
+  }
+
+  interface CandidateSession {
+    readonly thread: T;
+    readonly threadKey: string;
+    readonly assistantKey: string;
+    readonly kind: "assistant_chat" | "delegated_task";
+    readonly projectKey: string;
+    readonly projectTitle: string | null;
+    readonly initiatorKey: string;
+    readonly initiatorKind: "user" | "project";
+    readonly initiatorTitle: string | null;
+    readonly initiatorProjectKey: string | null;
+    readonly status: PanoramicThreadStatus;
+    readonly bucket: PanoramicBucket;
+    readonly updatedAtMs: number;
+  }
+
+  const sessionsByAssistantKey = new Map<string, CandidateSession[]>();
+  const allCandidates: CandidateSession[] = [];
+  let activeAssistantCount = 0;
+
+  for (const assistant of assistants) {
+    const assistantKey = scopedThreadKey(scopeThreadRef(assistant.environmentId, assistant.id));
+    const assistantProjectKey = `${assistant.environmentId}:${assistant.projectId}`;
+    const history = [assistant, ...(conversationsByAssistantKey.get(assistantKey) ?? [])];
+    const rawItems: { readonly thread: T; readonly kind: "assistant_chat" | "delegated_task" }[] =
+      [];
+    const seen = new Set<string>();
+
+    if (input.includeAssistantChats) {
+      for (const conv of history) {
+        if (conv === assistant && isUnusedAssistantPlaceholder(conv)) {
+          continue;
+        }
+        const key = scopedThreadKey(scopeThreadRef(conv.environmentId, conv.id));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rawItems.push({ thread: conv, kind: "assistant_chat" });
+      }
+    }
+
+    const queue = history.map((thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+    const visitedDelegated = new Set<string>(allAssistantHistoryKeys);
+    for (let index = 0; index < queue.length; index += 1) {
+      const parentKey = queue[index]!;
+      for (const child of childrenByParentKey.get(parentKey) ?? []) {
+        const childKey = scopedThreadKey(scopeThreadRef(child.environmentId, child.id));
+        if (visitedDelegated.has(childKey)) continue;
+        visitedDelegated.add(childKey);
+        queue.push(childKey);
+        if (!seen.has(childKey)) {
+          seen.add(childKey);
+          rawItems.push({ thread: child, kind: "delegated_task" });
+        }
+      }
+    }
+
+    const matched: CandidateSession[] = [];
+    for (const item of rawItems) {
+      const status = classifyPanoramicThreadStatus(item.thread, { includeArchived });
+      if (status === null) continue;
+      const updatedAtMs = Math.max(
+        parseTimestampMs(item.thread.updatedAt),
+        parseTimestampMs(item.thread.createdAt),
+      );
+      if (!isWithinTimeRange(updatedAtMs, input.timeRange, input.nowMs)) continue;
+
+      const projectKey = `${item.thread.environmentId}:${item.thread.projectId}`;
+      const projectTitle = projectTitleByKey.get(projectKey) ?? null;
+      const isDistinctProject =
+        item.kind === "delegated_task" &&
+        projectKey !== assistantProjectKey &&
+        projectTitle !== null;
+      const initiatorKey = isDistinctProject ? `project:${projectKey}` : "user:me";
+      const initiatorKind = isDistinctProject ? "project" : "user";
+      const initiatorTitle = isDistinctProject ? projectTitle : null;
+
+      if (normalizedQuery.length > 0) {
+        const fields = [
+          item.thread.title,
+          assistant.title,
+          assistant.assistantProfile?.role ?? "",
+          item.thread.modelSelection?.model ?? "",
+          assistant.modelSelection?.model ?? "",
+          projectTitle ?? "",
+        ];
+        if (!fields.some((field) => field.toLowerCase().includes(normalizedQuery))) {
+          continue;
+        }
+      }
+
+      matched.push({
+        thread: item.thread,
+        threadKey: scopedThreadKey(scopeThreadRef(item.thread.environmentId, item.thread.id)),
+        assistantKey,
+        kind: item.kind,
+        projectKey,
+        projectTitle,
+        initiatorKey,
+        initiatorKind,
+        initiatorTitle,
+        initiatorProjectKey: isDistinctProject ? projectKey : null,
+        status,
+        bucket: columnToBucket(status.column),
+        updatedAtMs,
+      });
+    }
+
+    matched.sort((left, right) => {
+      const rankDiff =
+        columnPriorityRank(left.status.column) - columnPriorityRank(right.status.column);
+      if (rankDiff !== 0) return rankDiff;
+      if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+      return left.thread.id.localeCompare(right.thread.id);
+    });
+
+    if (matched.length > 0) {
+      activeAssistantCount += 1;
+    }
+    sessionsByAssistantKey.set(assistantKey, matched);
+    allCandidates.push(...matched);
+  }
+
+  let needsYouCount = 0;
+  let runningCount = 0;
+  let doneCount = 0;
+  for (const session of allCandidates) {
+    if (session.bucket === "needs_you") needsYouCount += 1;
+    else if (session.bucket === "running") runningCount += 1;
+    else doneCount += 1;
+  }
+
+  const initiatorMutable = new Map<
+    string,
+    {
+      readonly key: string;
+      readonly kind: "user" | "project";
+      readonly title: string | null;
+      readonly projectKey: string | null;
+      sessionCount: number;
+    }
+  >();
+
+  const rows: PanoramicAssistantRow<T>[] = [];
+  const edges: PanoramicFlowEdge[] = [];
+  const leftEdgeSet = new Set<string>();
+  let visibleSessionCount = 0;
+
+  for (const assistant of assistants) {
+    const assistantKey = scopedThreadKey(scopeThreadRef(assistant.environmentId, assistant.id));
+    const assistantNodeId = `assistant:${assistantKey}`;
+    const candidateList = sessionsByAssistantKey.get(assistantKey) ?? [];
+    const filteredSessions = candidateList.filter((session) =>
+      matchesBucketFilter(session.bucket, statusFilter),
+    );
+
+    const assistantMatchesQuery =
+      normalizedQuery.length === 0 ||
+      [
+        assistant.title,
+        assistant.assistantProfile?.role ?? "",
+        assistant.modelSelection?.model ?? "",
+      ].some((field) => field.toLowerCase().includes(normalizedQuery));
+
+    const shouldShowIdle =
+      input.includeIdleAssistants && statusFilter === "all" && assistantMatchesQuery;
+
+    if (filteredSessions.length === 0 && !shouldShowIdle) {
+      continue;
+    }
+
+    let derivedStatus: PanoramicThreadStatus = classifyPanoramicThreadStatus(assistant, {
+      includeArchived,
+    }) ?? {
+      column: "done",
+      labelKey: "Idle",
+    };
+    if (filteredSessions.length > 0) {
+      const topSession = filteredSessions[0]!;
+      derivedStatus = topSession.status;
+    }
+
+    const rowSessions: PanoramicAssistantSessionItem<T>[] = filteredSessions.map((session) => {
+      const initiatorNodeId = `initiator:${session.initiatorKey}`;
+      const existingInit = initiatorMutable.get(session.initiatorKey);
+      if (existingInit) {
+        existingInit.sessionCount += 1;
+      } else {
+        initiatorMutable.set(session.initiatorKey, {
+          key: session.initiatorKey,
+          kind: session.initiatorKind,
+          title: session.initiatorTitle,
+          projectKey: session.initiatorProjectKey,
+          sessionCount: 1,
+        });
+      }
+
+      const leftEdgeId = `${initiatorNodeId}->${assistantNodeId}`;
+      if (!leftEdgeSet.has(leftEdgeId)) {
+        leftEdgeSet.add(leftEdgeId);
+        edges.push({
+          id: leftEdgeId,
+          fromNodeId: initiatorNodeId,
+          toNodeId: assistantNodeId,
+          stage: "left-to-mid",
+        });
+      }
+
+      const sessionNodeId = `asession:${assistantKey}:${session.threadKey}`;
+      edges.push({
+        id: `${assistantNodeId}->${sessionNodeId}`,
+        fromNodeId: assistantNodeId,
+        toNodeId: sessionNodeId,
+        stage: "mid-to-right",
+        initiatorNodeId,
+      });
+      visibleSessionCount += 1;
+
+      return {
+        nodeId: sessionNodeId,
+        threadKey: session.threadKey,
+        thread: session.thread,
+        assistantKey,
+        initiatorNodeId,
+        kind: session.kind,
+        projectKey: session.projectKey,
+        projectTitle: session.projectTitle,
+        status: session.status,
+        bucket: session.bucket,
+        startedAt: session.thread.createdAt ?? session.thread.latestRun?.startedAt ?? null,
+        updatedAt: session.thread.updatedAt,
+        updatedAtMs: session.updatedAtMs,
+      };
+    });
+
+    rows.push({
+      nodeId: assistantNodeId,
+      assistantKey,
+      assistant,
+      status: derivedStatus,
+      bucket: columnToBucket(derivedStatus.column),
+      sessions: rowSessions,
+      totalMatchingSessions: candidateList.length,
+      isActiveInPeriod: candidateList.length > 0,
+    });
+  }
+
+  const initiators: PanoramicInitiatorNode[] = [...initiatorMutable.values()]
+    .map((item) => ({
+      nodeId: `initiator:${item.key}`,
+      key: item.key,
+      kind: item.kind,
+      title: item.title,
+      projectKey: item.projectKey,
+      sessionCount: item.sessionCount,
+    }))
+    .toSorted(
+      (left, right) =>
+        Number(right.kind === "user") - Number(left.kind === "user") ||
+        right.sessionCount - left.sessionCount ||
+        (left.title ?? left.key).localeCompare(right.title ?? right.key),
+    );
+
+  return {
+    initiators,
+    assistants: rows,
+    edges,
+    initiatorCount: initiators.length,
+    activeAssistantCount,
+    totalAssistantCount: assistants.length,
+    kpi: {
+      total: allCandidates.length,
+      needsYou: needsYouCount,
+      running: runningCount,
+      done: doneCount,
+    },
+    visibleSessionCount,
+  };
 }
 
 export function formatCompactRelativeTime(
@@ -736,7 +1269,7 @@ export function formatCompactRelativeTime(
   if (targetMs <= 0) return "";
   const deltaSeconds = Math.max(0, Math.floor((nowMs - targetMs) / 1000));
   if (deltaSeconds < 45) return overviewText("Just now", undefined, locale);
-  const minutes = Math.floor(deltaSeconds / 60);
+  const minutes = Math.max(1, Math.floor(deltaSeconds / 60));
   if (minutes < 60) return overviewText("{count}m ago", { count: minutes }, locale);
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return overviewText("{count}h ago", { count: hours }, locale);

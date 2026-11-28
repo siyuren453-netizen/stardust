@@ -3,9 +3,12 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import { splitWorkbenchText } from "../custom/i18n/splitWorkbenchText";
 
 export type ThreadActionMenuId =
   | "find"
+  | "open-in-split-right"
+  | "open-in-new-tab"
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
@@ -100,6 +103,8 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  /** Desktop sidebar threads offer direct split-right and new-tab opening. */
+  readonly canSplit?: boolean;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -133,6 +138,8 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "open-in-split-right",
+    "open-in-new-tab",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -162,6 +169,20 @@ export function buildThreadActionMenuItems(
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
+      : []),
+    ...(state.canSplit
+      ? [
+          {
+            id: "open-in-split-right" as const,
+            label: splitWorkbenchText("Open in split right"),
+            icon: "columns-2",
+          },
+          {
+            id: "open-in-new-tab" as const,
+            label: splitWorkbenchText("Open in new tab"),
+            icon: "plus",
+          },
+        ]
       : []),
     ...(state.branch
       ? [

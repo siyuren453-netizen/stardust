@@ -50,14 +50,14 @@ describe("sidebar brand", () => {
         expect(link).not.toBeNull();
         // The accessible name uses the same product brand as the visible label.
         expect(link!.getAttribute("aria-label")).toBe(
-          locale === "zh-CN" ? "星尘首页" : "Stardust home",
+          locale === "zh-CN" ? "微光首页" : "Stardust home",
         );
         expect(link!.querySelector("[data-stardust-mark]")).not.toBeNull();
         const label = link!.querySelector<HTMLElement>("[data-stardust-label]");
         expect(label).not.toBeNull();
         expect(getComputedStyle(label!).display === "none").toBe(mode === "narrow");
         if (mode === "expanded") {
-          expect(label!.textContent).toBe(locale === "zh-CN" ? "星尘" : "Stardust");
+          expect(label!.textContent).toBe(locale === "zh-CN" ? "微光" : "Stardust");
           expect(link!.textContent).not.toContain("T3");
         }
         // Static: nothing in the brand animates.

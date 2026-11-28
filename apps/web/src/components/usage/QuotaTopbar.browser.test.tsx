@@ -151,9 +151,7 @@ describe("quota topbar interactions", () => {
     using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
-    await expect
-      .element(screen.getByRole("button", { name: "Quota", exact: true }))
-      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Quota", exact: true })).toBeVisible();
     expect(screen.container.querySelectorAll("[data-quota-id] [data-compact]").length).toBe(3);
     await screen.getByRole("button", { name: "View quotas" }).click();
     await page.getByRole("button", { name: "Customize", exact: true }).click();
@@ -162,9 +160,7 @@ describe("quota topbar interactions", () => {
       .getByRole("button", { name: "5h · 72%", exact: true });
     await shortWindow.click();
     await expect.element(shortWindow).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(screen.getByRole("button", { name: "Quota", exact: true }))
-      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Quota", exact: true })).toBeVisible();
     expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("5h");
     expect(screen.container.querySelector('[data-quota-id="1"]')?.textContent).toContain("wk");
   });
@@ -236,7 +232,9 @@ describe("quota topbar interactions", () => {
       .getByRole("button", { name: "5h · 72%", exact: true });
     await shortWindow.click();
     await expect.element(shortWindow).toHaveAttribute("aria-pressed", "true");
-    expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("72%");
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("72%"),
+    );
     await page.getByRole("button", { name: "Move up Claude · 1" }).click();
     expect(
       [...screen.container.querySelectorAll("[data-quota-id]")].map((e) =>
@@ -565,14 +563,72 @@ it("opens the Codex pool from the two-window chip and keeps the narrow quota ent
     screen.container.querySelectorAll(`[data-quota-id="${CODEX_QUOTA_POOL_ID}"]`),
   ).toHaveLength(1);
   await pool.click();
+  await expect.element(screen.getByText("72%").first()).toBeVisible();
+  const toggle = page.getByRole("button", { name: "Show 2 accounts", exact: true });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).not.toBeInTheDocument();
+  await toggle.click();
   await expect.element(screen.getByText("Primary account", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Standby account", { exact: true })).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText("Standby account", { exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Hide 2 accounts", exact: true }).click();
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await screen.rerender(view(320));
   await expect.element(pool).toBeVisible();
   await screen.getByRole("button", { name: "View quotas" }).click();
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Show 2 accounts", exact: true }).click();
   await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Codex smart account pool", exact: true }).click();
   await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
+});
+
+it("shows Antigravity Gemini quota instead of exhausted third-party shared quota in the topbar", async () => {
+  using _theme = quotaTheme(null);
+  await page.viewport(1440, 900);
+  const agyAccount: QuotaAccount = {
+    ...accounts[2]!,
+    id: "agy",
+    label: "Antigravity",
+    title: "Antigravity",
+    driver: ProviderDriverKind.make("antigravity"),
+    limits: {
+      checkedAt: new Date(now).toISOString(),
+      windows: [
+        {
+          id: "3p-weekly",
+          kind: "weekly",
+          label: "Claude & GPT (shared) · Weekly",
+          usedPercent: 100,
+          windowDurationMins: 10080,
+          resetsAt: new Date(now + 86400000).toISOString(),
+        },
+        {
+          id: "gemini-5h",
+          kind: "session",
+          label: "Gemini · 5-hour",
+          usedPercent: 1,
+          windowDurationMins: 300,
+          resetsAt: new Date(now + 3600000).toISOString(),
+        },
+        {
+          id: "gemini-weekly",
+          kind: "weekly",
+          label: "Gemini · Weekly",
+          usedPercent: 19,
+          windowDurationMins: 10080,
+          resetsAt: new Date(now + 2 * 86400000).toISOString(),
+        },
+      ],
+    },
+  };
+  await using screen = await render(<Harness fresh={[agyAccount, accounts[1]!]} />);
+  const agyChip = screen.container.querySelector('[data-quota-id="agy"]')!;
+  expect(agyChip.textContent).toContain("81%");
+  expect(agyChip.textContent).toContain("Gemini · wk");
+  expect(agyChip.textContent).not.toContain("Claude/GPT");
+  expect(agyChip.hasAttribute("data-critical")).toBe(false);
 });

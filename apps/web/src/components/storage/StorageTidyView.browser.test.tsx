@@ -54,7 +54,7 @@ function props(over: Partial<StorageTidyViewProps> = {}): StorageTidyViewProps {
   };
 }
 const MOLE_ATTRIBUTION =
-  "系统缓存清单来自开源工具 Mole（tw93/Mole，GPL-3.0）的预览结果，由星尘执行并支持撤销。本功能与 Mole 项目无隶属关系。";
+  "系统缓存清单来自开源工具 Mole（tw93/Mole，GPL-3.0）的预览结果，由微光执行并支持撤销。本功能与 Mole 项目无隶属关系。";
 const FIXED_RULES = "删除由固定规则决定，不由 AI 模型决定。";
 
 function Frame({ children }: { children: ReactNode }) {

@@ -78,6 +78,7 @@ import { useGT, useMessages } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import {
   AlertTriangleIcon,
+  ChevronRightIcon,
   ClockIcon,
   ExternalLinkIcon,
   RotateCcwIcon,
@@ -396,10 +397,13 @@ function ResetCreditMicroTag({
   const expiryDate =
     nextExpiresAt && Number.isFinite(Date.parse(nextExpiresAt)) ? resetExpiry(nextExpiresAt) : null;
   const tooltipCopy = expiryDate
-    ? t("{count} reset credits available (earliest expiry {date}). Click row to refill quota early.", {
-        count,
-        date: expiryDate,
-      })
+    ? t(
+        "{count} reset credits available (earliest expiry {date}). Click row to refill quota early.",
+        {
+          count,
+          date: expiryDate,
+        },
+      )
     : t("{count} reset credits available. Click row to refill quota early.", { count });
   return (
     <Tooltip>
@@ -529,7 +533,12 @@ function AccountLimitRowButton({
             }
           />
         </span>
-        <span className={cn("w-9 shrink-0 text-right text-xs font-semibold tabular-nums", TONE_TEXT_CLASS[tone])}>
+        <span
+          className={cn(
+            "w-9 shrink-0 text-right text-xs font-semibold tabular-nums",
+            TONE_TEXT_CLASS[tone],
+          )}
+        >
           {remaining}%
         </span>
         {showResetColumn ? (
@@ -572,8 +581,7 @@ function UnavailableAccountRow({
   });
   const reasonLabel = t(reason.key);
   const tooltipDetail =
-    resetHint ??
-    (reason.rawDetail ? t("Details: {reason}", { reason: reason.rawDetail }) : null);
+    resetHint ?? (reason.rawDetail ? t("Details: {reason}", { reason: reason.rawDetail }) : null);
   const reasonNode = (
     <span
       className={cn(
@@ -610,13 +618,7 @@ function UnavailableAccountRow({
   );
 }
 
-function PoolBar({
-  pool,
-  now,
-}: {
-  readonly pool: LimitPoolWindow;
-  readonly now: number;
-}) {
+function PoolBar({ pool, now }: { readonly pool: LimitPoolWindow; readonly now: number }) {
   const { t } = useQuotaPanelText();
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
   const { active, unavailable } = partitionWindowRows(pool);
@@ -701,6 +703,8 @@ function PoolWindowCard({
   readonly windowIndex?: number;
 }) {
   const { locale, t } = useQuotaPanelText();
+  const segmentPopover = use(SegmentPopoverContext);
+  const [accountsExpanded, setAccountsExpanded] = useState(false);
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const earliestReset = nextRefill ?? pool.resets.find((reset) => reset.at > now);
   // Keep the pace tick aligned with the same reset clock shown in the top-right countdown.
@@ -721,7 +725,9 @@ function PoolWindowCard({
   const tone = stale ? "unavailable" : quotaRemainingTone(pool.remainingPercent);
   const titleText = quotaWindowDisplayTitle(pool, label, locale, t);
   const resetDuration = earliestReset ? formatQuotaDuration(earliestReset.at - now, t) : null;
-  const resetHeaderCopy = resetDuration ? t("Resets in {duration}", { duration: resetDuration }) : null;
+  const resetHeaderCopy = resetDuration
+    ? t("Resets in {duration}", { duration: resetDuration })
+    : null;
   const refillDuration = nextRefill ? formatQuotaDuration(nextRefill.at - now, t) : null;
   const showRefillSummary =
     !stale &&
@@ -745,8 +751,9 @@ function PoolWindowCard({
           restore: nextRefill.restoresPercent,
         })
       : null;
-  const { unavailable } = partitionWindowRows(pool);
-  const showAccountRows = pool.columns.length > 1 || unavailable.length > 0;
+  const { active, unavailable } = partitionWindowRows(pool);
+  const accountCount = active.length + unavailable.length;
+  const showAccountRows = (pool.columns.length > 1 || unavailable.length > 0) && accountCount > 0;
   const cardDelay = `${Math.min(windowIndex, 7) * 45}ms`;
 
   return (
@@ -876,7 +883,38 @@ function PoolWindowCard({
         </p>
       ) : null}
 
-      {showAccountRows ? <PoolBar pool={pool} now={now} /> : null}
+      {showAccountRows ? (
+        <div className="flex flex-col gap-1.5">
+          <button
+            type="button"
+            data-quota-accounts-toggle=""
+            aria-expanded={accountsExpanded}
+            onClick={() => {
+              if (accountsExpanded) segmentPopover?.close();
+              setAccountsExpanded((current) => !current);
+            }}
+            className="-ms-1.5 inline-flex min-h-7 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent/65 hover:text-foreground active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-9 motion-reduce:transition-colors motion-reduce:active:scale-100"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none",
+                accountsExpanded && "rotate-90",
+              )}
+            />
+            <span>
+              {accountsExpanded
+                ? accountCount === 1
+                  ? t("Hide 1 account")
+                  : t("Hide {count} accounts", { count: accountCount })
+                : accountCount === 1
+                  ? t("Show 1 account")
+                  : t("Show {count} accounts", { count: accountCount })}
+            </span>
+          </button>
+          {accountsExpanded ? <PoolBar pool={pool} now={now} /> : null}
+        </div>
+      ) : null}
       {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
     </div>
   );
@@ -1335,6 +1373,7 @@ function PoolSection({
   const uiText = useUiText();
   const { t } = useQuotaPanelText();
   const apple = useAppleMaterialTheme();
+  const [unavailableExpanded, setUnavailableExpanded] = useState(false);
   const label = title;
   const driverLabel = providerClients.get(pool.driver)?.label ?? String(pool.driver);
   const fullLabel =
@@ -1461,7 +1500,9 @@ function PoolSection({
           </TooltipPopup>
         </Tooltip>
         {windows.length > 0 && !poolStale ? (
-          <span className={cn("ml-auto rounded-full px-2 py-0.5 text-2xs font-medium", stateBadgeClass)}>
+          <span
+            className={cn("ml-auto rounded-full px-2 py-0.5 text-2xs font-medium", stateBadgeClass)}
+          >
             {copy(quotaStateText[state])}
           </span>
         ) : null}
@@ -1499,25 +1540,55 @@ function PoolSection({
       {unavailableAccounts.length > 0 ? (
         <div
           className={cn(
-            "quota-account-list min-w-0",
+            "flex min-w-0 flex-col gap-1.5",
             windows.length > 0 && "border-t border-border/50 pt-3",
           )}
           role="group"
           aria-label={t("Unavailable accounts")}
         >
-          {unavailableAccounts.map((account, index) => (
-            <UnavailableAccountRow
-              key={account.key}
-              displayName={account.displayName}
-              email={account.email}
-              plan={account.plan}
-              driverLabel={driverLabel}
-              fallbackKey={account.key}
-              reason={account.reason}
-              index={index}
-              t={t}
-            />
-          ))}
+          {windows.length > 0 ? (
+            <button
+              type="button"
+              data-quota-unavailable-toggle=""
+              aria-expanded={unavailableExpanded}
+              onClick={() => setUnavailableExpanded((current) => !current)}
+              className="-ms-1.5 inline-flex min-h-7 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent/65 hover:text-foreground active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-9 motion-reduce:transition-colors motion-reduce:active:scale-100"
+            >
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none",
+                  unavailableExpanded && "rotate-90",
+                )}
+              />
+              <span>
+                {unavailableExpanded
+                  ? unavailableAccounts.length === 1
+                    ? t("Hide 1 unavailable account")
+                    : t("Hide {count} unavailable accounts", { count: unavailableAccounts.length })
+                  : unavailableAccounts.length === 1
+                    ? t("Show 1 unavailable account")
+                    : t("Show {count} unavailable accounts", { count: unavailableAccounts.length })}
+              </span>
+            </button>
+          ) : null}
+          {windows.length === 0 || unavailableExpanded ? (
+            <div className="quota-account-list min-w-0">
+              {unavailableAccounts.map((account, index) => (
+                <UnavailableAccountRow
+                  key={account.key}
+                  displayName={account.displayName}
+                  email={account.email}
+                  plan={account.plan}
+                  driverLabel={driverLabel}
+                  fallbackKey={account.key}
+                  reason={account.reason}
+                  index={index}
+                  t={t}
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -2187,7 +2258,10 @@ export function UsageLimitsPooled({
       ) : null}
       <div
         data-usage-limit-grid
-        className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2"
+        className={cn(
+          "grid grid-cols-1 items-start gap-4",
+          pools.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2",
+        )}
         data-highlighted={highlighted ?? undefined}
       >
         <SegmentPopoverContext value={segmentPopover}>
@@ -2257,7 +2331,7 @@ export function UsageLimitsPooled({
         {missing.filter((driver) => driver !== "cursor").length ? (
           <div
             data-usage-no-reading
-            className="usage-limit-missing col-span-full rounded-xl border border-border bg-card px-4 py-3 text-xs text-muted-foreground"
+            className="usage-limit-missing col-span-full rounded-lg border border-border/50 bg-card/50 px-3.5 py-2 text-xs text-muted-foreground"
           >
             {uiText("No quota reported by {names}. Usage is still available.", {
               names: missing

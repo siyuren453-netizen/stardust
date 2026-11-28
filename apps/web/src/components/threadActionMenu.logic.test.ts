@@ -88,4 +88,18 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it("includes split and tab open actions when canSplit is enabled even without operate scope", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canSplit: true,
+    });
+    const splitRight = items.find((item) => item.id === "open-in-split-right");
+    const newTab = items.find((item) => item.id === "open-in-new-tab");
+    expect(splitRight).toBeDefined();
+    expect(newTab).toBeDefined();
+    expect(splitRight?.disabled).not.toBe(true);
+    expect(newTab?.disabled).not.toBe(true);
+  });
 });

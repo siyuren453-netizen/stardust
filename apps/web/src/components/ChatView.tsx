@@ -167,7 +167,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { BackgroundThreadContext, SplitManagedHeaderContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -493,7 +493,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       assistantConversation?: never;
       forceExpandedMobileComposer?: boolean;
-      embedded?: never;
+      embedded?: "split";
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -1839,6 +1839,7 @@ export default function ChatView(props: ChatViewProps) {
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
+  const splitManagedHeader = use(SplitManagedHeaderContext);
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
     DEFAULT_RESOLVED_KEYBINDINGS;
@@ -3780,7 +3781,9 @@ export default function ChatView(props: ChatViewProps) {
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {!embedded && (rightPanelControlsAtRoot || (splitManagedHeader && !rightPanelControlsInPanel))
+        ? panelLayoutControls
+        : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3791,14 +3794,16 @@ export default function ChatView(props: ChatViewProps) {
         style={
           {
             "--chat-header-height":
-              embedded || assistantConversation ? "0px" : "var(--workspace-topbar-height)",
+              embedded || assistantConversation || splitManagedHeader
+                ? "0px"
+                : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {assistantConversation?.header}
-        {embedded || assistantConversation ? null : (
+        {embedded || assistantConversation || splitManagedHeader ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header

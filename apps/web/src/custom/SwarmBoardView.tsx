@@ -3,23 +3,28 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   LayersIcon,
+  LayoutDashboardIcon,
+  ListIcon,
   MessageSquareTextIcon,
   RefreshCwIcon,
   TargetIcon,
   UsersIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
+import { toastManager } from "../components/ui/toast";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { cn } from "../lib/utils";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import { readPreparedConnection } from "../state/session";
 import { overviewText, useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import { useSwarmNativeText } from "./i18n/swarmNativeText";
 import { formatCompactRelativeTime } from "./panoramicDashboard.logic";
 
 export interface SwarmBoardGoalData {
@@ -81,6 +86,8 @@ export interface SwarmBoardSummaryData {
   };
   readonly truncatedBoard: boolean;
   readonly hasPlan: boolean;
+  readonly rootKey?: string;
+  readonly nativeAvailable?: boolean;
 }
 
 export interface SwarmBoardsPayload {
@@ -93,13 +100,13 @@ export type FetchSwarmBoardsResult =
   | { readonly ok: false; readonly error: string };
 
 const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
+const SWARM_NATIVE_ENDPOINT = "/api/custom/swarm-native";
 const LONG_MESSAGE_THRESHOLD = 360;
 
-async function resolveSwarmBoardsEndpointAndInit(
-  query: string,
+async function resolveCustomEndpointAndInit(
+  pathname: string,
   environmentId?: EnvironmentId | null,
 ): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const pathname = `${SWARM_BOARDS_ENDPOINT}${query}`;
   const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
   const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
 
@@ -150,7 +157,10 @@ export async function fetchSwarmBoards(input?: {
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
-    const { url, init } = await resolveSwarmBoardsEndpointAndInit(query, input?.environmentId);
+    const { url, init } = await resolveCustomEndpointAndInit(
+      `${SWARM_BOARDS_ENDPOINT}${query}`,
+      input?.environmentId,
+    );
     const response = await fetch(url, {
       ...init,
       method: "GET",
@@ -177,6 +187,233 @@ export async function fetchSwarmBoards(input?: {
       error: error instanceof Error ? error.message : overviewText("Network error"),
     };
   }
+}
+
+export type OpenSwarmNativeBoardResult =
+  | { readonly ok: true; readonly src: string }
+  | { readonly ok: false; readonly error: string };
+
+export async function openSwarmNativeBoard(input: {
+  readonly rootKey: string;
+  readonly conversationId: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<OpenSwarmNativeBoardResult> {
+  const signal = input.signal !== undefined ? { signal: input.signal } : {};
+  try {
+    const { url, init } = await resolveCustomEndpointAndInit(
+      `${SWARM_NATIVE_ENDPOINT}/ticket`,
+      input.environmentId,
+    );
+    const response = await fetch(url, { ...init, method: "POST", ...signal });
+    const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const ticket = typeof raw?.ticket === "string" ? raw.ticket : null;
+    if (!response.ok || !ticket) {
+      return {
+        ok: false,
+        error: typeof raw?.error === "string" ? raw.error : `HTTP ${response.status}`,
+      };
+    }
+
+    const frameUrl = new URL(
+      `${SWARM_NATIVE_ENDPOINT}/${encodeURIComponent(input.rootKey)}/`,
+      new URL(url, window.location.href),
+    );
+    // Starts the native sidecar and proves the whole chain answers before the iframe points at it.
+    const probeUrl = new URL("api/swarm", frameUrl);
+    probeUrl.search = new URLSearchParams({
+      conversationId: input.conversationId,
+      omitRaw: "1",
+      tail: "1",
+      token: ticket,
+    }).toString();
+    const probe = await fetch(probeUrl, { credentials: "omit", ...signal });
+    if (!probe.ok) {
+      return { ok: false, error: `HTTP ${probe.status}` };
+    }
+
+    frameUrl.search = new URLSearchParams({
+      conversationId: input.conversationId,
+      token: ticket,
+    }).toString();
+    return { ok: true, src: frameUrl.toString() };
+  } catch (error) {
+    if (input.signal?.aborted) return { ok: false, error: "aborted" };
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : overviewText("Network error"),
+    };
+  }
+}
+
+const NATIVE_THEME_TOKENS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  ["--background", ["--background"]],
+  ["--foreground", ["--contrast-foreground", "--foreground"]],
+  ["--card", ["--card"]],
+  ["--secondary", ["--secondary"]],
+  ["--secondary-foreground", ["--secondary-foreground"]],
+  ["--muted", ["--muted"]],
+  ["--muted-foreground", ["--contrast-muted-foreground", "--muted-foreground"]],
+  ["--placeholder", ["--placeholder", "--muted-foreground"]],
+  ["--border", ["--contrast-border", "--border"]],
+  ["--card-border", ["--contrast-border", "--border"]],
+  ["--primary", ["--primary"]],
+  ["--primary-foreground", ["--primary-foreground"]],
+  ["--error", ["--destructive"]],
+];
+const NATIVE_FONT_TOKENS: ReadonlyArray<readonly [string, string]> = [
+  ["--font-family", "--font-sans"],
+  ["--editor-font-family", "--font-mono"],
+];
+
+function readFirstVariable(styles: CSSStyleDeclaration, names: ReadonlyArray<string>) {
+  for (const name of names) {
+    const value = styles.getPropertyValue(name).trim();
+    if (value.length > 0) return value;
+  }
+  return null;
+}
+
+// The native board derives light/dark from rgb() channels, so oklch and color-mix tokens are
+// resolved to sRGB by painting them once.
+function toRgbColor(value: string, context: CanvasRenderingContext2D): string | null {
+  if (!CSS.supports("color", value)) return null;
+  context.clearRect(0, 0, 1, 1);
+  context.fillStyle = value;
+  context.fillRect(0, 0, 1, 1);
+  const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
+  return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+}
+
+export function collectSwarmNativeTheme(): {
+  readonly theme: "dark" | "light";
+  readonly cssVariables: Record<string, string>;
+} {
+  const root = document.documentElement;
+  const styles = getComputedStyle(root);
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  const cssVariables: Record<string, string> = {};
+  for (const [target, sources] of NATIVE_THEME_TOKENS) {
+    const value = readFirstVariable(styles, sources);
+    const color = value && context ? toRgbColor(value, context) : value;
+    if (color) cssVariables[target] = color;
+  }
+  for (const [target, source] of NATIVE_FONT_TOKENS) {
+    const value = readFirstVariable(styles, [source]);
+    if (value) cssVariables[target] = value;
+  }
+  return { theme: root.classList.contains("dark") ? "dark" : "light", cssVariables };
+}
+
+function isToggleConversationMessage(
+  data: unknown,
+): data is { readonly type: string; readonly conversationId: string } {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "type" in data &&
+    data.type === "glimmer-swarm-toggle-conversation" &&
+    "conversationId" in data &&
+    typeof data.conversationId === "string" &&
+    data.conversationId.length > 0
+  );
+}
+
+function SwarmNativeFrame({
+  rootKey,
+  conversationId,
+  onFailed,
+  onOpenConversation,
+}: {
+  readonly rootKey: string;
+  readonly conversationId: string;
+  readonly onFailed: (message: string) => void;
+  readonly onOpenConversation: (conversationId: string) => void;
+}) {
+  const tn = useSwarmNativeText();
+  const [src, setSrc] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const reportFailure = useEffectEvent((message: string) => onFailed(message));
+  const openConversation = useEffectEvent((id: string) => onOpenConversation(id));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches a short-lived server ticket and warms the native sidecar before pointing the iframe at it
+  useEffect(() => {
+    const controller = new AbortController();
+    void openSwarmNativeBoard({ rootKey, conversationId, signal: controller.signal }).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        if (result.ok) setSrc(result.src);
+        else reportFailure(result.error);
+      },
+    );
+    return () => controller.abort();
+  }, [rootKey, conversationId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors host theme tokens into the native board iframe document whenever the app theme or skin changes
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    if (!src || !iframe) return;
+    // The sandboxed frame has an opaque origin, so only "*" reaches it; theme tokens are not secret.
+    const post = () => {
+      iframe.contentWindow?.postMessage(
+        { type: "theme-change", payload: collectSwarmNativeTheme() },
+        "*",
+      );
+    };
+    let frameId: number | undefined;
+    const schedule = () => {
+      if (frameId !== undefined) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = undefined;
+        post();
+      });
+    };
+    const rootObserver = new MutationObserver(schedule);
+    rootObserver.observe(document.documentElement, { attributes: true });
+    const headObserver = new MutationObserver(schedule);
+    headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
+    iframe.addEventListener("load", post);
+    return () => {
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+      rootObserver.disconnect();
+      headObserver.disconnect();
+      iframe.removeEventListener("load", post);
+    };
+  }, [src]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for conversation-open requests posted by the native board iframe
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      if (isToggleConversationMessage(event.data)) openConversation(event.data.conversationId);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  if (!src) {
+    return (
+      <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+        <RefreshCwIcon className="size-3.5 animate-spin" />
+        <span>{tn("Starting native board")}</span>
+      </div>
+    );
+  }
+  return (
+    <iframe
+      ref={iframeRef}
+      src={src}
+      title={tn("Native board title")}
+      allow="clipboard-read; clipboard-write"
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
+      referrerPolicy="no-referrer"
+      className="block min-h-0 w-full flex-1 border-0 bg-transparent"
+    />
+  );
 }
 
 function memberPhaseBadge(member: SwarmBoardMemberData): {
@@ -230,7 +467,14 @@ export function SwarmBoardView({
   readonly nowMs: number;
 }) {
   const { t, locale } = useOverviewText();
+  const tn = useSwarmNativeText();
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
+  const [preferClassic, setPreferClassic] = useState(false);
+  const [nativeFailure, setNativeFailure] = useState<{
+    readonly key: string;
+    readonly message: string;
+  } | null>(null);
+  const [nativeAttempt, setNativeAttempt] = useState(0);
   const [showKilledMembers, setShowKilledMembers] = useState(false);
   const [messageFilter, setMessageFilter] = useState("");
   const [newestFirst, setNewestFirst] = useState(true);
@@ -239,6 +483,37 @@ export function SwarmBoardView({
   const boards = payload?.boards ?? [];
   const activeBoard =
     boards.find((board) => board.swarmId === selectedSwarmId) ?? boards[0] ?? null;
+  const nativeRootKey =
+    activeBoard?.nativeAvailable === true && activeBoard.rootKey ? activeBoard.rootKey : null;
+  const nativeKey =
+    activeBoard && nativeRootKey ? `${nativeRootKey}:${activeBoard.conversationId}` : null;
+  const nativeFailed = nativeKey !== null && nativeFailure?.key === nativeKey;
+  const showNative = nativeKey !== null && !preferClassic && !nativeFailed;
+  const showBoardList = !showNative || boards.length > 1;
+
+  const handleNativeFailed = (message: string) => {
+    if (nativeKey !== null) setNativeFailure({ key: nativeKey, message });
+  };
+  const handleRetryNative = () => {
+    setNativeFailure(null);
+    setPreferClassic(false);
+    setNativeAttempt((attempt) => attempt + 1);
+  };
+  const handleOpenNativeConversation = (conversationId: string) => {
+    void writeTextToClipboard(conversationId)
+      .catch(() => false)
+      .then((copied) => {
+        toastManager.add(
+          copied
+            ? {
+                type: "success",
+                title: tn("Conversation ID copied"),
+                description: tn("Conversation ID copied hint"),
+              }
+            : { type: "error", title: tn("Conversation ID copy failed") },
+        );
+      });
+  };
 
   const taskDescById = new Map(
     (activeBoard?.tasks ?? []).map((task) => [task.id, task.description] as const),
@@ -274,7 +549,10 @@ export function SwarmBoardView({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Control strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-4 py-2">
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          {showNative && !showBoardList && activeBoard ? (
+            <span className="truncate font-medium text-foreground">{activeBoard.title}</span>
+          ) : null}
           {payload?.scannedAt ? (
             <span className="tabular-nums">
               {t("Last scanned {time}", {
@@ -301,12 +579,42 @@ export function SwarmBoardView({
               onCheckedChange={onAutoRefreshChange}
             />
           </div>
-          <Button size="xs" variant="outline" disabled={loading} onClick={onRefresh}>
+          {nativeKey !== null && !nativeFailed ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => setPreferClassic((prev) => !prev)}
+            >
+              {showNative ? <ListIcon /> : <LayoutDashboardIcon />}
+              <span>{showNative ? tn("Classic view") : tn("Native board")}</span>
+            </Button>
+          ) : null}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={loading}
+            onClick={() => {
+              if (showNative) setNativeAttempt((attempt) => attempt + 1);
+              onRefresh();
+            }}
+          >
             <RefreshCwIcon />
             <span>{loading ? t("Swarm refreshing") : t("Swarm refresh")}</span>
           </Button>
         </div>
       </div>
+
+      {nativeFailed ? (
+        <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+          <p className="min-w-0 truncate">
+            {tn("Native board failed")}
+            {nativeFailure?.message ? ` (${nativeFailure.message})` : null}
+          </p>
+          <Button size="xs" variant="outline" onClick={handleRetryNative}>
+            {tn("Retry native board")}
+          </Button>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="m-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
@@ -331,65 +639,81 @@ export function SwarmBoardView({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           {/* Swarm room selector */}
-          <aside className="flex shrink-0 flex-col border-b border-border/60 bg-card/30 lg:w-64 lg:border-r lg:border-b-0">
-            <div className="flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground">
-              <span>{t("Swarm boards list")}</span>
-              <Badge size="sm" variant="secondary">
-                {boards.length}
-              </Badge>
-            </div>
-            <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto">
-              {boards.map((board) => {
-                const selected = board.swarmId === activeBoard?.swarmId;
-                return (
-                  <button
-                    key={board.swarmId}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSwarmId(board.swarmId);
-                      setMessageFilter("");
-                    }}
-                    className={cn(
-                      "flex min-w-52 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0",
-                      selected
-                        ? "border-border bg-accent/65 text-foreground"
-                        : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-foreground">
-                        {board.title}
-                      </span>
-                      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                        {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 text-2xs tabular-nums text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "size-1.5 rounded-full",
-                            board.counts.runningMembers > 0
-                              ? "bg-success"
-                              : board.counts.activeMembers > 0
-                                ? "bg-info"
-                                : "bg-muted-foreground/45",
-                          )}
-                        />
-                        {t("{count} active", { count: board.counts.activeMembers })}
-                      </span>
-                      <span>·</span>
-                      <span>{t("{count} messages", { count: board.counts.messageCount })}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+          {showBoardList ? (
+            <aside
+              className={cn(
+                "flex shrink-0 flex-col border-b border-border/60 bg-card/30 lg:border-r lg:border-b-0",
+                showNative ? "lg:w-56" : "lg:w-64",
+              )}
+            >
+              <div className="flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground">
+                <span>{t("Swarm boards list")}</span>
+                <Badge size="sm" variant="secondary">
+                  {boards.length}
+                </Badge>
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto">
+                {boards.map((board) => {
+                  const selected = board.swarmId === activeBoard?.swarmId;
+                  return (
+                    <button
+                      key={board.swarmId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSwarmId(board.swarmId);
+                        setMessageFilter("");
+                      }}
+                      className={cn(
+                        "flex min-w-52 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0",
+                        selected
+                          ? "border-border bg-accent/65 text-foreground"
+                          : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-medium text-foreground">
+                          {board.title}
+                        </span>
+                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                          {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-2xs tabular-nums text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              board.counts.runningMembers > 0
+                                ? "bg-success"
+                                : board.counts.activeMembers > 0
+                                  ? "bg-info"
+                                  : "bg-muted-foreground/45",
+                            )}
+                          />
+                          {t("{count} active", { count: board.counts.activeMembers })}
+                        </span>
+                        <span>·</span>
+                        <span>{t("{count} messages", { count: board.counts.messageCount })}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+          ) : null}
 
-          {/* Active swarm detail */}
-          {activeBoard ? (
+          {showNative && activeBoard && nativeRootKey ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <SwarmNativeFrame
+                key={`${nativeKey}:${nativeAttempt}`}
+                rootKey={nativeRootKey}
+                conversationId={activeBoard.conversationId}
+                onFailed={handleNativeFailed}
+                onOpenConversation={handleOpenNativeConversation}
+              />
+            </div>
+          ) : activeBoard ? (
             <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
               <div className="mx-auto flex max-w-6xl flex-col gap-4">
                 {/* Goal Banner */}

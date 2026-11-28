@@ -3,30 +3,54 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { splitWorkbenchText } from "./i18n/splitWorkbenchText";
 import { resolveSemanticEdgeGlowTone, type SemanticEdgeGlowThreadInput } from "./SemanticEdgeGlow";
+import { findSplitBranch } from "./splitTree";
 import {
   __resetSplitWorkbenchForTests,
-  clearSecondaryPane,
+  activatePaneTab,
+  clearActivePaneTab,
+  closeAnyPane,
+  closeOtherPaneTabs,
+  closePaneTab,
   closeSecondaryPane,
   closeSplitWorkbench,
+  closeTabsToRight,
+  DEFAULT_SPLIT_RATIO,
   DEFAULT_SPLIT_WORKBENCH_STATE,
+  dockSplitPane,
+  dockThreadIntoSplitPane,
+  focusAdjacentSplitPane,
+  getActivePaneTab,
+  getAllOpenSplitTargets,
+  getPaneTabGroup,
   getSecondarySlotCount,
+  getSplitPaneCount,
   getSplitWorkbenchSnapshot,
   getTotalPaneCount,
   getVisibleSecondaryPanes,
+  isSplitWorkbenchChromeVisible,
+  MAX_SPLIT_PANES,
+  MAX_SPLIT_RATIO,
+  MIN_SPLIT_RATIO,
+  moveTabToPane,
   OPEN_IN_SPLIT_EVENT_NAME,
   openInSplitPane,
-  promoteSecondaryPaneToPrimary,
-  reopenSplitWorkbench,
+  openTabInPane,
+  openThreadFromSidebar,
+  PRIMARY_PANE_ID,
   reloadSplitWorkbenchFromStorage,
+  reopenSplitWorkbench,
+  reorderPaneTab,
+  resetSplitBranchRatio,
   restoreSplitLayout,
   setActiveSplitPane,
   setEdgeGlowEnabled,
   setShowCrossModelFooter,
+  setSplitBranchRatio,
   setSplitLayout,
-  setSplitPercent,
   SPLIT_WORKBENCH_STORAGE_KEY,
+  splitPane,
   subscribeSplitWorkbench,
-  swapSecondaryPanes,
+  syncPrimaryRouteTarget,
   toggleMaximizePane,
 } from "./splitWorkbench";
 
@@ -101,9 +125,63 @@ describe("splitWorkbench", () => {
     expect(getSecondarySlotCount("single")).toBe(0);
     expect(getSecondarySlotCount("two-col")).toBe(1);
     expect(getSecondarySlotCount("two-row")).toBe(1);
+    expect(getSecondarySlotCount("three-col")).toBe(2);
     expect(getSecondarySlotCount("three-pane")).toBe(2);
     expect(getSecondarySlotCount("grid-2x2")).toBe(3);
     expect(getTotalPaneCount("grid-2x2")).toBe(4);
+    expect(getSplitPaneCount(snapshot)).toBe(1);
+  });
+
+  it("migrates legacy v1 localStorage payloads smoothly into recursive split trees", () => {
+    localStorage.setItem(
+      SPLIT_WORKBENCH_STORAGE_KEY,
+      JSON.stringify({
+        layout: "three-pane",
+        lastSplitLayout: "three-pane",
+        splitPercent: { columns: 62, rows: 35 },
+        secondaryPanes: [
+          { id: "pane-1", target: { environmentId: "env-a", threadId: "t-1", title: "会话 A" } },
+          { id: "pane-2", target: { environmentId: "env-a", threadId: "t-2", title: "会话 B" } },
+          { id: "pane-3", target: null },
+        ],
+        activePaneId: "pane-2",
+        maximizedPane: null,
+        edgeGlowEnabled: false,
+        showCrossModelFooter: true,
+      }),
+    );
+
+    const migrated = reloadSplitWorkbenchFromStorage();
+    expect(migrated.layout).toBe("three-pane");
+    expect(getSplitPaneCount(migrated)).toBe(3);
+    expect(findSplitBranch(migrated.tree, "split-1")?.ratio).toBeCloseTo(0.62, 3);
+    expect(findSplitBranch(migrated.tree, "split-2")?.ratio).toBeCloseTo(0.35, 3);
+    expect(migrated.splitPercent).toEqual({ columns: 62, rows: 35 });
+    expect(migrated.activePaneId).toBe("pane-2");
+    expect(migrated.edgeGlowEnabled).toBe(false);
+    expect(getVisibleSecondaryPanes(migrated).map((slot) => slot.target?.threadId)).toEqual([
+      "t-1",
+      "t-2",
+    ]);
+
+    // Legacy single state with lastSplitLayout restores cleanly on reopen.
+    localStorage.setItem(
+      SPLIT_WORKBENCH_STORAGE_KEY,
+      JSON.stringify({
+        layout: "single",
+        lastSplitLayout: "two-row",
+        splitPercent: { columns: 50, rows: 72 },
+        secondaryPanes: [
+          { id: "pane-1", target: { environmentId: "env-b", threadId: "t-9", title: "恢复会话" } },
+        ],
+      }),
+    );
+    const closedLegacy = reloadSplitWorkbenchFromStorage();
+    expect(closedLegacy.layout).toBe("single");
+    const reopened = reopenSplitWorkbench();
+    expect(reopened.layout).toBe("two-row");
+    expect(findSplitBranch(reopened.tree, "split-1")?.ratio).toBeCloseTo(0.72, 3);
+    expect(getVisibleSecondaryPanes(reopened)[0]?.target?.threadId).toBe("t-9");
   });
 
   it("persists state and reloads via reloadSplitWorkbenchFromStorage", () => {
@@ -193,7 +271,51 @@ describe("splitWorkbench", () => {
     expect(replaced.secondaryPanes[1]?.target?.threadId).toBe("thread-c");
   });
 
-  it("steps down layout and compacts surviving panes when closing secondary panes", () => {
+  it("supports recursive splitting up to 6 panes, parent collapse on close, and independent branch ratios", () => {
+    const s1 = splitPane(PRIMARY_PANE_ID, "horizontal", {
+      environmentId: "env-1",
+      threadId: "t-1",
+      title: "1",
+    });
+    expect(s1.layout).toBe("two-col");
+    expect(s1.activePaneId).toBe("pane-1");
+
+    const s2 = splitPane("pane-1", "vertical", {
+      environmentId: "env-1",
+      threadId: "t-2",
+      title: "2",
+    });
+    expect(s2.layout).toBe("three-pane");
+    expect(s2.activePaneId).toBe("pane-2");
+
+    // Adjust each split divider independently and verify double-click 50% reset.
+    const resized = setSplitBranchRatio("split-2", 0.78);
+    expect(findSplitBranch(resized.tree, "split-1")?.ratio).toBe(0.5);
+    expect(findSplitBranch(resized.tree, "split-2")?.ratio).toBe(0.78);
+
+    const clamped = setSplitBranchRatio("split-2", 0.05);
+    expect(findSplitBranch(clamped.tree, "split-2")?.ratio).toBe(MIN_SPLIT_RATIO);
+
+    const reset = resetSplitBranchRatio("split-2");
+    expect(findSplitBranch(reset.tree, "split-2")?.ratio).toBe(DEFAULT_SPLIT_RATIO);
+
+    // Split up to 6 panes total, then verify 7th split is blocked.
+    splitPane("pane-2", "horizontal");
+    splitPane(PRIMARY_PANE_ID, "vertical");
+    const sixPanes = splitPane("pane-3", "vertical");
+    expect(getSplitPaneCount(sixPanes)).toBe(MAX_SPLIT_PANES);
+    expect(sixPanes.layout).toBe("custom");
+    expect(getSplitPaneCount(splitPane("pane-4", "horizontal"))).toBe(MAX_SPLIT_PANES);
+
+    // Closing pane-1 collapses its parent while preserving surviving pane IDs and targets.
+    const afterClose = closeSecondaryPane("pane-1");
+    expect(getSplitPaneCount(afterClose)).toBe(5);
+    const surviving = getVisibleSecondaryPanes(afterClose);
+    expect(surviving.some((slot) => slot.id === "pane-1")).toBe(false);
+    expect(surviving.find((slot) => slot.id === "pane-2")?.target?.threadId).toBe("t-2");
+  });
+
+  it("collapses surviving panes cleanly down to single pane while preserving maximized surviving pane", () => {
     setSplitLayout("grid-2x2");
     openInSplitPane({ environmentId: "env-1", threadId: "t-1", title: "1" }, "pane-1");
     openInSplitPane({ environmentId: "env-1", threadId: "t-2", title: "2" }, "pane-2");
@@ -202,69 +324,129 @@ describe("splitWorkbench", () => {
     expect(getSplitWorkbenchSnapshot().maximizedPane).toBe("pane-3");
 
     const afterCloseFirst = closeSecondaryPane("pane-1");
-    expect(afterCloseFirst.layout).toBe("three-pane");
-    expect(afterCloseFirst.secondaryPanes[0]?.target?.threadId).toBe("t-2");
-    expect(afterCloseFirst.secondaryPanes[1]?.target?.threadId).toBe("t-3");
-    // Maximized pane shifted from pane-3 to pane-2.
-    expect(afterCloseFirst.maximizedPane).toBe("pane-2");
-    expect(afterCloseFirst.activePaneId).toBe("pane-2");
+    expect(getSplitPaneCount(afterCloseFirst)).toBe(3);
+    expect(afterCloseFirst.maximizedPane).toBe("pane-3");
+    expect(getVisibleSecondaryPanes(afterCloseFirst).map((slot) => slot.target?.threadId)).toEqual([
+      "t-2",
+      "t-3",
+    ]);
 
-    const afterCloseMax = closeSecondaryPane("pane-2");
-    expect(afterCloseMax.layout).toBe("two-col");
+    const afterCloseMax = closeSecondaryPane("pane-3");
+    expect(afterCloseMax.layout).toBe("two-row");
     expect(afterCloseMax.maximizedPane).toBeNull();
-    expect(afterCloseMax.secondaryPanes[0]?.target?.threadId).toBe("t-2");
+    expect(getVisibleSecondaryPanes(afterCloseMax)[0]?.target?.threadId).toBe("t-2");
 
-    const backToSingle = closeSecondaryPane("pane-1");
+    const backToSingle = closeSecondaryPane("pane-2");
     expect(backToSingle.layout).toBe("single");
     expect(reopenSplitWorkbench().layout).toBe("single");
   });
 
-  it("reopens the saved layout, threads, and split sizes after exiting and reloading", () => {
+  it("supports four-way drag docking, spatial focus navigation, and three-col preset", () => {
+    const threeCol = setSplitLayout("three-col");
+    expect(threeCol.layout).toBe("three-col");
+    expect(getSplitPaneCount(threeCol)).toBe(3);
+
+    openInSplitPane({ environmentId: "env-1", threadId: "t-1", title: "列 1" }, "pane-1");
+    openInSplitPane({ environmentId: "env-1", threadId: "t-2", title: "列 2" }, "pane-2");
+
+    // Focus starts on pane-2; move left -> pane-1 -> primary.
+    expect(getSplitWorkbenchSnapshot().activePaneId).toBe("pane-2");
+    expect(focusAdjacentSplitPane("left").activePaneId).toBe("pane-1");
+    expect(focusAdjacentSplitPane("left").activePaneId).toBeNull(); // primary
+    expect(focusAdjacentSplitPane("right").activePaneId).toBe("pane-1");
+
+    // Dock pane-2 onto bottom of pane-1 -> transforms three-col into three-pane!
+    const docked = dockSplitPane("pane-2", "pane-1", "bottom");
+    expect(docked.layout).toBe("three-pane");
+    expect(docked.activePaneId).toBe("pane-2");
+    expect(focusAdjacentSplitPane("up").activePaneId).toBe("pane-1");
+    expect(focusAdjacentSplitPane("down").activePaneId).toBe("pane-2");
+    expect(focusAdjacentSplitPane("left").activePaneId).toBeNull();
+
+    // Dock pane-2 onto left of primary -> custom layout with pane-2 at far left.
+    const dockedLeft = dockSplitPane("pane-2", PRIMARY_PANE_ID, "left");
+    expect(dockedLeft.layout).toBe("custom");
+    expect(focusAdjacentSplitPane("right").activePaneId).toBeNull(); // primary is now right of pane-2
+  });
+
+  it("docks an external thread from a single pane in all four directions and replaces secondary centers", () => {
+    const target = { environmentId: "env-1", threadId: "external", title: "外部会话" };
+    for (const zone of ["left", "right", "top", "bottom"] as const) {
+      __resetSplitWorkbenchForTests();
+      const next = dockThreadIntoSplitPane(target, PRIMARY_PANE_ID, zone);
+      expect(getSplitPaneCount(next)).toBe(2);
+      expect(next.tree.kind).toBe("split");
+      expect(getVisibleSecondaryPanes(next).map((slot) => slot.target?.threadId)).toEqual([
+        "external",
+      ]);
+    }
+
+    __resetSplitWorkbenchForTests();
+    setSplitLayout("two-col");
+    openInSplitPane({ environmentId: "env-1", threadId: "old" }, "pane-1");
+    const replaced = dockThreadIntoSplitPane(target, "pane-1", "center");
+    expect(replaced.secondaryPanes.find((slot) => slot.id === "pane-1")?.target?.threadId).toBe(
+      "external",
+    );
+
+    const moved = dockThreadIntoSplitPane(target, PRIMARY_PANE_ID, "bottom");
+    expect(getSplitPaneCount(moved)).toBe(2);
+    expect(
+      getVisibleSecondaryPanes(moved).filter((slot) => slot.target?.threadId === "external"),
+    ).toHaveLength(1);
+  });
+
+  it("reopens the saved custom tree, threads, and split ratios after exiting and reloading", () => {
     setSplitLayout("two-row");
     const target = { environmentId: "env-1", threadId: "t-1" };
     openInSplitPane(target);
-    setSplitPercent("columns", 68);
-    setSplitPercent("rows", 10);
+    setSplitBranchRatio("split-1", 0.1);
     toggleMaximizePane("pane-1");
-    expect(restoreSplitLayout().splitPercent).toEqual({ columns: 68, rows: 30 });
+    expect(restoreSplitLayout().splitPercent).toEqual({ columns: 50, rows: 15 });
     closeSplitWorkbench();
     expect(reloadSplitWorkbenchFromStorage().layout).toBe("single");
-    expect(reopenSplitWorkbench()).toMatchObject({
+    const reopened = reopenSplitWorkbench();
+    expect(reopened).toMatchObject({
       layout: "two-row",
       maximizedPane: null,
-      splitPercent: { columns: 68, rows: 30 },
-      secondaryPanes: [{ target }, { target: null }, { target: null }],
+      splitPercent: { columns: 50, rows: 15 },
+      secondaryPanes: [{ id: "pane-1", target }],
     });
+    expect(findSplitBranch(reopened.tree, "split-1")?.ratio).toBe(MIN_SPLIT_RATIO);
+
+    // Custom nested ratios also survive closeSplitWorkbench + reload + reopenSplitWorkbench.
+    const nested = splitPane("pane-1", "horizontal", { environmentId: "env-1", threadId: "t-2" });
+    expect(nested.layout).toBe("custom");
+    setSplitBranchRatio("split-2", 0.99);
+    expect(findSplitBranch(getSplitWorkbenchSnapshot().tree, "split-2")?.ratio).toBe(
+      MAX_SPLIT_RATIO,
+    );
+    closeSplitWorkbench();
+    reloadSplitWorkbenchFromStorage();
+    const reopenedCustom = reopenSplitWorkbench();
+    expect(reopenedCustom.layout).toBe("custom");
+    expect(findSplitBranch(reopenedCustom.tree, "split-2")?.ratio).toBe(MAX_SPLIT_RATIO);
+    expect(getVisibleSecondaryPanes(reopenedCustom).map((slot) => slot.target?.threadId)).toEqual([
+      "t-1",
+      "t-2",
+    ]);
   });
 
-  it("supports promoting to primary (with and without swap), swapping panes, maximizing, and one-click close", () => {
+  it("switching thread clears only the active tab, then maximizes and closes in one click", () => {
     setSplitLayout("three-pane");
     openInSplitPane({ environmentId: "env-1", threadId: "t-1", title: "副格 1" }, "pane-1");
     openInSplitPane({ environmentId: "env-1", threadId: "t-2", title: "副格 2" }, "pane-2");
+    openTabInPane("pane-1", { environmentId: "env-1", threadId: "t-3" }, { newTab: true });
 
-    const swapped = swapSecondaryPanes("pane-1", "pane-2");
-    expect(swapped.secondaryPanes[0]?.target?.threadId).toBe("t-2");
-    expect(swapped.secondaryPanes[1]?.target?.threadId).toBe("t-1");
-
-    const promoted = promoteSecondaryPaneToPrimary(
-      "pane-1",
-      { environmentId: "env-1", threadId: "t-main", title: "主对话" },
-      { swap: true },
-    );
-    expect(promoted?.threadId).toBe("t-2");
-    expect(getSplitWorkbenchSnapshot().secondaryPanes[0]?.target?.threadId).toBe("t-main");
-
-    const promotedNoSwap = promoteSecondaryPaneToPrimary(
-      "pane-2",
-      { environmentId: "env-1", threadId: "t-2" },
-      { swap: false },
-    );
-    expect(promotedNoSwap?.threadId).toBe("t-1");
-    expect(getSplitWorkbenchSnapshot().secondaryPanes[1]?.target).toBeNull();
+    clearActivePaneTab("pane-1");
+    expect(
+      getPaneTabGroup(getSplitWorkbenchSnapshot(), "pane-1").tabs.map((tab) => tab.threadId),
+    ).toEqual(["t-1"]);
 
     setActiveSplitPane("pane-1");
-    clearSecondaryPane("pane-1");
+    clearActivePaneTab("pane-1");
     expect(getSplitWorkbenchSnapshot().secondaryPanes[0]?.target).toBeNull();
+    expect(getSplitPaneCount(getSplitWorkbenchSnapshot())).toBe(3);
 
     toggleMaximizePane("primary");
     expect(getSplitWorkbenchSnapshot().maximizedPane).toBe("primary");
@@ -279,6 +461,69 @@ describe("splitWorkbench", () => {
     closeSplitWorkbench();
     expect(getSplitWorkbenchSnapshot().layout).toBe("single");
     expect(getSplitWorkbenchSnapshot().activePaneId).toBeNull();
+  });
+
+  it("keeps the primary pane's current thread in place when asked to open it in a split", () => {
+    const main = { environmentId: "env-1", threadId: "t-main" };
+    syncPrimaryRouteTarget(main);
+
+    expect(splitPane(PRIMARY_PANE_ID, "horizontal", main).layout).toBe("single");
+    expect(openInSplitPane(main).layout).toBe("single");
+    expect(getActivePaneTab(getSplitWorkbenchSnapshot(), PRIMARY_PANE_ID)).toEqual(main);
+
+    const other = splitPane(PRIMARY_PANE_ID, "horizontal", {
+      environmentId: "env-1",
+      threadId: "t-2",
+    });
+    expect(getSplitPaneCount(other)).toBe(2);
+    expect(getActivePaneTab(other, PRIMARY_PANE_ID)).toEqual(main);
+  });
+
+  it("keeps this window's primary tabs when another window writes the split state", () => {
+    const listeners = new Map<string, Set<(event: Event) => void>>();
+    vi.stubGlobal("window", {
+      addEventListener(type: string, handler: (event: Event) => void) {
+        const set = listeners.get(type) ?? new Set();
+        set.add(handler);
+        listeners.set(type, set);
+      },
+      removeEventListener(type: string, handler: (event: Event) => void) {
+        listeners.get(type)?.delete(handler);
+      },
+    });
+    __resetSplitWorkbenchForTests();
+    const unsubscribe = subscribeSplitWorkbench(() => undefined);
+
+    syncPrimaryRouteTarget({ environmentId: "env-1", threadId: "t-local" });
+    openInSplitPane({ environmentId: "env-1", threadId: "t-side" });
+    const remote = {
+      ...getSplitWorkbenchSnapshot(),
+      paneTabs: [
+        {
+          id: PRIMARY_PANE_ID,
+          tabs: [{ environmentId: "env-1", threadId: "t-remote" }],
+          activeTabIndex: 0,
+        },
+        {
+          id: "pane-1",
+          tabs: [{ environmentId: "env-1", threadId: "t-other" }],
+          activeTabIndex: 0,
+        },
+      ],
+    };
+    for (const handler of listeners.get("storage") ?? []) {
+      handler({
+        key: SPLIT_WORKBENCH_STORAGE_KEY,
+        newValue: JSON.stringify(remote),
+      } as StorageEvent);
+    }
+
+    const next = getSplitWorkbenchSnapshot();
+    expect(getPaneTabGroup(next, PRIMARY_PANE_ID).tabs.map((tab) => tab.threadId)).toEqual([
+      "t-local",
+    ]);
+    expect(getActivePaneTab(next, "pane-1")?.threadId).toBe("t-other");
+    unsubscribe();
   });
 
   it("opens a thread in split mode when receiving window CustomEvent stardust:open-in-split", () => {
@@ -420,5 +665,155 @@ describe("splitWorkbench", () => {
       "当前 4 格",
     );
     expect(splitWorkbenchText("Split pane count ({count})", { count: 4 }, "en")).toBe("4 panes");
+    expect(splitWorkbenchText("Layout three-col", undefined, "zh-CN")).toBe("三列并排");
+    expect(splitWorkbenchText("Layout three-col", undefined, "en")).toBe("3 Columns");
+    expect(splitWorkbenchText("Split right", undefined, "zh-CN")).toBe("向右拆分");
+    expect(splitWorkbenchText("Drop dock left", undefined, "zh-CN")).toBe("停靠到左侧");
+    expect(splitWorkbenchText("Drop dock left", undefined, "en")).toBe("Dock left");
+    expect(splitWorkbenchText("Drop merge tab", undefined, "zh-CN")).toBe("合并为标签页");
+    expect(splitWorkbenchText("Open in split right", undefined, "zh-CN")).toBe("向右拆分打开");
+  });
+
+  it("manages per-pane tab strips, chrome visibility, reordering, and batch tab closes", () => {
+    const tA = { environmentId: "env-1", threadId: "t-a", title: "会话 A" };
+    const tB = { environmentId: "env-1", threadId: "t-b", title: "会话 B" };
+    const tC = { environmentId: "env-1", threadId: "t-c", title: "会话 C" };
+
+    syncPrimaryRouteTarget(tA);
+    expect(isSplitWorkbenchChromeVisible(getSplitWorkbenchSnapshot())).toBe(false);
+
+    // Adding a second tab to single primary pane reveals the tab bar chrome.
+    const addedB = openTabInPane(PRIMARY_PANE_ID, tB, { newTab: true });
+    expect(addedB.navigatePrimaryTo?.threadId).toBe("t-b");
+    expect(isSplitWorkbenchChromeVisible(addedB.state)).toBe(true);
+    expect(getPaneTabGroup(addedB.state, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual([
+      "t-a",
+      "t-b",
+    ]);
+
+    openTabInPane(PRIMARY_PANE_ID, tC, { newTab: true });
+    expect(getActivePaneTab(getSplitWorkbenchSnapshot(), PRIMARY_PANE_ID)?.threadId).toBe("t-c");
+    expect(getAllOpenSplitTargets(getSplitWorkbenchSnapshot()).map((t) => t.threadId)).toEqual([
+      "t-a",
+      "t-b",
+      "t-c",
+    ]);
+
+    // Reorder t-c (index 2) to index 0 while keeping it active.
+    const reordered = reorderPaneTab(PRIMARY_PANE_ID, 2, 0);
+    expect(getPaneTabGroup(reordered, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual([
+      "t-c",
+      "t-a",
+      "t-b",
+    ]);
+    expect(getPaneTabGroup(reordered, PRIMARY_PANE_ID).activeTabIndex).toBe(0);
+
+    // Activate middle tab (t-a) and close tabs to its right (t-b).
+    const activatedA = activatePaneTab(PRIMARY_PANE_ID, 1);
+    expect(activatedA.navigatePrimaryTo?.threadId).toBe("t-a");
+    const closedRight = closeTabsToRight(PRIMARY_PANE_ID, 1);
+    expect(getPaneTabGroup(closedRight.state, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual(
+      ["t-c", "t-a"],
+    );
+
+    // Close other tabs keeping t-c switches primary navigation to t-c and hides single-tab chrome.
+    const keptC = closeOtherPaneTabs(PRIMARY_PANE_ID, 0);
+    expect(keptC.navigatePrimaryTo?.threadId).toBe("t-c");
+    expect(getPaneTabGroup(keptC.state, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual([
+      "t-c",
+    ]);
+    expect(isSplitWorkbenchChromeVisible(keptC.state)).toBe(false);
+  });
+
+  it("closes primary pane in place by promoting a surviving sibling without tearing down other panes", () => {
+    const tPrimary = { environmentId: "env-1", threadId: "t-main", title: "主会话" };
+    const t1 = { environmentId: "env-1", threadId: "t-1", title: "会话 1" };
+    const t2 = { environmentId: "env-1", threadId: "t-2", title: "会话 2" };
+
+    syncPrimaryRouteTarget(tPrimary);
+    setSplitLayout("three-pane");
+    openInSplitPane(t1, "pane-1");
+    openInSplitPane(t2, "pane-2");
+
+    // Closing PRIMARY_PANE_ID promotes pane-1 into primary and preserves pane-2.
+    const afterClosePrimary = closeAnyPane(PRIMARY_PANE_ID);
+    expect(afterClosePrimary.navigatePrimaryTo?.threadId).toBe("t-1");
+    expect(getSplitPaneCount(afterClosePrimary.state)).toBe(2);
+    expect(afterClosePrimary.state.layout).toBe("two-row");
+    expect(getActivePaneTab(afterClosePrimary.state, PRIMARY_PANE_ID)?.threadId).toBe("t-1");
+    expect(getActivePaneTab(afterClosePrimary.state, "pane-2")?.threadId).toBe("t-2");
+
+    // Closing the last tab in primary now closes primary again and promotes pane-2 down to single.
+    const afterCloseLastPrimaryTab = closePaneTab(PRIMARY_PANE_ID, 0);
+    expect(afterCloseLastPrimaryTab.navigatePrimaryTo?.threadId).toBe("t-2");
+    expect(afterCloseLastPrimaryTab.state.layout).toBe("single");
+    expect(getActivePaneTab(afterCloseLastPrimaryTab.state, PRIMARY_PANE_ID)?.threadId).toBe("t-2");
+  });
+
+  it("supports dragging tabs to reorder, merge across panes, collapse empty sources, and tear out to split", () => {
+    const tA = { environmentId: "env-1", threadId: "t-a", title: "A" };
+    const tB = { environmentId: "env-1", threadId: "t-b", title: "B" };
+    const tC = { environmentId: "env-1", threadId: "t-c", title: "C" };
+
+    syncPrimaryRouteTarget(tA);
+    openTabInPane(PRIMARY_PANE_ID, tB, { newTab: true });
+
+    // Tear active tab t-b out of primary onto primary's right edge -> splits into two panes and navigates primary back to t-a.
+    const torn = moveTabToPane(PRIMARY_PANE_ID, 1, PRIMARY_PANE_ID, "right");
+    expect(torn.navigatePrimaryTo?.threadId).toBe("t-a");
+    expect(getSplitPaneCount(torn.state)).toBe(2);
+    expect(getPaneTabGroup(torn.state, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual([
+      "t-a",
+    ]);
+    expect(getPaneTabGroup(torn.state, "pane-1").tabs.map((t) => t.threadId)).toEqual(["t-b"]);
+
+    // Stack t-c into pane-1 via dockThreadIntoSplitPane({ stack: true }).
+    const stacked = dockThreadIntoSplitPane(tC, "pane-1", "center", { stack: true });
+    expect(getPaneTabGroup(stacked, "pane-1").tabs.map((t) => t.threadId)).toEqual(["t-b", "t-c"]);
+
+    // Drag t-a (only tab of primary) onto pane-1 center -> merges into pane-1, promotes pane-1 to primary, collapses to single.
+    const mergedPrimaryIntoPane1 = moveTabToPane(PRIMARY_PANE_ID, 0, "pane-1", "center", 1);
+    expect(mergedPrimaryIntoPane1.state.layout).toBe("single");
+    expect(mergedPrimaryIntoPane1.navigatePrimaryTo?.threadId).toBe("t-a");
+    expect(
+      getPaneTabGroup(mergedPrimaryIntoPane1.state, PRIMARY_PANE_ID).tabs.map((t) => t.threadId),
+    ).toEqual(["t-b", "t-a", "t-c"]);
+
+    // Dragging the only primary tab from sidebar onto primary edge never empties primary.
+    closeOtherPaneTabs(PRIMARY_PANE_ID, 0);
+    const unchanged = dockThreadIntoSplitPane(tB, PRIMARY_PANE_ID, "right");
+    expect(unchanged.layout).toBe("single");
+    expect(getPaneTabGroup(unchanged, PRIMARY_PANE_ID).tabs.map((t) => t.threadId)).toEqual([
+      "t-b",
+    ]);
+  });
+
+  it("routes sidebar clicks to the focused pane and focuses existing tabs without duplicating", () => {
+    const tA = { environmentId: "env-1", threadId: "t-a", title: "A" };
+    const tB = { environmentId: "env-1", threadId: "t-b", title: "B" };
+    const tC = { environmentId: "env-1", threadId: "t-c", title: "C" };
+
+    syncPrimaryRouteTarget(tA);
+    openInSplitPane(tB); // focuses pane-1
+
+    // Clicking t-c while pane-1 is focused opens t-c inside pane-1 without navigating primary.
+    const openedInPane1 = openThreadFromSidebar(tC, tA);
+    expect(openedInPane1.handledInPane).toBe(true);
+    if (openedInPane1.handledInPane) {
+      expect(openedInPane1.paneId).toBe("pane-1");
+    }
+    expect(getActivePaneTab(openedInPane1.state, "pane-1")?.threadId).toBe("t-c");
+    expect(getActivePaneTab(openedInPane1.state, PRIMARY_PANE_ID)?.threadId).toBe("t-a");
+
+    // Clicking t-a (already in primary) switches focus back to primary instead of duplicating it in pane-1.
+    const focusedPrimary = openThreadFromSidebar(tA, tA);
+    expect(focusedPrimary.handledInPane).toBe(false);
+    expect(focusedPrimary.state.activePaneId).toBeNull();
+    expect(getActivePaneTab(focusedPrimary.state, "pane-1")?.threadId).toBe("t-c");
+
+    // Clicking t-c while primary is focused focuses pane-1 without changing primary.
+    const refocusedPane1 = openThreadFromSidebar(tC, tA);
+    expect(refocusedPane1.handledInPane).toBe(true);
+    expect(refocusedPane1.state.activePaneId).toBe("pane-1");
   });
 });

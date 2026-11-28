@@ -5,6 +5,56 @@ import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
 
+export interface ThreadContextSplitDrag {
+  readonly x: number;
+  readonly y: number;
+  readonly title: string;
+  readonly count: number;
+}
+
+export interface ThreadContextSplitDrop {
+  readonly point: { readonly x: number; readonly y: number };
+  readonly threads: ReadonlyArray<ThreadContextDropRef>;
+}
+
+const splitDragListeners = new Set<() => void>();
+const splitDropListeners = new Set<(drop: ThreadContextSplitDrop) => void>();
+let splitDrag: ThreadContextSplitDrag | null = null;
+
+function setSplitDrag(next: ThreadContextSplitDrag | null) {
+  if (splitDrag === next) return;
+  splitDrag = next;
+  for (const listener of splitDragListeners) listener();
+}
+
+export function useThreadContextSplitDrag(): ThreadContextSplitDrag | null {
+  return useSyncExternalStore(
+    (listener) => {
+      splitDragListeners.add(listener);
+      return () => splitDragListeners.delete(listener);
+    },
+    () => splitDrag,
+    () => null,
+  );
+}
+
+export function subscribeThreadContextSplitDrag(
+  listener: (drag: ThreadContextSplitDrag | null) => void,
+): () => void {
+  const notify = () => listener(splitDrag);
+  splitDragListeners.add(notify);
+  return () => {
+    splitDragListeners.delete(notify);
+  };
+}
+
+export function subscribeThreadContextSplitDrop(
+  listener: (drop: ThreadContextSplitDrop) => void,
+): () => void {
+  splitDropListeners.add(listener);
+  return () => splitDropListeners.delete(listener);
+}
+
 export function useThreadContextDrop(
   targetRef: RefObject<EventTarget | null>,
   environmentId: EnvironmentId,
@@ -83,12 +133,17 @@ export function moveThreadContextDrag(
     overTarget = target;
   }
   setGhost({ x: point.x, y: point.y, ...label });
+  const stage = document
+    .elementFromPoint(point.x, point.y)
+    ?.closest<HTMLElement>('[data-slot="split-workbench-stage"]');
+  setSplitDrag(stage && !target ? { x: point.x, y: point.y, ...label } : null);
 }
 
 export function endThreadContextDrag() {
   overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
   overTarget = null;
   setGhost(null);
+  setSplitDrag(null);
 }
 
 export function dropThreadContext(
@@ -96,8 +151,17 @@ export function dropThreadContext(
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
   const target = findDropTarget(point);
-  if (!target || threads.length === 0) return false;
-  target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+  if (threads.length === 0) return false;
+  if (target) {
+    target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+    return true;
+  }
+  const stage = document
+    .elementFromPoint(point.x, point.y)
+    ?.closest<HTMLElement>('[data-slot="split-workbench-stage"]');
+  if (!stage) return false;
+  const drop = { point, threads } satisfies ThreadContextSplitDrop;
+  for (const listener of splitDropListeners) listener(drop);
   return true;
 }
 

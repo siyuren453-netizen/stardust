@@ -50,7 +50,7 @@ it.each([
   using _environment = installFakeEnvironment([
     {
       ...thread,
-      title: "星尘发布",
+      title: "微光发布",
       runs: [
         ...thread.runs.slice(0, -1),
         { ...thread.runs.at(-1)!, status: "waiting", completedAt: null },

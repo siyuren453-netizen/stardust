@@ -132,7 +132,18 @@ export function codexQuotaPool(
   const summary = collectLimitPools(limits, now)[0];
   const windows = (["session", "weekly"] as const).flatMap((kind): ServerProviderUsageWindow[] => {
     const window = summary?.windows.find((candidate) => candidate.kind === kind);
-    return window ? [{ id: kind, kind, label: window.label, usedPercent: window.usedPercent }] : [];
+    if (!window) return [];
+    const nextRefill = window.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+    const earliestReset = nextRefill ?? window.resets.find((reset) => reset.at > now);
+    return [
+      {
+        id: kind,
+        kind,
+        label: window.label,
+        usedPercent: window.usedPercent,
+        ...(earliestReset ? { resetsAt: new Date(earliestReset.at).toISOString() } : {}),
+      },
+    ];
   });
   const account: QuotaAccount = {
     id: CODEX_QUOTA_POOL_ID,
@@ -287,17 +298,34 @@ export function quotaShownIds(
     followedId: followed.id,
   };
 }
+export function isAntigravityGeminiWindow(window: Pick<ServerProviderUsageWindow, "id">): boolean {
+  return window.id.startsWith("gemini-");
+}
+
+/** Antigravity runs Gemini in T3; keep Gemini windows ahead of shared third-party buckets. */
+export function orderAccountQuotaWindows(
+  driver: QuotaAccount["driver"],
+  windows: readonly ServerProviderUsageWindow[],
+): readonly ServerProviderUsageWindow[] {
+  if (driver !== "antigravity") return windows;
+  const gemini = windows.filter(isAntigravityGeminiWindow);
+  if (gemini.length === 0 || gemini.length === windows.length) return windows;
+  return [...gemini, ...windows.filter((window) => !isAntigravityGeminiWindow(window))];
+}
+
 export function quotaWindow(
   account: QuotaAccount,
   preferences: QuotaPreferences,
 ): ServerProviderUsageWindow | null {
   if (quotaBlockReason(account.limits) || account.limits?.unavailable?.reason === "unsupported")
     return null;
+  const windows = account.limits?.windows ?? [];
   const wanted = preferences.windows[account.id];
-  if (wanted) return account.limits?.windows.find((w) => `${w.kind}:${w.id}` === wanted) ?? null;
-  return (
-    account.limits?.windows.find((w) => w.kind === "weekly") ?? account.limits?.windows[0] ?? null
-  );
+  if (wanted) return windows.find((w) => `${w.kind}:${w.id}` === wanted) ?? null;
+  const preferred =
+    account.driver === "antigravity" ? windows.filter(isAntigravityGeminiWindow) : windows;
+  const candidates = preferred.length > 0 ? preferred : windows;
+  return candidates.find((w) => w.kind === "weekly") ?? candidates[0] ?? null;
 }
 export function quotaState(
   account: QuotaAccount,

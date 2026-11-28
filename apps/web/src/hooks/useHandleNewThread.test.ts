@@ -479,3 +479,38 @@ it("opens a distinct setup draft without replacing an existing populated draft",
     expect.anything(),
   );
 });
+
+it("keeps the previous empty draft while a split pane still shows it", async () => {
+  const { __resetSplitWorkbenchForTests, syncPrimaryRouteTarget } =
+    await import("../custom/splitWorkbench");
+  testState.reset({
+    draftId: "draft-existing",
+    environmentId: "environment-ssh",
+    promotedTo: null,
+    threadId: "thread-existing",
+  });
+  __resetSplitWorkbenchForTests();
+  syncPrimaryRouteTarget({
+    environmentId: "environment-ssh",
+    threadId: "thread-existing",
+    draftId: "draft-existing",
+  });
+  const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+
+  await useNewThreadHandler()(projectRef, { forceNew: true, navigate: false });
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+    "remote-project",
+    projectRef,
+    "draft-delayed",
+    expect.objectContaining({ preservePreviousDraft: true }),
+  );
+
+  await useNewThreadHandler()(projectRef, { forceNew: true });
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+    "remote-project",
+    projectRef,
+    "draft-delayed",
+    expect.not.objectContaining({ preservePreviousDraft: true }),
+  );
+  __resetSplitWorkbenchForTests();
+});

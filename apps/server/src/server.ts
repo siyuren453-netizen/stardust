@@ -116,6 +116,7 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
 import * as SwarmBoardRoute from "./custom/swarmBoardRoute.ts";
+import * as SwarmNativeRoute from "./custom/swarmNativeRoute.ts";
 import * as ThoughtTranslateRoute from "./custom/thoughtTranslateRoute.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -935,6 +936,7 @@ const layerMakeRoutes = Layer.mergeAll(
     CustomApiScanRoute.layerCustomApiScanRoute,
     SubagentArchiveRoute.layerSubagentArchiveRoute,
     SwarmBoardRoute.layerSwarmBoardRoute,
+    SwarmNativeRoute.layerSwarmNativeRoute,
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

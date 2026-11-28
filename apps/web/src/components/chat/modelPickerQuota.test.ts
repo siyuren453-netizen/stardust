@@ -123,13 +123,13 @@ describe("model picker remaining quota", () => {
       const quota = modelPickerQuotaInfo(provider, now, { autoSwitchEnabled });
 
       expect(quota?.remaining).toBeNull();
-      expect(resolveModelPickerRowMeta({ quota, tag: { isFastest: true, isLowPrice: true } })).toEqual(
-        {
-          label,
-          low: true,
-          ...(tooltip === undefined ? {} : { tooltip }),
-        },
-      );
+      expect(
+        resolveModelPickerRowMeta({ quota, tag: { isFastest: true, isLowPrice: true } }),
+      ).toEqual({
+        label,
+        low: true,
+        ...(tooltip === undefined ? {} : { tooltip }),
+      });
       expect(modelPickerQuotaInfo(provider, now)).toBeNull();
     },
   );
@@ -139,13 +139,50 @@ describe("model picker remaining quota", () => {
     const reading = limits(20);
     const provider = {
       driver: ProviderDriverKind.make("codex"),
-      usageLimits: { ...reading, access: { status: "allowed" as const, checkedAt: reading.checkedAt } },
+      usageLimits: {
+        ...reading,
+        access: { status: "allowed" as const, checkedAt: reading.checkedAt },
+      },
     };
 
     expect(modelPickerQuotaInfo(provider, now, { autoSwitchEnabled: true })).toEqual({
       label: "80% left",
       low: false,
       remaining: 80,
+    });
+  });
+
+  it("uses Antigravity Gemini quota rather than an exhausted shared third-party bucket", () => {
+    using _locale = testUiLocale("en");
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "3p-weekly",
+            kind: "weekly" as const,
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10080,
+            resetsAt: new Date(now + 86400000).toISOString(),
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly" as const,
+            label: "Gemini · Weekly",
+            usedPercent: 19,
+            windowDurationMins: 10080,
+            resetsAt: new Date(now + 2 * 86400000).toISOString(),
+          },
+        ],
+      },
+    };
+
+    expect(modelPickerQuotaInfo(provider, now)).toEqual({
+      label: "81% left",
+      low: false,
+      remaining: 81,
     });
   });
 });

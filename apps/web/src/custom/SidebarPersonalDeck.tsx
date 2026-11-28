@@ -1,10 +1,17 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { BookmarkIcon, CompassIcon, FilterIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useProjects, useQuietThreadShells } from "../state/entities";
+import { THREAD_PLACEMENT_DRAG_TYPE } from "../sidebarThreadPlacement";
 import { buildThreadRouteParams } from "../threadRoutes";
+import {
+  getSplitWorkbenchSnapshot,
+  isSplitWorkbenchChromeVisible,
+  openThreadFromSidebar,
+} from "./splitWorkbench";
 import { cn } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
@@ -168,14 +175,44 @@ export function SidebarPersonalDeck() {
                   <li key={`${thread.environmentId}:${thread.id}`}>
                     <button
                       type="button"
+                      draggable={!isMobile}
+                      onDragStart={(event) => {
+                        const ref = scopeThreadRef(thread.environmentId, thread.id);
+                        event.dataTransfer.setData(
+                          THREAD_PLACEMENT_DRAG_TYPE,
+                          scopedThreadKey(ref),
+                        );
+                        event.dataTransfer.setData("text/plain", thread.title.trim());
+                        event.dataTransfer.effectAllowed = "move";
+                      }}
                       onClick={() => {
                         setOverviewOpen(false);
                         if (isMobile) setOpenMobile(false);
+                        const ref = scopeThreadRef(thread.environmentId, thread.id);
+                        if (
+                          !isMobile &&
+                          isSplitWorkbenchChromeVisible(getSplitWorkbenchSnapshot())
+                        ) {
+                          const outcome = openThreadFromSidebar({
+                            environmentId: ref.environmentId,
+                            threadId: ref.threadId,
+                            ...(thread.title.trim() ? { title: thread.title.trim() } : {}),
+                          });
+                          if (outcome.handledInPane) return;
+                          void router.navigate({
+                            to: "/$environmentId/$threadId",
+                            params: buildThreadRouteParams(
+                              scopeThreadRef(
+                                outcome.navigateTo.environmentId as EnvironmentId,
+                                outcome.navigateTo.threadId as ThreadId,
+                              ),
+                            ),
+                          });
+                          return;
+                        }
                         void router.navigate({
                           to: "/$environmentId/$threadId",
-                          params: buildThreadRouteParams(
-                            scopeThreadRef(thread.environmentId, thread.id),
-                          ),
+                          params: buildThreadRouteParams(ref),
                         });
                       }}
                       className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"

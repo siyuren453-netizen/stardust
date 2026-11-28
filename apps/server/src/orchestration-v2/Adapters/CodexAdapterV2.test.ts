@@ -91,6 +91,63 @@ const isProviderAdapterEventStreamError = Schema.is(
 );
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
+describe("CodexAdapterV2 timeline noise", () => {
+  it.each([
+    "OpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+    "OpenViking · 3 个来源 · 1 条偏好 · 2 条工作记忆",
+    "MCP client for `codex_apps` timed out after 30 seconds. Add or adjust `startup_timeout_sec`.",
+    "MCP client for `anysearch` timed out after 45 seconds",
+    "MCP client for `context7` timed out after 30.5 seconds",
+    "MCP client for `slow_mcp` timed out after 1 second",
+  ])("filters %s", (text) => {
+    assert.isTrue(CodexAdapterV2.isCodexTimelineNoiseText(text));
+  });
+
+  it.each([
+    "MCP client for `example_mcp` failed to start: handshaking failed",
+    "MCP client for `openviking-memory` failed to start: JSON-RPC error: -32001: OpenViking MCP request failed.",
+    'UserPromptSubmit operation blocked by hook: timed out; blocking because onFailure is "block"',
+    "Authentication failed for the Codex account.",
+  ])("keeps real provider diagnostics: %s", (text) => {
+    assert.isFalse(CodexAdapterV2.isCodexTimelineNoiseText(text));
+  });
+
+  it("strips trailing OpenViking footers and preceding dividers without touching normal content", () => {
+    assert.strictEqual(
+      CodexAdapterV2.stripCodexOpenVikingFooter(
+        "你好，我是常驻管家。\n\n---\nOpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+      ),
+      "你好，我是常驻管家。",
+    );
+    assert.strictEqual(
+      CodexAdapterV2.stripCodexOpenVikingFooter(
+        "已完成改动。\n\nOpenViking · 3 个来源 · 1 条偏好 · 2 条工作记忆",
+      ),
+      "已完成改动。",
+    );
+    assert.strictEqual(
+      CodexAdapterV2.stripCodexOpenVikingFooter(
+        "Done.\n\nOpenViking · 2 sources · 1 preference\n  ★ pref · auto-recalled 0.85\n    viking://user/default/memories/preferences/a.md\nCodex lookups\n  ⌕ Searched “foo” · 1 results",
+      ),
+      "Done.",
+    );
+    assert.strictEqual(
+      CodexAdapterV2.stripCodexOpenVikingFooter(
+        "---\nOpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+      ),
+      "",
+    );
+    const fencedExample = "Example:\n```\nOpenViking · 10 sources · 2 preferences\n```";
+    assert.strictEqual(CodexAdapterV2.stripCodexOpenVikingFooter(fencedExample), fencedExample);
+    const midMessageMention =
+      "The plugin prints:\nOpenViking · 10 sources · 2 preferences\nWe hide that footer.";
+    assert.strictEqual(
+      CodexAdapterV2.stripCodexOpenVikingFooter(midMessageMention),
+      midMessageMention,
+    );
+  });
+});
+
 describe("CodexAdapterV2 context usage", () => {
   it("uses the current context rather than cumulative processed tokens", () => {
     const usage = CodexAdapterV2.codexProviderTurnTokenUsage(
@@ -4599,6 +4656,156 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ["MCP server example_mcp failed to start", null],
           ["MCP server login_mcp failed to start", "login_mcp"],
         ]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "suppresses MCP startup timeout notices and strips trailing OpenViking footers while keeping real errors and replies",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "codex-noise-filter-thread";
+        const nativeTurnId = "codex-noise-filter-turn";
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId,
+          prompt: "hello",
+        });
+        const transcript = makeCodexReplayTranscript({
+          scenario: "codex-noise-filter",
+          entries: [
+            ...preamble,
+            {
+              type: "emit_inbound",
+              label: "mcp-codex-apps-timeout",
+              frame: {
+                method: "mcpServer/startupStatus/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  name: "codex_apps",
+                  status: "failed",
+                  error:
+                    "MCP client for `codex_apps` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml:\n[mcp_servers.codex_apps]\nstartup_timeout_sec = XX",
+                  failureReason: null,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "mcp-anysearch-timeout",
+              frame: {
+                method: "mcpServer/startupStatus/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  name: "anysearch",
+                  status: "failed",
+                  error:
+                    "MCP client for `anysearch` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml.",
+                  failureReason: null,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "mcp-real-failure",
+              frame: {
+                method: "mcpServer/startupStatus/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  name: "example_mcp",
+                  status: "failed",
+                  error:
+                    "MCP client for `example_mcp` failed to start: handshaking with MCP server failed",
+                  failureReason: null,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "reply-with-openviking-footer",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "msg-answer",
+                    phase: "final_answer",
+                    text: "你好，我是常驻管家。\n\n---\nOpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "standalone-openviking-noise",
+              frame: {
+                method: "item/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "msg-openviking-only",
+                    phase: "commentary",
+                    text: "OpenViking · 3 sources · 1 preference",
+                  },
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "complete",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("codex-noise-filter-attempt"),
+            text: "hello",
+          }),
+        );
+        yield* harness.firstTerminal;
+        const notices = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+            ? [event.turnItem.message]
+            : [],
+        );
+        assert.deepEqual(notices, [
+          "MCP client for `example_mcp` failed to start: handshaking with MCP server failed",
+        ]);
+        const messages = harness.events.flatMap((event) =>
+          event.type === "message.updated" && event.message.role === "assistant"
+            ? [event.message.text]
+            : [],
+        );
+        assert.deepEqual(messages, ["你好，我是常驻管家。"]);
+        const assistantItems = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(assistantItems, ["你好，我是常驻管家。"]);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

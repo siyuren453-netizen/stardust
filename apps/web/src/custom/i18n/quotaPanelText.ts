@@ -69,6 +69,17 @@ const QUOTA_PANEL_ZH_CN = {
   "Almost used up": "快用完",
   "{account}: {percent}% remaining": "{account}：剩余 {percent}%",
   "{account}: {reason}": "{account}：{reason}",
+
+  // Collapsible account lists
+  "Show {count} accounts": "展开 {count} 个账号",
+  "Hide {count} accounts": "收起 {count} 个账号",
+  "Show 1 account": "展开 1 个账号",
+  "Hide 1 account": "收起 1 个账号",
+  "Show {count} unavailable accounts": "展开 {count} 个暂不可用账号",
+  "Hide {count} unavailable accounts": "收起 {count} 个暂不可用账号",
+  "Show 1 unavailable account": "展开 1 个暂不可用账号",
+  "Hide 1 unavailable account": "收起 1 个暂不可用账号",
+  "Gemini · {window}": "Gemini · {window}",
 } as const satisfies Record<string, string>;
 
 export type QuotaPanelCopyKey = keyof typeof QUOTA_PANEL_ZH_CN;
@@ -94,10 +105,12 @@ export function quotaPanelText(
   return interpolate(template, values);
 }
 
-export function useQuotaPanelText(): { readonly locale: UiLocale; readonly t: QuotaPanelTranslator } {
+export function useQuotaPanelText(): {
+  readonly locale: UiLocale;
+  readonly t: QuotaPanelTranslator;
+} {
   const gtLocale = useLocale();
-  const locale: UiLocale =
-    isChineseLocale(gtLocale) || readUiLocale() === "zh-CN" ? "zh-CN" : "en";
+  const locale: UiLocale = isChineseLocale(gtLocale) || readUiLocale() === "zh-CN" ? "zh-CN" : "en";
   return {
     locale,
     t: (key, values) => quotaPanelText(key, values, locale),

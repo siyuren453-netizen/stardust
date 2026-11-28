@@ -1,3 +1,4 @@
+import { mergeProps } from "@base-ui/react/merge-props";
 import {
   cloneElement,
   isValidElement,
@@ -8,9 +9,11 @@ import {
   useRef,
   useState,
   type FocusEvent,
+  type HTMLAttributes,
   type PointerEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 import { flushSync } from "react-dom";
 
@@ -329,6 +332,34 @@ function renderedDisabled(element: ReactElement): boolean {
   return isValidElement(props.render) && renderedDisabled(props.render);
 }
 
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") {
+    ref(value);
+  } else if (ref != null && typeof ref === "object" && "current" in ref) {
+    (ref as { current: T | null }).current = value;
+  }
+}
+
+function mergeExternalTriggerProps(
+  element: ReactElement,
+  externalProps: Record<string, unknown>,
+): ReactElement {
+  if (Object.keys(externalProps).length === 0) return element;
+  const ownProps = element.props as Record<string, unknown> & { ref?: Ref<unknown> };
+  const externalRef = externalProps.ref as Ref<unknown> | undefined;
+  const ownRef = ownProps.ref;
+  const merged = mergeProps(ownProps, externalProps) as Record<string, unknown>;
+  if (ownRef && externalRef && ownRef !== externalRef) {
+    merged.ref = (node: unknown) => {
+      assignRef(ownRef, node);
+      assignRef(externalRef, node);
+    };
+  } else if (ownRef || externalRef) {
+    merged.ref = externalRef ?? ownRef;
+  }
+  return cloneElement(element, merged);
+}
+
 /** A tooltip on `render`: the shared one inside a SharedTooltipProvider, Base UI's otherwise. */
 export function SharedTooltipTrigger({
   render,
@@ -340,6 +371,7 @@ export function SharedTooltipTrigger({
   variant,
   className,
   disabled = false,
+  ...externalProps
 }: {
   render: ReactElement;
   children?: ReactNode;
@@ -350,8 +382,13 @@ export function SharedTooltipTrigger({
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   disabled?: boolean | undefined;
-}) {
-  const inactive = disabled === true || renderedDisabled(render);
+  ref?: Ref<HTMLElement> | undefined;
+} & Omit<HTMLAttributes<HTMLElement>, "children" | "className">) {
+  const triggerElement = mergeExternalTriggerProps(
+    render,
+    externalProps as Record<string, unknown>,
+  );
+  const inactive = disabled === true || renderedDisabled(triggerElement);
   const tooltip = useSharedTooltip(
     {
       render: () => label,
@@ -364,10 +401,10 @@ export function SharedTooltipTrigger({
     },
     !inactive,
   );
-  if (tooltip) return withSharedTooltip(render, tooltip, children);
+  if (tooltip) return withSharedTooltip(triggerElement, tooltip, children);
   return (
     <Tooltip disabled={inactive}>
-      <TooltipTrigger render={render}>{children}</TooltipTrigger>
+      <TooltipTrigger render={triggerElement}>{children}</TooltipTrigger>
       <TooltipPopup
         side={side}
         {...(align ? { align } : {})}

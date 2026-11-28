@@ -5261,3 +5261,221 @@ describe("workEntryReadOutput", () => {
     ).toBe("/workspace/t3code/src/app.ts\n~/.claude/CLAUDE.md\n~/.gitconfig");
   });
 });
+
+describe("Codex timeline noise filtering in rows", () => {
+  it("produces no empty work group, fold, or divider when a turn only has OpenViking and MCP timeout noise", () => {
+    const threadId = ThreadId.make("thread-noise-rows");
+    const runId = RunId.make("run-noise-rows");
+    const at = (seconds: number) =>
+      DateTime.makeUnsafe(`2026-11-28T00:00:${String(seconds).padStart(2, "0")}.000Z`);
+    const base = (id: string, ordinal: number, seconds: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: at(seconds),
+      completedAt: at(seconds),
+      updatedAt: at(seconds),
+    });
+
+    const noiseOnlyEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("n-ov"),
+          item: {
+            ...base("n-ov", 0, 1),
+            type: "system_notice",
+            message: "OpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+          },
+        },
+        {
+          position: 1,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: TurnItemId.make("n-mcp"),
+          item: {
+            ...base("n-mcp", 1, 2),
+            type: "system_notice",
+            title: "MCP server codex_apps failed to start",
+            message:
+              "MCP client for `codex_apps` timed out after 30 seconds. Add or adjust `startup_timeout_sec` in your config.toml.",
+          },
+        },
+      ],
+      optimisticMessages: [],
+    });
+
+    expect(
+      deriveMessagesTimelineRows({
+        timelineEntries: noiseOnlyEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }),
+    ).toEqual([]);
+
+    expect(
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          {
+            id: "direct-noise-1",
+            kind: "work",
+            createdAt: DateTime.formatIso(at(1)),
+            entry: {
+              id: "direct-noise-1",
+              createdAt: DateTime.formatIso(at(1)),
+              runId,
+              label: "MCP client for `anysearch` timed out after 30 seconds.",
+              tone: "info",
+              itemType: "system_notice",
+              sourceActivityKind: "runtime.warning",
+            },
+          },
+          {
+            id: "direct-noise-2",
+            kind: "work",
+            createdAt: DateTime.formatIso(at(2)),
+            entry: {
+              id: "direct-noise-2",
+              createdAt: DateTime.formatIso(at(2)),
+              runId,
+              label: "OpenViking · 3 sources · 1 preference",
+              tone: "info",
+              itemType: "notification",
+            },
+          },
+        ],
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it("strips OpenViking footers and hides MCP timeout notices around a normal reply while preserving real warnings", () => {
+    const threadId = ThreadId.make("thread-noise-mixed");
+    const runId = RunId.make("run-noise-mixed");
+    const at = (seconds: number) =>
+      DateTime.makeUnsafe(`2026-11-28T00:01:${String(seconds).padStart(2, "0")}.000Z`);
+    const base = (id: string, ordinal: number, seconds: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: at(seconds),
+      completedAt: at(seconds),
+      updatedAt: at(seconds),
+    });
+
+    const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+      {
+        ...base("u-1", 0, 1),
+        type: "user_message",
+        messageId: MessageId.make("m-user"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "你好",
+        attachments: [],
+      },
+      {
+        ...base("mcp-timeout", 1, 2),
+        type: "system_notice",
+        title: "MCP server context7 failed to start",
+        message: "MCP client for `context7` timed out after 30 seconds.",
+      },
+      {
+        ...base("a-1", 2, 3),
+        type: "assistant_message",
+        messageId: MessageId.make("m-assistant"),
+        phase: "final_answer",
+        text: "你好，我是常驻管家。\n\n---\nOpenViking · 10 sources · 2 preferences · 1 past event · 7 work memories",
+        streaming: false,
+      },
+    ];
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local" as const,
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(1)),
+        completedAt: DateTime.formatIso(at(3)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(rows.map((row) => row.kind)).toEqual(["message", "message"]);
+    const assistantRow = rows[1];
+    if (assistantRow?.kind !== "message") throw new Error("Expected assistant message row");
+    expect(assistantRow.message.text).toBe("你好，我是常驻管家。");
+
+    const rowsWithRealWarning = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: (
+          [
+            ...items.slice(0, 2),
+            {
+              ...base("mcp-real-error", 2, 2),
+              type: "system_notice" as const,
+              title: "MCP server example_mcp failed to start",
+              message: "MCP client for `example_mcp` failed to start: handshaking failed",
+            },
+            items[2]!,
+          ] satisfies ReadonlyArray<OrchestrationV2TurnItem>
+        ).map((item, position) => ({
+          position,
+          visibility: "local" as const,
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(1)),
+        completedAt: DateTime.formatIso(at(3)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(rowsWithRealWarning.map((row) => row.kind)).toEqual(["message", "work", "message"]);
+    const warningRow = rowsWithRealWarning[1];
+    if (warningRow?.kind !== "work") throw new Error("Expected real warning row");
+    expect(warningRow.groupedEntries.map((entry) => entry.label)).toEqual([
+      "MCP client for `example_mcp` failed to start: handshaking failed",
+    ]);
+  });
+});

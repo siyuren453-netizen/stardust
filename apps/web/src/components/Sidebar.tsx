@@ -9,6 +9,14 @@ import {
   endThreadContextDrag,
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
+import {
+  getSplitWorkbenchSnapshot,
+  isSplitWorkbenchChromeVisible,
+  openTabInPane,
+  openThreadFromSidebar,
+  PRIMARY_PANE_ID,
+  splitPane,
+} from "../custom/splitWorkbench";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -1516,13 +1524,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef) => {
+  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: { readonly forcePrimary?: boolean },
+  ) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
     setSelectionAnchor(scopedThreadKey(threadRef));
     if (isMobile) {
       setOpenMobile(false);
+    }
+    if (!isMobile && options?.forcePrimary !== true) {
+      const splitSnapshot = getSplitWorkbenchSnapshot();
+      if (isSplitWorkbenchChromeVisible(splitSnapshot)) {
+        const threadTitle = threadByKeyRef.current.get(scopedThreadKey(threadRef))?.title;
+        const outcome = openThreadFromSidebar(
+          {
+            environmentId: threadRef.environmentId,
+            threadId: threadRef.threadId,
+            ...(threadTitle ? { title: threadTitle } : {}),
+          },
+          routeThreadRef
+            ? {
+                environmentId: routeThreadRef.environmentId,
+                threadId: routeThreadRef.threadId,
+              }
+            : null,
+        );
+        if (outcome.handledInPane) {
+          return Promise.resolve();
+        }
+      }
     }
     return router.navigate({
       to: "/$environmentId/$threadId",
@@ -1540,7 +1573,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (landedBefore) return;
 
     try {
-      await navigateToThread(threadRef);
+      await navigateToThread(threadRef, { forcePrimary: true });
       const landed =
         router.buildLocation({
           to: "/$environmentId/$threadId",
@@ -2827,6 +2860,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              canSplit: !isMobile,
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2860,6 +2894,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "open-in-split-right": {
+            const activePane = getSplitWorkbenchSnapshot().activePaneId ?? PRIMARY_PANE_ID;
+            splitPane(activePane, "horizontal", {
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+              ...(thread.title ? { title: thread.title } : {}),
+            });
+            return;
+          }
+          case "open-in-new-tab": {
+            const activePane = getSplitWorkbenchSnapshot().activePaneId ?? PRIMARY_PANE_ID;
+            const outcome = openTabInPane(
+              activePane,
+              {
+                environmentId: threadRef.environmentId,
+                threadId: threadRef.threadId,
+                ...(thread.title ? { title: thread.title } : {}),
+              },
+              { newTab: true },
+            );
+            if (outcome.navigatePrimaryTo) {
+              void router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(
+                  scopeThreadRef(
+                    outcome.navigatePrimaryTo.environmentId as EnvironmentId,
+                    outcome.navigatePrimaryTo.threadId as ThreadId,
+                  ),
+                ),
+              });
+            }
+            return;
+          }
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(

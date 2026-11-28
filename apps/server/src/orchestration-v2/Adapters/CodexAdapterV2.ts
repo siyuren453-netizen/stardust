@@ -184,6 +184,89 @@ const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
 export const CODEX_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CODEX_DRIVER_KIND);
 
+const CODEX_OPENVIKING_SUMMARY_LINE =
+  /^\s*(?:>\s*)?(?:<(?:sub|small|em|i)\b[^>]*>\s*)?(?:[*_`~]+\s*)?OpenViking(?:[*_`~]+)?\s*[·•・]/u;
+const CODEX_OPENVIKING_EXPANDED_TAIL_LINE = /^(?:\s+(?:[★◷◆▤⚙⌕]\s|viking:\/\/)|Codex lookups\s*$)/u;
+const MARKDOWN_HORIZONTAL_RULE_LINE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/u;
+const MARKDOWN_CODE_FENCE_LINE = /^\s*(?:```|~~~)/u;
+const CODEX_MCP_STARTUP_TIMEOUT =
+  /MCP client for `[^`\r\n]+` timed out after \d+(?:\.\d+)? seconds?\b/u;
+
+function hasUnclosedCodeFence(lines: ReadonlyArray<string>, beforeIndex: number): boolean {
+  let open = false;
+  for (let index = 0; index < beforeIndex; index += 1) {
+    if (MARKDOWN_CODE_FENCE_LINE.test(lines[index]!)) open = !open;
+  }
+  return open;
+}
+
+export function stripCodexOpenVikingFooter(text: string): string {
+  if (!text.includes("OpenViking")) return text;
+  const lines = text.split(/\r?\n/u);
+  let end = lines.length;
+  while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+
+  let stripped = false;
+  while (end > 0) {
+    let cursor = end - 1;
+    while (
+      cursor > 0 &&
+      (lines[cursor]!.trim() === "" || CODEX_OPENVIKING_EXPANDED_TAIL_LINE.test(lines[cursor]!))
+    ) {
+      cursor -= 1;
+    }
+    if (
+      !CODEX_OPENVIKING_SUMMARY_LINE.test(lines[cursor]!) ||
+      hasUnclosedCodeFence(lines, cursor)
+    ) {
+      break;
+    }
+    stripped = true;
+    end = cursor;
+    while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+    if (end > 0 && MARKDOWN_HORIZONTAL_RULE_LINE.test(lines[end - 1]!)) {
+      end -= 1;
+      while (end > 0 && lines[end - 1]!.trim() === "") end -= 1;
+    }
+  }
+  if (!stripped) return text;
+  return lines.slice(0, end).join("\n").trimEnd();
+}
+
+export function isCodexTimelineNoiseText(text: string): boolean {
+  return (
+    CODEX_MCP_STARTUP_TIMEOUT.test(text) ||
+    text.split(/\r?\n/u).some((line) => CODEX_OPENVIKING_SUMMARY_LINE.test(line))
+  );
+}
+
+export function isCodexTimelineNoiseTurnItem(item: OrchestrationV2TurnItem): boolean {
+  switch (item.type) {
+    case "notification":
+      return [item.summary, item.detail].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "system_notice":
+      return [item.title, item.message].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "error":
+      return [item.title, item.failure.message].some(
+        (text) => text != null && isCodexTimelineNoiseText(text),
+      );
+    case "assistant_message": {
+      const sanitized = stripCodexOpenVikingFooter(item.text);
+      return (
+        sanitized !== item.text &&
+        sanitized.trim().length === 0 &&
+        (item.attachments?.length ?? 0) === 0
+      );
+    }
+    default:
+      return false;
+  }
+}
+
 type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
@@ -852,6 +935,7 @@ const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
+const isProviderAdapterV2Error = Schema.is(ProviderAdapter.ProviderAdapterV2Error);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
@@ -2671,8 +2755,35 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             isDescendantCodexTurn(candidate, ancestor),
           );
 
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          Queue.offer(events, event).pipe(Effect.asVoid);
+        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+          if (event.type === "turn_item.updated") {
+            if (isCodexTimelineNoiseTurnItem(event.turnItem)) {
+              return Effect.void;
+            }
+            if (event.turnItem.type === "assistant_message") {
+              const sanitizedText = stripCodexOpenVikingFooter(event.turnItem.text);
+              if (sanitizedText !== event.turnItem.text) {
+                return Queue.offer(events, {
+                  ...event,
+                  turnItem: { ...event.turnItem, text: sanitizedText },
+                }).pipe(Effect.asVoid);
+              }
+            }
+          }
+          if (event.type === "message.updated" && event.message.role === "assistant") {
+            const sanitizedText = stripCodexOpenVikingFooter(event.message.text);
+            if (sanitizedText !== event.message.text) {
+              if (sanitizedText.trim().length === 0 && event.message.attachments.length === 0) {
+                return Effect.void;
+              }
+              return Queue.offer(events, {
+                ...event,
+                message: { ...event.message, text: sanitizedText },
+              }).pipe(Effect.asVoid);
+            }
+          }
+          return Queue.offer(events, event).pipe(Effect.asVoid);
+        };
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
@@ -2840,6 +2951,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (failures === undefined) return;
             mcpStartupFailures.delete(nativeThreadId);
             for (const [name, failure] of failures) {
+              if (isCodexTimelineNoiseText(failure.message)) continue;
               const nativeItemId = `mcp-startup-failed:${context.providerTurnId}:${name}`;
               const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
               yield* emitProviderEvent({
@@ -4455,6 +4567,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (context === undefined) {
                 return;
               }
+              const sanitizedText = stripCodexOpenVikingFooter(update.text);
+              if (sanitizedText !== update.text && sanitizedText.trim().length === 0) {
+                return;
+              }
               const finalAnswerItem = (yield* Ref.get(finalAnswerItemIdsByTurn))
                 .get(update.turnId)
                 ?.has(update.itemId);
@@ -4469,7 +4585,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const duplicateCompletion =
                   update.completed &&
                   completedTexts.size > 0 &&
-                  (update.text.length === 0 || completedTexts.has(update.text));
+                  (sanitizedText.length === 0 || completedTexts.has(sanitizedText));
                 const deferredStreamingUpdate =
                   !update.completed &&
                   (completedTexts.size > 0 || firstFinalAnswerItemId !== update.itemId);
@@ -4479,7 +4595,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
-                { id: update.itemId, text: update.text },
+                { id: update.itemId, text: sanitizedText },
                 update.completed,
               );
               yield* emitProviderEvent({
@@ -4500,11 +4616,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: artifacts.turnItem,
               });
               if (finalAnswerItem && update.completed) {
-                imageTurn(update.turnId).answer = { id: update.itemId, text: update.text };
+                imageTurn(update.turnId).answer = { id: update.itemId, text: sanitizedText };
                 yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
                   const updated = new Map(current);
                   const texts = new Set(updated.get(update.turnId) ?? []);
-                  texts.add(update.text);
+                  texts.add(sanitizedText);
                   updated.set(update.turnId, texts);
                   return updated;
                 });
@@ -5635,8 +5751,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const failures =
               mcpStartupFailures.get(payload.threadId) ?? new Map<string, CodexMcpStartupFailure>();
             if (payload.status === "failed") {
+              const message =
+                payload.error?.trim() || `MCP server ${payload.name} failed to start.`;
+              if (isCodexTimelineNoiseText(message)) {
+                failures.delete(payload.name);
+                if (failures.size === 0) mcpStartupFailures.delete(payload.threadId);
+                return;
+              }
               failures.set(payload.name, {
-                message: payload.error?.trim() || `MCP server ${payload.name} failed to start.`,
+                message,
                 signIn: codexMcpStartupNeedsSignIn(payload),
               });
               mcpStartupFailures.set(payload.threadId, failures);
@@ -6450,11 +6573,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const completedTextsBefore =
               (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
               new Set<string>();
-            const text = yield* agentMessageDeltas.complete({
+            const rawText = yield* agentMessageDeltas.complete({
               turnId: payload.turnId,
               itemId: payload.item.id,
               finalText: payload.item.text,
             });
+            const text = stripCodexOpenVikingFooter(rawText);
             yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
               const itemIds = current.get(payload.turnId);
               if (itemIds === undefined || !itemIds.has(payload.item.id)) {
@@ -6470,10 +6594,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               return updated;
             });
+            const suppressed = text !== rawText && text.trim().length === 0;
             const emitted =
-              !finalAnswer ||
-              completedTextsBefore.size === 0 ||
-              (text.length > 0 && !completedTextsBefore.has(text));
+              !suppressed &&
+              (!finalAnswer ||
+                completedTextsBefore.size === 0 ||
+                (text.length > 0 && !completedTextsBefore.has(text)));
             if (emitted && context.subagent !== null && finalAnswer) {
               yield* emitSubagentTaskUpdate({
                 subagent: context.subagent,
@@ -9092,7 +9218,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               (effect) =>
                 effect.pipe(
                   Effect.mapError((cause) =>
-                    Schema.is(ProviderAdapter.ProviderAdapterV2Error)(cause)
+                    isProviderAdapterV2Error(cause)
                       ? cause
                       : new ProviderAdapter.ProviderAdapterProtocolError({
                           driver: CODEX_PROVIDER,

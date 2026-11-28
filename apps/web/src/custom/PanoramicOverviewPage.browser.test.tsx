@@ -1,0 +1,368 @@
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+
+import { render } from "../../test/render";
+import { overviewText } from "./i18n/overviewText";
+import { PanoramicOverviewPage } from "./PanoramicOverviewPage";
+
+const mockState = vi.hoisted(() => ({
+  threads: [] as EnvironmentThreadShell[],
+  projects: [] as EnvironmentProject[],
+  archivedSnapshots: [] as {
+    readonly environmentId: EnvironmentId;
+    readonly snapshot: { readonly projects: readonly never[]; readonly threads: readonly never[] };
+  }[],
+  archiveThread: vi.fn(async () => AsyncResult.success(undefined)),
+  unarchiveThread: vi.fn(async () => AsyncResult.success(undefined)),
+  navigateToMainApp: vi.fn(),
+}));
+
+vi.mock("../state/entities", () => ({
+  useQuietThreadShells: () => mockState.threads,
+  useProjects: () => mockState.projects,
+  useServerConfigs: () => new Map(),
+}));
+
+vi.mock("../state/environments", () => ({
+  useConnectedEnvironmentIds: () => [EnvironmentId.make("env-local")],
+  useEnvironmentProviders: () => new Map(),
+  readPrimaryEnvironmentId: () => EnvironmentId.make("env-local"),
+}));
+
+vi.mock("../lib/archivedThreadsState", () => ({
+  useArchivedThreadSnapshots: () => ({
+    snapshots: mockState.archivedSnapshots,
+    error: null,
+    isLoading: false,
+    refresh: () => undefined,
+  }),
+}));
+
+vi.mock("../hooks/useThreadActions", () => ({
+  useThreadActions: () => ({
+    archiveThread: mockState.archiveThread,
+    unarchiveThread: mockState.unarchiveThread,
+  }),
+}));
+
+vi.mock("../components/sidebar/mainAppLocation", () => ({
+  getMainAppHref: () => "/",
+  useNavigateToMainApp: () => mockState.navigateToMainApp,
+}));
+
+const ENV_ID = EnvironmentId.make("env-local");
+const PROJ_ALPHA = ProjectId.make("proj-alpha");
+
+function makeProject(id: ProjectId, title: string): EnvironmentProject {
+  return {
+    environmentId: ENV_ID,
+    id,
+    title,
+    workspaceRoot: `/workspace/${id}`,
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-11-28T08:00:00.000Z",
+    updatedAt: "2026-11-28T08:00:00.000Z",
+    archivedAt: null,
+    projectIcon: { kind: "monogram", text: title.slice(0, 1), color: "blue" },
+  } as unknown as EnvironmentProject;
+}
+
+function makeThread(
+  overrides: Partial<EnvironmentThreadShell> & { readonly id: ThreadId; readonly title: string },
+): EnvironmentThreadShell {
+  return {
+    environmentId: ENV_ID,
+    projectId: PROJ_ALPHA,
+    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+      options: [{ id: "effort", value: "xhigh" }],
+    },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: "main",
+    worktreePath: null,
+    lineage: { relationshipToParent: null, parentThreadId: null, rootThreadId: overrides.id },
+    forkedFrom: null,
+    linkOrigin: null,
+    delegatedFrom: null,
+    workflowRun: null,
+    activeProviderThreadId: null,
+    latestRun: {
+      runId: RunId.make("run-1"),
+      status: "completed",
+      requestedAt: "2026-11-28T09:00:00.000Z",
+      startedAt: "2026-11-28T09:00:01.000Z",
+      completedAt: "2026-11-28T09:10:00.000Z",
+      assistantMessageId: null,
+    },
+    runtime: null,
+    blockedOnThreadWait: false,
+    latestUserMessageAt: "2026-11-28T09:00:00.000Z",
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    goal: null,
+    itemCount: 6,
+    visibleItemCount: 6,
+    createdAt: "2026-11-28T09:00:00.000Z",
+    updatedAt: "2026-11-28T10:00:00.000Z",
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    pullRequests: [],
+    deletedAt: null,
+    source: {} as EnvironmentThreadShell["source"],
+    ...overrides,
+  };
+}
+
+function setupScenario(
+  projects: EnvironmentProject[],
+  threads: EnvironmentThreadShell[],
+): Disposable {
+  mockState.projects = projects;
+  mockState.threads = threads;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        scannedAt: "2026-11-28T10:00:00.000Z",
+        boards: [],
+      }),
+    ),
+  );
+  return {
+    [Symbol.dispose]: () => {
+      vi.unstubAllGlobals();
+      mockState.threads = [];
+      mockState.projects = [];
+      mockState.archiveThread.mockClear();
+      mockState.unarchiveThread.mockClear();
+      mockState.navigateToMainApp.mockClear();
+    },
+  };
+}
+
+describe("PanoramicOverviewPage", () => {
+  it("renders the 3-column dotted flow canvas with orthogonal SVG connectors, highlights hover chains, and never overlaps hover actions over badges", async () => {
+    const sessionA = makeThread({
+      id: ThreadId.make("sess-a"),
+      title: "Refactor panoramic flow canvas",
+      updatedAt: "2026-11-28T11:30:00.000Z",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-live"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Claude Agent",
+        lastError: null,
+        updatedAt: "2026-11-28T11:30:00.000Z",
+      },
+    });
+    const subagentA = makeThread({
+      id: ThreadId.make("sub-a"),
+      title: "Audit orthogonal SVG curve",
+      updatedAt: "2026-11-28T11:32:00.000Z",
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: sessionA.id,
+        rootThreadId: sessionA.id,
+      },
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4-codex",
+      },
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    });
+    const sessionB = makeThread({
+      id: ThreadId.make("sess-b"),
+      title: "Verify hover focus isolation",
+      updatedAt: "2026-11-28T10:15:00.000Z",
+      runtime: {
+        status: "idle",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Agent/Model Account",
+        lastError: null,
+        updatedAt: "2026-11-28T10:15:00.000Z",
+      },
+    });
+    const idleAssistant = makeThread({
+      id: ThreadId.make("bot-idle"),
+      title: "Research Assistant",
+      latestRun: null,
+      latestUserMessageAt: null,
+      visibleItemCount: 0,
+      assistantProfile: {
+        kind: "assistant",
+        preset: "research",
+        role: "Research",
+      },
+    });
+
+    using _scenario = setupScenario(
+      [makeProject(PROJ_ALPHA, "Glimmer Repo")],
+      [sessionA, subagentA, sessionB, idleAssistant],
+    );
+
+    await using screen = await render(
+      <div className="h-[720px] w-[1180px]">
+        <PanoramicOverviewPage />
+      </div>,
+    );
+
+    // Idle assistant stub must NOT pollute Sessions overview.
+    await expect.element(screen.getByText("Refactor panoramic flow canvas")).toBeVisible();
+    await expect.element(screen.getByText("Verify hover focus isolation")).toBeVisible();
+    await expect.element(screen.getByText("Audit orthogonal SVG curve")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Research Assistant");
+
+    // SVG orthogonal connectors are measured and rendered.
+    await vi.waitFor(() => {
+      const paths = screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] path');
+      expect(paths.length).toBe(3);
+    });
+
+    // Hovering sessionB highlights ONLY the left group <-> sessionB edge, not sessionA's subagent.
+    const sessionBNode = screen.container.querySelector<HTMLElement>(
+      `[data-flow-node-id="session:${ENV_ID}:${sessionB.id}"]`,
+    )!;
+    const sessionANode = screen.container.querySelector<HTMLElement>(
+      `[data-flow-node-id="session:${ENV_ID}:${sessionA.id}"]`,
+    )!;
+    await userEvent.hover(sessionBNode);
+
+    await vi.waitFor(() => {
+      expect(sessionBNode.dataset.flowHighlighted).toBe("true");
+      expect(sessionANode.dataset.flowHighlighted).toBeUndefined();
+      const activePaths = screen.container.querySelectorAll(
+        '[data-slot="panoramic-flow-edges"] path[data-edge-active="true"]',
+      );
+      expect(activePaths.length).toBe(1);
+    });
+
+    // Hover action buttons sit in a dedicated sibling slot and NEVER overlap the provider badge.
+    const badgeEl = sessionBNode.querySelector<HTMLElement>(
+      '[data-slot="provider-account-badge"]',
+    )!;
+    const actionsEl = sessionBNode.querySelector<HTMLElement>(
+      '[data-slot="session-hover-actions"]',
+    )!;
+    const badgeRect = badgeEl.getBoundingClientRect();
+    const actionsRect = actionsEl.getBoundingClientRect();
+    expect(badgeRect.width).toBeGreaterThan(0);
+    expect(actionsRect.width).toBeGreaterThan(0);
+    expect(badgeRect.right).toBeLessThanOrEqual(actionsRect.left + 0.5);
+
+    // Switching to "By conversation" groups standalone sessions under "Not in a conversation".
+    await screen.getByRole("button", { name: overviewText("Group by conversation") }).click();
+    await expect.element(screen.getByText(overviewText("Not in conversation"))).toBeVisible();
+
+    // Switching to Assistants overview shows the idle assistant with "No sessions in period".
+    await screen.getByRole("tab", { name: overviewText("Assistants overview") }).click();
+    await expect.element(screen.getByText("Research Assistant")).toBeVisible();
+    await expect.element(screen.getByText(overviewText("No sessions in period"))).toBeVisible();
+
+    // Switching to Swarm tab mounts SwarmBoardView cleanly.
+    await screen.getByRole("tab", { name: overviewText("Swarm collaboration") }).click();
+    await expect.element(screen.getByText(overviewText("No swarm boards found"))).toBeVisible();
+
+    // Close button returns to the main app.
+    await screen.getByRole("button", { name: overviewText("Close panoramic board") }).click();
+    expect(mockState.navigateToMainApp).toHaveBeenCalledTimes(1);
+  });
+
+  it("caps Mirasim column widths on ultra-wide viewports and collapses >6 subagents with an expand/collapse toggle", async () => {
+    const longSession = makeThread({
+      id: ThreadId.make("sess-long"),
+      title: `Long session title ${"A".repeat(220)}`,
+      updatedAt: "2026-11-28T11:30:00.000Z",
+    });
+    const subagents = Array.from({ length: 12 }, (_, index) =>
+      makeThread({
+        id: ThreadId.make(`sub-${index + 1}`),
+        title: `Subagent worker ${index + 1} with long description ${"B".repeat(90)}`,
+        updatedAt: `2026-11-28T11:${String(10 + index).padStart(2, "0")}:00.000Z`,
+        lineage: {
+          relationshipToParent: "subagent",
+          parentThreadId: longSession.id,
+          rootThreadId: longSession.id,
+        },
+      }),
+    );
+
+    using _scenario = setupScenario(
+      [makeProject(PROJ_ALPHA, "Glimmer Repo")],
+      [longSession, ...subagents],
+    );
+
+    await using screen = await render(
+      <div className="h-[760px] w-[1680px]">
+        <PanoramicOverviewPage />
+      </div>,
+    );
+
+    // Session card width is strictly capped (<= 580px) and canvas never stretches horizontally.
+    const canvas = screen.container.querySelector<HTMLElement>(
+      '[data-slot="panoramic-flow-canvas"]',
+    )!;
+    const sessionNode = screen.container.querySelector<HTMLElement>(
+      `[data-flow-node-id="session:${ENV_ID}:${longSession.id}"]`,
+    )!;
+    expect(sessionNode.getBoundingClientRect().width).toBeLessThanOrEqual(580);
+    expect(canvas.scrollWidth).toBeLessThanOrEqual(canvas.clientWidth + 4);
+
+    // Only 6 subagent capsules are rendered initially, plus the "还有 6 个" toggle button.
+    const visibleCapsulesBefore = screen.container.querySelectorAll('[data-flow-node-id^="sub:"]');
+    expect(visibleCapsulesBefore).toHaveLength(6);
+
+    const toggleBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="subagents-expand-toggle"]',
+    )!;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.textContent).toBe(overviewText("Show {count} more", { count: 6 }));
+
+    // Edges reflect only the 1 group->session + 6 visible session->subagent links initially.
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] path'),
+      ).toHaveLength(7);
+    });
+
+    // Clicking the toggle expands all 12 subagents and updates SVG edges to 13.
+    await userEvent.click(toggleBtn);
+    await vi.waitFor(() => {
+      expect(screen.container.querySelectorAll('[data-flow-node-id^="sub:"]')).toHaveLength(12);
+      expect(toggleBtn.textContent).toBe(overviewText("Show less"));
+      expect(
+        screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] path'),
+      ).toHaveLength(13);
+    });
+
+    // Clicking again collapses back to 6.
+    await userEvent.click(toggleBtn);
+    await vi.waitFor(() => {
+      expect(screen.container.querySelectorAll('[data-flow-node-id^="sub:"]')).toHaveLength(6);
+    });
+  });
+});

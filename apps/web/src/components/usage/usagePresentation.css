@@ -562,26 +562,49 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
 }
 .usage-limit-missing {
   grid-column: 1 / -1;
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--card);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
   color: var(--muted-foreground);
   font-size: 12px;
 }
+.usage-reset-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.usage-reset-timeline-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+.usage-reset-timeline-head span {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
 .usage-reset-timeline {
-  padding: 16px 20px 20px;
+  padding: 16px 20px 16px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--card-foreground);
-  --usage-today: color-mix(in srgb, var(--foreground) 4.5%, var(--card));
-  --usage-track: color-mix(in srgb, var(--foreground) 12%, var(--card));
+  --usage-today: color-mix(in srgb, var(--foreground) 3%, var(--card));
+  --usage-track: color-mix(in srgb, var(--foreground) 10%, var(--card));
+  --usage-grid: color-mix(in srgb, var(--border) 55%, transparent);
+  --usage-row-divider: color-mix(in srgb, var(--border) 42%, transparent);
   --usage-lane: color-mix(in srgb, var(--foreground) 34%, var(--card));
-  --usage-now: color-mix(in srgb, var(--foreground) 55%, var(--card));
+  --usage-now: color-mix(in srgb, var(--foreground) 45%, var(--card));
   --usage-reset-dot: var(--foreground);
-  --usage-gap-bg: color-mix(in srgb, var(--destructive) 16%, var(--card));
-  --usage-gap-stroke: color-mix(in srgb, var(--destructive) 55%, transparent);
+  --usage-gap-bg: color-mix(in srgb, var(--destructive) 12%, var(--card));
+  --usage-gap-stroke: color-mix(in srgb, var(--destructive) 48%, transparent);
 }
 .usage-reset-timeline svg {
   display: block;
@@ -4193,6 +4216,10 @@ button.usage-card-pool-item:hover {
 [data-reset-calendar] [data-timeline-row-hit] {
   fill: transparent;
   pointer-events: all;
+  transition: fill 140ms ease;
+}
+[data-reset-calendar] [data-timeline-lane]:hover > [data-timeline-row-hit] {
+  fill: color-mix(in srgb, var(--foreground) 3%, transparent);
 }
 [data-reset-calendar] [aria-expanded="true"] > [data-timeline-row-hit] {
   fill: var(--sel-surface, var(--muted));
