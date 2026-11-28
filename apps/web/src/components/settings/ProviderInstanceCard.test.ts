@@ -5,7 +5,32 @@ import {
   deriveProviderModelsForDisplay,
   nextProviderEnvironmentWithFieldSecret,
   nextProviderEnvironmentWithFieldValue,
+  splitProviderDisplayName,
 } from "./ProviderInstanceCard";
+
+describe("splitProviderDisplayName", () => {
+  it("separates trailing parenthesized plan qualifiers from the account label", () => {
+    expect(splitProviderDisplayName("Codex · siyuren453 (Business · Fast)")).toEqual({
+      primary: "Codex · siyuren453",
+      qualifier: "Business · Fast",
+    });
+    expect(splitProviderDisplayName("Codex · 91.hoodies (Plus)")).toEqual({
+      primary: "Codex · 91.hoodies",
+      qualifier: "Plus",
+    });
+  });
+
+  it("keeps plain provider names intact without a qualifier", () => {
+    expect(splitProviderDisplayName("Claude")).toEqual({
+      primary: "Claude",
+      qualifier: null,
+    });
+    expect(splitProviderDisplayName("  (Fast)  ")).toEqual({
+      primary: "(Fast)",
+      qualifier: null,
+    });
+  });
+});
 
 describe("deriveProviderModelsForDisplay", () => {
   it("uses current config custom models instead of stale live custom rows", () => {

@@ -15,6 +15,10 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  isProviderSignInExpired,
+  localizeProviderAuthMessage,
+} from "../settings/providerStatus";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
@@ -112,7 +116,14 @@ export function getProviderStatusMessage(
   ) {
     return status.compatibilityAdvisory.message;
   }
-  if (status.message) return status.message;
+  if (status.message) {
+    return (
+      localizeProviderAuthMessage(status.message, {
+        signInExpired: isProviderSignInExpired(status),
+        resolve,
+      }) ?? status.message
+    );
+  }
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(

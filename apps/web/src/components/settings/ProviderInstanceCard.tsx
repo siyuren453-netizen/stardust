@@ -180,6 +180,22 @@ function nextConfigBlobWithValue(
   return base;
 }
 
+const PROVIDER_DISPLAY_NAME_PARENS = /^(.+?)\s*\(([^()]+)\)\s*$/;
+
+/** Splits a trailing parenthesized plan/channel qualifier so narrow list rows never orphan ")". */
+export function splitProviderDisplayName(displayName: string): {
+  readonly primary: string;
+  readonly qualifier: string | null;
+} {
+  const trimmed = displayName.trim();
+  const match = PROVIDER_DISPLAY_NAME_PARENS.exec(trimmed);
+  if (!match) return { primary: trimmed, qualifier: null };
+  const primary = match[1]!.trim();
+  const qualifier = match[2]!.trim();
+  if (!primary || !qualifier) return { primary: trimmed, qualifier: null };
+  return { primary, qualifier };
+}
+
 export function deriveProviderModelsForDisplay(input: {
   readonly liveModels: ReadonlyArray<ServerProviderModel> | undefined;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
@@ -1159,11 +1175,13 @@ export function ProviderInstanceCard({
   ) : null;
 
   if (mode === "list") {
+    const listLabel = splitProviderDisplayName(displayName);
+    const listStatusDiagnostic = statusDiagnostic ?? (needsAttention ? inlineStatusDetail : null);
     return (
       <div
         data-slot="settings-row"
         className={cn(
-          "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
+          "group relative flex min-h-16 items-center gap-3 px-3 py-2.5 transition-colors sm:px-4",
           selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
         )}
       >
@@ -1182,11 +1200,11 @@ export function ProviderInstanceCard({
           />
           {titleIconNode}
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="text-sm font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
-                {displayName}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate text-sm font-medium leading-snug text-foreground">
+                {listLabel.primary}
               </span>
-              {versionLabel ? (
+              {!listLabel.qualifier && versionLabel ? (
                 <code className="shrink-0 text-xs text-muted-foreground">
                   {versionLabel}
                   {versionAdvisory?.targetVersion
@@ -1196,15 +1214,36 @@ export function ProviderInstanceCard({
               ) : null}
               {versionAdvisoryNode}
             </span>
+            {listLabel.qualifier ? (
+              <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-2xs leading-snug text-muted-foreground">
+                <span className="min-w-0 truncate">{listLabel.qualifier}</span>
+                {versionLabel ? (
+                  <>
+                    <span aria-hidden className="shrink-0 text-muted-foreground/50">
+                      ·
+                    </span>
+                    <code className="shrink-0 text-muted-foreground/85">
+                      {versionLabel}
+                      {versionAdvisory?.targetVersion
+                        ? ` → ${getProviderVersionLabel(versionAdvisory.targetVersion)}`
+                        : null}
+                    </code>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
             <span className="mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80">
               {statusDotNode && !updateProgress ? (
                 <span className="flex h-[1.45em] shrink-0 items-center">{statusDotNode}</span>
               ) : null}
-              <ProviderStatusDiagnostic detail={statusDiagnostic}>
+              <ProviderStatusDiagnostic detail={listStatusDiagnostic}>
                 <span
-                  tabIndex={statusDiagnostic ? 0 : undefined}
+                  tabIndex={listStatusDiagnostic ? 0 : undefined}
                   aria-live="polite"
-                  className="pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]"
+                  className={cn(
+                    "pointer-events-auto min-w-0",
+                    needsAttention ? "line-clamp-2 [overflow-wrap:anywhere]" : "truncate",
+                  )}
                 >
                   {updateProgress ? (
                     gt("Updating · {progress}", { progress: updateProgress })

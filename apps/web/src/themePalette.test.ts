@@ -6,15 +6,18 @@ import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChi
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import {
+  applyThemeColorPreview,
   applyThemePalette,
   canonicalThemePreference,
   contextChipVariables,
+  getThemeColorVariable,
   getThemeDefinition,
   getThemeColorsForMode,
   getThemeModes,
   getCustomThemes,
   getStandardThemeColors,
   getStoredCustomThemeCollection,
+  guardThemeColorsContrast,
   invalidateCustomThemes,
   installCustomTheme,
   parseThemeFile,
@@ -806,5 +809,135 @@ describe("stored theme preferences", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
+  });
+});
+
+describe("theme contrast guard", () => {
+  const rainyWindowDarkColors = {
+    ...getStandardThemeColors("dark"),
+    canvas: "oklch(0.2246 0.0395 274.2)",
+    surface: "oklch(0.2549 0.0441 273.6)",
+    warning: "oklch(0.7776 0.1283 60.3)",
+    error: "oklch(0.7098 0.1329 33.0)",
+    warningForeground: "oklch(0.2048 0.0419 275.9)",
+    errorForeground: "oklch(0.2048 0.0419 275.9)",
+    messageAction: "oklch(0.2549 0.0441 273.6)",
+    messageActionForeground: "oklch(0.95 0.01 274)",
+    accent: "oklch(0.7033 0.1308 276.2)",
+  };
+
+  it("fixes inverted status foregrounds and surface-matching messageAction in rainy-window dark palettes", () => {
+    const guarded = guardThemeColorsContrast(rainyWindowDarkColors);
+
+    expect(contrastRatio(guarded.errorForeground, guarded.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(guarded.errorForeground, guarded.canvas)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(guarded.warningForeground, guarded.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(guarded.warningForeground, guarded.canvas)).toBeGreaterThanOrEqual(4.5);
+    expect(guarded.messageAction).toBe(canonical(rainyWindowDarkColors.accent));
+    expect(contrastRatio(guarded.messageAction, guarded.surface)).toBeGreaterThanOrEqual(2.5);
+    expect(
+      contrastRatio(guarded.messageActionForeground, guarded.messageAction),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("derives a bright accent fallback when both messageAction and accent blend into the surface", () => {
+    const guarded = guardThemeColorsContrast({
+      ...rainyWindowDarkColors,
+      accent: rainyWindowDarkColors.surface,
+    });
+
+    expect(contrastRatio(guarded.messageAction, guarded.surface)).toBeGreaterThanOrEqual(2.5);
+    expect(
+      contrastRatio(guarded.messageActionForeground, guarded.messageAction),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("applies the contrast guard to stored custom themes and live previews before writing CSS variables", () => {
+    const storedThemes = JSON.stringify([
+      {
+        id: "rainy-window",
+        label: "Rainy Window",
+        appearance: "dark",
+        colors: rainyWindowDarkColors,
+      },
+    ]);
+    const properties = new Map<string, string>();
+    const classes = new Set<string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => (key === CUSTOM_THEMES_STORAGE_KEY ? storedThemes : null),
+      },
+    });
+    vi.stubGlobal("document", {
+      documentElement: {
+        dataset: {},
+        classList: {
+          toggle: (name: string, force?: boolean) => {
+            if (force === undefined) {
+              if (classes.has(name)) classes.delete(name);
+              else classes.add(name);
+            } else if (force) {
+              classes.add(name);
+            } else {
+              classes.delete(name);
+            }
+          },
+        },
+        style: {
+          setProperty: (name: string, value: string) => properties.set(name, value),
+          removeProperty: (name: string) => properties.delete(name),
+        },
+      },
+    });
+    invalidateCustomThemes();
+    try {
+      applyThemePalette("rainy-window", "dark");
+      const appliedErrorFg = properties.get(getThemeColorVariable("errorForeground"))!;
+      const appliedWarningFg = properties.get(getThemeColorVariable("warningForeground"))!;
+      const appliedPrimary = properties.get(getThemeColorVariable("messageAction"))!;
+      const appliedPrimaryFg = properties.get(getThemeColorVariable("messageActionForeground"))!;
+
+      expect(contrastRatio(appliedErrorFg, rainyWindowDarkColors.surface)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(appliedErrorFg, rainyWindowDarkColors.canvas)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(appliedWarningFg, rainyWindowDarkColors.surface)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(appliedWarningFg, rainyWindowDarkColors.canvas)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(appliedPrimary).toBe(canonical(rainyWindowDarkColors.accent));
+      expect(contrastRatio(appliedPrimaryFg, appliedPrimary)).toBeGreaterThanOrEqual(4.5);
+
+      properties.clear();
+      applyThemeColorPreview(rainyWindowDarkColors, "dark");
+      expect(
+        contrastRatio(
+          properties.get(getThemeColorVariable("errorForeground"))!,
+          rainyWindowDarkColors.surface,
+        ),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(properties.get(getThemeColorVariable("messageAction"))).toBe(
+        canonical(rainyWindowDarkColors.accent),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      invalidateCustomThemes();
+    }
+  });
+
+  it("leaves already readable built-in and standard palettes untouched", () => {
+    for (const colors of [
+      getStandardThemeColors("light"),
+      getStandardThemeColors("dark"),
+      ...BUILT_IN_THEMES.flatMap((theme) =>
+        getThemeModes(theme).map((mode) => getThemeColorsForMode(theme, mode)!),
+      ),
+    ]) {
+      expect(guardThemeColorsContrast(colors)).toBe(colors);
+    }
   });
 });
