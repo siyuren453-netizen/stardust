@@ -97,7 +97,7 @@ function accountQuota(provider: ServerProvider, now: number) {
   return { available, windows, percent, exhausted, usingCredits };
 }
 
-export function QuotaWindowMeter({
+function QuotaWindowMeter({
   window: usageWindow,
   threshold,
   now,

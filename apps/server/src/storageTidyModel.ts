@@ -7,9 +7,9 @@ import type { StorageTidyTier } from "@t3tools/contracts";
 
 export const DAY_MS = 86_400_000;
 /** Items moved to Trash stay recoverable, and occupy disk, for this long. */
-export const RECOVERY_DAYS = 7;
+const RECOVERY_DAYS = 7;
 export const SESSION_ARCHIVE_AFTER_DAYS = 60;
-export const WORKTREE_RECENT_DAYS = 3;
+const WORKTREE_RECENT_DAYS = 3;
 export const TMP_STALE_MS = 24 * 3_600_000;
 /** A write this recent means something is probably using the path right now. */
 export const IN_USE_WINDOW_MS = 10 * 60_000;
@@ -147,7 +147,8 @@ export function splitKeepNewest<T>(
   const older: T[] = [];
   for (const group of families.values()) {
     const sorted = group.toSorted(
-      (a, b) => options.mtime(b) - options.mtime(a) || options.name(b).localeCompare(options.name(a)),
+      (a, b) =>
+        options.mtime(b) - options.mtime(a) || options.name(b).localeCompare(options.name(a)),
     );
     kept.push(...sorted.slice(0, options.keep));
     older.push(...sorted.slice(options.keep));
@@ -159,7 +160,7 @@ const AGENT_TMP_NAME =
   /^(?:t3[-_a-z0-9.]*|codex[-_a-z0-9.]*|claude[-_a-z0-9.]*|agent[-_a-z0-9.]*|playwright[_-][a-z0-9_-]*|puppeteer[_-][a-z0-9_-]*|mcp[-_a-z0-9.]*)$/i;
 export const isAgentTmpName = (name: string) => AGENT_TMP_NAME.test(name);
 
-export const RESCUE_ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
+const RESCUE_ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
   ".png",
   ".jpg",
   ".jpeg",
@@ -178,7 +179,7 @@ export function isRescueAsset(relativePath: string): boolean {
   return RESCUE_ASSET_EXTENSIONS.has(NodePath.extname(relativePath).toLowerCase());
 }
 
-export const TRASH_BATCH_PREFIX = "T3 Stardust ";
+const TRASH_BATCH_PREFIX = "T3 Stardust ";
 export const trashBatchName = (operationId: string) => `${TRASH_BATCH_PREFIX}${operationId}`;
 
 export const recoverableUntil = (nowMs: number) =>

@@ -48,26 +48,6 @@ export function animateWorkbenchOnce(
   return stop;
 }
 
-export function useTrailPillWidth(label: string) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const previous = useRef<{ label: string; width: number } | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the committed pill and animate only its changed intrinsic width.
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const width = element.getBoundingClientRect().width;
-    const before = previous.current;
-    previous.current = { label, width };
-    if (before === null || before.label === label || before.width === width) return;
-    return animateWorkbenchOnce(
-      element,
-      [{ width: `${before.width}px` }, { width: `${width}px` }],
-      { duration: MOTION.pop, easing: MOTION.ease.pop },
-    );
-  }, [label]);
-  return ref;
-}
-
 /**
  * A count confirms that something arrived: it pops once when it grows. A shrinking count
  * already reads as "one less" and stays still, so clearing a list never flickers.

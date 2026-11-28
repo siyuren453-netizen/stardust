@@ -176,7 +176,9 @@ export function UsageLimitRings({
     all[0];
 
   // V13: one verdict per card — does every fresh window last until its reset?
-  const tone = staleLabel ? null : worstTone(pooledWindows.map((window) => windowTone(window, now)));
+  const tone = staleLabel
+    ? null
+    : worstTone(pooledWindows.map((window) => windowTone(window, now)));
   const toneColor = tone === null ? "var(--fg-3)" : TONE_COLOR[tone];
   const tightest = usable.toSorted((a, b) => a.remainingPercent - b.remainingPercent)[0];
   const tightestWindow = tightest?.members[0]?.window;
@@ -581,7 +583,7 @@ export function UsageLimitRings({
   );
 }
 
-export function UsageBurndown({
+function UsageBurndown({
   window,
   now,
   stale = false,

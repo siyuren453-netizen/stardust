@@ -104,7 +104,7 @@ function resolveDesktopAppStageLabel(input: {
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
 }
 
-export const STARDUST_DISPLAY_NAME = "Stardust";
+const STARDUST_DISPLAY_NAME = "Stardust";
 
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;

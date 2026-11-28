@@ -309,7 +309,7 @@ function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
 }
 
-export function codexAccountPlanType(
+function codexAccountPlanType(
   account: CodexSchema.V2GetAccountResponse["account"],
   usagePlanType: string | null | undefined,
 ): string | undefined {

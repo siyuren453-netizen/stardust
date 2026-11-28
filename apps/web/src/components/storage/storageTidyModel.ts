@@ -6,8 +6,7 @@ import type {
   StorageTidyVolume,
 } from "@t3tools/contracts";
 
-export const TIDY_TIERS: ReadonlyArray<StorageTidyTier> = ["safe", "review", "remind"];
-export const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 
 export const MOLE_REPOSITORY_URL = "https://github.com/tw93/Mole";
 export const MOLE_INSTALL_COMMAND = "brew install mole";
@@ -28,7 +27,9 @@ export const isSelectable = (item: StorageTidyItem) =>
 
 /** 放心清 starts selected; 看一眼 always waits for the person to look. */
 export function defaultSelection(items: ReadonlyArray<StorageTidyItem>): ReadonlySet<string> {
-  return new Set(items.filter((item) => item.tier === "safe" && isSelectable(item)).map((i) => i.id));
+  return new Set(
+    items.filter((item) => item.tier === "safe" && isSelectable(item)).map((i) => i.id),
+  );
 }
 
 export function selectionSummary(
@@ -39,8 +40,15 @@ export function selectionSummary(
   const chosen = items.filter((item) => selected.has(item.id) && isSelectable(item));
   const freeNow = sumBytes(chosen.filter((item) => item.disposal === "delete"));
   const pending = sumBytes(chosen.filter((item) => item.disposal === "trash"));
-  const rescueAssets = chosen.reduce((n, item) => n + (item.tier === "review" || item.kind === "worktree" ? item.rescueAssets : 0), 0);
-  const rescueBytes = chosen.reduce((n, item) => n + (item.tier === "review" || item.kind === "worktree" ? item.rescueAssetBytes : 0), 0);
+  const rescueAssets = chosen.reduce(
+    (n, item) => n + (item.tier === "review" || item.kind === "worktree" ? item.rescueAssets : 0),
+    0,
+  );
+  const rescueBytes = chosen.reduce(
+    (n, item) =>
+      n + (item.tier === "review" || item.kind === "worktree" ? item.rescueAssetBytes : 0),
+    0,
+  );
   const dirtyFiles = chosen.reduce((n, item) => n + item.dirtyFiles, 0);
   const free = volume?.freeBytes ?? null;
   const total = volume?.totalBytes ?? null;
@@ -53,7 +61,10 @@ export function selectionSummary(
     rescueBytes,
     dirtyFiles,
     freeAfter: free === null ? null : free + freeNow,
-    usedPercentAfter: free === null || total === null || total <= 0 ? null : Math.round(((total - free - freeNow) / total) * 100),
+    usedPercentAfter:
+      free === null || total === null || total <= 0
+        ? null
+        : Math.round(((total - free - freeNow) / total) * 100),
     hasTrash: pending > 0,
   };
 }
@@ -75,7 +86,9 @@ export function completionSummary(operation: StorageTidyOperation) {
   const measuredAfter = operation.freeAfter;
   const freeAfter = measuredAfter ?? (before === null ? null : before + freedNow);
   const percent = (free: number | null) =>
-    free === null || total === null || total <= 0 ? null : Math.round(((total - free) / total) * 100);
+    free === null || total === null || total <= 0
+      ? null
+      : Math.round(((total - free) / total) * 100);
   return {
     freedNow,
     pending,
@@ -90,7 +103,9 @@ export function completionSummary(operation: StorageTidyOperation) {
     total,
     trashed: operation.entries.filter((entry) => entry.outcome === "trashed").length,
     deleted: operation.entries.filter((entry) => entry.outcome === "deleted").length,
-    problems: operation.entries.filter((entry) => entry.outcome === "failed" || entry.outcome === "skipped").length,
+    problems: operation.entries.filter(
+      (entry) => entry.outcome === "failed" || entry.outcome === "skipped",
+    ).length,
   };
 }
 
@@ -101,7 +116,7 @@ export function daysBetween(from: string | null, nowMs: number): number | null {
   return Number.isFinite(parsed) ? Math.max(0, Math.floor((nowMs - parsed) / DAY_MS)) : null;
 }
 
-export function secondsLeft(until: string | null, nowMs: number): number | null {
+function secondsLeft(until: string | null, nowMs: number): number | null {
   if (until === null) return null;
   const parsed = Date.parse(until);
   return Number.isFinite(parsed) ? Math.max(0, Math.ceil((parsed - nowMs) / 1000)) : null;

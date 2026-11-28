@@ -636,11 +636,11 @@ export function swarmRootKey(appDataRealPath: string): string {
   return NodeCrypto.createHash("sha256").update(appDataRealPath).digest("hex").slice(0, 16);
 }
 
-export function defaultGeminiAntigravityDir(): string {
+function defaultGeminiAntigravityDir(): string {
   return NodePath.join(NodeOS.homedir(), ".gemini", "antigravity");
 }
 
-export async function discoverNativeSwarmBoardDir(appDataDir: string): Promise<string | null> {
+async function discoverNativeSwarmBoardDir(appDataDir: string): Promise<string | null> {
   const boardDir = NodePath.join(
     appDataDir,
     "builtin",

@@ -20,7 +20,7 @@ interface StardustWindowsUpdaterDeps extends StardustUpdaterDeps {
 
 const psLiteral = (value: string): string => "'" + value.replaceAll("'", "''") + "'";
 
-export function buildWindowsInstallScript(options: {
+function buildWindowsInstallScript(options: {
   readonly pid: number;
   readonly currentExecutable: string;
   readonly installer: string;

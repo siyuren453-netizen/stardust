@@ -135,7 +135,7 @@ const layerTestHttpClient = Layer.succeed(
   HttpClient.make((request) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }))),
   ),
-).pipe(Layer.provideMerge(ModelManifest.layerTest));
+).pipe(Layer.provideMerge(ModelManifest.layerLocal));
 
 const layerBackgroundPolicyAlwaysRun = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
   reportClientActivity: () => Effect.void,
@@ -4433,7 +4433,7 @@ it.layer(
           ),
           Layer.provideMerge(ProviderLatestVersions.layer),
           Layer.provideMerge(McpProviderSessions.layer),
-          Layer.provideMerge(ModelManifest.layerTest),
+          Layer.provideMerge(ModelManifest.layerLocal),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
             OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),
@@ -4559,7 +4559,7 @@ it.layer(
           ),
           Layer.provideMerge(ProviderLatestVersions.layer),
           Layer.provideMerge(McpProviderSessions.layer),
-          Layer.provideMerge(ModelManifest.layerTest),
+          Layer.provideMerge(ModelManifest.layerLocal),
           Layer.provideMerge(ResetCreditCoordinator.layerTest),
           Layer.provideMerge(
             OpenCodeRuntime.layer.pipe(Layer.provide(OpenCodeServerLedger.layerTest)),

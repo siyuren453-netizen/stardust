@@ -304,7 +304,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
       ProviderEventLoggers.NoOpProviderEventLoggers,
     ),
   ),
-  Layer.provideMerge(ModelManifest.layerTest),
+  Layer.provideMerge(ModelManifest.layerLocal),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(
@@ -871,91 +871,96 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }),
   );
 
-  it.effect("reads Antigravity usage limits from the profile OAuth token during status refresh", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const config = yield* ServerConfig.ServerConfig;
-      const instanceId = ProviderInstanceId.make("antigravity-usage-probe");
-      const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
-      const acpDir = path.join(directories.profile, "antigravity-acp");
-      yield* fs.makeDirectory(acpDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(acpDir, "antigravity-oauth-token"),
-        JSON.stringify({
-          token: {
-            access_token: "test-access-token",
-            refresh_token: "test-refresh-token",
-            expiry: "2099-01-01T00:00:00Z",
-          },
-        }),
-      );
-      const http = HttpClient.make((request) =>
-        Effect.sync(() => {
-          if (request.url.endsWith("/userinfo")) {
-            return HttpClientResponse.fromWeb(request, Response.json({ id: "google-user-1" }));
-          }
-          if (request.url.endsWith(":retrieveUserQuotaSummary")) {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                groups: [
-                  {
-                    displayName: "Gemini Models",
-                    buckets: [
-                      {
-                        bucketId: "gemini-5h",
-                        window: "5h",
-                        remainingFraction: 0.75,
-                        resetTime: "2099-01-01T05:00:00Z",
-                      },
-                      {
-                        bucketId: "gemini-weekly",
-                        window: "weekly",
-                        remainingFraction: 0.5,
-                        resetTime: "2099-01-07T00:00:00Z",
-                      },
-                    ],
-                  },
-                ],
-              }),
-            );
-          }
-          return HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 }));
-        }),
-      );
-      const instance = yield* AntigravityDriver.create({
-        instanceId,
-        displayName: "Usage probe",
-        enabled: true,
-        config: AntigravityDriver.defaultConfig(),
-        environment: [],
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(HttpClient.HttpClient, http),
-            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-              managedDirectory: config.stateDir,
-              resolve: () =>
-                Effect.succeed({
-                  executablePath: "agy",
-                  source: "managed",
-                  version: "1.5.12",
-                  managedVersionDirectory: config.stateDir,
+  it.effect(
+    "reads Antigravity usage limits from the profile OAuth token during status refresh",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const instanceId = ProviderInstanceId.make("antigravity-usage-probe");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const acpDir = path.join(directories.profile, "antigravity-acp");
+        yield* fs.makeDirectory(acpDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(acpDir, "antigravity-oauth-token"),
+          JSON.stringify({
+            token: {
+              access_token: "test-access-token",
+              refresh_token: "test-refresh-token",
+              expiry: "2099-01-01T00:00:00Z",
+            },
+          }),
+        );
+        const http = HttpClient.make((request) =>
+          Effect.sync(() => {
+            if (request.url.endsWith("/userinfo")) {
+              return HttpClientResponse.fromWeb(request, Response.json({ id: "google-user-1" }));
+            }
+            if (request.url.endsWith(":retrieveUserQuotaSummary")) {
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  groups: [
+                    {
+                      displayName: "Gemini Models",
+                      buckets: [
+                        {
+                          bucketId: "gemini-5h",
+                          window: "5h",
+                          remainingFraction: 0.75,
+                          resetTime: "2099-01-01T05:00:00Z",
+                        },
+                        {
+                          bucketId: "gemini-weekly",
+                          window: "weekly",
+                          remainingFraction: 0.5,
+                          resetTime: "2099-01-07T00:00:00Z",
+                        },
+                      ],
+                    },
+                  ],
                 }),
-              acquire: () => Effect.die("unused"),
-            }),
+              );
+            }
+            return HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 }));
+          }),
+        );
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Usage probe",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(HttpClient.HttpClient, http),
+              Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+                managedDirectory: config.stateDir,
+                resolve: () =>
+                  Effect.succeed({
+                    executablePath: "agy",
+                    source: "managed",
+                    version: "1.5.12",
+                    managedVersionDirectory: config.stateDir,
+                  }),
+                acquire: () => Effect.die("unused"),
+              }),
+            ),
           ),
-        ),
-      );
-      const snapshot = yield* instance.snapshot.refresh;
-      expect(snapshot.usageLimits?.unavailable).toBeUndefined();
-      expect(snapshot.usageLimits?.windows.map((window) => [window.id, window.usedPercent])).toEqual(
-        [
+        );
+        const snapshot = yield* instance.snapshot.refresh;
+        expect(snapshot.usageLimits?.unavailable).toBeUndefined();
+        expect(
+          snapshot.usageLimits?.windows.map((window) => [window.id, window.usedPercent]),
+        ).toEqual([
           ["gemini-5h", 25],
           ["gemini-weekly", 50],
-        ],
-      );
-    }),
+        ]);
+      }),
   );
 });

@@ -193,7 +193,7 @@ export type OpenSwarmNativeBoardResult =
   | { readonly ok: true; readonly src: string }
   | { readonly ok: false; readonly error: string };
 
-export async function openSwarmNativeBoard(input: {
+async function openSwarmNativeBoard(input: {
   readonly rootKey: string;
   readonly conversationId: string;
   readonly environmentId?: EnvironmentId | null | undefined;

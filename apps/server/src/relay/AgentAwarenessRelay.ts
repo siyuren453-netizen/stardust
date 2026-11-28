@@ -1004,8 +1004,6 @@ export const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(AgentAwarenessRelay, make);
-
 export const layerDisabled = Layer.succeed(AgentAwarenessRelay, {
   publishThread: Effect.fn("AgentAwarenessRelay.publishThread.disabled")(() => Effect.void),
   drain: Effect.void,

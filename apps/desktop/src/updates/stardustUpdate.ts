@@ -31,7 +31,7 @@ export type StardustUpdateErrorCode =
  * User-facing English source text; the web UI translates these exact strings, so keep them free of
  * interpolated values. Details go to the cause and the update log.
  */
-export const STARDUST_UPDATE_ERROR_MESSAGES: Readonly<Record<StardustUpdateErrorCode, string>> = {
+const STARDUST_UPDATE_ERROR_MESSAGES: Readonly<Record<StardustUpdateErrorCode, string>> = {
   network: "Couldn’t reach GitHub to check for updates. Try again later.",
   "rate-limited": "GitHub is rate-limiting update checks. Try again later.",
   "invalid-release": "The latest release information is invalid.",
@@ -157,10 +157,7 @@ export interface StardustRelease {
 
 export type StardustUpdateTarget = "macOS-arm64" | "Windows-x64";
 
-export function stardustAssetNames(
-  target: StardustUpdateTarget,
-  version: string,
-): ReadonlyArray<string> {
+function stardustAssetNames(target: StardustUpdateTarget, version: string): ReadonlyArray<string> {
   const suffix = target === "macOS-arm64" ? "macOS-arm64.zip" : "Windows-x64-Setup.exe";
   return [
     `Stardust-v${version}-${suffix}`,
@@ -237,7 +234,7 @@ export function parseStardustRelease(
   );
 }
 
-export function sha256OfFile(filePath: string): Promise<string> {
+function sha256OfFile(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = NodeCrypto.createHash("sha256");
     const stream = NodeFS.createReadStream(filePath);

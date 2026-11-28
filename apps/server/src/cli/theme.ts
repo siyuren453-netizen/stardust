@@ -14,7 +14,7 @@ import {
   DESKTOP_THEMES,
   HIDDEN_DESKTOP_THEMES,
   normalizeBuiltInThemeId,
-  UNPUBLISHABLE_THEME_IDS,
+  RESERVED_THEME_IDS,
 } from "@t3tools/shared/themePalettes";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -320,7 +320,7 @@ const publishThemeFile = Effect.fn(function* (input: {
   const fileBasename = path.basename(input.filePath).replace(THEME_JSON_SUFFIX, "");
   const themeId = Option.getOrElse(input.explicitId, () => fileBasename);
   // Match watcher validation so published files will not be skipped.
-  if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
+  if (!isEnvironmentThemeId(themeId) || RESERVED_THEME_IDS.has(themeId)) {
     return yield* new ThemeFileIdInvalidError({ themeId, filePath: input.filePath });
   }
 

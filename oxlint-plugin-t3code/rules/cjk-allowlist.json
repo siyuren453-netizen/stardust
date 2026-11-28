@@ -385,13 +385,6 @@
     "reason": "Stable inbox status used in comparisons, typed props or saved acknowledgements; presentation localizes at the render boundary."
   },
   {
-    "path": "apps/web/src/components/usage/StorageManagementPanel.tsx",
-    "kind": "regexp",
-    "text": "/返回预览|重新预览|重新检查/",
-    "count": 1,
-    "reason": "Matches legacy storage errors to trigger re-preview."
-  },
-  {
     "path": "apps/web/src/inboxStrip.ts",
     "kind": "string",
     "text": "待验收",

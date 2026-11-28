@@ -11,11 +11,9 @@ import {
 } from "@t3tools/contracts";
 
 export {
-  MIN_THROUGHPUT_MODEL_MS,
   TURN_TOOL_ITEM_TYPES,
   computeTurnModelDuration,
   evaluateThroughputTurn,
-  unionIntervalLength,
   type ThroughputTurnCandidate,
   type TurnModelDuration,
 } from "./turnModelDuration.ts";

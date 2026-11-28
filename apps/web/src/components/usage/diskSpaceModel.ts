@@ -1,7 +1,7 @@
 import type { DiskSpaceCategory, DiskSpaceKind, DiskSpaceReport } from "@t3tools/contracts";
 import { uiText } from "~/i18n";
 
-export const DISK_SPACE_KINDS: ReadonlyArray<{
+const DISK_SPACE_KINDS: ReadonlyArray<{
   readonly kind: DiskSpaceKind;
   readonly label: string;
   readonly hint: string;
@@ -68,10 +68,6 @@ export const DISK_SPACE_KINDS: ReadonlyArray<{
     color: "#b8a24a",
   },
 ];
-
-export function categoryFor(report: DiskSpaceReport, kind: DiskSpaceKind) {
-  return report.categories.find((category) => category.kind === kind);
-}
 
 export function overRetentionBackups(category: DiskSpaceCategory | undefined) {
   return category?.items.filter((item) => item.overRetention) ?? [];

@@ -27,17 +27,6 @@ function setSplitDrag(next: ThreadContextSplitDrag | null) {
   for (const listener of splitDragListeners) listener();
 }
 
-export function useThreadContextSplitDrag(): ThreadContextSplitDrag | null {
-  return useSyncExternalStore(
-    (listener) => {
-      splitDragListeners.add(listener);
-      return () => splitDragListeners.delete(listener);
-    },
-    () => splitDrag,
-    () => null,
-  );
-}
-
 export function subscribeThreadContextSplitDrag(
   listener: (drag: ThreadContextSplitDrag | null) => void,
 ): () => void {

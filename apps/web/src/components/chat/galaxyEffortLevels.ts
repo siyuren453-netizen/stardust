@@ -21,10 +21,7 @@ export function namedGalaxyEffortLevel(value: string | undefined): number | unde
   return Object.hasOwn(namedLevels, key) ? namedLevels[key] : undefined;
 }
 
-export function galaxyEffortLevel(
-  choices: readonly { id: string }[],
-  selectedIndex: number,
-): number {
+function galaxyEffortLevel(choices: readonly { id: string }[], selectedIndex: number): number {
   const index = Math.min(Math.max(0, selectedIndex), Math.max(0, choices.length - 1));
   return (
     namedGalaxyEffortLevel(choices[index]?.id) ??

@@ -87,7 +87,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
     }),
   ),
   Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(ModelManifest.layerTest),
+  Layer.provideMerge(ModelManifest.layerLocal),
   Layer.provideMerge(ResetCreditCoordinator.layerTest),
   Layer.provideMerge(
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({

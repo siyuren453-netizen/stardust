@@ -136,7 +136,7 @@ function rankThreadChoices(
   return { prioritized, recent };
 }
 
-export function SplitThreadPickerList({
+function SplitThreadPickerList({
   threads,
   projectTitleByKey,
   connectedEnvironmentIds,

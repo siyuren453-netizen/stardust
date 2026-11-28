@@ -13,10 +13,7 @@ import {
   LEGACY_DESKTOP_THEMES,
   HIDDEN_DESKTOP_THEMES,
   normalizeBuiltInThemeId,
-  STARDUST_THEME,
   STARDUST_THEME_ID,
-  HARBOR_THEME,
-  MIST_THEME,
   EMBER_THEME,
   GROVE_THEME,
   IRIS_THEME,
@@ -44,17 +41,7 @@ import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
-export {
-  EMBER_THEME,
-  GROVE_THEME,
-  HARBOR_THEME,
-  MIST_THEME,
-  IRIS_THEME,
-  OCEAN_THEME,
-  T3_CHAT_THEME,
-  STARDUST_THEME,
-  THEME_COLOR_ROLES,
-};
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 
 export const THEME_FILE_VERSION = 1 as const;
@@ -872,9 +859,7 @@ function solveRoleColorForSurfaces(
   return (
     trySolve(seedColor, minChroma) ??
     trySolve(fallbackColor, 0) ??
-    themeRgbToThemeColor(
-      direction === "lighter" ? THEME_WHITE_FOREGROUND : THEME_BLACK_FOREGROUND,
-    )
+    themeRgbToThemeColor(direction === "lighter" ? THEME_WHITE_FOREGROUND : THEME_BLACK_FOREGROUND)
   );
 }
 
@@ -900,7 +885,9 @@ function deriveActionHoverColor(
  */
 export function guardThemeColorsContrast(colors: ThemeColors): ThemeColors {
   const parsedCanvas = parseThemeColor(colors.canvas);
-  const canvasRgb = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
+  const canvasRgb = parsedCanvas
+    ? themeOklchToRgb(parsedCanvas.color, false)
+    : THEME_WHITE_FOREGROUND;
   const surfaceRgb = resolveThemeRgbOn(colors.surface, canvasRgb, false) ?? canvasRgb;
   const surfaces = [canvasRgb, surfaceRgb];
   const isDarkSurface = themeRelativeLuminance(surfaceRgb) < 0.179;
@@ -917,11 +904,7 @@ export function guardThemeColorsContrast(colors: ThemeColors): ThemeColors {
   };
 
   if (
-    !meetsContrastAgainstSurfaces(
-      colors.errorForeground,
-      surfaces,
-      STATUS_FOREGROUND_MIN_CONTRAST,
-    )
+    !meetsContrastAgainstSurfaces(colors.errorForeground, surfaces, STATUS_FOREGROUND_MIN_CONTRAST)
   ) {
     setRole(
       "errorForeground",

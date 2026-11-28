@@ -189,7 +189,7 @@ const setup = Effect.fn("SecretCheckTest.setup")(function* (
 
 const layerTest = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-secret-check-" }),
-  ModelManifest.layerTest,
+  ModelManifest.layerLocal,
   ProviderLatestVersions.layer,
   Layer.succeed(
     HttpClient.HttpClient,

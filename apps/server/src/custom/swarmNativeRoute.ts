@@ -22,7 +22,7 @@ import {
   type SwarmScanSourceOptions,
 } from "./swarmBoardRoute.ts";
 
-export const SWARM_NATIVE_BASE_PATH = "/api/custom/swarm-native";
+const SWARM_NATIVE_BASE_PATH = "/api/custom/swarm-native";
 export const SWARM_NATIVE_TICKET_PATH = `${SWARM_NATIVE_BASE_PATH}/ticket`;
 
 const DEFAULT_TICKET_TTL_MS = 2 * 60 * 60 * 1000;
@@ -276,7 +276,7 @@ function dataModuleUrl(source: string): string {
   return `data:text/javascript;base64,${Buffer.from(source, "utf8").toString("base64")}`;
 }
 
-export function buildSidecarLoaderUrl(): string {
+function buildSidecarLoaderUrl(): string {
   const hooksUrl = dataModuleUrl(
     `export async function resolve(specifier, context, next) {
   if (specifier === "sidecar_sdk") return { shortCircuit: true, url: ${JSON.stringify(dataModuleUrl(SDK_SHIM_SOURCE))} };
@@ -362,7 +362,7 @@ function stopSidecar(sidecar: RunningSidecar): Promise<void> {
   ]);
 }
 
-export function makeSwarmNativeSidecarManager(options?: {
+function makeSwarmNativeSidecarManager(options?: {
   readonly execPath?: string | undefined;
   readonly idleMs?: number | undefined;
 }): SwarmNativeSidecarManager {

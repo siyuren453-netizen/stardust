@@ -4,7 +4,6 @@ import { uiText } from "./i18n";
 import type { DesktopAppBranding } from "@t3tools/contracts";
 import {
   formatAppDisplayName,
-  resolveHostedAppChannelLabel,
   resolveReleaseStageLabel,
   resolveWebAppStageLabel,
 } from "./branding.logic";
@@ -18,8 +17,7 @@ function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
 }
 
 const injectedDesktopAppBranding = readInjectedDesktopAppBranding();
-export const HOSTED_APP_CHANNEL: "latest" | "nightly" | null = null;
-export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
+const HOSTED_APP_CHANNEL: "latest" | "nightly" | null = null;
 // oxlint-disable-next-line t3code/no-hardcoded-ui-han -- Matches legacy upstream brand names so they normalize to the localized app name.
 const stardustNames = new Set(["Stardust", "星尘", "T3 Stardust", "T3 星尘版", "T3 Code"]);
 export function appBaseName(): string {

@@ -3,7 +3,7 @@ export const MAX_SPLIT_PANES = 6;
 export const MIN_SPLIT_RATIO = 0.15;
 export const MAX_SPLIT_RATIO = 0.85;
 export const DEFAULT_SPLIT_RATIO = 0.5;
-export const SPLIT_DROP_EDGE_THRESHOLD = 0.24;
+const SPLIT_DROP_EDGE_THRESHOLD = 0.24;
 
 export type SplitDirection = "horizontal" | "vertical";
 export type SplitDropZone = "center" | "left" | "right" | "top" | "bottom";
@@ -77,7 +77,7 @@ export function clampSplitRatio(raw: unknown): number {
   return Math.round(clamped * 1000) / 1000;
 }
 
-export function makeLeafNode(paneId: string): SplitLeafNode {
+function makeLeafNode(paneId: string): SplitLeafNode {
   return Object.freeze({ kind: "leaf", paneId });
 }
 
@@ -85,7 +85,7 @@ export function makeSinglePaneTree(): SplitLeafNode {
   return makeLeafNode(PRIMARY_PANE_ID);
 }
 
-export function makeBranchNode(
+function makeBranchNode(
   id: string,
   direction: SplitDirection,
   ratio: number,
@@ -148,7 +148,7 @@ export function compareStablePaneIds(left: string, right: string): number {
   return left.localeCompare(right);
 }
 
-export function allocateNextSecondaryPaneId(
+function allocateNextSecondaryPaneId(
   tree: SplitTreeNode,
   reservedIds?: ReadonlySet<string>,
 ): string {
@@ -165,7 +165,7 @@ export function allocateNextSecondaryPaneId(
   return `pane-${candidate}`;
 }
 
-export function allocateNextSplitId(tree: SplitTreeNode): string {
+function allocateNextSplitId(tree: SplitTreeNode): string {
   let maxId = 0;
   const used = new Set<string>();
   const visit = (node: SplitTreeNode): void => {

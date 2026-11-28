@@ -55,7 +55,6 @@
   "apps/web/src/components/settings/KeybindingsSettings.tsx": 6,
   "apps/web/src/components/settings/ProjectFaviconPickerDialog.tsx": 1,
   "apps/web/src/components/settings/ProjectSettingsPanel.tsx": 1,
-  "apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx": 1,
   "apps/web/src/components/settings/settingsSearch.ts": 1,
   "apps/web/src/components/settings/useSnapShotShortcutRecorder.tsx": 1,
   "apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx": 1,

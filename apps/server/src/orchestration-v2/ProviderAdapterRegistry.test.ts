@@ -75,7 +75,7 @@ const layerInstanceRegistry = Layer.succeed(ProviderInstanceRegistry.ProviderIns
   subscribeChanges: Effect.never,
 });
 const layerRegistry = ProviderAdapterRegistry.layerFromProviderInstanceRegistry.pipe(
-  Layer.provide(ModelManifest.layerTest),
+  Layer.provide(ModelManifest.layerLocal),
 );
 const layerTest = layerRegistry.pipe(Layer.provide(layerInstanceRegistry));
 

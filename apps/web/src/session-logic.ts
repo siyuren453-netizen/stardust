@@ -306,7 +306,7 @@ export function isCodexTimelineNoiseText(text: string): boolean {
   );
 }
 
-export function isCodexTimelineNoiseTurnItem(item: OrchestrationV2TurnItem): boolean {
+function isCodexTimelineNoiseTurnItem(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "notification":
       return [item.summary, item.detail].some(

@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 
 /** The one and only command this app ever runs: a preview. Never add a mutating argument. */
 export const MOLE_DRY_RUN_ARGS: readonly ["clean", "--dry-run"] = ["clean", "--dry-run"];
-export const MOLE_TIMEOUT_MS = 90_000;
+const MOLE_TIMEOUT_MS = 90_000;
 
 export type MoleListItem = { readonly section: string; readonly path: string };
 
@@ -126,7 +126,9 @@ export function runMoleDryRun(
     child.on("error", (error) => finish({ ok: false, reason: "spawn", message: String(error) }));
     child.on("close", (code) =>
       finish(
-        code === 0 ? { ok: true } : { ok: false, reason: "exit", message: stderr || `exit ${code}` },
+        code === 0
+          ? { ok: true }
+          : { ok: false, reason: "exit", message: stderr || `exit ${code}` },
       ),
     );
   });

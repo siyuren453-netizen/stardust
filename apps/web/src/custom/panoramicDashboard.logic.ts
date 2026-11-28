@@ -430,7 +430,7 @@ export function classifyPanoramicThreadStatus(
   return { column: "done", labelKey: "Idle" };
 }
 
-export function columnToBucket(column: PanoramicColumnId): PanoramicBucket {
+function columnToBucket(column: PanoramicColumnId): PanoramicBucket {
   if (column === "running") return "running";
   if (column === "needs_you" || column === "error") return "needs_you";
   return "done";

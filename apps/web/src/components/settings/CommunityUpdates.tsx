@@ -31,7 +31,7 @@ const updaterMessage = (message: string | null | undefined) =>
 
 let updateInFlight: Promise<void> | null = null;
 /** "Update and restart": download, verify, quit, replace the app and relaunch in one click. */
-export function updateAndRestart(): Promise<void> {
+function updateAndRestart(): Promise<void> {
   const bridge = window.desktopBridge;
   if (!bridge) return Promise.resolve();
   if (updateInFlight) return updateInFlight;
@@ -62,7 +62,6 @@ export function CommunityUpdateCoordinator() {
   const canSelfUpdate = desktopCanSelfUpdate(desktopState);
   const downloadedVersion = desktopState?.downloadedVersion ?? null;
   const announcedDownloadRef = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the desktop update polling timers while this coordinator is mounted.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The desktop process keeps no copy of this preference, so push it at start and on every change.
   useEffect(() => {
     if (!isElectron) return;
@@ -246,7 +245,6 @@ export function CommunityUpdateSettings({ versionRowId }: { versionRowId?: strin
             <Button
               size="xs"
               variant="link"
-              className="px-0"
               disabled={state.status === "checking" || phase === "downloading" || installing}
               onClick={() => {
                 void state.check(true);

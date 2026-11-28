@@ -143,7 +143,9 @@ export function formatQuotaResetCountdown(
   if (countdown.kind === "now") return t("Resets now");
   if (countdown.kind === "momentarily") return t("Resets soon");
   const duration = formatQuotaDuration(countdown.ms, t);
-  return style === "header" ? t("Resets in {duration}", { duration }) : t("In {duration}", { duration });
+  return style === "header"
+    ? t("Resets in {duration}", { duration })
+    : t("In {duration}", { duration });
 }
 
 export interface UnavailableReasonInfo {
@@ -193,7 +195,7 @@ export function resolveAccountUnavailableReason(input: {
   return null;
 }
 
-export function isWindowMemberExhausted(member: LimitPoolMember): boolean {
+function isWindowMemberExhausted(member: LimitPoolMember): boolean {
   return remainingPercent(member.window) <= 0 && member.account.limits.canUseCredits !== true;
 }
 

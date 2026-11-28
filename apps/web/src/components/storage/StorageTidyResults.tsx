@@ -133,7 +133,7 @@ function Fact({ label, children }: { readonly label: string; readonly children: 
   );
 }
 
-export function TidyItemRow({
+function TidyItemRow({
   item,
   selected,
   onToggle,
