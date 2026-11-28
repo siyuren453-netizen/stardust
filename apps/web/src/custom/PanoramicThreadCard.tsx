@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { AlertCircleIcon, Columns2Icon, GitBranchIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -80,11 +80,11 @@ const CARD_TONE_STYLES: Readonly<
     statusClass: "text-destructive-foreground",
   },
   done: {
-    barClass: "bg-success/65 group-hover:bg-success/85",
+    barClass: "bg-success/55 group-hover:bg-success/85",
     cardClass:
-      "border-border/55 bg-card/55 opacity-78 hover:border-border/90 hover:bg-card/95 hover:opacity-100 hover:shadow-xs dark:border-border/60 dark:bg-card/50 dark:hover:bg-card/85",
-    titleClass: "text-foreground/85 group-hover:text-foreground",
-    statusClass: "text-muted-foreground",
+      "border-border/75 bg-muted/35 hover:border-border hover:bg-card hover:shadow-xs dark:border-border/70 dark:bg-card/60 dark:hover:border-border dark:hover:bg-card/90 dark:hover:shadow-none",
+    titleClass: "text-foreground/80 group-hover:text-foreground",
+    statusClass: "text-muted-foreground/85 group-hover:text-muted-foreground",
   },
 };
 
@@ -139,19 +139,26 @@ export function PanoramicThreadCard({
       ? translateSessionError(rawError, locale)
       : null;
 
+  const [entered, setEntered] = useState(staggerIndex === undefined);
+  const shouldAnimateEnter = !entered && !isArchiving && staggerIndex !== undefined;
   const staggerStyle =
-    staggerIndex !== undefined && staggerIndex < 8
+    shouldAnimateEnter && staggerIndex < 6
       ? ({ "--panoramic-stagger": staggerIndex } as CSSProperties)
       : undefined;
 
   return (
     <article
       style={staggerStyle}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) {
+          setEntered(true);
+        }
+      }}
       className={cn(
         "group relative flex min-w-0 flex-col overflow-hidden rounded-lg border transition-[transform,box-shadow,border-color,background-color,opacity] duration-150 ease-out hover:-translate-y-px active:scale-[0.99] focus-within:border-ring/60 motion-reduce:transition-colors motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100",
         density === "child" ? "py-1.5 ps-3 pe-2.5" : "py-2 ps-3.5 pe-2.5",
         tone.cardClass,
-        staggerIndex !== undefined && "panoramic-enter",
+        shouldAnimateEnter && "panoramic-enter",
         isArchiving &&
           "pointer-events-none scale-[0.97] opacity-0 duration-180 motion-reduce:scale-100",
       )}

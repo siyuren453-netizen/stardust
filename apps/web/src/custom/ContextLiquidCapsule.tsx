@@ -260,6 +260,7 @@ export function ContextLiquidCapsule({
   open,
   onOpenChange,
   onTriggerHover,
+  softenPercent = false,
 }: {
   readonly projection: ThreadStructure;
   readonly environmentId: EnvironmentId;
@@ -267,6 +268,7 @@ export function ContextLiquidCapsule({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onTriggerHover?: ((target: HTMLElement | null) => void) | undefined;
+  readonly softenPercent?: boolean | undefined;
 }) {
   const { t } = useVialTranslateText();
   const hintText = useChatHintText();
@@ -305,6 +307,7 @@ export function ContextLiquidCapsule({
     .filter(Boolean)
     .join(" · ");
   const fillColorClass = liquidFillClass(liquid.level);
+  const isSoftPercent = softenPercent && liquid.usedPercent !== null && liquid.level === "normal";
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -318,7 +321,9 @@ export function ContextLiquidCapsule({
             render={
               <button
                 type="button"
+                className="group/liquid"
                 data-v9-stats-trig="liquid"
+                data-v9-stats-soft={isSoftPercent ? "true" : undefined}
                 data-context-liquid-level={liquid.level}
                 aria-label={compactLabel}
                 onMouseEnter={(event) => onTriggerHover?.(event.currentTarget)}
@@ -329,12 +334,17 @@ export function ContextLiquidCapsule({
       >
         <span
           aria-hidden="true"
-          className="relative inline-flex h-3.5 w-2 shrink-0 items-end overflow-hidden rounded-full border border-border/80 bg-muted/60"
+          className={cn(
+            "relative inline-flex h-3.5 w-2 shrink-0 items-end overflow-hidden rounded-full border",
+            isSoftPercent
+              ? "border-border/55 bg-muted/40 opacity-65 transition-opacity duration-150 group-hover/liquid:opacity-100 group-data-[popup-open]/liquid:opacity-100 motion-reduce:transition-none"
+              : "border-border/80 bg-muted/60",
+          )}
         >
           <span
             className={cn(
               "block w-full rounded-b-full transition-[height,background-color] duration-300 motion-reduce:transition-none",
-              fillColorClass,
+              isSoftPercent ? "bg-muted-foreground/75" : fillColorClass,
             )}
             style={{ height: `${liquid.visualFillPercent}%` }}
           />

@@ -1159,6 +1159,16 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   color: var(--v9-fg);
 }
 
+[data-v9-stats-trig="liquid"][data-v9-stats-soft="true"] {
+  font-size: 11px;
+  color: color-mix(in srgb, var(--v9-fg-2) 72%, var(--v9-fg-3));
+}
+
+[data-v9-stats-trig="liquid"][data-v9-stats-soft="true"]:hover,
+[data-v9-stats-trig="liquid"][data-v9-stats-soft="true"][data-popup-open] {
+  color: var(--v9-fg);
+}
+
 [data-v9-stats-dot] {
   width: 6px;
   height: 6px;

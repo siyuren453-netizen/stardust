@@ -51,12 +51,14 @@ export const SessionStatsBar = memo(function SessionStatsBar({
   projection,
   environmentId,
   disconnected,
+  hasComposerContextRing = false,
 }: {
   projection: ThreadStructure;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   itemCount: number;
   disconnected: boolean;
+  hasComposerContextRing?: boolean | undefined;
 }) {
   const uiText = useUiText();
   const hintText = useChatHintText();
@@ -261,6 +263,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
               open={open === "liquid"}
               onOpenChange={(next) => setOpen(next ? "liquid" : null)}
               onTriggerHover={moveDockPill}
+              softenPercent={hasComposerContextRing}
             />
           </>
         ) : current !== null ? (

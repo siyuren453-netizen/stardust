@@ -7,9 +7,9 @@ export interface ParsedFallbackSwitchNotice {
 }
 
 const LEADING_CODEX_PREFIX_RE = /^codex\s*[·•:\-—]\s*/i;
-const TRAILING_PARENS_RE = /\s*\(([^()]+)\)\s*$/;
+const TRAILING_PARENS_RE = /\s*[（(]([^()（）]+)[）)]\s*$/;
 const PLAN_OR_SPEED_TOKEN_RE =
-  /^(?:chatgpt|business|team|plus|pro|enterprise|free|plan|personal|work|fast|ultrafast|standard|slow|auto|codex)$/i;
+  /^(?:chatgpt|business|team|plus|pro|enterprise|free|plan|personal|work|fast|ultrafast|standard|slow|auto|codex|\d+(?:\.\d+)?x)$/i;
 
 function isPlanOrSpeedMeta(content: string): boolean {
   const parts = content

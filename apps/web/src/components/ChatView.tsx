@@ -4361,6 +4361,7 @@ export default function ChatView(props: ChatViewProps) {
                               threadId={threadId}
                               itemCount={activeThreadShell.itemCount}
                               disconnected={Boolean(activeEnvironmentUnavailable)}
+                              hasComposerContextRing={Boolean(activeWorkspaceRoot)}
                             />
                           </div>
                         ) : null}

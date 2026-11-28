@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { ArchiveIcon, ChevronRightIcon, FolderIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ProjectFavicon } from "../components/ProjectFavicon";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -94,7 +94,7 @@ function PanoramicThreadBranch({
           />
         ) : null}
 
-        <div className="grid min-w-0 grid-cols-1 gap-2 @min-[44rem]:grid-cols-2 @min-[76rem]:grid-cols-3">
+        <div className="grid min-w-0 grid-cols-1 gap-2 @min-[44rem]:grid-cols-2 @min-[56rem]:grid-cols-3">
           {visible.map(renderChildNode)}
         </div>
 
@@ -108,7 +108,7 @@ function PanoramicThreadBranch({
             inert={!expanded}
           >
             <div className="min-h-0 overflow-hidden">
-              <div className="grid min-w-0 grid-cols-1 gap-2 pt-2 @min-[44rem]:grid-cols-2 @min-[76rem]:grid-cols-3">
+              <div className="grid min-w-0 grid-cols-1 gap-2 pt-2 @min-[44rem]:grid-cols-2 @min-[56rem]:grid-cols-3">
                 {hiddenCompleted.map(renderChildNode)}
               </div>
             </div>
@@ -161,6 +161,28 @@ function PanoramicThreadBranch({
   );
 }
 
+export function PanoramicTransitionContainer({
+  className,
+  children,
+}: {
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  const [settled, setSettled] = useState(false);
+  return (
+    <div
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) {
+          setSettled(true);
+        }
+      }}
+      className={cn(!settled && "panoramic-switch", className)}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function PanoramicRelationshipGraph({
   groups,
   projectsByKey,
@@ -191,18 +213,18 @@ export function PanoramicRelationshipGraph({
   let nextStagger = 0;
   for (const group of groups) {
     for (const root of group.roots) {
-      if (nextStagger >= 8) break;
+      if (nextStagger >= 6) break;
       rootStaggerIndex.set(root.key, nextStagger);
       nextStagger += 1;
     }
-    if (nextStagger >= 8) break;
+    if (nextStagger >= 6) break;
   }
 
   return (
     <div className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-      <div
+      <PanoramicTransitionContainer
         key={transitionKey}
-        className="panoramic-switch mx-auto flex w-full max-w-[78rem] flex-col gap-6"
+        className="mx-auto flex w-full max-w-[78rem] flex-col gap-6"
       >
         {groups.length === 0 ? (
           <p className="py-12 text-center text-xs text-muted-foreground">{t("No threads yet")}</p>
@@ -252,7 +274,7 @@ export function PanoramicRelationshipGraph({
                   />
                 </header>
 
-                <div className="grid min-w-0 grid-cols-1 gap-2.5 @min-[44rem]:grid-cols-2 @min-[76rem]:grid-cols-3">
+                <div className="grid min-w-0 grid-cols-1 gap-2.5 @min-[44rem]:grid-cols-2 @min-[56rem]:grid-cols-3">
                   {group.roots.map((node) => {
                     const cardIndex = rootStaggerIndex.get(node.key);
                     if (node.children.length > 0) {
@@ -285,7 +307,7 @@ export function PanoramicRelationshipGraph({
             );
           })
         )}
-      </div>
+      </PanoramicTransitionContainer>
     </div>
   );
 }

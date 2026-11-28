@@ -687,7 +687,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               )}
             >
               {isQuotaSwitchNotice ? (
-                <span>{noticeMessage}</span>
+                <>
+                  <span>{noticeMessage}</span>
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn(
+                      "ms-0.5 inline-block size-3 shrink-0 -translate-y-px align-middle text-icon-muted transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+                      expanded
+                        ? "rotate-90 opacity-75"
+                        : "opacity-0 group-focus-within/timeline-row:opacity-75 group-hover/timeline-row:opacity-75 pointer-coarse:opacity-65",
+                    )}
+                  />
+                </>
               ) : isReasoning && !expanded ? (
                 translatorConfig.mode !== "off" && translatorConfig.translateTitles ? (
                   <ThoughtTitlePreview
@@ -794,7 +805,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
-          {canExpandProjectedItem ? (
+          {canExpandProjectedItem && !isQuotaSwitchNotice ? (
             <span className="flex size-4 shrink-0 items-center justify-center self-center" aria-hidden>
               <ChevronRightIcon
                 className={cn(
