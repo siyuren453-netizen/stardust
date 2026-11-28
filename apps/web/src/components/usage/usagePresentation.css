@@ -603,6 +603,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   font-weight: 600;
   fill: var(--foreground);
 }
+.usage-reset-timeline text[data-timeline-gap-label] {
+  font-weight: 600;
+  fill: var(--destructive-foreground, var(--destructive));
+}
 .usage-timeline-readout {
   min-height: 22px;
   display: flex;

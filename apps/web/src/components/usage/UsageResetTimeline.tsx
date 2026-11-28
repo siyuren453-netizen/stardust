@@ -715,44 +715,62 @@ export function UsageResetTimeline({
                         strokeDasharray="3 2"
                         opacity={showPreview ? 0.28 : 1}
                       />
-                      {showPreview && resetPreview ? (
-                        <>
-                          <rect
-                            data-timeline-gap-preview
-                            x={runX}
-                            y={y - 7}
-                            width={Math.max(8, resX - runX)}
-                            height={14}
-                            rx={5}
-                            fill="var(--v9-green, var(--success))"
-                            fillOpacity="0.28"
-                            stroke="var(--v9-green, var(--success))"
-                            strokeWidth="1.6"
-                            strokeDasharray="4 3"
-                          />
+                      {(() => {
+                        const v9GapMidX = (runX + resX) / 2;
+                        const v9NearNow = v9GapMidX - 48 < nowX + 8;
+                        const v9NearRight = v9GapMidX + 48 > left + plotW - 6;
+                        const v9GapAnchor: "start" | "middle" | "end" = v9NearNow
+                          ? "start"
+                          : v9NearRight
+                            ? "end"
+                            : "middle";
+                        const v9GapX = v9NearNow
+                          ? nowX + 8
+                          : v9NearRight
+                            ? left + plotW - 6
+                            : v9GapMidX;
+                        return showPreview && resetPreview ? (
+                          <>
+                            <rect
+                              data-timeline-gap-preview
+                              x={runX}
+                              y={y - 7}
+                              width={Math.max(8, resX - runX)}
+                              height={14}
+                              rx={5}
+                              fill="var(--v9-green, var(--success))"
+                              fillOpacity="0.28"
+                              stroke="var(--v9-green, var(--success))"
+                              strokeWidth="1.6"
+                              strokeDasharray="4 3"
+                            />
+                            <text
+                              x={v9GapX}
+                              y={y - 12}
+                              textAnchor={v9GapAnchor}
+                              fontSize="10.5"
+                              fontWeight="680"
+                              fill="var(--ok, var(--success-foreground))"
+                            >
+                              {text("Preview: fill gap with {label}", {
+                                label: resetPreview.label,
+                              })}
+                            </text>
+                          </>
+                        ) : (
                           <text
-                            x={(runX + resX) / 2}
+                            data-timeline-gap-label
+                            x={v9GapX}
                             y={y - 12}
-                            textAnchor="middle"
+                            textAnchor={v9GapAnchor}
                             fontSize="10.5"
-                            fontWeight="680"
-                            fill="var(--ok, var(--success-foreground))"
+                            fontWeight="650"
+                            fill="var(--bad, var(--destructive))"
                           >
-                            {text("Preview: fill gap with {label}", { label: resetPreview.label })}
+                            {gapLabel(gapEvent.at - gapEvent.runOut)}
                           </text>
-                        </>
-                      ) : (
-                        <text
-                          x={(runX + resX) / 2}
-                          y={y - 12}
-                          textAnchor="middle"
-                          fontSize="10.5"
-                          fontWeight="650"
-                          fill="var(--bad, var(--destructive))"
-                        >
-                          {gapLabel(gapEvent.at - gapEvent.runOut)}
-                        </text>
-                      )}
+                        );
+                      })()}
                       {hasResetCredits && onOpenResetPool ? (
                         <g
                           data-timeline-rc-trigger={laneId}
@@ -956,10 +974,19 @@ export function UsageResetTimeline({
                     )
                   : 0;
               const gapEndX = gapStartX + gapWidth;
-              const gapLabelX = Math.max(
-                left + 64,
-                Math.min(left + width - 72, (gapStartX + gapEndX) / 2),
-              );
+              const gapMidX = (gapStartX + gapEndX) / 2;
+              const gapLabelNearNow = gapMidX - 52 < nowX + 8;
+              const gapLabelNearRight = gapMidX + 52 > left + width - 6;
+              const gapLabelAnchor: "start" | "middle" | "end" = gapLabelNearNow
+                ? "start"
+                : gapLabelNearRight
+                  ? "end"
+                  : "middle";
+              const gapLabelX = gapLabelNearNow
+                ? nowX + 8
+                : gapLabelNearRight
+                  ? left + width - 6
+                  : Math.max(left + 64, Math.min(left + width - 72, gapMidX));
               const activeTrackEndX =
                 early && early.runOut !== null ? gapStartX : x(lane.events.at(-1)!.at);
               const activeTrackWidth = Math.max(0, activeTrackEndX - nowX);
@@ -1038,7 +1065,7 @@ export function UsageResetTimeline({
                             className="usage-timeline-gap-preview-label"
                             x={gapLabelX}
                             y={gapLabelY}
-                            textAnchor="middle"
+                            textAnchor={gapLabelAnchor}
                             fontSize={11}
                             fontWeight={600}
                             fill="var(--success-foreground, var(--foreground))"
@@ -1051,7 +1078,7 @@ export function UsageResetTimeline({
                           data-timeline-gap-label
                           x={gapLabelX}
                           y={gapLabelY}
-                          textAnchor="middle"
+                          textAnchor={gapLabelAnchor}
                           fontSize={11}
                           fontWeight={600}
                           fill="var(--destructive-foreground, var(--destructive))"

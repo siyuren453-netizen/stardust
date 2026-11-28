@@ -2148,12 +2148,12 @@ export function UsageLimitsPooled({
                     { count: pools.length },
                   )
                 : copy("Quota from official sources")}
+              {staleAccount
+                ? ` · ${quotaReadingLabel(staleAccount.limits)}`
+                : headline
+                  ? ` · ${headline.detail}`
+                  : ""}
             </span>
-            {staleAccount ? (
-              <span> · {quotaReadingLabel(staleAccount.limits)}</span>
-            ) : headline ? (
-              <span> · {headline.detail}</span>
-            ) : null}
           </div>
           <h2 className="usage-limits-conclusion">
             {staleAccount ? (
