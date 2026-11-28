@@ -76,6 +76,257 @@
   display: inline-flex;
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes quota-panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes quota-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.quota-panel-reveal {
+  animation: quota-panel-reveal 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--quota-row-delay, 0ms);
+}
+
+.quota-window-track {
+  position: relative;
+  height: 7px;
+  width: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 6%, transparent);
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+}
+
+.quota-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left;
+  animation: quota-bar-grow 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--quota-bar-delay, 40ms);
+  transition:
+    width 500ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 200ms ease;
+}
+
+.quota-pace-trigger {
+  position: absolute;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  cursor: default;
+}
+
+.quota-pace-tick {
+  display: block;
+  width: 1.5px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 1.5px var(--card);
+  transition:
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 140ms ease;
+}
+
+.quota-pace-trigger:hover .quota-pace-tick {
+  transform: scaleY(1.12);
+}
+
+.quota-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.quota-account-row {
+  display: flex;
+  align-items: center;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  min-height: 34px;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: var(--foreground);
+  transition:
+    background-color 140ms ease,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 140ms ease;
+}
+
+button.quota-account-row {
+  cursor: pointer;
+}
+
+button.quota-account-row:hover {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  transform: translateY(-1px);
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  }
+}
+
+button.quota-account-row:active {
+  transform: scale(0.98);
+}
+
+button.quota-account-row[data-popup-open] {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  }
+}
+
+button.quota-account-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--ring);
+}
+
+.quota-account-row[data-unavailable] {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.quota-account-row[data-unavailable]:hover {
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  transform: none;
+}
+
+.quota-plan-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 8%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 7%, transparent);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 11%, transparent);
+  }
+}
+
+.quota-credit-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--primary) 18%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.quota-credit-tag:hover {
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--foreground);
+}
+
+.quota-account-track {
+  display: block;
+  width: 72px;
+  height: 5px;
+  overflow: hidden;
+  flex: 0 0 72px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+
+  @variant dark {
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+}
+
+.quota-account-track-fluid {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 48px;
+}
+
+.quota-account-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left;
+  animation: quota-bar-grow 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--quota-bar-delay, 60ms);
+  transition:
+    width 500ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quota-panel-reveal,
+  .quota-bar-fill,
+  .quota-account-fill {
+    animation: none;
+  }
+
+  .quota-bar-fill,
+  .quota-account-fill {
+    transition: background-color 200ms ease;
+  }
+
+  .quota-account-row,
+  .quota-pace-tick,
+  .quota-credit-tag {
+    transition:
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  button.quota-account-row:hover,
+  button.quota-account-row:active,
+  .quota-pace-trigger:hover .quota-pace-tick {
+    transform: none;
+  }
+}
 .usage-digit-row {
   display: inline-flex;
   align-items: baseline;
