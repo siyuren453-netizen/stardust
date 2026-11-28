@@ -15,7 +15,9 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -1069,6 +1071,48 @@ describe("DesktopBackendConfiguration", () => {
       await runtime.dispose();
     }
   });
+
+  it.effect("primaryLabelChanges emits only when settings change the resolved primary label", () =>
+    Effect.gen(function* () {
+      const labels = yield* Queue.unbounded<string>();
+      const settings = yield* DesktopAppSettings.DesktopAppSettings;
+      const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+
+      yield* configuration.primaryLabelChanges.pipe(
+        Stream.runForEach((label) => Queue.offer(labels, label).pipe(Effect.asVoid)),
+        Effect.forkScoped,
+      );
+
+      assert.strictEqual(yield* Queue.take(labels), "Windows");
+
+      yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 1200, height: 800 }, false);
+      yield* settings.setWslDistro("Ubuntu");
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* Queue.size(labels), 0);
+
+      yield* settings.setWslBackendEnabled(true);
+      yield* settings.setWslOnly(true);
+      assert.strictEqual(yield* Queue.take(labels), "WSL (Ubuntu)");
+
+      yield* settings.setWslDistro("Debian");
+      assert.strictEqual(yield* Queue.take(labels), "WSL (Debian)");
+
+      yield* settings.applyWslWindowsFallbackInMemory;
+      assert.strictEqual(yield* Queue.take(labels), "Windows");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerBackendConfiguration().pipe(
+          Layer.provideMerge(layerServerExposure),
+          Layer.provideMerge(DesktopAppSettings.layerTest()),
+          Layer.provideMerge(DesktopWslServerTree.layerTest()),
+          Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+          Layer.provideMerge(layerEnvironment("/tmp/t3-primary-label-changes", { platform: "win32" })),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 
   it.effect(
     "resolvePrimary strips host T3CODE_HOME (case-insensitively) and isolates bootstrap t3Home",

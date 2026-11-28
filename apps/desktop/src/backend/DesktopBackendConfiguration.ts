@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
@@ -63,6 +64,7 @@ export class DesktopBackendConfiguration extends Context.Service<
       PlatformError.PlatformError
     >;
     readonly resolvePrimaryLabel: Effect.Effect<string>;
+    readonly primaryLabelChanges: Stream.Stream<string>;
     readonly currentBootstrapToken: Effect.Effect<string, PlatformError.PlatformError>;
   }
 >()("@t3tools/desktop/backend/DesktopBackendConfiguration") {}
@@ -926,14 +928,26 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Resolve on each restart so toggling wsl-only takes effect without recreating the pool.
-  const describePrimary = Effect.gen(function* () {
-    const persistedSettings = yield* settings.get;
+  // Untraced: runs inside the named resolvePrimary / resolvePrimaryLabel spans and primaryLabelChanges.
+  const describePrimaryFromSettings = Effect.fnUntraced(function* (
+    persistedSettings: DesktopAppSettings.DesktopSettings,
+  ) {
     const wslRequested = persistedSettings.wslOnly && persistedSettings.wslBackendEnabled;
     // When WSL is unavailable its controls are hidden; fall back to Windows to keep recovery possible.
     const useWsl = wslRequested && (yield* wslEnvironment.isAvailable);
     return { useWsl, wslRequested, distro: persistedSettings.wslDistro };
   });
+
+  // Resolve on each restart so toggling wsl-only takes effect without recreating the pool.
+  const describePrimary = Effect.flatMap(settings.get, describePrimaryFromSettings);
+
+  const primaryLabelOf = (persistedSettings: DesktopAppSettings.DesktopSettings) =>
+    Effect.map(describePrimaryFromSettings(persistedSettings), ({ useWsl, distro }) => {
+      if (!useWsl) {
+        return environment.platform === "win32" ? "Windows" : "Local environment";
+      }
+      return distro ? `WSL (${distro})` : "WSL";
+    });
 
   const currentBootstrapToken = Effect.gen(function* () {
     const secret = yield* getOrCreateBootstrapSecret;
@@ -956,13 +970,19 @@ export const make = Effect.gen(function* () {
       }
       return yield* buildWindowsPrimaryConfig;
     }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimary")),
-    resolvePrimaryLabel: Effect.gen(function* () {
-      const { useWsl, distro } = yield* describePrimary;
-      if (!useWsl) {
-        return environment.platform === "win32" ? "Windows" : "Local environment";
-      }
-      return distro ? `WSL (${distro})` : "WSL";
-    }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel")),
+    resolvePrimaryLabel: Effect.flatMap(settings.get, primaryLabelOf).pipe(
+      Effect.withSpan("desktop.backendConfiguration.resolvePrimaryLabel"),
+    ),
+    primaryLabelChanges: settings.changes.pipe(
+      Stream.changesWith(
+        (previous, next) =>
+          previous.wslOnly === next.wslOnly &&
+          previous.wslBackendEnabled === next.wslBackendEnabled &&
+          previous.wslDistro === next.wslDistro,
+      ),
+      Stream.mapEffect(primaryLabelOf),
+      Stream.changes,
+    ),
     // The span options depend on each request's port and distro.
     resolveWsl: Effect.fnUntraced(
       function* (input) {

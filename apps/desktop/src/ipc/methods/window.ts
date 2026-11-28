@@ -17,16 +17,20 @@ import {
   type PickedThemeFile,
 } from "@t3tools/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
+import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS } from "@t3tools/shared/desktopBootstrapToken";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Schedule from "effect/Schedule";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as DesktopState from "../../app/DesktopState.ts";
 
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
@@ -644,7 +648,6 @@ export const checkSystemPermission = DesktopIpc.makeIpcMethod({
     return yield* Effect.promise(check);
   }),
 });
-/** Until backend topology has an event stream, poll off the renderer's critical path. */
 const encodeLocalBootstraps = Schema.encodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(DesktopEnvironmentBootstrapSchema)),
 );
@@ -652,6 +655,53 @@ export const installLocalBootstrapForwarding = Effect.fn(
   "desktop.ipc.installLocalBootstrapForwarding",
 )(function* () {
   const window = yield* ElectronWindow.ElectronWindow;
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+
+  const resumeQueue = yield* Queue.unbounded<void>();
+  yield* Effect.addFinalizer(() => Queue.shutdown(resumeQueue));
+  yield* powerMonitor.onSimpleEvent("resume", () => {
+    Queue.offerUnsafe(resumeQueue, undefined);
+  });
+  yield* Queue.offer(resumeQueue, undefined);
+
+  const tokenWindow = (now: number) => Math.floor(now / DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS);
+  const initialTokenWindow = tokenWindow(yield* Clock.currentTimeMillis);
+  const nextTokenWindow = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const delayMs = Math.max(
+      1,
+      (tokenWindow(now) + 1) * DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - now,
+    );
+    yield* Effect.sleep(delayMs);
+    return yield* Clock.currentTimeMillis;
+  });
+  const tokenWindowChanges = Stream.fromQueue(resumeQueue).pipe(
+    Stream.switchMap(() =>
+      Stream.fromEffect(Clock.currentTimeMillis).pipe(
+        Stream.concat(Stream.fromEffectRepeat(nextTokenWindow)),
+      ),
+    ),
+    Stream.map(tokenWindow),
+    Stream.prepend([initialTokenWindow]),
+    Stream.changes,
+    Stream.drop(1),
+    Stream.as(undefined),
+  );
+  const backendChanges = pool.instanceChanges.pipe(
+    Stream.switchMap((instances) =>
+      Stream.mergeAll(
+        [...instances.map((instance) => instance.bootstrapChanges), Stream.succeed(undefined)],
+        { concurrency: "unbounded" },
+      ),
+    ),
+  );
+  const primaryLabelChanges = configuration.primaryLabelChanges.pipe(
+    Stream.drop(1),
+    Stream.as(undefined),
+  );
+
   let previous: string | undefined;
   const publish = Effect.gen(function* () {
     const entries = yield* getLocalEnvironmentBootstraps.handler();
@@ -660,7 +710,26 @@ export const installLocalBootstrapForwarding = Effect.fn(
     yield* window.sendAll(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, entries);
     previous = signature;
   }).pipe(Effect.ignoreCause);
-  yield* Effect.forkScoped(publish.pipe(Effect.repeat(Schedule.spaced("2 seconds"))));
+
+  const initialPublished = yield* Deferred.make<void>();
+  let publishedOnce = false;
+  yield* Stream.mergeAll([tokenWindowChanges, primaryLabelChanges, backendChanges], {
+    concurrency: "unbounded",
+  }).pipe(
+    Stream.runForEach(() =>
+      publish.pipe(
+        Effect.ensuring(
+          publishedOnce
+            ? Effect.void
+            : Effect.sync(() => {
+                publishedOnce = true;
+              }).pipe(Effect.andThen(Deferred.succeed(initialPublished, undefined))),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+  yield* Deferred.await(initialPublished);
 });
 
 export const restartAudioService = DesktopIpc.makeIpcMethod({
