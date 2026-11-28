@@ -4,13 +4,16 @@ import { Atom } from "effect/reactivity";
 import { readDesktopSecondaryBootstraps } from "./desktopLocal";
 const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2000;
 /**
- * The bridge exposes no change event, so this re-reads on an interval while
- * anything reads it; failed reads retain the latest successful snapshot, while
- * a successful empty read clears it. The reader returns the same array while
- * nothing changed, so an unchanged poll notifies no one.
+ * Subscribes to preload bootstrap push notifications when available, falling back to
+ * polling only for older desktop bridges without the change event. Failed reads retain
+ * the latest successful snapshot while a successful empty read clears it.
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
-  const unsubscribe = window.desktopBridge?.onLocalEnvironmentBootstrapsChanged?.(() =>
+  const bridge = window.desktopBridge;
+  if (bridge === undefined) {
+    return readDesktopSecondaryBootstraps();
+  }
+  const unsubscribe = bridge.onLocalEnvironmentBootstrapsChanged?.(() =>
     get.setSelf(readDesktopSecondaryBootstraps()),
   );
   if (unsubscribe) {

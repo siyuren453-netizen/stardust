@@ -1,17 +1,21 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@t3tools/contracts";
+import type { DesktopEnvironmentBootstrap, ManagedPolicyLimits } from "@t3tools/contracts";
 import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@t3tools/contracts";
+import { DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS } from "@t3tools/shared/desktopBootstrapToken";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makePathDirectoryListings, PathDirectoryListings } from "@t3tools/shared/shell";
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import * as Clock from "effect/Clock";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
@@ -33,11 +37,13 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
+import * as ElectronPowerMonitor from "../../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
+  installLocalBootstrapForwarding,
   installRelayTelemetryEnabled,
   pickProjectFavicon,
   probeRemoteEditors,
@@ -82,6 +88,7 @@ const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
     restartAttempt: 0,
     restartScheduled: false,
   }),
+  bootstrapChanges: Stream.empty,
   waitForReady: () => Effect.succeed(true),
 };
 
@@ -90,6 +97,7 @@ const backendConfigurationLayer = Layer.succeed(
   {
     resolvePrimary: Effect.die("unexpected resolvePrimary"),
     resolvePrimaryLabel: Effect.succeed("Windows"),
+    primaryLabelChanges: Stream.succeed("Windows"),
     resolveWsl: () => Effect.die("unexpected resolveWsl"),
     currentBootstrapToken: Effect.succeed("current-window-token"),
   } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
@@ -222,6 +230,288 @@ describe("getLocalEnvironmentBootstraps", () => {
       assert.deepEqual(result, []);
     }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
   });
+});
+
+describe("installLocalBootstrapForwarding", () => {
+  const { runningDistro: _, ...windowsConfig } = readyWslConfig;
+
+  it.effect(
+    "leaves an idle bootstrap alone until the token window changes or resume crosses a window",
+    () =>
+      Effect.gen(function* () {
+        const publications = yield* Queue.unbounded<readonly DesktopEnvironmentBootstrap[]>();
+        const label = vi.fn(() => "Windows");
+        const token = vi.fn(() => "current-window-token");
+        let onResume: (() => void) | undefined;
+        let wallClockJumpMs = 0;
+        const baseClock = yield* Clock.Clock;
+        const suspendableClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.map(
+            baseClock.currentTimeMillis,
+            (now) => now + wallClockJumpMs,
+          ),
+          currentTimeMillisUnsafe: () => baseClock.currentTimeMillisUnsafe() + wallClockJumpMs,
+        };
+        const primary = {
+          ...defaultWslInstance,
+          id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
+          label: Effect.sync(label),
+          currentConfig: Effect.succeedSome({
+            ...windowsConfig,
+            bootstrap: { ...windowsConfig.bootstrap, desktopBootstrapSecret: "secret" },
+          }),
+        };
+        yield* installLocalBootstrapForwarding().pipe(
+          Effect.provideService(Clock.Clock, suspendableClock),
+          Effect.provide(
+            Layer.mergeAll(
+              DesktopBackendPool.layerTest([primary]),
+              Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration)({
+                currentBootstrapToken: Effect.sync(token),
+                primaryLabelChanges: Stream.succeed("Windows"),
+              }),
+              Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+                onSimpleEvent: (eventName, listener) =>
+                  Effect.sync(() => {
+                    if (eventName === "resume") onResume = listener;
+                  }),
+              }),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                sendAll: (channel, entries) => {
+                  assert.strictEqual(
+                    channel,
+                    IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
+                  );
+                  return Queue.offer(
+                    publications,
+                    entries as readonly DesktopEnvironmentBootstrap[],
+                  ).pipe(Effect.asVoid);
+                },
+              }),
+            ),
+          ),
+        );
+
+        const initial = yield* Queue.take(publications);
+        assert.deepInclude(initial[0], {
+          id: "primary",
+          label: "Windows",
+          bootstrapToken: "current-window-token",
+        });
+        assert.isDefined(onResume);
+        yield* TestClock.adjust("8 seconds");
+        assert.strictEqual(label.mock.calls.length, 1);
+        assert.strictEqual(token.mock.calls.length, 1);
+        assert.strictEqual(yield* Queue.size(publications), 0);
+
+        // Resuming within the same token window re-arms the boundary sleep without republishing.
+        yield* TestClock.adjust("1 hour");
+        onResume?.();
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(label.mock.calls.length, 1);
+        assert.strictEqual(token.mock.calls.length, 1);
+        assert.strictEqual(yield* Queue.size(publications), 0);
+
+        token.mockReturnValue("next-window-token");
+        yield* TestClock.adjust(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS - 3_609_000);
+        const rotated = yield* Queue.take(publications);
+        assert.deepInclude(rotated[0], { bootstrapToken: "next-window-token" });
+        assert.strictEqual(token.mock.calls.length, 2);
+
+        // Advancing inside the new window must not fire a leftover pre-resume timer.
+        yield* TestClock.adjust("2 hours");
+        assert.strictEqual(token.mock.calls.length, 2);
+        assert.strictEqual(yield* Queue.size(publications), 0);
+
+        // Simulate OS suspend advancing wall time across a window while monotonic sleep stayed paused.
+        token.mockReturnValue("resumed-window-token");
+        wallClockJumpMs += DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS;
+        onResume?.();
+        const resumed = yield* Queue.take(publications);
+        assert.deepInclude(resumed[0], { bootstrapToken: "resumed-window-token" });
+        assert.strictEqual(token.mock.calls.length, 3);
+      }),
+  );
+
+  it.effect(
+    "handles empty pools, silent peer streams, dynamic registration, state changes, and unregistration",
+    () =>
+      Effect.gen(function* () {
+        const publications = yield* Queue.unbounded<readonly DesktopEnvironmentBootstrap[]>();
+        const instancesRef = yield* SubscriptionRef.make<
+          readonly DesktopBackendManager.DesktopBackendInstance[]
+        >([]);
+        const primaryReady = yield* SubscriptionRef.make(false);
+        const wslReady = yield* SubscriptionRef.make(false);
+
+        const primary: DesktopBackendManager.DesktopBackendInstance = {
+          ...defaultWslInstance,
+          id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
+          label: Effect.succeed("Windows"),
+          currentConfig: Effect.succeedSome({
+            ...windowsConfig,
+            bootstrap: { ...windowsConfig.bootstrap, desktopBootstrapSecret: "secret" },
+          }),
+          snapshot: SubscriptionRef.get(primaryReady).pipe(
+            Effect.map((ready) => ({
+              desiredRunning: true,
+              ready,
+              activePid: Option.some(101),
+              restartAttempt: 0,
+              restartScheduled: false,
+            })),
+          ),
+          bootstrapChanges: SubscriptionRef.changes(primaryReady).pipe(
+            Stream.changes,
+            Stream.drop(1),
+            Stream.as(undefined),
+          ),
+        };
+        const silentPeer: DesktopBackendManager.DesktopBackendInstance = {
+          ...defaultWslInstance,
+          id: DesktopBackendManager.BackendInstanceId("wsl:silent"),
+          currentConfig: Effect.succeedNone,
+          snapshot: Effect.succeed({
+            desiredRunning: false,
+            ready: false,
+            activePid: Option.none(),
+            restartAttempt: 0,
+            restartScheduled: false,
+          }),
+          bootstrapChanges: Stream.empty,
+        };
+        const wsl: DesktopBackendManager.DesktopBackendInstance = {
+          ...defaultWslInstance,
+          id: DesktopBackendManager.BackendInstanceId("wsl:Ubuntu"),
+          currentConfig: Effect.succeedSome(readyWslConfig),
+          snapshot: SubscriptionRef.get(wslReady).pipe(
+            Effect.map((ready) => ({
+              desiredRunning: true,
+              ready,
+              activePid: Option.some(202),
+              restartAttempt: 0,
+              restartScheduled: false,
+            })),
+          ),
+          bootstrapChanges: SubscriptionRef.changes(wslReady).pipe(
+            Stream.changes,
+            Stream.drop(1),
+            Stream.as(undefined),
+          ),
+        };
+
+        const dynamicPoolLayer = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+          get: (id) =>
+            SubscriptionRef.get(instancesRef).pipe(
+              Effect.map((list) => Option.fromNullishOr(list.find((entry) => entry.id === id))),
+            ),
+          list: SubscriptionRef.get(instancesRef),
+          instanceChanges: SubscriptionRef.changes(instancesRef),
+          primary: Effect.succeed(primary),
+          register: () => Effect.die("unexpected register"),
+          unregister: () => Effect.die("unexpected unregister"),
+        } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
+
+        yield* installLocalBootstrapForwarding().pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              dynamicPoolLayer,
+              backendConfigurationLayer,
+              Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+                onSimpleEvent: () => Effect.void,
+              }),
+              Layer.mock(ElectronWindow.ElectronWindow)({
+                sendAll: (_channel, entries) =>
+                  Queue.offer(
+                    publications,
+                    entries as readonly DesktopEnvironmentBootstrap[],
+                  ).pipe(Effect.asVoid),
+              }),
+            ),
+          ),
+        );
+
+        assert.deepEqual(yield* Queue.take(publications), []);
+
+        // Adding a peer whose bootstrapChanges completes empty must not block or kill primary updates.
+        yield* SubscriptionRef.set(instancesRef, [primary, silentPeer]);
+        const registeredPrimary = yield* Queue.take(publications);
+        assert.deepEqual(
+          registeredPrimary.map((entry) => entry.id),
+          ["primary", "wsl:silent"],
+        );
+        assert.isUndefined(registeredPrimary[0]?.bootstrapToken);
+
+        yield* SubscriptionRef.set(primaryReady, true);
+        const readyPrimary = yield* Queue.take(publications);
+        assert.strictEqual(readyPrimary[0]?.bootstrapToken, "current-window-token");
+
+        yield* SubscriptionRef.set(instancesRef, [primary, silentPeer, wsl]);
+        const registeredWsl = yield* Queue.take(publications);
+        assert.deepEqual(
+          registeredWsl.map((entry) => entry.id),
+          ["primary", "wsl:silent", "wsl:Ubuntu"],
+        );
+        assert.isUndefined(registeredWsl[2]?.bootstrapToken);
+
+        yield* SubscriptionRef.set(wslReady, true);
+        const readyWsl = yield* Queue.take(publications);
+        assert.strictEqual(readyWsl[2]?.bootstrapToken, "bootstrap-token");
+
+        yield* SubscriptionRef.set(instancesRef, [primary]);
+        const unregisteredWsl = yield* Queue.take(publications);
+        assert.deepEqual(
+          unregisteredWsl.map((entry) => entry.id),
+          ["primary"],
+        );
+
+        yield* SubscriptionRef.set(instancesRef, []);
+        assert.deepEqual(yield* Queue.take(publications), []);
+      }),
+  );
+
+  it.effect("republishes when the primary label changes", () =>
+    Effect.gen(function* () {
+      const publications = yield* Queue.unbounded<readonly DesktopEnvironmentBootstrap[]>();
+      const labelRef = yield* SubscriptionRef.make("Windows");
+      const primary: DesktopBackendManager.DesktopBackendInstance = {
+        ...defaultWslInstance,
+        id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
+        label: SubscriptionRef.get(labelRef),
+        currentConfig: Effect.succeedSome(windowsConfig),
+      };
+
+      yield* installLocalBootstrapForwarding().pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            DesktopBackendPool.layerTest([primary]),
+            Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration)({
+              currentBootstrapToken: Effect.succeed("current-window-token"),
+              primaryLabelChanges: SubscriptionRef.changes(labelRef).pipe(Stream.changes),
+            }),
+            Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+              onSimpleEvent: () => Effect.void,
+            }),
+            Layer.mock(ElectronWindow.ElectronWindow)({
+              sendAll: (_channel, entries) =>
+                Queue.offer(
+                  publications,
+                  entries as readonly DesktopEnvironmentBootstrap[],
+                ).pipe(Effect.asVoid),
+            }),
+          ),
+        ),
+      );
+
+      const initial = yield* Queue.take(publications);
+      assert.strictEqual(initial[0]?.label, "Windows");
+
+      yield* SubscriptionRef.set(labelRef, "WSL (Ubuntu)");
+      const renamed = yield* Queue.take(publications);
+      assert.strictEqual(renamed[0]?.label, "WSL (Ubuntu)");
+    }),
+  );
 });
 
 describe("toLocalBackendPath", () => {

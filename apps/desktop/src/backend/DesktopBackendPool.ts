@@ -15,8 +15,8 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as FileSystem from "effect/FileSystem";
@@ -100,6 +100,7 @@ export class DesktopBackendPool extends Context.Service<
   {
     readonly get: (id: BackendInstanceId) => Effect.Effect<Option.Option<DesktopBackendInstance>>;
     readonly list: Effect.Effect<readonly DesktopBackendInstance[]>;
+    readonly instanceChanges: Stream.Stream<readonly DesktopBackendInstance[]>;
     readonly primary: Effect.Effect<DesktopBackendInstance>;
     readonly register: (
       spec: BackendInstanceSpec,
@@ -317,7 +318,7 @@ export const layer = Layer.effect(
         ),
     });
 
-    const instancesRef = yield* SynchronizedRef.make<
+    const instancesRef = yield* SubscriptionRef.make<
       ReadonlyMap<BackendInstanceId, RegisteredInstance>
     >(
       new Map([
@@ -330,7 +331,7 @@ export const layer = Layer.effect(
 
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
-        SynchronizedRef.modifyEffect(
+        SubscriptionRef.modifyEffect(
           instancesRef,
           (
             current,
@@ -385,7 +386,7 @@ export const layer = Layer.effect(
         return yield* new DesktopBackendPoolCannotUnregisterPrimaryError();
       }
       const done = yield* Deferred.make<void>();
-      const action = yield* SynchronizedRef.modifyEffect(
+      const action = yield* SubscriptionRef.modifyEffect(
         instancesRef,
         (
           current,
@@ -414,7 +415,7 @@ export const layer = Layer.effect(
         return;
       }
 
-      const finish = SynchronizedRef.modifyEffect(instancesRef, (current) => {
+      const finish = SubscriptionRef.modifyEffect(instancesRef, (current) => {
         const closing = current.get(id);
         if (closing?._tag !== "Closing" || closing.done !== done) {
           return Effect.succeed([undefined, current] as const);
@@ -432,20 +433,26 @@ export const layer = Layer.effect(
       }).pipe(Effect.ensuring(finish));
     });
 
+    const activeInstances = (instances: ReadonlyMap<BackendInstanceId, RegisteredInstance>) =>
+      Array.from(instances.values()).flatMap((entry) =>
+        entry._tag === "Active" ? [entry.instance] : [],
+      );
+
     return DesktopBackendPool.of({
       get: Effect.fn("DesktopBackendPool.get")(function (id) {
-        return SynchronizedRef.get(instancesRef).pipe(
+        return SubscriptionRef.get(instancesRef).pipe(
           Effect.map((instances) => {
             const entry = instances.get(id);
             return entry?._tag === "Active" ? Option.some(entry.instance) : Option.none();
           }),
         );
       }),
-      list: SynchronizedRef.get(instancesRef).pipe(
-        Effect.map((instances) =>
-          Array.from(instances.values()).flatMap((entry) =>
-            entry._tag === "Active" ? [entry.instance] : [],
-          ),
+      list: SubscriptionRef.get(instancesRef).pipe(Effect.map(activeInstances)),
+      instanceChanges: SubscriptionRef.changes(instancesRef).pipe(
+        Stream.map(activeInstances),
+        Stream.changesWith(
+          (previous, next) =>
+            previous.length === next.length && previous.every((entry, index) => entry === next[index]),
         ),
       ),
       primary: Effect.succeed(primary),
@@ -473,6 +480,7 @@ export const layerTest = (
           return Effect.succeed(Option.fromNullishOr(byId.get(id)));
         }),
         list: Effect.succeed(Array.from(byId.values())),
+        instanceChanges: Stream.succeed(Array.from(byId.values())),
         primary: Effect.succeed(primary),
         register: Effect.fn("DesktopBackendPool.register")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support register");
