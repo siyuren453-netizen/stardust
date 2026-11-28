@@ -70,6 +70,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
+import { useChatHintText } from "../../custom/i18n/chatHintText";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -679,14 +680,20 @@ export function HandoffRow(props: {
   readonly pending?: boolean;
   readonly failed?: boolean;
 }) {
-  const gt = useGT();
+  const hintText = useChatHintText();
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const derived = deriveProviderInstanceEntries(props.providers);
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt("Context handoff pending") : gt("Context handoff")}
+      label={
+        props.failed
+          ? hintText("Couldn't carry earlier conversation to the new model")
+          : props.pending
+            ? hintText("Model switched · next message carries earlier conversation")
+            : hintText("Model switched with earlier conversation")
+      }
       icon={ArrowRightLeftIcon}
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
@@ -710,7 +717,7 @@ export function HandoffRow(props: {
             </span>
           ))}
           {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
           ) : null}
           <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
         </span>

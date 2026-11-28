@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import {
   Select,
   SelectItem,
@@ -99,19 +100,23 @@ export function AssistantConversation({
     label: `${item.id === assistant.id ? t("First conversation") : item.title} · ${formatDateTimeTimestamp(item.createdAt, timestampFormat)}`,
   }));
   const header = (
-    <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/45 px-3 py-2 sm:px-4">
+    <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/60 bg-background/80 px-3 py-2 backdrop-blur-sm dark:bg-background/65 sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <AssistantAvatar preset={preset} />
-        <h2 className="min-w-0 truncate text-sm font-semibold">{assistant.title}</h2>
-        <Badge variant="info" size="sm">
-          {t("Ask me")}
+        <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">
+          {assistant.title}
+        </h2>
+        <Badge variant={profile.kind === "butler" ? "info" : "secondary"} size="sm">
+          {profile.kind === "butler" ? t("Ask me") : t("Specialist")}
         </Badge>
-        <span
-          className="max-w-40 truncate rounded-md bg-background px-2 py-1 text-xs text-muted-foreground"
-          title={active.modelSelection.model}
+        <SharedTooltipTrigger
+          label={active.modelSelection.model}
+          render={
+            <span className="max-w-44 truncate rounded-full border border-border/60 bg-muted/45 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground" />
+          }
         >
           {formatModelSlugName(active.modelSelection.model)}
-        </span>
+        </SharedTooltipTrigger>
         {isDefault && (
           <Badge variant="secondary" size="sm">
             {t("Default")}
@@ -175,11 +180,11 @@ export function AssistantConversation({
     </header>
   );
   const greeting = (
-    <div className="mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 gap-3 rounded-xl border bg-card p-3 text-sm sm:w-[calc(100%-2.5rem)]">
+    <div className="assistant-hub-enter mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 items-start gap-3 rounded-xl border border-border/60 bg-card/85 p-3.5 text-sm shadow-2xs sm:w-[calc(100%-2.5rem)] motion-reduce:animate-none">
       <AssistantAvatar preset={preset} />
       <div className="min-w-0 space-y-1">
-        <div className="font-semibold">{assistant.title}</div>
-        <p className="wrap-anywhere text-card-foreground">
+        <div className="font-semibold tracking-tight">{assistant.title}</div>
+        <p className="wrap-anywhere leading-relaxed text-card-foreground/90">
           {t("Hi, I'm {name}. Here's what I can help with: {role}", {
             name: assistant.title,
             role: profile.role,

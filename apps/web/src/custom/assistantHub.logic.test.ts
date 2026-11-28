@@ -6,6 +6,7 @@ import {
   createAssistantPreset,
   filterAssistantHub,
   hasUnreadAssistantReply,
+  latestAssistantReplyPreview,
   SPECIALIST_PRESETS,
 } from "./assistantHub.logic";
 
@@ -137,5 +138,23 @@ describe("assistant hub", () => {
         ({ thread }) => thread.id,
       ),
     ).toEqual([linkedChild.id]);
+  });
+
+  it("picks the newest non-empty assistant reply and normalizes line breaks for card preview", () => {
+    const emptyNewest = thread("empty", { createdAt: "2026-11-28T13:00:00.000Z" });
+    const older = thread("older", {
+      assistantReply: {
+        text: "Earlier reply",
+        updatedAt: "2026-11-28T11:00:00.000Z",
+      },
+    });
+    const newer = thread("newer", {
+      assistantReply: {
+        text: "  第一行总结\n\n第二行补充  ",
+        updatedAt: "2026-11-28T12:30:00.000Z",
+      },
+    });
+    expect(latestAssistantReplyPreview([emptyNewest, older, newer])).toBe("第一行总结 第二行补充");
+    expect(latestAssistantReplyPreview([emptyNewest])).toBeNull();
   });
 });

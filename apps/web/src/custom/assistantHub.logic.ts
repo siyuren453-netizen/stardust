@@ -68,6 +68,21 @@ export function hasUnreadAssistantReply(thread: HubThread, localVisit?: string) 
   );
 }
 
+export function latestAssistantReplyPreview(
+  history: ReadonlyArray<Pick<HubThread, "assistantReply">>,
+): string | null {
+  let latest: { text: string; updatedAt: string } | null = null;
+  for (const thread of history) {
+    const reply = thread.assistantReply;
+    const cleaned = reply?.text.replace(/\s+/g, " ").trim();
+    if (!reply || !cleaned) continue;
+    if (latest === null || reply.updatedAt > latest.updatedAt) {
+      latest = { text: cleaned, updatedAt: reply.updatedAt };
+    }
+  }
+  return latest?.text ?? null;
+}
+
 const normalizeSearch = (text: string) => text.normalize("NFKC").toLocaleLowerCase();
 const matchesSearch = (query: string, ...terms: ReadonlyArray<string | undefined>) =>
   query === "" || terms.some((term) => term !== undefined && normalizeSearch(term).includes(query));

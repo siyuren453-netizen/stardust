@@ -3223,6 +3223,57 @@ html[data-stardust-wallpaper="on"] [data-slot="sidebar-inset"] {
   background-color: color-mix(in srgb, var(--background) 82%, transparent);
 }
 
+@keyframes assistant-hub-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.assistant-hub-enter {
+  animation: assistant-hub-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes assistant-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.assistant-bar-grow {
+  animation: assistant-bar-grow 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes timeline-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.timeline-message-enter {
+  animation: timeline-message-enter 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-hub-enter,
+  .assistant-bar-grow,
+  .timeline-message-enter {
+    animation: none;
+  }
+}
+
 /* Align collapsed code preview height with 12 preview lines plus pre top padding (0.8rem). */
 .chat-markdown-codeblock-collapsed-preview {
   font-size: var(--font-size-code, inherit);
