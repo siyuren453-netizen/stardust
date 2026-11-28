@@ -22,6 +22,11 @@ import {
   type CodexQuotaSwitchRun,
 } from "../../custom/useCodexQuotaSwitchNotices";
 import {
+  clearEnteringMessageId,
+  nextEnteringMessageState,
+  type EnteringMessageState,
+} from "./timelineMessageEnter";
+import {
   collapseHistoricalSteps,
   collectAffectedDisclosureRowIds,
   deriveTimelineStepsScope,
@@ -856,6 +861,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
+  const [enteringMessages, setEnteringMessages] = useState<EnteringMessageState>(() =>
+    nextEnteringMessageState(null, listIdentityKey, rows),
+  );
+  const nextEntering = nextEnteringMessageState(enteringMessages, listIdentityKey, rows);
+  if (nextEntering !== enteringMessages) setEnteringMessages(nextEntering);
+  const handleMessageEnterAnimationEnd = useStableCallback((rowId: string) => {
+    setEnteringMessages((current) => clearEnteringMessageId(current, rowId));
+  });
   const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
@@ -1459,6 +1472,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineRowContent
               row={item}
               disclosureEpoch={rowDisclosureEpochs.get(item.id) ?? 0}
+              entering={nextEntering.enteringIds.has(item.id)}
+              onEnterAnimationEnd={handleMessageEnterAnimationEnd}
             />
           </AudioPreviewUnmountContext>
         </div>
@@ -1470,6 +1485,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowCount: rows.length,
     sharedState,
     rowDisclosureEpochs,
+    enteringMessageIds: nextEntering.enteringIds,
   };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1871,9 +1887,13 @@ function getItemType(item: MessagesTimelineRow) {
 const TimelineRowContent = memo(function TimelineRowContent({
   row,
   disclosureEpoch = 0,
+  entering = false,
+  onEnterAnimationEnd,
 }: {
   row: TimelineRow;
   disclosureEpoch?: number;
+  entering?: boolean;
+  onEnterAnimationEnd?: (rowId: string) => void;
 }) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
@@ -1888,6 +1908,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
   return (
     <div
       className={cn(
+        entering && "timeline-message-enter motion-reduce:animate-none",
         isWorkLogRow || isSubagentGroup
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
@@ -1911,6 +1932,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
           ? "group/assistant"
           : null,
       )}
+      onAnimationEnd={entering ? () => onEnterAnimationEnd?.(row.id) : undefined}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
       data-message-id={

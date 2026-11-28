@@ -42,9 +42,9 @@ const CODEX_SWITCH_ZH_CN = {
   "{days}d {hours}h": "{days} 天 {hours} 小时",
   "{days}d": "{days} 天",
   "<1m": "不到 1 分钟",
-  "Switched Codex accounts from {from} to {to}.": "已从 {from} 自动切换到 {to}。",
+  "Switched Codex accounts from {from} to {to}.": "已自动换到 {to}（{from} 额度用完）",
   "Quota or rate limit reached. Switched Codex accounts from {from} to {to}.":
-    "{from} 额度已用完或请求太频繁，已自动切换到 {to}。",
+    "已自动换到 {to}（{from} 额度用完或请求太频繁）",
 } as const satisfies Record<string, string>;
 
 export type CodexSwitchCopyKey = keyof typeof CODEX_SWITCH_ZH_CN;

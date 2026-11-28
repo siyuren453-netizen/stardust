@@ -77,14 +77,14 @@ it("shows the first active round with no usage and stops the clock when hidden a
   await screen.rerender(bar(active, "zh"));
   const summary = () =>
     screen.container.querySelector("[data-session-stats] [data-v9-stats-wide]")?.textContent;
-  expect(summary()).toBe("第 1 轮 · 进行中 · 1 步 · 已运行 23 分钟");
-  expect(screen.container.textContent).toContain("本轮结束后上报");
+  expect(summary()).toBe("第 1 轮 · 进行中 · 已用 23 分");
+  expect(screen.container.textContent).toContain("本轮结束后统计");
   expect(screen.container.textContent).not.toContain("0 令牌");
   expect(vi.getTimerCount()).toBe(1);
   await act(() => {
     vi.advanceTimersByTime(60_000);
   });
-  expect(summary()).toContain("已运行 24 分");
+  expect(summary()).toContain("已用 24 分");
   await act(() => {
     visibility.mockReturnValue("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
@@ -93,16 +93,15 @@ it("shows the first active round with no usage and stops the clock when hidden a
   await act(() => {
     vi.advanceTimersByTime(60_000);
   });
-  expect(summary()).toContain("已运行 24 分");
+  expect(summary()).toContain("已用 24 分");
   await act(() => {
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  expect(summary()).toContain("已运行 25 分");
+  expect(summary()).toContain("已用 25 分");
   await screen.rerender(bar(projection(true), "zh"));
-  expect(summary()).toBe("1 轮 1 步 · 10 令牌/秒");
-  expect(screen.container.textContent).toContain("800 令牌");
-  expect(screen.container.textContent).toContain("80%");
+  expect(summary()).toBe("已对话 1 轮");
+  expect(screen.container.textContent).toContain("已用 800 令牌");
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -110,17 +109,17 @@ it("explains unreported fields and exposes finished token details using English 
   await page.viewport(800, 600);
   const data = projection(false);
   await using screen = await render(bar(data, "en"));
-  await screen.getByRole("button", { name: /^Round 1 · In progress · 1 step/ }).click();
+  await screen.getByRole("button", { name: /^Round 1 · In progress/ }).click();
   const stats = page.getByRole("dialog", { name: "Session overview" });
   await expect.element(stats.getByText("Model time")).toBeVisible();
   expect(stats.element().textContent).toContain("Not recorded");
   expect(stats.element().textContent).toContain("Not reported");
   expect(stats.element().textContent).not.toMatch(/\p{Script=Han}/u);
   await screen.rerender(bar(projection(true), "en"));
-  await screen.getByRole("button", { name: "1 round 1 step · 10 tok/s" }).click();
-  await screen.getByRole("button", { name: "800 tok · Cache 80%" }).click();
-  await expect.element(page.getByText("Cache read")).toBeVisible();
-  expect(page.getByRole("dialog", { name: "Tokens & cache" }).element().textContent).not.toMatch(
+  await screen.getByRole("button", { name: "1 round" }).click();
+  await screen.getByRole("button", { name: "Used 800 tokens" }).click();
+  await expect.element(page.getByText("Cache hit")).toBeVisible();
+  expect(page.getByRole("dialog", { name: "Context & quota" }).element().textContent).not.toMatch(
     /\p{Script=Han}/u,
   );
 });
@@ -150,9 +149,9 @@ it.each([
     await using screen = await render(view(true));
     const dot = () => screen.container.querySelector("[data-v9-stats-dot]")!;
     const stats = () => screen.container.querySelector("[data-v9-stats-trig='session']")!;
-    expect(stats().textContent).toContain("1 轮 1 步 · 10 令牌/秒");
-    expect(screen.container.querySelector("[data-v9-stats-trig='tokens']")?.textContent).toContain(
-      "800 令牌 · 缓存 80%",
+    expect(stats().textContent).toContain("已对话 1 轮");
+    expect(screen.container.querySelector("[data-v9-stats-trig='liquid']")?.textContent).toContain(
+      "已用 800 令牌",
     );
     expect(getComputedStyle(stats()).color).toBe(text);
     expect(getComputedStyle(stats()).height).toBe("26px");

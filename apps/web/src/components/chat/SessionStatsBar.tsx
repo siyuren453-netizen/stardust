@@ -3,18 +3,38 @@ import type { EnvironmentId, OrchestrationV2RunStatus, ThreadId } from "@t3tools
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
 import { ContextLiquidCapsule } from "../../custom/ContextLiquidCapsule";
+import { useChatHintText, type ChatHintCopyKey } from "../../custom/i18n/chatHintText";
 import { useUiText } from "../../i18n/useUiText";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import "./composerV9.css";
-import { formatStatDuration, formatTokenCount, selectSessionStats } from "./sessionStats";
+import { formatTokenCount, selectSessionStats } from "./sessionStats";
 import { useVisibleTurnClock } from "./TurnThroughputStatus";
 
-const runLabels: Partial<Record<OrchestrationV2RunStatus, string>> = {
+const runLabels: Partial<Record<OrchestrationV2RunStatus, ChatHintCopyKey>> = {
   preparing: "Preparing",
   starting: "Connecting to the model",
   queued: "Queued",
   waiting: "Waiting",
 };
+
+function formatReadableDuration(
+  value: number,
+  hintText: (key: ChatHintCopyKey, values?: Readonly<Record<string, unknown>>) => string,
+  compact = false,
+): string {
+  const seconds = Math.floor(Math.max(0, value) / 1000);
+  if (seconds < 60) return hintText("{seconds}s", { seconds });
+  const minutes = Math.floor(seconds / 60);
+  if (compact) return hintText("{minutes}m", { minutes });
+  if (minutes < 60) {
+    return hintText("{minutes}m {seconds}s", { minutes, seconds: seconds % 60 });
+  }
+  return hintText("{hours}h {minutes}m", {
+    hours: Math.floor(minutes / 60),
+    minutes: minutes % 60,
+  });
+}
 
 function positionStatsDockPill(pill: HTMLElement | null, btn: HTMLElement | null) {
   if (!pill) return;
@@ -39,8 +59,9 @@ export const SessionStatsBar = memo(function SessionStatsBar({
   disconnected: boolean;
 }) {
   const uiText = useUiText();
+  const hintText = useChatHintText();
   const stats = selectSessionStats(projection);
-  const [open, setOpen] = useState<"session" | "tokens" | "liquid" | null>(null);
+  const [open, setOpen] = useState<"session" | "liquid" | null>(null);
   const clusterRef = useRef<HTMLDivElement>(null);
   const dockPillRef = useRef<HTMLDivElement>(null);
   const current = stats.current;
@@ -65,63 +86,68 @@ export const SessionStatsBar = memo(function SessionStatsBar({
   const notRecorded = uiText("Not recorded");
   const notReported = uiText("Not reported");
   const rateNumber = stats.outputRate === null ? null : Math.round(stats.outputRate);
-  const rate = rateNumber === null ? null : uiText("{rate} tok/s", { rate: rateNumber });
-  const rounds = uiText(stats.turns === 1 ? "{count} round" : "{count} rounds", {
-    count: stats.turns,
-  });
+  const rounds =
+    stats.turns === 1
+      ? hintText("Conversation round: 1")
+      : hintText("Conversation rounds: {count}", { count: stats.turns });
   const steps = (count: number) =>
     uiText(count === 1 ? "{count} step" : "{count} steps", { count });
+  const hintSteps = (count: number) =>
+    hintText(count === 1 ? "{count} step" : "{count} steps", { count });
   const total = (stats.inputTokens ?? 0) + (stats.outputTokens ?? 0);
   const totalText =
     stats.inputTokens === null && stats.outputTokens === null
-      ? notReported
+      ? null
       : formatTokenCount(total);
   const cacheHitPercent = stats.cacheHitRate === null ? null : Math.round(stats.cacheHitRate * 100);
-  const cacheHit =
-    cacheHitPercent === null ? null : uiText("Cache hit {percent}%", { percent: cacheHitPercent });
-  const cacheCompact =
-    cacheHitPercent === null ? null : uiText("Cache {percent}%", { percent: cacheHitPercent });
   const busyMs = stats.modelMs + stats.toolMs;
   const modelShare = stats.timedTurns && busyMs > 0 ? stats.modelMs / busyMs : null;
   const modelPct = modelShare === null ? null : Math.round(modelShare * 100);
   const toolPct = modelPct === null ? null : 100 - modelPct;
-  const cachedReadText =
-    stats.cachedInputTokens === null ? notReported : formatTokenCount(stats.cachedInputTokens);
 
   const title = uiText("Session overview");
   const currentRound =
-    current === null ? null : uiText("Round {count}", { count: stats.turns + 1 });
+    current === null ? null : hintText("Round {count}", { count: stats.turns + 1 });
   const activeStatusLabel =
     current === null
       ? null
-      : uiText(disconnected ? "Disconnected" : (runLabels[current.status] ?? "In progress"));
+      : hintText(disconnected ? "Disconnected" : (runLabels[current.status] ?? "In progress"));
+  const elapsedLabel =
+    current === null
+      ? null
+      : hintText("Elapsed {duration}", {
+          duration: formatReadableDuration(now - current.startMs, hintText, true),
+        });
+
   const wideLeftSummary =
     current === null
-      ? [`${rounds} ${steps(stats.steps)}`, rate].filter(Boolean).join(" · ")
-      : [
-          currentRound,
-          activeStatusLabel,
-          steps(current.steps),
-          uiText("Elapsed {duration}", {
-            duration: formatStatDuration(now - current.startMs, uiText, true),
-          }),
-        ].join(" · ");
+      ? rounds
+      : [currentRound, activeStatusLabel, elapsedLabel].filter(Boolean).join(" · ");
   const narrowLeftSummary =
     current === null
-      ? [rounds, rateNumber === null ? null : `${rateNumber}/s`].filter(Boolean).join(" · ")
+      ? rounds
       : [currentRound, activeStatusLabel].filter(Boolean).join(" · ");
 
-  const wideRightSummary = [
-    stats.inputTokens === null && stats.outputTokens === null
-      ? notReported
-      : uiText("{count} tok", { count: formatTokenCount(total) }),
-    cacheCompact ?? cacheHit,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const narrowRightSummary = [totalText, cacheHitPercent === null ? null : `${cacheHitPercent}%`]
-    .filter(Boolean)
-    .join(" · ");
+  const sessionTooltip =
+    current === null
+      ? [
+          stats.steps > 0 ? hintSteps(stats.steps) : null,
+          rateNumber !== null ? hintText("Average speed {rate} tok/s", { rate: rateNumber }) : null,
+          totalText !== null ? hintText("Total {tokens} tokens", { tokens: totalText }) : null,
+          cacheHitPercent !== null
+            ? hintText("Cache hit {percent}%", { percent: cacheHitPercent })
+            : null,
+          hintText("Click for details"),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : [
+          current.steps > 0 ? hintSteps(current.steps) : null,
+          elapsedLabel,
+          hintText("Click for details"),
+        ]
+          .filter(Boolean)
+          .join(" · ");
 
   return (
     <div data-session-stats aria-label={uiText("Session statistics")}>
@@ -138,12 +164,20 @@ export const SessionStatsBar = memo(function SessionStatsBar({
           open={open === "session"}
           onOpenChange={(next) => setOpen(next ? "session" : null)}
         >
-          <PopoverTrigger
+          <SharedTooltipTrigger
+            disabled={open === "session"}
+            label={sessionTooltip}
+            side="top"
+            sideOffset={8}
             render={
-              <button
-                type="button"
-                data-v9-stats-trig="session"
-                onMouseEnter={(event) => moveDockPill(event.currentTarget)}
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-v9-stats-trig="session"
+                    onMouseEnter={(event) => moveDockPill(event.currentTarget)}
+                  />
+                }
               />
             }
           >
@@ -154,7 +188,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
             />
             <span data-v9-stats-wide>{wideLeftSummary}</span>
             <span data-v9-stats-narrow>{narrowLeftSummary}</span>
-          </PopoverTrigger>
+          </SharedTooltipTrigger>
           <PopoverPopup
             data-session-stats-popup
             side="top"
@@ -220,52 +254,6 @@ export const SessionStatsBar = memo(function SessionStatsBar({
         {stats.usageReported ? (
           <>
             <span aria-hidden="true" data-v9-stats-sep />
-            <Popover
-              open={open === "tokens"}
-              onOpenChange={(next) => setOpen(next ? "tokens" : null)}
-            >
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    data-v9-stats-trig="tokens"
-                    onMouseEnter={(event) => moveDockPill(event.currentTarget)}
-                  />
-                }
-              >
-                <span data-v9-stats-wide>{wideRightSummary}</span>
-                <span data-v9-stats-narrow>{narrowRightSummary}</span>
-              </PopoverTrigger>
-              <PopoverPopup
-                data-session-stats-popup
-                side="top"
-                align="center"
-                sideOffset={10}
-                padding="none"
-              >
-                <div data-session-token-details>
-                  <div data-v9-stats-head>
-                    <PopoverTitle>{uiText("Tokens & cache")}</PopoverTitle>
-                    {cacheHitPercent !== null ? (
-                      <span data-v9-badge="ac">
-                        {uiText("Hit {percent}%", { percent: cacheHitPercent })}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div data-v9-stats-grid>
-                    <div>
-                      <div data-v9-stats-kpi-label>{uiText("Total")}</div>
-                      <div data-v9-stats-kpi-value>{totalText}</div>
-                    </div>
-                    <div>
-                      <div data-v9-stats-kpi-label>{uiText("Cache read")}</div>
-                      <div data-v9-stats-kpi-value>{cachedReadText}</div>
-                    </div>
-                  </div>
-                </div>
-              </PopoverPopup>
-            </Popover>
-            <span aria-hidden="true" data-v9-stats-sep />
             <ContextLiquidCapsule
               projection={projection}
               environmentId={environmentId}
@@ -279,7 +267,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
           <>
             <span aria-hidden="true" data-v9-stats-sep />
             <span className="px-2 text-xs text-muted-foreground">
-              {uiText("Reported after this turn")}
+              {hintText("Reported after this turn")}
             </span>
           </>
         ) : null}

@@ -1,5 +1,6 @@
 import type { OrchestrationV2Run, RunId, ServerProvider } from "@t3tools/contracts";
 
+import { formatCodexQuotaSwitchNotice } from "./codexQuotaSwitchNotice";
 import { useCodexSwitchText } from "./i18n/codexSwitchText";
 
 export type CodexQuotaSwitchRun = Pick<
@@ -36,11 +37,13 @@ export function useCodexQuotaSwitchNotices(
     if (from?.driver !== "codex" || to?.driver !== "codex") continue;
     notices.set(
       run.id,
-      t(
-        failedRun
-          ? "Quota or rate limit reached. Switched Codex accounts from {from} to {to}."
-          : "Switched Codex accounts from {from} to {to}.",
-        { from: from.displayName ?? from.instanceId, to: to.displayName ?? to.instanceId },
+      formatCodexQuotaSwitchNotice(
+        {
+          from: from.displayName ?? from.instanceId,
+          to: to.displayName ?? to.instanceId,
+          quotaOrRateLimit: failedRun !== undefined,
+        },
+        t,
       ),
     );
   }

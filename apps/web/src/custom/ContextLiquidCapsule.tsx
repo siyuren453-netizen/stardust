@@ -14,9 +14,13 @@ import {
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "../components/chat/ThreadDetailsUsage.logic";
-import type { SessionStats } from "../components/chat/sessionStats";
+import {
+  formatTokenCount,
+  type SessionStats,
+} from "../components/chat/sessionStats";
 import { Badge } from "../components/ui/badge";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../components/ui/popover";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { formatContextWindowTokens } from "../lib/contextWindow";
 import { cn } from "../lib/utils";
 import { useServerConfigs } from "../state/entities";
@@ -29,6 +33,7 @@ import {
   type ContextLiquidLevel,
   type ContextTokenSliceKind,
 } from "./contextLiquid.logic";
+import { useChatHintText } from "./i18n/chatHintText";
 import { useVialTranslateText, type VialTranslateCopyKey } from "./i18n/vialTranslateText";
 
 const EMPTY_PROVIDERS = Object.freeze([]);
@@ -217,7 +222,7 @@ function ContextLiquidQuotaSection({
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                   <div
                     className={cn(
-                      "h-full rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none",
+                      "assistant-bar-grow h-full origin-left rounded-full transition-[width,background-color] duration-300 motion-reduce:animate-none motion-reduce:transition-none",
                       barFillClass,
                     )}
                     style={{ width: `${prediction.remainingPercent}%` }}
@@ -264,6 +269,7 @@ export function ContextLiquidCapsule({
   readonly onTriggerHover?: ((target: HTMLElement | null) => void) | undefined;
 }) {
   const { t } = useVialTranslateText();
+  const hintText = useChatHintText();
   const contextWindow = deriveProjectionContextWindow(projection);
   const liquid = computeContextLiquidState({
     contextWindow,
@@ -277,20 +283,47 @@ export function ContextLiquidCapsule({
 
   const compactLabel =
     liquid.usedPercent !== null
-      ? `${Math.round(liquid.usedPercent)}%`
-      : formatContextWindowTokens(liquid.usedTokens);
+      ? hintText("Context used {percent}%", { percent: Math.round(liquid.usedPercent) })
+      : hintText("Used {tokens} tokens", { tokens: formatContextWindowTokens(liquid.usedTokens) });
+  const totalSessionTokens =
+    stats.inputTokens !== null || stats.outputTokens !== null
+      ? formatTokenCount((stats.inputTokens ?? 0) + (stats.outputTokens ?? 0))
+      : null;
+  const cachedReadText =
+    stats.cachedInputTokens !== null ? formatTokenCount(stats.cachedInputTokens) : null;
+  const rateNumber = stats.outputRate === null ? null : Math.round(stats.outputRate);
+  const hoverTooltip = [
+    totalSessionTokens !== null
+      ? hintText("Total {tokens} tokens", { tokens: totalSessionTokens })
+      : null,
+    liquid.cacheHitPercent !== null
+      ? hintText("Cache hit {percent}%", { percent: liquid.cacheHitPercent })
+      : null,
+    rateNumber !== null ? hintText("Average speed {rate} tok/s", { rate: rateNumber }) : null,
+    hintText("Click for details"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const fillColorClass = liquidFillClass(liquid.level);
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger
+      <SharedTooltipTrigger
+        disabled={open}
+        label={hoverTooltip}
+        side="top"
+        sideOffset={8}
         render={
-          <button
-            type="button"
-            data-v9-stats-trig="liquid"
-            data-context-liquid-level={liquid.level}
-            aria-label={t("Context liquid indicator")}
-            onMouseEnter={(event) => onTriggerHover?.(event.currentTarget)}
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                data-v9-stats-trig="liquid"
+                data-context-liquid-level={liquid.level}
+                aria-label={compactLabel}
+                onMouseEnter={(event) => onTriggerHover?.(event.currentTarget)}
+              />
+            }
           />
         }
       >
@@ -318,7 +351,7 @@ export function ContextLiquidCapsule({
         >
           {compactLabel}
         </span>
-      </PopoverTrigger>
+      </SharedTooltipTrigger>
       <PopoverPopup
         data-session-stats-popup
         side="top"
@@ -354,7 +387,7 @@ export function ContextLiquidCapsule({
                   <span className="text-sm font-semibold tabular-nums text-foreground">
                     {liquid.usedPercent !== null
                       ? `${Math.round(liquid.usedPercent)}%`
-                      : compactLabel}
+                      : formatContextWindowTokens(liquid.usedTokens)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
@@ -370,6 +403,15 @@ export function ContextLiquidCapsule({
                     <span>{t("Remaining context")}</span>
                     <span className="tabular-nums">
                       {formatContextWindowTokens(liquid.remainingTokens)}
+                    </span>
+                  </div>
+                ) : null}
+                {totalSessionTokens !== null ? (
+                  <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                    <span>{hintText("Session total tokens")}</span>
+                    <span className="tabular-nums text-foreground">
+                      {totalSessionTokens}
+                      {cachedReadText !== null ? ` · ${hintText("Cache read")} ${cachedReadText}` : ""}
                     </span>
                   </div>
                 ) : null}
