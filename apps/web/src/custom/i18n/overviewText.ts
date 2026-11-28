@@ -31,7 +31,7 @@ const OVERVIEW_ZH_CN = {
   Idle: "空闲",
 
   // Filter bar & toggles
-  "Search threads placeholder": "搜索会话标题、项目、模型或分支...",
+  "Search threads placeholder": "搜索会话、项目或分支…",
   "Search threads": "搜索会话",
   "Clear search": "清空搜索",
   "All projects": "全部项目",
@@ -121,7 +121,7 @@ const OVERVIEW_EN_OVERRIDES: Partial<Record<OverviewCopyKey, string>> = {
   "Needs you column": "Needs You",
   "Done column": "Done",
   "Error column": "Error",
-  "Search threads placeholder": "Search thread title, project, model, or branch...",
+  "Search threads placeholder": "Search threads, projects, or branches…",
   "Auto refresh paused hint": "Pauses automatically when this tab or window is hidden",
   "No swarm boards hint":
     "Start a /swarm collaboration to inspect its goal, member wall, and live message stream here.",

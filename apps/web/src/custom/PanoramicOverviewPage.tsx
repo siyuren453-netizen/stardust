@@ -47,7 +47,10 @@ import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { cn } from "../lib/utils";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { PanoramicRelationshipGraph } from "./PanoramicRelationshipGraph";
+import {
+  PanoramicRelationshipGraph,
+  PanoramicTransitionContainer,
+} from "./PanoramicRelationshipGraph";
 import { PANORAMIC_COLUMN_META, PanoramicThreadCard } from "./PanoramicThreadCard";
 import { SwarmBoardView, fetchSwarmBoards, type SwarmBoardsPayload } from "./SwarmBoardView";
 import { useOverviewText } from "./i18n/overviewText";
@@ -523,7 +526,7 @@ export function PanoramicOverviewPage() {
               </div>
 
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="flex w-44 items-center gap-1.5 sm:w-52">
+                <div className="flex w-48 items-center gap-1.5 sm:w-64">
                   <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   <div className="relative min-w-0 flex-1">
                     <Input
@@ -638,10 +641,10 @@ export function PanoramicOverviewPage() {
               />
             ) : (
               <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 xl:overflow-hidden">
-                <div
+                <PanoramicTransitionContainer
                   key={transitionKey}
                   className={cn(
-                    "panoramic-switch grid grid-cols-1 gap-3 xl:h-full",
+                    "grid grid-cols-1 gap-3 xl:h-full",
                     visibleFlatColumns.length === 1
                       ? "mx-auto max-w-2xl"
                       : visibleFlatColumns.length === 2
@@ -688,7 +691,7 @@ export function PanoramicOverviewPage() {
                                 key={node.key}
                                 node={node}
                                 viewMode="flat"
-                                staggerIndex={index}
+                                {...(index < 6 ? { staggerIndex: index } : {})}
                                 isArchiving={fadingOutKeys.has(node.key)}
                                 nowMs={nowMs}
                                 onOpenThread={handleOpenThread}
@@ -700,7 +703,7 @@ export function PanoramicOverviewPage() {
                       </section>
                     );
                   })}
-                </div>
+                </PanoramicTransitionContainer>
               </div>
             )}
           </div>

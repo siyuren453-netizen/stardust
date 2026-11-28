@@ -5,7 +5,7 @@ import {
   formatCodexQuotaSwitchNotice,
   parseServerFallbackSwitchNotice,
 } from "./codexQuotaSwitchNotice";
-import type { CodexSwitchCopyKey } from "./i18n/codexSwitchText";
+import { codexSwitchText, type CodexSwitchCopyKey } from "./i18n/codexSwitchText";
 
 const zhTranslator = (key: CodexSwitchCopyKey, values?: Readonly<Record<string, unknown>>) => {
   const map: Partial<Record<CodexSwitchCopyKey, string>> = {
@@ -22,7 +22,8 @@ const zhTranslator = (key: CodexSwitchCopyKey, values?: Readonly<Record<string, 
 describe("codexQuotaSwitchNotice", () => {
   it("strips redundant Codex prefixes and plan/speed suffixes from account names", () => {
     expect(compactCodexAccountName("Codex · kvz2nb6zs4 (Business · Fast)")).toBe("kvz2nb6zs4");
-    expect(compactCodexAccountName("Codex · 3456172159 (Business · Fast)")).toBe("3456172159");
+    expect(compactCodexAccountName("Codex · 3456172159 (Business · Fast · 2x)")).toBe("3456172159");
+    expect(compactCodexAccountName("Codex · 3456172159（Business · Fast）")).toBe("3456172159");
     expect(compactCodexAccountName("Codex · alice@example.com (Plus)")).toBe("alice@example.com");
     expect(compactCodexAccountName("Codex - team-work (Team · Ultrafast)")).toBe("team-work");
     expect(compactCodexAccountName("kvz2nb6zs4")).toBe("kvz2nb6zs4");
@@ -62,5 +63,8 @@ describe("codexQuotaSwitchNotice", () => {
     expect(formatCodexQuotaSwitchNotice(parsed!, zhTranslator)).toBe(
       "已自动换到 3456172159（kvz2nb6zs4 额度用完）",
     );
+    expect(
+      formatCodexQuotaSwitchNotice(parsed!, (key, values) => codexSwitchText(key, values, "zh-CN")),
+    ).toBe("已自动换到 3456172159（kvz2nb6zs4 额度用完）");
   });
 });
