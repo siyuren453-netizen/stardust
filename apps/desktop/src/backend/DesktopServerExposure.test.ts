@@ -272,6 +272,7 @@ describe("DesktopServerExposure", () => {
       {
         bridge0: [{ address: "192.168.2.1", family: "IPv4", internal: false }],
         utun4: [{ address: "10.8.0.2", family: "IPv4", internal: false }],
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
         en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
       },
       Effect.gen(function* () {
@@ -280,6 +281,21 @@ describe("DesktopServerExposure", () => {
 
         const change = yield* serverExposure.setMode("network-accessible");
         assert.equal(change.state.advertisedHost, "192.168.1.20");
+      }),
+    ),
+  );
+
+  it.effect("never advertises proxy TUN 198.18.0.0/15 addresses as a LAN endpoint", () =>
+    withHarness(
+      {
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const error = yield* Effect.flip(serverExposure.setMode("network-accessible"));
+        assert.equal(error._tag, "DesktopServerExposureNoNetworkAddressError");
       }),
     ),
   );

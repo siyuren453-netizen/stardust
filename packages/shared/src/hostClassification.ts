@@ -92,6 +92,12 @@ export const isSharedAddressSpaceHost = (host: string): boolean => {
   return parts !== null && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;
 };
 
+/** RFC 2544 benchmarking block (198.18.0.0/15), commonly assigned to local proxy TUNs such as Clash/Mihomo. */
+export const isBenchmarkNetworkHost = (host: string): boolean => {
+  const parts = parseIpv4Address(host);
+  return parts !== null && parts[0] === 198 && parts[1]! >= 18 && parts[1]! <= 19;
+};
+
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (

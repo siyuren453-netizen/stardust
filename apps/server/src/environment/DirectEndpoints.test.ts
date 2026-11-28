@@ -127,6 +127,8 @@ describe("resolveBoundEndpoints", () => {
       "br-3f2a1b": virtualInterface("172.18.0.1"),
       virbr0: virtualInterface("192.168.122.1"),
       "vEthernet (WSL)": virtualInterface("172.24.0.1"),
+      Mihomo: virtualInterface("198.18.0.1"),
+      "Clash Proxy": virtualInterface("198.19.0.1"),
       bridge100: virtualInterface("192.168.64.1"),
       vmbr0: virtualInterface("192.168.1.20"),
       fhciowner: virtualInterface("10.221.0.1"),
