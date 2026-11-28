@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { ArrowRightLeftIcon } from "lucide-react";
+import { useState } from "react";
 
 import { FoldedSettingsSection } from "../components/settings/FoldedSettingsSection";
 import { SettingsRow } from "../components/settings/settingsLayout";
@@ -24,12 +25,14 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Switch } from "../components/ui/switch";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { useEnvironmentScope } from "../state/session";
 import {
+  codexAutoSwitchCapsuleStatus,
   codexQuotaBlockCopy,
   useCodexSwitchText,
   type CodexSwitchCopyKey,
@@ -266,37 +269,43 @@ export function CodexAutoSwitchCapsule({
   const onUpdate = useUpdateEnvironmentSettings(environmentId);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const now = Date.parse(`${useNowMinute()}:00Z`);
+  const [open, setOpen] = useState(false);
   const codexProviders = providers.filter(({ driver, enabled }) => driver === "codex" && enabled);
   if (codexProviders.length < 2) return null;
 
   const active = codexProviders.find(({ instanceId }) => instanceId === activeInstanceId);
-  const blocked = codexQuotaBlockCopy(active?.usageLimits);
   const activeQuota = active && accountQuota(active, now);
-  const status = !settings.codexQuotaPoolEnabled
-    ? t("Off")
-    : blocked
-      ? t(blocked)
-      : activeQuota?.available && activeQuota.percent !== null
-        ? `${activeQuota.percent}%`
-        : t("Auto");
+  const capsule = codexAutoSwitchCapsuleStatus({
+    enabled: settings.codexQuotaPoolEnabled,
+    limits: active?.usageLimits,
+    available: activeQuota?.available ?? false,
+    percent: activeQuota?.percent ?? null,
+    t,
+  });
   const controls = { settings, canWriteSettings, onUpdate };
 
   return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            size="micro"
-            variant={settings.codexQuotaPoolEnabled ? "outline" : "ghost-muted"}
-            aria-label={t("Codex auto-switch")}
-            title={t("Codex auto-switch")}
-          >
-            <ArrowRightLeftIcon />
-            <span className="hidden sm:inline">{t("Smart switch")}</span>
-            <span className="tabular-nums opacity-80">{status}</span>
-          </Button>
-        }
-      />
+    <Popover open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        render={<span className="inline-flex shrink-0" />}
+        label={capsule.tooltip}
+        side="top"
+        disabled={open}
+      >
+        <PopoverTrigger
+          render={
+            <Button
+              size="micro"
+              variant={settings.codexQuotaPoolEnabled ? "outline" : "ghost-muted"}
+              aria-label={capsule.tooltip}
+            >
+              <ArrowRightLeftIcon />
+              <span className="hidden sm:inline">{t("Smart switch")}</span>
+              <span className="tabular-nums opacity-80">{capsule.status}</span>
+            </Button>
+          }
+        />
+      </SharedTooltipTrigger>
       <PopoverPopup side="top" align="start" width="md" padding="compact">
         <div className="flex items-center justify-between gap-2">
           <PopoverTitle>{t("Codex auto-switch")}</PopoverTitle>

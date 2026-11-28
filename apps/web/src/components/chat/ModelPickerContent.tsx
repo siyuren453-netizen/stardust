@@ -66,6 +66,7 @@ import {
 } from "../../keybindings";
 import {
   useEnvironmentModelPreferences,
+  useEnvironmentSettings,
   useToggleEnvironmentModelFavorite,
   useUpdateEnvironmentModelPreferences,
 } from "~/hooks/useSettings";
@@ -82,6 +83,7 @@ import {
 import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { useCustomApiText } from "../../custom/i18n/customApiText";
 import {
   getRememberedModelEffort,
@@ -191,6 +193,8 @@ function adjacentModelPickerProvider(input: {
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 34;
 const VIRTUALIZE_THRESHOLD = 48;
+const selectCodexQuotaPoolEnabled = (settings: { readonly codexQuotaPoolEnabled: boolean }) =>
+  settings.codexQuotaPoolEnabled;
 
 type ReasoningSelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
@@ -589,6 +593,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   listFooter?: ReactNode;
 }) {
   const uiText = useUiText();
+  const codexText = useCodexSwitchText();
+  const codexQuotaPoolEnabled = useEnvironmentSettings(
+    props.environmentId,
+    selectCodexQuotaPoolEnabled,
+  );
   const {
     searchInputRef,
     keybindings: providedKeybindings,
@@ -914,8 +923,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ? new Set<EnvironmentId>([props.environmentId])
     : null;
   const { merged: usageSummary } = useUsage(usageWindow, usageEnvironmentIds);
+  const enabledCodexCount = instanceEntries.filter(
+    (entry) => entry.driverKind === "codex" && entry.enabled,
+  ).length;
+  const codexAutoSwitchEnabled = codexQuotaPoolEnabled && enabledCodexCount >= 2;
   const quotaByInstanceId = new Map(
-    instanceEntries.map((entry) => [entry.instanceId, modelPickerQuotaInfo(entry.snapshot, nowMs)]),
+    instanceEntries.map((entry) => [
+      entry.instanceId,
+      modelPickerQuotaInfo(entry.snapshot, nowMs, {
+        ...(entry.driverKind === "codex" ? { autoSwitchEnabled: codexAutoSwitchEnabled } : {}),
+        text: uiText,
+        codexText,
+      }),
+    ]),
   );
   const modelTagsByKey = computeModelPickerTags({
     models: flatModels.map((model) => ({
@@ -1192,6 +1212,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     activeModelKey,
     selectedModelKeySet,
     modelTagsByKey,
+    quotaByInstanceId,
   };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -1498,6 +1519,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                         tierCount={tierCount}
                         quotaLabel={rowMeta?.label ?? null}
+                        quotaTooltip={rowMeta?.tooltip ?? null}
                         quotaLow={rowMeta?.low ?? false}
                         disabledReason={disabledReason}
                         onToggleFavorite={togglePickerFavorite}

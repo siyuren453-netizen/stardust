@@ -53,6 +53,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   jumpLabel?: string | null;
   tierCount?: number | null;
   quotaLabel?: string | null;
+  quotaTooltip?: string | null;
   modelTagLabel?: string | null;
   quotaLow?: boolean;
   disabledReason?: string | null;
@@ -181,11 +182,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
     </ComboboxItem>
   );
 
-  if (!props.disabledReason) {
+  const rowTooltip = props.disabledReason ?? props.quotaTooltip;
+  if (!rowTooltip) {
     return row;
   }
 
-  return (
-    <SharedTooltipTrigger render={row} label={props.disabledReason} side="left" align="center" />
-  );
+  return <SharedTooltipTrigger render={row} label={rowTooltip} side="left" align="center" />;
 });

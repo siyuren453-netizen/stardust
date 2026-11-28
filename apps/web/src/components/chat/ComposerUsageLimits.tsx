@@ -1,12 +1,19 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { GaugeIcon } from "lucide-react";
 
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { codexQuotaBlockCopy, useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
+import {
+  codexQuotaAutoSwitchHint,
+  codexQuotaBlockCopy,
+  useCodexSwitchText,
+} from "../../custom/i18n/codexSwitchText";
 import { ensureLocalApi } from "../../localApi";
+import { serverEnvironment } from "../../state/server";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -127,6 +134,9 @@ export function modelFallbackBannerItem(
   };
 }
 
+const selectCodexQuotaPoolEnabled = (settings: { readonly codexQuotaPoolEnabled: boolean }) =>
+  settings.codexQuotaPoolEnabled;
+
 function UsageLimitsBannerBody({
   report,
   environmentId,
@@ -136,6 +146,15 @@ function UsageLimitsBannerBody({
 }) {
   const messages = useMessages();
   const codexText = useCodexSwitchText();
+  const codexQuotaPoolEnabled = useEnvironmentSettings(
+    environmentId,
+    selectCodexQuotaPoolEnabled,
+  );
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const enabledCodexCount = (serverConfig?.providers ?? []).filter(
+    (provider) => provider.driver === "codex" && provider.enabled,
+  ).length;
+  const codexAutoSwitchEnabled = codexQuotaPoolEnabled && enabledCodexCount >= 2;
   const now = Date.parse(report.createdAt);
   return (
     <ComposerBanner.Scroll>
@@ -144,8 +163,16 @@ function UsageLimitsBannerBody({
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
-          const blocked = codexQuotaBlockCopy(account.limits);
-          const notice = blocked ? codexText(blocked) : limitsNotice(account.limits, messages);
+          const blockedHint =
+            account.driver === "codex"
+              ? codexQuotaAutoSwitchHint(account.limits, codexAutoSwitchEnabled, codexText)
+              : null;
+          const blocked = blockedHint ? null : codexQuotaBlockCopy(account.limits);
+          const notice = blockedHint
+            ? (blockedHint.tooltip ?? blockedHint.label)
+            : blocked
+              ? codexText(blocked)
+              : limitsNotice(account.limits, messages);
           const externalUsage = account.limits.externalUsage;
           return (
             <div key={account.id} className="flex min-w-0 flex-col gap-1">

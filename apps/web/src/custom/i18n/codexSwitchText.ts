@@ -22,6 +22,23 @@ const CODEX_SWITCH_ZH_CN = {
   "Credits exhausted": "余额已用完",
   "Spending limit reached": "已达支出上限",
   "Rate limit reached": "请求太频繁",
+  "Auto-switches on send": "发送时自动换号",
+  "Credits exhausted. If another Codex account is available, it will switch automatically when you send.":
+    "余额已用完。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+  "Spending limit reached. If another Codex account is available, it will switch automatically when you send.":
+    "已达支出上限。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+  "Rate limit reached. If another Codex account is available, it will switch automatically when you send.":
+    "请求太频繁。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+  "This account is unavailable. If another Codex account is available, it will switch automatically when you send.":
+    "当前账号暂不可用。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+  "Credits exhausted. Smart switching is off, so it will not switch accounts when you send.":
+    "余额已用完。智能切号已关闭，发送前不会自动换号。",
+  "Spending limit reached. Smart switching is off, so it will not switch accounts when you send.":
+    "已达支出上限。智能切号已关闭，发送前不会自动换号。",
+  "Rate limit reached. Smart switching is off, so it will not switch accounts when you send.":
+    "请求太频繁。智能切号已关闭，发送前不会自动换号。",
+  "This account is unavailable. Smart switching is off, so it will not switch accounts when you send.":
+    "当前账号暂不可用。智能切号已关闭，发送前不会自动换号。",
   "Using workspace credits": "可继续使用余额",
   "No quota data": "暂无额度数据",
   "Enable Codex smart switching": "开启 Codex 智能切号",
@@ -48,17 +65,94 @@ const CODEX_SWITCH_ZH_CN = {
 } as const satisfies Record<string, string>;
 
 export type CodexSwitchCopyKey = keyof typeof CODEX_SWITCH_ZH_CN;
+export type CodexSwitchText = (
+  key: CodexSwitchCopyKey,
+  values?: Readonly<Record<string, unknown>>,
+) => string;
+
+type BlockedAccessStatus = Exclude<ProviderUsageAccessStatus, "allowed">;
 
 const BLOCKED_QUOTA_COPY = {
   creditsDepleted: "Credits exhausted",
   spendLimitReached: "Spending limit reached",
   rateLimitReached: "Rate limit reached",
   restricted: "Unavailable",
-} as const satisfies Record<Exclude<ProviderUsageAccessStatus, "allowed">, CodexSwitchCopyKey>;
+} as const satisfies Record<BlockedAccessStatus, CodexSwitchCopyKey>;
+
+const AUTO_SWITCH_BLOCKED_TOOLTIP_COPY = {
+  creditsDepleted:
+    "Credits exhausted. If another Codex account is available, it will switch automatically when you send.",
+  spendLimitReached:
+    "Spending limit reached. If another Codex account is available, it will switch automatically when you send.",
+  rateLimitReached:
+    "Rate limit reached. If another Codex account is available, it will switch automatically when you send.",
+  restricted:
+    "This account is unavailable. If another Codex account is available, it will switch automatically when you send.",
+} as const satisfies Record<BlockedAccessStatus, CodexSwitchCopyKey>;
+
+const MANUAL_BLOCKED_TOOLTIP_COPY = {
+  creditsDepleted:
+    "Credits exhausted. Smart switching is off, so it will not switch accounts when you send.",
+  spendLimitReached:
+    "Spending limit reached. Smart switching is off, so it will not switch accounts when you send.",
+  rateLimitReached:
+    "Rate limit reached. Smart switching is off, so it will not switch accounts when you send.",
+  restricted:
+    "This account is unavailable. Smart switching is off, so it will not switch accounts when you send.",
+} as const satisfies Record<BlockedAccessStatus, CodexSwitchCopyKey>;
 
 export function codexQuotaBlockCopy(limits: ServerProviderUsageLimits | undefined) {
   const status = limits?.access?.status;
   return status !== undefined && status !== "allowed" ? BLOCKED_QUOTA_COPY[status] : undefined;
+}
+
+export function codexQuotaAutoSwitchHint(
+  limits: ServerProviderUsageLimits | undefined,
+  autoSwitchEnabled: boolean,
+  t: CodexSwitchText = codexSwitchText,
+): { readonly label: string; readonly tooltip?: string } | null {
+  const status = limits?.access?.status;
+  if (status === undefined || status === "allowed") return null;
+  if (autoSwitchEnabled) {
+    return {
+      label: t("Auto-switches on send"),
+      tooltip: t(AUTO_SWITCH_BLOCKED_TOOLTIP_COPY[status]),
+    };
+  }
+  return {
+    label: t(BLOCKED_QUOTA_COPY[status]),
+  };
+}
+
+export function codexAutoSwitchCapsuleStatus(input: {
+  readonly enabled: boolean;
+  readonly limits: ServerProviderUsageLimits | undefined;
+  readonly available: boolean;
+  readonly percent: number | null;
+  readonly t?: CodexSwitchText;
+}): { readonly status: string; readonly tooltip: string } {
+  const t = input.t ?? codexSwitchText;
+  const status = input.limits?.access?.status;
+  const blocked = status !== undefined && status !== "allowed" ? status : undefined;
+  if (!input.enabled) {
+    if (blocked !== undefined) {
+      return {
+        status: `${t("Off")} · ${t(BLOCKED_QUOTA_COPY[blocked])}`,
+        tooltip: t(MANUAL_BLOCKED_TOOLTIP_COPY[blocked]),
+      };
+    }
+    return { status: t("Off"), tooltip: t("Codex auto-switch") };
+  }
+  if (blocked !== undefined) {
+    return {
+      status: t("Auto-switches on send"),
+      tooltip: t(AUTO_SWITCH_BLOCKED_TOOLTIP_COPY[blocked]),
+    };
+  }
+  return {
+    status: input.available && input.percent !== null ? `${input.percent}%` : t("Auto"),
+    tooltip: t("Codex auto-switch"),
+  };
 }
 
 function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {
@@ -68,7 +162,7 @@ function interpolate(template: string, values?: Readonly<Record<string, unknown>
   );
 }
 
-function codexSwitchText(
+export function codexSwitchText(
   key: CodexSwitchCopyKey,
   values?: Readonly<Record<string, unknown>>,
   locale: UiLocale = readUiLocale(),
@@ -77,9 +171,8 @@ function codexSwitchText(
   return interpolate(template, values);
 }
 
-export function useCodexSwitchText() {
+export function useCodexSwitchText(): CodexSwitchText {
   const requestedLocale = useLocale();
   const locale: UiLocale = isChineseLocale(requestedLocale) ? "zh-CN" : "en";
-  return (key: CodexSwitchCopyKey, values?: Readonly<Record<string, unknown>>) =>
-    codexSwitchText(key, values, locale);
+  return (key, values) => codexSwitchText(key, values, locale);
 }

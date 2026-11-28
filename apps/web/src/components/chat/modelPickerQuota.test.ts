@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   computeModelPickerTags,
   modelPickerQuota as formatQuota,
+  modelPickerQuotaInfo,
   resolveModelPickerRowMeta,
 } from "./modelPickerQuota";
 function modelPickerQuota(limits: ServerProviderUsageLimits | undefined, now: number) {
@@ -55,6 +56,97 @@ describe("model picker remaining quota", () => {
         now,
       ),
     ).toBeNull();
+  });
+
+  it.each([
+    {
+      locale: "zh-CN" as const,
+      status: "creditsDepleted" as const,
+      autoSwitchEnabled: true,
+      label: "发送时自动换号",
+      tooltip: "余额已用完。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+    },
+    {
+      locale: "zh-CN" as const,
+      status: "spendLimitReached" as const,
+      autoSwitchEnabled: true,
+      label: "发送时自动换号",
+      tooltip: "已达支出上限。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+    },
+    {
+      locale: "zh-CN" as const,
+      status: "rateLimitReached" as const,
+      autoSwitchEnabled: true,
+      label: "发送时自动换号",
+      tooltip: "请求太频繁。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+    },
+    {
+      locale: "zh-CN" as const,
+      status: "restricted" as const,
+      autoSwitchEnabled: true,
+      label: "发送时自动换号",
+      tooltip: "当前账号暂不可用。如果有其他可用的 Codex 账号，发送消息时会自动切换。",
+    },
+    {
+      locale: "en" as const,
+      status: "creditsDepleted" as const,
+      autoSwitchEnabled: true,
+      label: "Auto-switches on send",
+      tooltip:
+        "Credits exhausted. If another Codex account is available, it will switch automatically when you send.",
+    },
+    {
+      locale: "zh-CN" as const,
+      status: "creditsDepleted" as const,
+      autoSwitchEnabled: false,
+      label: "余额已用完",
+    },
+    {
+      locale: "en" as const,
+      status: "spendLimitReached" as const,
+      autoSwitchEnabled: false,
+      label: "Spending limit reached",
+    },
+  ])(
+    "prioritizes the current account restriction ($status, $locale) when auto-switch is $autoSwitchEnabled",
+    ({ locale, status, autoSwitchEnabled, label, tooltip }) => {
+      using _locale = testUiLocale(locale);
+      const reading = limits(20);
+      const provider = {
+        driver: ProviderDriverKind.make("codex"),
+        usageLimits: {
+          ...reading,
+          windows: [],
+          access: { status, checkedAt: reading.checkedAt },
+        },
+      };
+      const quota = modelPickerQuotaInfo(provider, now, { autoSwitchEnabled });
+
+      expect(quota?.remaining).toBeNull();
+      expect(resolveModelPickerRowMeta({ quota, tag: { isFastest: true, isLowPrice: true } })).toEqual(
+        {
+          label,
+          low: true,
+          ...(tooltip === undefined ? {} : { tooltip }),
+        },
+      );
+      expect(modelPickerQuotaInfo(provider, now)).toBeNull();
+    },
+  );
+
+  it("keeps the remaining quota for an available Codex account with auto-switch enabled", () => {
+    using _locale = testUiLocale("en");
+    const reading = limits(20);
+    const provider = {
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: { ...reading, access: { status: "allowed" as const, checkedAt: reading.checkedAt } },
+    };
+
+    expect(modelPickerQuotaInfo(provider, now, { autoSwitchEnabled: true })).toEqual({
+      label: "80% left",
+      low: false,
+      remaining: 80,
+    });
   });
 });
 

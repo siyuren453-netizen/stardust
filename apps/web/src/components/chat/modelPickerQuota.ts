@@ -6,6 +6,10 @@ import type {
 } from "@t3tools/contracts";
 import type { ModelThroughputTotals } from "@t3tools/shared/usageMerge";
 import { quotaReadingStale } from "@t3tools/shared/usageLimits";
+import {
+  codexQuotaAutoSwitchHint,
+  type CodexSwitchText,
+} from "../../custom/i18n/codexSwitchText";
 import { DEFAULT_QUOTA_PREFERENCES, quotaState, quotaWindow } from "../usage/quotaTopbarModel";
 
 /** Minimum completed turns required before a model can earn the "Ultrafast" tag. */
@@ -17,7 +21,14 @@ export const LOW_QUOTA_PRIORITY_THRESHOLD = 20;
 export interface ModelPickerQuotaInfo {
   readonly label: string;
   readonly low: boolean;
-  readonly remaining: number;
+  readonly remaining: number | null;
+  readonly tooltip?: string | undefined;
+}
+
+export interface ModelPickerRowMeta {
+  readonly label: string;
+  readonly low: boolean;
+  readonly tooltip?: string | undefined;
 }
 
 export interface ModelPickerModelTag {
@@ -84,9 +95,25 @@ export function lookupModelUnitPrice(
 export function modelPickerQuotaInfo(
   provider: Pick<ServerProvider, "driver" | "usageLimits">,
   now: number,
+  options?: {
+    readonly autoSwitchEnabled?: boolean | undefined;
+    readonly text?: typeof uiText;
+    readonly codexText?: CodexSwitchText;
+  },
 ): ModelPickerQuotaInfo | null {
   const limits = provider.usageLimits;
   if (limits?.unavailable || quotaReadingStale(limits, now)) return null;
+  if (provider.driver === "codex" && options?.autoSwitchEnabled !== undefined) {
+    const blocked = codexQuotaAutoSwitchHint(limits, options.autoSwitchEnabled, options.codexText);
+    if (blocked !== null) {
+      return {
+        label: blocked.label,
+        low: true,
+        remaining: null,
+        ...(blocked.tooltip === undefined ? {} : { tooltip: blocked.tooltip }),
+      };
+    }
+  }
   const account = {
     id: "",
     driver: provider.driver,
@@ -101,8 +128,9 @@ export function modelPickerQuotaInfo(
   };
   const status = quotaState(account, quotaWindow(account, DEFAULT_QUOTA_PREFERENCES), now);
   if (status.state !== "current" || status.remaining === null) return null;
+  const format = options?.text ?? uiText;
   return {
-    label: uiText("{remaining}% left", { remaining: status.remaining }),
+    label: format("{remaining}% left", { remaining: status.remaining }),
     low: status.remaining < 15,
     remaining: status.remaining,
   };
@@ -193,16 +221,23 @@ export function computeModelPickerTags(input: {
   return tags;
 }
 
-/** V9 right-side metadata priority: quota <= 20%, else earned tag, else quota, else null. */
+/** V9 right-side metadata priority: restricted or quota <= 20%, else earned tag, else quota, else null. */
 export function resolveModelPickerRowMeta(input: {
   readonly quota: ModelPickerQuotaInfo | null;
   readonly tag: ModelPickerModelTag | undefined;
   readonly text?: typeof uiText;
-}): { readonly label: string; readonly low: boolean } | null {
+}): ModelPickerRowMeta | null {
   const format = input.text ?? uiText;
   const { quota, tag } = input;
-  if (quota !== null && quota.remaining <= LOW_QUOTA_PRIORITY_THRESHOLD) {
-    return { label: quota.label, low: quota.low };
+  if (
+    quota !== null &&
+    (quota.remaining === null || quota.remaining <= LOW_QUOTA_PRIORITY_THRESHOLD)
+  ) {
+    return {
+      label: quota.label,
+      low: quota.low,
+      ...(quota.tooltip === undefined ? {} : { tooltip: quota.tooltip }),
+    };
   }
   const isFastest = tag?.isFastest === true;
   const isLowPrice = tag?.isLowPrice === true;
@@ -216,7 +251,11 @@ export function resolveModelPickerRowMeta(input: {
     return { label: format("Low-cost"), low: false };
   }
   if (quota !== null) {
-    return { label: quota.label, low: quota.low };
+    return {
+      label: quota.label,
+      low: quota.low,
+      ...(quota.tooltip === undefined ? {} : { tooltip: quota.tooltip }),
+    };
   }
   return null;
 }
