@@ -758,7 +758,7 @@ it.effect(
                     Effect.andThen(Queue.end(output)),
                     Effect.asVoid,
                   ),
-                unref: Effect.void,
+                unref: Effect.succeed(Effect.void),
                 stdin: Sink.forEach((chunk: string | Uint8Array) =>
                   Effect.forEach(
                     (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))

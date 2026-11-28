@@ -11,6 +11,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -92,8 +93,17 @@ describe("makeCodexCliAuth", () => {
               }
               spawned.push({
                 command: command.command,
-                args: command.args,
-                env: command.options.env,
+                args: command.args.map((arg) => (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg)),
+                env: command.options.env
+                  ? Object.fromEntries(
+                      Object.entries(command.options.env).map(([key, value]) => [
+                        key,
+                        value !== undefined && Redacted.isRedacted(value)
+                          ? Redacted.value(value)
+                          : value,
+                      ]),
+                    )
+                  : undefined,
                 extendEnv: command.options.extendEnv,
               });
               return ChildProcessSpawner.makeHandle({
@@ -103,7 +113,7 @@ describe("makeCodexCliAuth", () => {
                 ),
                 isRunning: Deferred.isDone(releaseExit).pipe(Effect.map((done) => !done)),
                 kill: () => Deferred.succeed(releaseExit, 1).pipe(Effect.asVoid),
-                unref: Effect.void,
+                unref: Effect.succeed(Effect.void),
                 stdin: Sink.drain,
                 stdout: Stream.fromQueue(stdoutQueue),
                 stderr: Stream.empty,
@@ -195,7 +205,9 @@ describe("makeCodexCliAuth", () => {
               if (!ChildProcess.isStandardCommand(command)) {
                 return yield* Effect.die("Expected standard command");
               }
-              spawnedArgs.push(command.args);
+              spawnedArgs.push(
+                command.args.map((arg) => (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg)),
+              );
               const isLogout = command.args[0] === "logout";
               const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
               if (isLogout) {
@@ -215,7 +227,7 @@ describe("makeCodexCliAuth", () => {
                     Effect.andThen(Deferred.succeed(loginKilled, undefined)),
                     Effect.asVoid,
                   ),
-                unref: Effect.void,
+                unref: Effect.succeed(Effect.void),
                 stdin: Sink.drain,
                 stdout: isLogout
                   ? Stream.empty
@@ -275,7 +287,7 @@ describe("makeCodexCliAuth", () => {
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
-              unref: Effect.void,
+              unref: Effect.succeed(Effect.void),
               stdin: Sink.drain,
               stdout: Stream.empty,
               stderr: Stream.empty,

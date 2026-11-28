@@ -915,27 +915,37 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
+  const modelsRequest: Effect.Effect<
+    ReadonlyArray<ServerProviderModel> | undefined,
+    CodexErrors.CodexAppServerError,
+    FileSystem.FileSystem | Path.Path
+  > =
+    accountResponse.account?.type === "chatgpt"
+      ? requestCodexChatGptModels({
+          client,
+          codexHome: initialize.codexHome,
+          spawnedAtMs,
+          deadlineMs,
+        })
+      : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs);
   const [skillsResponse, modelsProbe, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      (accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs)
-      ).pipe(
-        Effect.map((models) => ({ models, authInvalidated: false })),
-        Effect.catchIf(isCodexAuthInvalidationError, (error) =>
-          Effect.logDebug("Codex model catalog read reported invalid auth.", { cause: error }).pipe(
-            Effect.as({
-              models: undefined as ReadonlyArray<ServerProviderModel> | undefined,
-              authInvalidated: true,
-            }),
-          ),
-        ),
+      modelsRequest.pipe(
+        Effect.matchEffect({
+          onSuccess: (models) => Effect.succeed({ models, authInvalidated: false }),
+          onFailure: (error) =>
+            isCodexAuthInvalidationError(error)
+              ? Effect.logDebug("Codex model catalog read reported invalid auth.", {
+                  cause: error,
+                }).pipe(
+                  Effect.as({
+                    models: undefined as ReadonlyArray<ServerProviderModel> | undefined,
+                    authInvalidated: true,
+                  }),
+                )
+              : Effect.fail(error),
+        }),
       ),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
@@ -1158,6 +1168,14 @@ const CodexCachedIdTokenClaims = Schema.fromJsonString(
 );
 const decodeCodexCachedIdTokenClaims = Schema.decodeUnknownOption(CodexCachedIdTokenClaims);
 
+function decodeBase64UrlUtf8(encoded: string): string | null {
+  try {
+    return Buffer.from(encoded, "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 const readCachedCodexAuthIdentity = Effect.fn("CodexProvider.readCachedCodexAuthIdentity")(
   function* (codexHomePath: string | undefined) {
     if (!codexHomePath) return {};
@@ -1173,12 +1191,8 @@ const readCachedCodexAuthIdentity = Effect.fn("CodexProvider.readCachedCodexAuth
     if (!idToken) return {};
     const parts = idToken.split(".");
     if (parts.length < 2 || !parts[1]) return {};
-    let payloadJson: string;
-    try {
-      payloadJson = Buffer.from(parts[1], "base64url").toString("utf8");
-    } catch {
-      return {};
-    }
+    const payloadJson = decodeBase64UrlUtf8(parts[1]);
+    if (payloadJson === null) return {};
     const claims = decodeCodexCachedIdTokenClaims(payloadJson);
     if (Option.isNone(claims)) return {};
     const email = claims.value.email?.trim() || undefined;

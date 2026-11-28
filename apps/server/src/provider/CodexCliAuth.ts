@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - stripVTControlCharacters removes terminal escape sequences from login CLI output.
 import * as NodeUtil from "node:util";
 import {
   ProviderSetupError,
@@ -277,7 +276,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (
         id: CODEX_CLI_AUTH_METHOD_ID,
         name: "Codex CLI",
         description: null,
-        type: "browser" as const,
+        type: "agent" as const,
       },
     ]),
     defaultMethodId: CODEX_CLI_AUTH_METHOD_ID,

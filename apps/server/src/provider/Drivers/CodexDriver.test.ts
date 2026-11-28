@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -1142,9 +1143,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
               return yield* Effect.die("Expected standard command");
             }
             if (command.args[0] === "login") {
+              const rawCodexHome = command.options.env?.CODEX_HOME;
               loginCommands.push({
-                args: command.args,
-                codexHome: command.options.env?.CODEX_HOME,
+                args: command.args.map((arg) =>
+                  Redacted.isRedacted(arg) ? Redacted.value(arg) : arg,
+                ),
+                codexHome:
+                  rawCodexHome !== undefined && Redacted.isRedacted(rawCodexHome)
+                    ? Redacted.value(rawCodexHome)
+                    : rawCodexHome,
               });
               signedIn = true;
               return ChildProcessSpawner.makeHandle({
@@ -1152,7 +1159,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
                 isRunning: Effect.succeed(false),
                 kill: () => Effect.void,
-                unref: Effect.void,
+                unref: Effect.succeed(Effect.void),
                 stdin: Sink.drain,
                 stdout: Stream.encodeText(
                   Stream.make("Open https://auth.openai.com/oauth/authorize?state=relogin\n"),
@@ -1178,7 +1185,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   Effect.andThen(Queue.end(output)),
                   Effect.asVoid,
                 ),
-              unref: Effect.void,
+              unref: Effect.succeed(Effect.void),
               stdin: Sink.forEach((chunk: string | Uint8Array) =>
                 Effect.forEach(
                   (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
