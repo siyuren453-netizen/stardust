@@ -1,15 +1,17 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { ArrowUpRightIcon, Columns2Icon, GitBranchIcon } from "lucide-react";
+import { AlertCircleIcon, Columns2Icon, GitBranchIcon } from "lucide-react";
+import type { CSSProperties } from "react";
 
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { translateSessionError } from "../i18n/sessionErrorTranslation";
 import { cn } from "../lib/utils";
 import { useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
 import {
   formatCompactRelativeTime,
   type PanoramicColumnId,
   type PanoramicThreadNode,
+  type PanoramicThreadStatus,
   type PanoramicViewMode,
 } from "./panoramicDashboard.logic";
 
@@ -21,35 +23,81 @@ export const PANORAMIC_COLUMN_META: Record<
     readonly badgeVariant: "info" | "warning" | "success" | "error";
   }
 > = {
-  running: {
-    titleKey: "Running column",
-    dotClass: "bg-sidebar-running-dot",
-    badgeVariant: "info",
-  },
   needs_you: {
     titleKey: "Needs you column",
     dotClass: "bg-warning",
     badgeVariant: "warning",
-  },
-  done: {
-    titleKey: "Done column",
-    dotClass: "bg-success",
-    badgeVariant: "success",
   },
   error: {
     titleKey: "Error column",
     dotClass: "bg-destructive",
     badgeVariant: "error",
   },
+  running: {
+    titleKey: "Running column",
+    dotClass: "bg-primary",
+    badgeVariant: "info",
+  },
+  done: {
+    titleKey: "Done column",
+    dotClass: "bg-success",
+    badgeVariant: "success",
+  },
 };
 
-function statusBadgeVariantForColumn(
-  column: PanoramicColumnId,
-): "info" | "warning" | "secondary" | "error" {
-  if (column === "running") return "info";
-  if (column === "needs_you") return "warning";
-  if (column === "error") return "error";
-  return "secondary";
+type CardVisualTone = "running" | "waiting" | "error" | "done";
+
+const CARD_TONE_STYLES: Readonly<
+  Record<
+    CardVisualTone,
+    {
+      readonly barClass: string;
+      readonly cardClass: string;
+      readonly titleClass: string;
+      readonly statusClass: string;
+    }
+  >
+> = {
+  running: {
+    barClass: "bg-primary",
+    cardClass:
+      "border-primary/25 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.03)] hover:border-primary/40 hover:shadow-sm dark:border-primary/30 dark:shadow-none dark:hover:border-primary/50",
+    titleClass: "text-foreground",
+    statusClass: "text-primary",
+  },
+  waiting: {
+    barClass: "bg-warning",
+    cardClass:
+      "border-warning/30 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.03)] hover:border-warning/45 hover:shadow-sm dark:border-warning/35 dark:shadow-none dark:hover:border-warning/55",
+    titleClass: "text-foreground",
+    statusClass: "text-warning-foreground",
+  },
+  error: {
+    barClass: "bg-destructive",
+    cardClass:
+      "border-destructive/30 bg-card shadow-[0_1px_2px_rgb(0_0_0/0.03)] hover:border-destructive/45 hover:shadow-sm dark:border-destructive/35 dark:shadow-none dark:hover:border-destructive/55",
+    titleClass: "text-foreground",
+    statusClass: "text-destructive-foreground",
+  },
+  done: {
+    barClass: "bg-success/65 group-hover:bg-success/85",
+    cardClass:
+      "border-border/55 bg-card/55 opacity-78 hover:border-border/90 hover:bg-card/95 hover:opacity-100 hover:shadow-xs dark:border-border/60 dark:bg-card/50 dark:hover:bg-card/85",
+    titleClass: "text-foreground/85 group-hover:text-foreground",
+    statusClass: "text-muted-foreground",
+  },
+};
+
+function resolveCardVisualTone(status: PanoramicThreadStatus): CardVisualTone {
+  if (status.column === "error") return "error";
+  if (status.column === "needs_you") return "waiting";
+  if (status.column === "running") {
+    if (status.labelKey === "Waiting" || status.labelKey === "Queued") {
+      return "waiting";
+    }
+    return "running";
+  }
+  return "done";
 }
 
 function shortModelName(raw: string | null | undefined): string | null {
@@ -66,91 +114,76 @@ export function PanoramicThreadCard({
   nowMs,
   onOpenThread,
   onOpenSplit,
+  density = "default",
+  showProject,
+  staggerIndex,
+  isArchiving = false,
 }: PanoramicCardActions & {
   readonly node: PanoramicThreadNode;
   readonly viewMode: PanoramicViewMode;
+  readonly density?: "default" | "child";
+  readonly showProject?: boolean;
+  readonly staggerIndex?: number;
+  readonly isArchiving?: boolean;
 }) {
   const { t, locale } = useOverviewText();
   const thread = node.thread;
+  const shouldShowProject = showProject ?? viewMode === "flat";
   const title = thread.title.trim() || t("Untitled thread");
   const modelLabel = shortModelName(thread.modelSelection?.model);
   const relativeUpdated = formatCompactRelativeTime(thread.updatedAt, nowMs, locale);
-  const graph = viewMode === "tree";
-  const titleButton = (
-    <button
-      type="button"
-      onClick={() => onOpenThread(thread)}
-      className="min-w-0 cursor-pointer text-left text-xs leading-snug font-semibold text-foreground outline-none hover:text-primary focus-visible:underline"
-    >
-      <span className="line-clamp-2 break-words">{title}</span>
-    </button>
-  );
-  const status = (
-    <Badge size="sm" variant={statusBadgeVariantForColumn(node.ownStatus.column)}>
-      {t(node.ownStatus.labelKey)}
-    </Badge>
-  );
+  const tone = CARD_TONE_STYLES[resolveCardVisualTone(node.ownStatus)];
+  const rawError = node.ownStatus.column === "error" ? (thread.runtime?.lastError ?? null) : null;
+  const translatedError =
+    rawError !== null && rawError.trim().length > 0
+      ? translateSessionError(rawError, locale)
+      : null;
+
+  const staggerStyle =
+    staggerIndex !== undefined && staggerIndex < 8
+      ? ({ "--panoramic-stagger": staggerIndex } as CSSProperties)
+      : undefined;
 
   return (
     <article
+      style={staggerStyle}
       className={cn(
-        "flex min-w-0 flex-col gap-2 rounded-lg border border-border/70 p-3 transition-colors hover:border-border",
-        graph ? "bg-card shadow-xs" : "bg-background/85",
+        "group relative flex min-w-0 flex-col overflow-hidden rounded-lg border transition-[transform,box-shadow,border-color,background-color,opacity] duration-150 ease-out hover:-translate-y-px active:scale-[0.99] focus-within:border-ring/60 motion-reduce:transition-colors motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100",
+        density === "child" ? "py-1.5 ps-3 pe-2.5" : "py-2 ps-3.5 pe-2.5",
+        tone.cardClass,
+        staggerIndex !== undefined && "panoramic-enter",
+        isArchiving &&
+          "pointer-events-none scale-[0.97] opacity-0 duration-180 motion-reduce:scale-100",
       )}
     >
-      <div className={cn("flex items-center justify-between gap-2", graph && "min-h-6")}>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            aria-hidden
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              PANORAMIC_COLUMN_META[node.ownStatus.column].dotClass,
-            )}
-          />
-          {graph ? titleButton : status}
-        </div>
-        {graph ? (
-          status
-        ) : relativeUpdated ? (
-          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-            {relativeUpdated}
-          </span>
-        ) : null}
-      </div>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-y-0 start-0 w-[3px] transition-colors duration-200 ease-out motion-reduce:transition-none",
+          tone.barClass,
+        )}
+      />
 
-      {!graph && titleButton}
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenThread(thread)}
+          className={cn(
+            "min-w-0 flex-1 cursor-pointer truncate text-left leading-snug font-medium outline-none after:absolute after:inset-0 focus-visible:underline",
+            density === "child" ? "text-xs" : "text-stardust-body",
+            tone.titleClass,
+          )}
+        >
+          {title}
+        </button>
 
-      {/* Parent hint when in flat mode */}
-      {viewMode === "flat" && node.parentTitle ? (
-        <p className="truncate text-2xs text-muted-foreground">
-          {t("From parent: {title}", { title: node.parentTitle })}
-        </p>
-      ) : null}
-
-      {/* Metadata pills */}
-      <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="max-w-36 truncate rounded-sm bg-muted/65 px-1.5 py-0.5 text-foreground/85">
-          {node.projectTitle ?? t("No project")}
-        </span>
-        {modelLabel ? (
-          <span className="max-w-32 truncate rounded-sm border border-border/60 px-1.5 py-0.5 font-mono">
-            {modelLabel}
-          </span>
-        ) : null}
-        {thread.branch ? (
-          <span className="inline-flex max-w-28 items-center gap-0.5 truncate">
-            <GitBranchIcon className="size-3 shrink-0 opacity-75" />
-            <span className="truncate font-mono">{thread.branch}</span>
-          </span>
-        ) : null}
-        {graph && relativeUpdated && <span className="tabular-nums">{relativeUpdated}</span>}
-        {graph && (
-          <div className="ms-auto">
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+          <div className="opacity-0 transition-opacity duration-120 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none">
             <SharedTooltipTrigger
               label={t("Open in split")}
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-micro"
                   variant="ghost-muted"
                   aria-label={t("Open in split")}
                   onClick={() => onOpenSplit(thread)}
@@ -160,28 +193,66 @@ export function PanoramicThreadCard({
               }
             />
           </div>
-        )}
+          <span
+            className={cn(
+              "shrink-0 text-2xs leading-none font-medium transition-colors duration-200 ease-out motion-reduce:transition-none",
+              tone.statusClass,
+            )}
+          >
+            {t(node.ownStatus.labelKey)}
+          </span>
+        </div>
       </div>
 
-      {/* Error message preview */}
-      {node.ownStatus.column === "error" && thread.runtime?.lastError ? (
-        <p className="line-clamp-2 rounded-md border border-destructive/30 bg-destructive/8 px-2 py-1 text-2xs text-destructive">
-          {thread.runtime.lastError}
-        </p>
-      ) : null}
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs leading-tight text-muted-foreground">
+        {shouldShowProject ? (
+          <span className="max-w-28 shrink-0 truncate font-medium text-foreground/75">
+            {node.projectTitle ?? t("No project")}
+          </span>
+        ) : null}
+        {viewMode === "flat" && node.parentTitle ? (
+          <span className="max-w-32 shrink-0 truncate text-muted-foreground/80">
+            {t("From parent: {title}", { title: node.parentTitle })}
+          </span>
+        ) : null}
+        {modelLabel ? (
+          <span className="max-w-32 shrink-0 truncate rounded bg-muted/75 px-1.5 py-px font-mono text-3xs leading-tight text-muted-foreground">
+            {modelLabel}
+          </span>
+        ) : null}
+        {thread.branch ? (
+          <span className="inline-flex min-w-0 max-w-40 items-center gap-0.5 text-muted-foreground/85">
+            <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-70" />
+            <span className="truncate font-mono text-3xs">{thread.branch}</span>
+          </span>
+        ) : null}
+        {relativeUpdated ? (
+          <span className="ms-auto shrink-0 text-3xs tabular-nums text-muted-foreground/80">
+            {relativeUpdated}
+          </span>
+        ) : null}
+      </div>
 
-      {!graph && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2">
-          <Button size="xs" variant="ghost" onClick={() => onOpenThread(thread)}>
-            <span>{t("Open thread")}</span>
-            <ArrowUpRightIcon />
-          </Button>
-          <Button size="xs" variant="outline" onClick={() => onOpenSplit(thread)}>
-            <Columns2Icon />
-            <span>{t("Open in split")}</span>
-          </Button>
+      {translatedError ? (
+        <div className="relative z-10 mt-1.5 flex min-w-0 items-center gap-1.5 border-t border-destructive/15 pt-1.5 text-2xs text-destructive-foreground">
+          <AlertCircleIcon aria-hidden className="size-3 shrink-0 opacity-85" />
+          <SharedTooltipTrigger
+            side="bottom"
+            align="start"
+            variant="code"
+            label={translatedError.original}
+            render={
+              <button
+                type="button"
+                onClick={() => onOpenThread(thread)}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left outline-none focus-visible:underline"
+              >
+                {translatedError.summary}
+              </button>
+            }
+          />
         </div>
-      )}
+      ) : null}
     </article>
   );
 }
