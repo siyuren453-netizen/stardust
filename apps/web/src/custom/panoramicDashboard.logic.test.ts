@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -13,9 +12,11 @@ import {
   PANORAMIC_COLUMN_ORDER,
   buildPanoramicDashboard,
   classifyPanoramicThreadStatus,
+  collectArchivableCompletedSubtasks,
   dispatchOpenInSplitEvent,
   formatCompactRelativeTime,
   groupPanoramicRoots,
+  splitPanoramicChildren,
   type PanoramicThreadInput,
 } from "./panoramicDashboard.logic";
 
@@ -94,7 +95,7 @@ const PROJECTS = [
 
 describe("panoramicDashboard.logic", () => {
   it("classifies threads into the 4 kanban columns and excludes deleted/archived threads", () => {
-    expect(PANORAMIC_COLUMN_ORDER).toEqual(["running", "needs_you", "done", "error"]);
+    expect(PANORAMIC_COLUMN_ORDER).toEqual(["needs_you", "error", "running", "done"]);
 
     expect(
       classifyPanoramicThreadStatus(makeThread({ deletedAt: "2026-11-27T10:01:00.000Z" })),
@@ -323,6 +324,186 @@ describe("panoramicDashboard.logic", () => {
     expect(result.columns.done[0]?.thread).toBe(parent);
     expect(result.columns.done[0]?.children).toEqual([]);
     expect(result.totalFilteredThreads).toBe(1);
+  });
+
+  it("summarizes individual threads, filters by status, and sorts attention/running before done", () => {
+    const doneFirstByTime = makeThread({
+      id: ThreadId.make("done-new"),
+      projectId: ProjectId.make("proj-alpha"),
+      title: "刚完成的会话",
+      updatedAt: "2026-11-27T12:00:00.000Z",
+    });
+    const failedOlder = makeThread({
+      id: ThreadId.make("err-older"),
+      projectId: ProjectId.make("proj-alpha"),
+      title: "运行失败会话",
+      latestRun: makeLatestRun("failed"),
+      updatedAt: "2026-11-27T10:00:00.000Z",
+    });
+    const runningChild = makeThread({
+      id: ThreadId.make("child-run"),
+      projectId: ProjectId.make("proj-alpha"),
+      title: "运行中子任务",
+      runtime: makeRuntime("running"),
+      lineage: { relationshipToParent: "subagent", parentThreadId: failedOlder.id },
+      updatedAt: "2026-11-27T10:30:00.000Z",
+    });
+    const doneChild = makeThread({
+      id: ThreadId.make("child-done"),
+      projectId: ProjectId.make("proj-alpha"),
+      title: "已完成子任务",
+      lineage: { relationshipToParent: "subagent", parentThreadId: failedOlder.id },
+      updatedAt: "2026-11-27T10:15:00.000Z",
+    });
+    const betaDone = makeThread({
+      id: ThreadId.make("beta-done"),
+      projectId: ProjectId.make("proj-beta"),
+      title: "另一项目已完成",
+      updatedAt: "2026-11-27T12:30:00.000Z",
+    });
+
+    const allThreads = [doneFirstByTime, failedOlder, runningChild, doneChild, betaDone];
+
+    const allDashboard = buildPanoramicDashboard({ threads: allThreads, projects: PROJECTS });
+    expect(allDashboard.summaryCounts).toEqual({
+      total: 5,
+      running: 1,
+      attention: 1,
+      needsYou: 0,
+      error: 1,
+      done: 3,
+    });
+
+    const groups = groupPanoramicRoots(allDashboard.columns);
+    // proj-alpha has an error/running tree so it sorts before proj-beta even though proj-beta is newer.
+    expect(groups.map((group) => group.title)).toEqual(["星尘主仓", "实验脚本"]);
+    expect(groups[0]?.threadCount).toBe(4);
+    expect(groups[0]?.roots.map((root) => root.thread.id)).toEqual([
+      failedOlder.id,
+      doneFirstByTime.id,
+    ]);
+
+    const attentionOnly = buildPanoramicDashboard({
+      threads: allThreads,
+      projects: PROJECTS,
+      statusFilter: "attention",
+    });
+    // Summary counts stay based on pre-status threads so filter pills remain navigable.
+    expect(attentionOnly.summaryCounts.total).toBe(5);
+    expect(attentionOnly.totalFilteredThreads).toBe(1);
+    expect(attentionOnly.columns.error[0]?.thread.id).toBe(failedOlder.id);
+    expect(attentionOnly.columns.error[0]?.children).toEqual([]);
+
+    const runningOnly = buildPanoramicDashboard({
+      threads: allThreads,
+      projects: PROJECTS,
+      statusFilter: "running",
+    });
+    const runningGroups = groupPanoramicRoots(runningOnly.columns);
+    expect(runningGroups[0]?.roots[0]?.thread.id).toBe(failedOlder.id);
+    expect(runningGroups[0]?.roots[0]?.children.map((child) => child.thread.id)).toEqual([
+      runningChild.id,
+    ]);
+  });
+
+  it("collapses completed children beyond 3 and only archives safe completed subtasks", () => {
+    const parent = makeThread({
+      id: ThreadId.make("p-main"),
+      title: "主控会话",
+      latestRun: makeLatestRun("failed"),
+    });
+    const runningSub = makeThread({
+      id: ThreadId.make("sub-run"),
+      title: "运行中子任务",
+      runtime: makeRuntime("running"),
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-27T11:50:00.000Z",
+    });
+    const errorSub = makeThread({
+      id: ThreadId.make("sub-err"),
+      title: "失败子任务",
+      latestRun: makeLatestRun("failed"),
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-27T11:40:00.000Z",
+    });
+    const doneWithActiveGrandchild = makeThread({
+      id: ThreadId.make("sub-done-parent"),
+      title: "挂载活跃孙任务的已完成子任务",
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-27T11:30:00.000Z",
+    });
+    const activeGrandchild = makeThread({
+      id: ThreadId.make("grand-run"),
+      title: "活跃孙任务",
+      runtime: makeRuntime("running"),
+      lineage: { relationshipToParent: "subagent", parentThreadId: doneWithActiveGrandchild.id },
+      updatedAt: "2026-11-27T11:35:00.000Z",
+    });
+    const completedSubs = [1, 2, 3, 4, 5].map((index) =>
+      makeThread({
+        id: ThreadId.make(`sub-done-${index}`),
+        title: `已完成子任务 ${index}`,
+        lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+        updatedAt: `2026-11-27T10:0${index}:00.000Z`,
+      }),
+    );
+    const completedGrandchild = makeThread({
+      id: ThreadId.make("grand-done"),
+      title: "已完成孙任务",
+      lineage: { relationshipToParent: "subagent", parentThreadId: completedSubs[0]!.id },
+      updatedAt: "2026-11-27T10:00:30.000Z",
+    });
+
+    const threads = [
+      parent,
+      runningSub,
+      errorSub,
+      doneWithActiveGrandchild,
+      activeGrandchild,
+      ...completedSubs,
+      completedGrandchild,
+    ];
+
+    const dashboard = buildPanoramicDashboard({ threads, projects: PROJECTS });
+    const parentNode = dashboard.columns.error[0] ?? dashboard.columns.running[0];
+    expect(parentNode?.thread.id).toBe(parent.id);
+
+    const split = splitPanoramicChildren(parentNode!.children);
+    expect(split.active.map((node) => node.thread.id)).toEqual([
+      errorSub.id,
+      runningSub.id,
+      doneWithActiveGrandchild.id,
+    ]);
+    expect(split.completed).toHaveLength(5);
+    expect(split.visible).toHaveLength(6);
+    expect(split.hiddenCompleted).toHaveLength(2);
+
+    const archivable = collectArchivableCompletedSubtasks(parentNode!);
+    const archivableIds = archivable.map((node) => node.thread.id);
+    expect(archivableIds).toContain(completedGrandchild.id);
+    for (const sub of completedSubs) {
+      expect(archivableIds).toContain(sub.id);
+    }
+    expect(archivableIds).not.toContain(runningSub.id);
+    expect(archivableIds).not.toContain(errorSub.id);
+    expect(archivableIds).not.toContain(doneWithActiveGrandchild.id);
+    expect(archivableIds).not.toContain(activeGrandchild.id);
+    // Deepest completed grandchild comes before its completed parent.
+    expect(archivableIds.indexOf(completedGrandchild.id)).toBeLessThan(
+      archivableIds.indexOf(completedSubs[0]!.id),
+    );
+
+    // Even when filtered to "done", archivableCompletedByParent still protects doneWithActiveGrandchild.
+    const doneOnlyDashboard = buildPanoramicDashboard({
+      threads,
+      projects: PROJECTS,
+      statusFilter: "done",
+    });
+    const safeMapIds = (
+      doneOnlyDashboard.archivableCompletedByParent.get(parentNode!.key) ?? []
+    ).map((node) => node.thread.id);
+    expect(safeMapIds).not.toContain(doneWithActiveGrandchild.id);
+    expect(safeMapIds).toHaveLength(6);
   });
 
   it("formats compact relative time and dispatches stardust:open-in-split event", () => {

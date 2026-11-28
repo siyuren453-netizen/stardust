@@ -1,5 +1,7 @@
 import { uiText } from "~/i18n";
 import { conversationLabel } from "~/i18n/conversationLabel";
+import { isChineseLocale } from "~/i18n/customLocale";
+import { translateSessionError } from "~/i18n/sessionErrorTranslation";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 
 import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts";
@@ -8,7 +10,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useLocale } from "gt-react";
 import { memo } from "react";
 import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -95,9 +97,15 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss?: () => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   if (!error) return null;
   const message = getThreadErrorBannerMessage(error);
-  const localized = conversationLabel(message, uiText);
+  const labelTranslated = conversationLabel(message, uiText);
+  const sessionTranslated =
+    labelTranslated === message
+      ? translateSessionError(message, isChineseLocale(locale) ? "zh-CN" : "en")
+      : null;
+  const localized = sessionTranslated?.translated ? sessionTranslated.summary : labelTranslated;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";

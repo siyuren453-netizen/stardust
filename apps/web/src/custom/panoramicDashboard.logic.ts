@@ -15,14 +15,18 @@ import { overviewText, type OverviewCopyKey } from "./i18n/overviewText";
 
 export type PanoramicColumnId = "running" | "needs_you" | "done" | "error";
 
+export type PanoramicStatusFilter = "all" | "running" | "attention" | "done";
+
 export type PanoramicViewMode = "tree" | "flat";
 
 export const PANORAMIC_COLUMN_ORDER: readonly PanoramicColumnId[] = [
-  "running",
   "needs_you",
-  "done",
   "error",
+  "running",
+  "done",
 ];
+
+export const DEFAULT_VISIBLE_COMPLETED_CHILDREN = 3;
 
 export const OPEN_IN_SPLIT_EVENT = "stardust:open-in-split";
 
@@ -68,14 +72,34 @@ export interface PanoramicRootGroup<T extends PanoramicThreadInput = Environment
   readonly key: string;
   readonly title: string | null;
   readonly roots: readonly PanoramicThreadNode<T>[];
+  readonly threadCount: number;
+}
+
+export interface PanoramicSummaryCounts {
+  readonly total: number;
+  readonly running: number;
+  readonly attention: number;
+  readonly needsYou: number;
+  readonly error: number;
+  readonly done: number;
 }
 
 export interface PanoramicDashboardResult<T extends PanoramicThreadInput = EnvironmentThreadShell> {
   readonly columns: Readonly<Record<PanoramicColumnId, readonly PanoramicThreadNode<T>[]>>;
   readonly counts: Readonly<Record<PanoramicColumnId, number>>;
+  readonly summaryCounts: PanoramicSummaryCounts;
+  readonly archivableCompletedByParent: ReadonlyMap<string, readonly PanoramicThreadNode<T>[]>;
   readonly totalVisibleThreads: number;
   readonly totalFilteredThreads: number;
   readonly projectOptions: readonly PanoramicProjectOption[];
+}
+
+export interface PanoramicChildrenSplit<T extends PanoramicThreadInput = EnvironmentThreadShell> {
+  readonly active: readonly PanoramicThreadNode<T>[];
+  readonly completed: readonly PanoramicThreadNode<T>[];
+  readonly visible: readonly PanoramicThreadNode<T>[];
+  readonly hiddenCompleted: readonly PanoramicThreadNode<T>[];
+  readonly completedCount: number;
 }
 
 const EMPTY_DESCENDANT_COUNTS: PanoramicDescendantCounts = Object.freeze({
@@ -233,14 +257,134 @@ function sortNodesByRecency<T extends PanoramicThreadInput>(
   });
 }
 
+export function matchesPanoramicStatusFilter(
+  column: PanoramicColumnId,
+  filter: PanoramicStatusFilter,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "running") return column === "running";
+  if (filter === "attention") return column === "needs_you" || column === "error";
+  return column === "done";
+}
+
+function summarizeNodes<T extends PanoramicThreadInput>(
+  nodes: readonly PanoramicThreadNode<T>[],
+): PanoramicSummaryCounts {
+  let running = 0;
+  let needsYou = 0;
+  let error = 0;
+  let done = 0;
+
+  const visit = (list: readonly PanoramicThreadNode<T>[]) => {
+    for (const node of list) {
+      const col = node.ownStatus.column;
+      if (col === "running") running += 1;
+      else if (col === "needs_you") needsYou += 1;
+      else if (col === "error") error += 1;
+      else done += 1;
+      if (node.children.length > 0) {
+        visit(node.children);
+      }
+    }
+  };
+
+  visit(nodes);
+  const attention = needsYou + error;
+  return {
+    total: running + attention + done,
+    running,
+    attention,
+    needsYou,
+    error,
+    done,
+  };
+}
+
+function buildArchivableCompletedMap<T extends PanoramicThreadInput>(
+  roots: readonly PanoramicThreadNode<T>[],
+): ReadonlyMap<string, readonly PanoramicThreadNode<T>[]> {
+  const map = new Map<string, readonly PanoramicThreadNode<T>[]>();
+  const visit = (node: PanoramicThreadNode<T>) => {
+    if (node.children.length > 0) {
+      const archivable = collectArchivableCompletedSubtasks(node);
+      if (archivable.length > 0) {
+        map.set(node.key, archivable);
+      }
+      for (const child of node.children) {
+        visit(child);
+      }
+    }
+  };
+  for (const root of roots) {
+    visit(root);
+  }
+  return map;
+}
+
+function rebuildNodeWithChildren<T extends PanoramicThreadInput>(
+  node: PanoramicThreadNode<T>,
+  children: readonly PanoramicThreadNode<T>[],
+): PanoramicThreadNode<T> {
+  const sortedChildren = sortNodesByRecency([...children], true);
+  let total = 0;
+  let running = 0;
+  let needsYou = 0;
+  let done = 0;
+  let error = 0;
+  let maxUpdatedAtMs = parseTimestampMs(node.thread.updatedAt);
+
+  for (const child of sortedChildren) {
+    total += 1 + child.descendantCounts.total;
+    running += (child.ownStatus.column === "running" ? 1 : 0) + child.descendantCounts.running;
+    needsYou +=
+      (child.ownStatus.column === "needs_you" ? 1 : 0) + child.descendantCounts.needsYou;
+    done += (child.ownStatus.column === "done" ? 1 : 0) + child.descendantCounts.done;
+    error += (child.ownStatus.column === "error" ? 1 : 0) + child.descendantCounts.error;
+    if (child.effectiveUpdatedAtMs > maxUpdatedAtMs) {
+      maxUpdatedAtMs = child.effectiveUpdatedAtMs;
+    }
+  }
+
+  const descendantCounts: PanoramicDescendantCounts =
+    total === 0 ? EMPTY_DESCENDANT_COUNTS : { total, running, needsYou, done, error };
+  const effectiveColumn = deriveEffectiveColumn(node.ownStatus.column, descendantCounts);
+
+  return {
+    ...node,
+    effectiveColumn,
+    effectiveUpdatedAtMs: maxUpdatedAtMs,
+    children: sortedChildren,
+    descendantCounts,
+  };
+}
+
+function filterTreeByStatus<T extends PanoramicThreadInput>(
+  node: PanoramicThreadNode<T>,
+  statusFilter: PanoramicStatusFilter,
+): PanoramicThreadNode<T> | null {
+  if (statusFilter === "all") return node;
+  const filteredChildren: PanoramicThreadNode<T>[] = [];
+  for (const child of node.children) {
+    const kept = filterTreeByStatus(child, statusFilter);
+    if (kept !== null) filteredChildren.push(kept);
+  }
+  const selfMatches = matchesPanoramicStatusFilter(node.ownStatus.column, statusFilter);
+  if (!selfMatches && filteredChildren.length === 0) {
+    return null;
+  }
+  return rebuildNodeWithChildren(node, filteredChildren);
+}
+
 export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
   readonly threads: readonly T[];
   readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
   readonly query?: string | undefined;
   readonly projectKey?: string | null | undefined;
+  readonly statusFilter?: PanoramicStatusFilter | undefined;
   readonly viewMode?: PanoramicViewMode | undefined;
 }): PanoramicDashboardResult<T> {
   const viewMode: PanoramicViewMode = input.viewMode ?? "tree";
+  const statusFilter: PanoramicStatusFilter = input.statusFilter ?? "all";
   const normalizedQuery = (input.query ?? "").trim().toLowerCase();
   const projectKeyFilter =
     input.projectKey && input.projectKey.trim().length > 0 ? input.projectKey.trim() : null;
@@ -304,6 +448,7 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
   };
 
   if (viewMode === "flat") {
+    const preStatusNodes: PanoramicThreadNode<T>[] = [];
     for (const item of visibleByKey.values()) {
       if (projectKeyFilter !== null && item.projectKey !== projectKeyFilter) continue;
       if (!matchesSingleThread(item, normalizedQuery)) continue;
@@ -320,7 +465,10 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
         children: [],
         descendantCounts: EMPTY_DESCENDANT_COUNTS,
       };
-      columnsMutable[node.effectiveColumn].push(node);
+      preStatusNodes.push(node);
+      if (matchesPanoramicStatusFilter(node.effectiveColumn, statusFilter)) {
+        columnsMutable[node.effectiveColumn].push(node);
+      }
     }
 
     for (const col of PANORAMIC_COLUMN_ORDER) {
@@ -341,6 +489,8 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
         done: columnsMutable.done.length,
         error: columnsMutable.error.length,
       },
+      summaryCounts: summarizeNodes(preStatusNodes),
+      archivableCompletedByParent: new Map(),
       totalVisibleThreads: visibleByKey.size,
       totalFilteredThreads,
       projectOptions,
@@ -442,11 +592,16 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
     };
   };
 
+  const preStatusRoots: PanoramicThreadNode<T>[] = [];
   for (const item of visibleByKey.values()) {
     if (attachedChildren.has(item.key)) continue;
     const node = buildNode(item, null, false);
     if (node !== null) {
-      columnsMutable[node.effectiveColumn].push(node);
+      preStatusRoots.push(node);
+      const filtered = filterTreeByStatus(node, statusFilter);
+      if (filtered !== null) {
+        columnsMutable[filtered.effectiveColumn].push(filtered);
+      }
     }
   }
 
@@ -468,6 +623,8 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
       done: columnsMutable.done.length,
       error: columnsMutable.error.length,
     },
+    summaryCounts: summarizeNodes(preStatusRoots),
+    archivableCompletedByParent: buildArchivableCompletedMap(preStatusRoots),
     totalVisibleThreads: visibleByKey.size,
     totalFilteredThreads,
     projectOptions,
@@ -477,7 +634,14 @@ export function buildPanoramicDashboard<T extends PanoramicThreadInput>(input: {
 export function groupPanoramicRoots<T extends PanoramicThreadInput>(
   columns: PanoramicDashboardResult<T>["columns"],
 ): readonly PanoramicRootGroup<T>[] {
-  const groups = new Map<string, PanoramicRootGroup<T> & { roots: PanoramicThreadNode<T>[] }>();
+  const groups = new Map<
+    string,
+    {
+      readonly key: string;
+      readonly title: string | null;
+      readonly roots: PanoramicThreadNode<T>[];
+    }
+  >();
   for (const column of PANORAMIC_COLUMN_ORDER) {
     for (const node of columns[column]) {
       const group = groups.get(node.projectKey);
@@ -491,7 +655,76 @@ export function groupPanoramicRoots<T extends PanoramicThreadInput>(
       }
     }
   }
-  return [...groups.values()];
+
+  const resolvedGroups = [...groups.values()].map((group) => {
+    const sortedRoots = sortNodesByRecency(group.roots, true);
+    return {
+      key: group.key,
+      title: group.title,
+      roots: sortedRoots,
+      threadCount: countTreeThreads(sortedRoots),
+    };
+  });
+
+  return resolvedGroups.toSorted((left, right) => {
+    const leftTop = left.roots[0];
+    const rightTop = right.roots[0];
+    const leftRank = leftTop ? columnPriorityRank(leftTop.effectiveColumn) : 4;
+    const rightRank = rightTop ? columnPriorityRank(rightTop.effectiveColumn) : 4;
+    if (leftRank !== rightRank) return leftRank - rightRank;
+    const leftUpdated = leftTop?.effectiveUpdatedAtMs ?? 0;
+    const rightUpdated = rightTop?.effectiveUpdatedAtMs ?? 0;
+    if (leftUpdated !== rightUpdated) return rightUpdated - leftUpdated;
+    return (left.title ?? left.key).localeCompare(right.title ?? right.key);
+  });
+}
+
+export function splitPanoramicChildren<T extends PanoramicThreadInput>(
+  children: readonly PanoramicThreadNode<T>[],
+  maxVisibleCompleted = DEFAULT_VISIBLE_COMPLETED_CHILDREN,
+): PanoramicChildrenSplit<T> {
+  const active: PanoramicThreadNode<T>[] = [];
+  const completed: PanoramicThreadNode<T>[] = [];
+  for (const child of children) {
+    if (child.effectiveColumn === "done") {
+      completed.push(child);
+    } else {
+      active.push(child);
+    }
+  }
+  const limit = Math.max(0, maxVisibleCompleted);
+  return {
+    active,
+    completed,
+    visible: [...active, ...completed.slice(0, limit)],
+    hiddenCompleted: completed.slice(limit),
+    completedCount: completed.length,
+  };
+}
+
+export function collectArchivableCompletedSubtasks<T extends PanoramicThreadInput>(
+  parentNode: PanoramicThreadNode<T>,
+): readonly PanoramicThreadNode<T>[] {
+  const collected: PanoramicThreadNode<T>[] = [];
+  const seen = new Set<string>();
+
+  const collectCompletedSubtree = (node: PanoramicThreadNode<T>) => {
+    if (node.ownStatus.column !== "done" || node.effectiveColumn !== "done") {
+      return;
+    }
+    for (const child of node.children) {
+      collectCompletedSubtree(child);
+    }
+    if (!seen.has(node.key)) {
+      seen.add(node.key);
+      collected.push(node);
+    }
+  };
+
+  for (const child of parentNode.children) {
+    collectCompletedSubtree(child);
+  }
+  return collected;
 }
 
 export function formatCompactRelativeTime(
