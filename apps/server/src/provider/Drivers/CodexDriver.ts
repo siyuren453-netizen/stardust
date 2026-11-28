@@ -3,6 +3,7 @@ import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -68,6 +69,7 @@ const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
+const RESTRICTED_ACCOUNT_PROBE_INTERVAL_MS = 30 * 60 * 1000;
 
 function codexStandaloneHome(commandPath: string): string | null {
   // Slash replacement preserves indices; Unicode lowercasing can change the path length.
@@ -177,6 +179,7 @@ export const CodexDriver: ProviderDriver<
         enabled,
         config,
       });
+    const clock = yield* Clock.Clock;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -304,6 +307,14 @@ export const CodexDriver: ProviderDriver<
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
       checkProvider,
+      refreshOnInterval: (snapshot) => {
+        const access = snapshot.usageLimits?.access?.status;
+        return (
+          (access !== "creditsDepleted" && access !== "spendLimitReached") ||
+          clock.currentTimeMillisUnsafe() - Date.parse(snapshot.checkedAt) >=
+            RESTRICTED_ACCOUNT_PROBE_INTERVAL_MS
+        );
+      },
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>

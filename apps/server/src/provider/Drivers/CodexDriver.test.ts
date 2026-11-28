@@ -7,8 +7,16 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+  type ProviderUsageAccessStatus,
+} from "@t3tools/contracts";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -906,6 +914,152 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
       }),
     { skip: windowsHost },
+  );
+
+  it.effect.each([
+    {
+      restriction: "workspace_owner_credits_depleted",
+      access: "creditsDepleted",
+      recovery: "periodic",
+    },
+    {
+      restriction: "workspace_member_usage_limit_reached",
+      access: "spendLimitReached",
+      recovery: "manual",
+    },
+  ] as const)(
+    "slows probes for $access and resumes the normal cadence after $recovery recovery",
+    ({ restriction, access, recovery }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const host = yield* ProviderHost.ProviderHost;
+        const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-probe-cadence-" });
+        const serverReady = yield* Deferred.make<void>();
+        let probeCount = 0;
+        let rateLimitReachedType: typeof restriction | "rate_limit_reached" | null = restriction;
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.gen(function* () {
+            probeCount += 1;
+            const output = yield* Queue.unbounded<Uint8Array>();
+            yield* Effect.addFinalizer(() => Queue.shutdown(output));
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.forEach(
+                  (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+                    .split("\n")
+                    .filter(Boolean),
+                  (line) => {
+                    const { id, method } = JSON.parse(line) as { id?: number; method: string };
+                    if (id === undefined) return Effect.void;
+                    const responses: Record<string, unknown> = {
+                      initialize: {
+                        codexHome,
+                        platformFamily: "windows",
+                        platformOs: "windows",
+                        userAgent: "codex/0.0.0",
+                      },
+                      "account/read": {
+                        account: { type: "chatgpt", email: "test@example.test", planType: "team" },
+                        requiresOpenaiAuth: true,
+                      },
+                      "config/read": { config: {}, origins: {} },
+                      "model/list": { data: [] },
+                      "skills/list": { data: [] },
+                      "account/rateLimits/read": {
+                        ordinaryUsageAllowed: rateLimitReachedType === null,
+                        rateLimits: {
+                          rateLimitReachedType,
+                          primary: {
+                            usedPercent: rateLimitReachedType === "rate_limit_reached" ? 100 : 20,
+                            resetsAt: 1_900_000_000,
+                            windowDurationMins: 300,
+                          },
+                        },
+                      },
+                    };
+                    const response = JSON.stringify({ id, result: responses[method] });
+                    return Queue.offer(output, new TextEncoder().encode(`${response}\n`));
+                  },
+                  { discard: true },
+                ),
+              ),
+              stdout: Stream.fromQueue(output),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+        const { snapshot } = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-probe-cadence"),
+          displayName: "Codex probe cadence",
+          enabled: true,
+          environment: [],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            binaryPath: "codex-fixture",
+            homePath: codexHome,
+          },
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(HostProcess.HomeDirectory, codexHome),
+          Effect.provideService(SpawnExecutableResolution, async (command) => command),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.never,
+            readFileString: (path, encoding) =>
+              path === NodePath.join(codexHome, "models_cache.json")
+                ? Effect.succeed('{"fetched_at":"2030-01-01T00:00:00.000Z"}')
+                : fs.readFileString(path, encoding),
+          }),
+          Effect.provideService(ProviderHost.ProviderHost, {
+            ...host,
+            awaitServerReady: Deferred.await(serverReady),
+            shouldRunBackgroundWork: () => Effect.succeed(true),
+          }),
+        );
+        const waitForAccess = (status: ProviderUsageAccessStatus) =>
+          snapshot.streamChanges.pipe(
+            Stream.filter((provider) => provider.usageLimits?.access?.status === status),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+        const initial = yield* waitForAccess(access);
+        yield* Deferred.succeed(serverReady, undefined);
+        yield* Fiber.join(initial);
+        expect(probeCount).toBe(1);
+
+        yield* TestClock.adjust(recovery === "periodic" ? "25 minutes" : "5 minutes");
+        expect(probeCount).toBe(1);
+
+        rateLimitReachedType = null;
+        if (recovery === "periodic") {
+          const recovered = yield* waitForAccess("allowed");
+          yield* TestClock.adjust("5 minutes");
+          expect(probeCount).toBe(2);
+          yield* Fiber.join(recovered);
+        } else {
+          expect((yield* snapshot.refresh).usageLimits?.access?.status).toBe("allowed");
+        }
+        expect(probeCount).toBe(2);
+
+        rateLimitReachedType = "rate_limit_reached";
+        const rateLimited = yield* waitForAccess("rateLimitReached");
+        yield* TestClock.adjust("5 minutes");
+        expect(probeCount).toBe(3);
+        yield* Fiber.join(rateLimited);
+
+        yield* TestClock.adjust("5 minutes");
+        expect(probeCount).toBe(4);
+      }),
   );
 
   it.effect("probes again when auth.json in the Codex home changes", () =>
