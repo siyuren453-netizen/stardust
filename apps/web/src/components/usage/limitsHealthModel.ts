@@ -1,8 +1,9 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import { limitPoolId, paceOf, type LimitPool } from "@t3tools/shared/usageLimits";
 import {
+  pooledForecastWindow,
+  pooledQuotaForecastState,
   quotaForecast,
-  quotaForecastState,
   quotaReadingStale,
   t3LimitWindows,
 } from "./usageQuotaPresentation";
@@ -70,7 +71,6 @@ function endOfDay(now: number): number {
 
 export function poolHealth(pool: LimitPool, label: string, now: number): PoolHealth {
   const groups = t3LimitWindows(pool);
-  const windows = groups.flatMap((group) => group.members.map((member) => member.window));
   const lowest = groups.length ? Math.min(...groups.map((group) => group.remainingPercent)) : null;
   let gapMs: number | null = null;
   let earliestRunOut: number | null = null;
@@ -78,22 +78,24 @@ export function poolHealth(pool: LimitPool, label: string, now: number): PoolHea
   let gapResetAt: number | null = null;
   const tones: QuotaTone[] = [];
   for (const group of groups) {
-    for (const member of group.members) {
-      if (quotaReadingStale(member.account.limits, now)) continue;
-      tones.push(windowTone(member.window, now));
-      const resetAt = Date.parse(member.window.resetsAt ?? "");
-      if (!(resetAt > now)) continue;
-      const { runOutAt } = quotaForecast(member.window, now);
-      if (runOutAt === null || runOutAt >= resetAt) continue;
-      const gap = resetAt - Math.max(now, runOutAt);
-      if (gapMs === null || gap > gapMs) {
-        gapMs = gap;
-        gapRunOutAt = Math.max(now, runOutAt);
-        gapResetAt = resetAt;
-      }
-      earliestRunOut = earliestRunOut === null ? runOutAt : Math.min(earliestRunOut, runOutAt);
+    const forecastWindow = pooledForecastWindow(group, now);
+    if (!forecastWindow) continue;
+    tones.push(windowTone(forecastWindow, now));
+    const resetAt = Date.parse(forecastWindow.resetsAt ?? "");
+    if (!(resetAt > now)) continue;
+    const { runOutAt } = quotaForecast(forecastWindow, now);
+    if (runOutAt === null || runOutAt >= resetAt) continue;
+    const gap = resetAt - Math.max(now, runOutAt);
+    if (gapMs === null || gap > gapMs) {
+      gapMs = gap;
+      gapRunOutAt = Math.max(now, runOutAt);
+      gapResetAt = resetAt;
     }
+    earliestRunOut = earliestRunOut === null ? runOutAt : Math.min(earliestRunOut, runOutAt);
   }
+  const hasFreshWindow = groups.some((group) =>
+    group.members.some((member) => !quotaReadingStale(member.account.limits, now)),
+  );
   const hasSystem =
     RESET_CREDIT_DRIVERS.has(String(pool.driver)) ||
     pool.accounts.some((account) => account.limits.resetCredits !== undefined);
@@ -108,7 +110,7 @@ export function poolHealth(pool: LimitPool, label: string, now: number): PoolHea
     driver: String(pool.driver),
     label,
     lowest,
-    state: windows.length === 0 ? "unknown" : quotaForecastState(windows, now),
+    state: !hasFreshWindow || groups.length === 0 ? "unknown" : pooledQuotaForecastState(groups, now),
     tone: worstTone(tones),
     runsOutToday: earliestRunOut !== null && earliestRunOut <= endOfDay(now),
     gapMs,

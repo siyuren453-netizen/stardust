@@ -147,12 +147,12 @@ function Following({
   );
 }
 describe("quota topbar interactions", () => {
-  it("uses one remaining label and preserves actual names for mixed windows", async () => {
+  it("uses one concise Quota label and preserves actual names for mixed windows", async () => {
     using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
     await expect
-      .element(screen.getByRole("button", { name: "Weekly remaining", exact: true }))
+      .element(screen.getByRole("button", { name: "Quota", exact: true }))
       .toBeVisible();
     expect(screen.container.querySelectorAll("[data-quota-id] [data-compact]").length).toBe(3);
     await screen.getByRole("button", { name: "View quotas" }).click();
@@ -163,7 +163,7 @@ describe("quota topbar interactions", () => {
     await shortWindow.click();
     await expect.element(shortWindow).toHaveAttribute("aria-pressed", "true");
     await expect
-      .element(screen.getByRole("button", { name: "Remaining quota", exact: true }))
+      .element(screen.getByRole("button", { name: "Quota", exact: true }))
       .toBeVisible();
     expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("5h");
     expect(screen.container.querySelector('[data-quota-id="1"]')?.textContent).toContain("wk");
@@ -566,7 +566,8 @@ it("opens the Codex pool from the two-window chip and keeps the narrow quota ent
   ).toHaveLength(1);
   await pool.click();
   await expect.element(screen.getByText("Primary account", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("Standby account", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Codex Plus", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Standby account", { exact: true })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   await screen.rerender(view(320));
   await expect.element(pool).toBeVisible();

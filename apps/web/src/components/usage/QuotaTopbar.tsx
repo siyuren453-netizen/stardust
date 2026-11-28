@@ -278,7 +278,7 @@ function CodexPoolWindowBar({
         : quotaWindowLabel(usageWindow.label, locale === "zh-CN");
   const resetsIn = formatQuotaResetCountdown(usageWindow, now, qt, "row");
   return (
-    <div className="flex items-center gap-2 text-2xs tabular-nums">
+    <div className="flex items-center gap-2 text-2xs leading-tight tabular-nums">
       <span className="w-12 shrink-0 truncate text-muted-foreground">{label}</span>
       <span
         className="quota-account-track quota-account-track-fluid"
@@ -334,7 +334,7 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
   });
 
   return (
-    <ul className="flex flex-col gap-1.5">
+    <ul className="flex flex-col gap-1">
       {sortedAccounts.map(
         (
           {
@@ -398,7 +398,7 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
             <li
               key={provider.instanceId}
               className={cn(
-                "quota-panel-reveal flex flex-col gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-2 transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none",
+                "quota-panel-reveal flex flex-col gap-1 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-1.5 transition-[background-color,transform] duration-150 ease-out motion-reduce:transition-none",
                 unusable ? "opacity-55" : "hover:bg-accent/55",
               )}
               style={{ "--quota-row-delay": rowDelay } as CSSProperties}
@@ -471,14 +471,6 @@ function CodexPoolDetails({ pool, now }: { readonly pool: CodexQuotaPool; readon
                   ) : usingCredits ? (
                     <Badge size="sm" variant="secondary">
                       {t("Using workspace credits")}
-                    </Badge>
-                  ) : !active &&
-                    inPool &&
-                    pool.settings.codexQuotaPoolEnabled &&
-                    windows.length > 0 &&
-                    !needsRefresh ? (
-                    <Badge size="sm" variant="outline">
-                      {t("Standby account")}
                     </Badge>
                   ) : null}
                 </span>
@@ -591,6 +583,7 @@ export function QuotaTopbarView({
   readonly codexPool?: CodexQuotaPool | null;
 }) {
   const t = useCodexSwitchText();
+  const { t: qt } = useQuotaPanelText();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
   // Which top-bar chip opened the panel (for aria-expanded); rows no longer collapse.
@@ -702,9 +695,7 @@ export function QuotaTopbarView({
     ...new Set(selectedWindows.flatMap((window) => (window ? [windowName(window)] : []))),
   ];
   const sharedWindow = windowLabels.length === 1 ? windowLabels[0] : null;
-  const remainingLabel = sharedWindow
-    ? copy("{window} remaining", { window: sharedWindow })
-    : copy("Remaining quota");
+  const remainingLabel = qt("Quota");
   return (
     <div
       ref={topbarRef}
@@ -864,7 +855,7 @@ export function QuotaTopbarView({
                 {staleText ? (
                   <small className={styles["quota-stale-note"]}>{staleText}</small>
                 ) : null}
-                {!blocked && (status.state === "unknown" || status.state === "reset") ? (
+                {!blocked && status.state === "reset" ? (
                   <span className={styles["quota-chip-status"]}>{stateLabel(status.state)}</span>
                 ) : null}
               </TooltipTrigger>
@@ -917,7 +908,7 @@ export function QuotaTopbarView({
           ref={popupRef}
           anchor={topbarRef}
           initialFocus={popupRef}
-          sideOffset={8}
+          sideOffset={10}
           data-usage-portal
           data-liquid-quota-popup=""
           align="end"

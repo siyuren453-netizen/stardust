@@ -4,6 +4,11 @@ import { readUiLocale, type UiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
 
 const QUOTA_PANEL_ZH_CN = {
+  // Topbar & headers
+  Quota: "额度",
+  "Based on average usage over the last {hours} hours": "按过去 {hours} 小时的平均速度推算",
+  "Click a row for details": "点击任意行查看详情",
+
   // Window titles
   "5-hour": "5 小时内",
   Weekly: "本周",

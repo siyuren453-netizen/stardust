@@ -45,9 +45,10 @@ import { limitPoolTitles } from "./limitPoolTitle";
 import { useAppleMaterialTheme } from "../../hooks/useTheme";
 import { UsageLimitRings, quotaStateText } from "./UsageLimitRings";
 import {
+  pooledForecastWindow,
+  pooledQuotaForecastState,
   quotaReadingStale,
   quotaReadingLabel,
-  quotaForecastState,
   quotaWindowLabel,
   quotaForecast,
 } from "./usageQuotaPresentation";
@@ -108,11 +109,14 @@ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../u
 import { ResetCreditDialog, useResetCredit } from "./UsageLimits";
 import {
   formatQuotaDuration,
+  quotaPanelText,
   useQuotaPanelText,
   type QuotaPanelTranslator,
 } from "../../custom/i18n/quotaPanelText";
 import {
   collectUnavailablePoolAccounts,
+  filterRedundantLimitNotices,
+  formatLimitNoticeProvider,
   formatQuotaAccountIdentity,
   formatQuotaResetCountdown,
   partitionWindowRows,
@@ -699,11 +703,18 @@ function PoolWindowCard({
   const { locale, t } = useQuotaPanelText();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const earliestReset = nextRefill ?? pool.resets.find((reset) => reset.at > now);
-  const elapsed = pool.members.map((m) => paceRemainingPercent(m.window, now));
-  const timeUsed =
-    !stale && elapsed.length > 0 && elapsed.every((v) => v !== null)
-      ? 100 - elapsed.reduce<number>((sum, v) => sum + (v ?? 0), 0) / elapsed.length
-      : null;
+  // Keep the pace tick aligned with the same reset clock shown in the top-right countdown.
+  const anchorTimeLeft =
+    !stale && earliestReset ? paceRemainingPercent(earliestReset.member.window, now) : null;
+  const fallbackElapsed = pool.members.map((m) => paceRemainingPercent(m.window, now));
+  const timeUsed = stale
+    ? null
+    : anchorTimeLeft !== null
+      ? 100 - anchorTimeLeft
+      : fallbackElapsed.length > 0 && fallbackElapsed.every((v) => v !== null)
+        ? 100 -
+          fallbackElapsed.reduce<number>((sum, v) => sum + (v ?? 0), 0) / fallbackElapsed.length
+        : null;
   const elapsedPct = timeUsed === null ? null : Math.max(0, Math.min(100, Math.round(timeUsed)));
   const timeLeftPct = elapsedPct === null ? null : 100 - elapsedPct;
   const ahead = timeUsed === null ? null : Math.round(pool.usedPercent - timeUsed);
@@ -877,9 +888,11 @@ function formatLimitPercent(n: number) {
 function PoolResetButton({
   account,
   now,
+  showAccountName = false,
 }: {
   readonly account: LimitAccount & { redeem: NonNullable<LimitAccount["redeem"]> };
   readonly now: number;
+  readonly showAccountName?: boolean;
 }) {
   const uiText = useUiText();
   const redeem = useResetCredit(
@@ -889,14 +902,16 @@ function PoolResetButton({
   const credits = account.limits.resetCredits;
   const choices = credits ? resetCreditChoices(credits, account.redeem.input, now) : [];
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
-      <AccountName account={account} className="min-w-0 truncate font-medium" />
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {showAccountName ? (
+        <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
+      ) : null}
       <span>
         {uiText("{count} reset credits available", { count: credits?.availableCount ?? 0 })}
       </span>
       <Button
         size="xs"
-        variant="ghost"
+        variant="outline"
         disabled={
           redeem.busy || !redeem.canManageProviders || !choices.some((c) => c.availableCount > 0)
         }
@@ -1361,10 +1376,7 @@ function PoolSection({
         })}
       </div>
     ) : null;
-  const state = quotaForecastState(
-    windows.flatMap((w) => w.members.map((m) => m.window)),
-    now,
-  );
+  const state = pooledQuotaForecastState(windows, now);
   const stateBadgeClass =
     state === "early"
       ? "bg-error-surface text-destructive-foreground"
@@ -1465,6 +1477,7 @@ function PoolSection({
             key={account.key}
             account={{ ...account, redeem: account.redeem }}
             now={now}
+            showAccountName={pool.accounts.length > 1}
           />
         ) : null,
       )}
@@ -1544,8 +1557,10 @@ function limitsHeadline(
   } | null = null;
   for (const pool of pools) {
     const label = titles.get(limitPoolId(pool)) ?? String(pool.driver);
-    for (const window of t3LimitWindows(pool).flatMap((w) => w.members.map((m) => m.window))) {
-      if (window.kind !== "weekly") continue;
+    for (const group of t3LimitWindows(pool)) {
+      if (group.kind !== "weekly") continue;
+      const window = pooledForecastWindow(group, now);
+      if (!window) continue;
       const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
       if (Number.isFinite(resetAt) && resetAt <= now) continue;
       const { elapsed, runOutAt } = quotaForecast(window, now);
@@ -1565,12 +1580,9 @@ function limitsHeadline(
     }
   }
   if (best === null) return null;
-  const detail = copy(
-    "Based on average usage over the last {hours} hours · Quota from official sources",
-    {
-      hours: best.elapsedHours,
-    },
-  );
+  const detail = quotaPanelText("Based on average usage over the last {hours} hours", {
+    hours: best.elapsedHours,
+  });
   if (best.ahead > 5)
     return {
       lead:
@@ -1779,7 +1791,17 @@ export function UsageLimitsPooled({
     .flatMap((p) => p.accounts)
     .find((a) => quotaReadingStale(a.limits, now));
   const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations);
+  const environmentLabels = new Set(
+    [...presentations.values()].map((presentation) => presentation.entry.target.label),
+  );
+  const displayedUnavailable = pools.flatMap((pool) =>
+    collectUnavailablePoolAccounts(pool, presentations),
+  );
+  const notices = filterRedundantLimitNotices(
+    collectLimitNotices(presentations),
+    displayedUnavailable,
+    environmentLabels,
+  );
   const externalLinks = collectExternalUsageLinks(presentations);
   const headline = limitsHeadline(pools, titles, now);
   const healthSummary = summarizeHealth(health);
@@ -2107,57 +2129,51 @@ export function UsageLimitsPooled({
             <CursorUsageHint />
           </div>
         ) : null}
-        <LimitNotices notices={notices} />
+        <LimitNotices notices={notices} environmentLabels={environmentLabels} />
       </div>
     );
   }
 
   return (
     <div data-usage-limit-page className="space-y-3">
-      <div className="usage-limits-eyebrow text-xs text-muted-foreground">
-        <span>
-          {pools.length > 0
-            ? copy(
-                pools.length === 1
-                  ? "{count} subscription · Quota from official sources"
-                  : "{count} subscriptions · Quota from official sources",
-                { count: pools.length },
-              )
-            : copy("Quota from official sources")}
-        </span>
-      </div>
-      <div className="usage-limits-heading flex items-center justify-between gap-3">
-        <h2 className="usage-limits-conclusion">
-          {staleAccount ? (
-            quotaReadingLabel(staleAccount.limits)
-          ) : headline ? (
-            <>
-              {headline.lead}
-              {headline.figure ? <em>{headline.figure}</em> : null}
-            </>
-          ) : pools.some(
-              (p) =>
-                quotaForecastState(
-                  t3LimitWindows(p).flatMap((w) => w.members.map((m) => m.window)),
-                  now,
-                ) === "early",
-            ) ? (
-            uiText("Some quota may run out before it resets")
-          ) : pools.length === 0 ? (
-            uiText("Quota is not available yet")
-          ) : (
-            uiText("Weekly quota and reset times")
-          )}
-        </h2>
+      <div className="usage-limits-heading flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="usage-limits-eyebrow text-xs text-muted-foreground">
+            <span>
+              {pools.length > 0
+                ? copy(
+                    pools.length === 1
+                      ? "{count} subscription · Quota from official sources"
+                      : "{count} subscriptions · Quota from official sources",
+                    { count: pools.length },
+                  )
+                : copy("Quota from official sources")}
+            </span>
+            {staleAccount ? (
+              <span> · {quotaReadingLabel(staleAccount.limits)}</span>
+            ) : headline ? (
+              <span> · {headline.detail}</span>
+            ) : null}
+          </div>
+          <h2 className="usage-limits-conclusion">
+            {staleAccount ? (
+              quotaReadingLabel(staleAccount.limits)
+            ) : headline ? (
+              <>
+                {headline.lead}
+                {headline.figure ? <em>{headline.figure}</em> : null}
+              </>
+            ) : pools.some((p) => pooledQuotaForecastState(t3LimitWindows(p), now) === "early") ? (
+              uiText("Some quota may run out before it resets")
+            ) : pools.length === 0 ? (
+              uiText("Quota is not available yet")
+            ) : (
+              uiText("Weekly quota and reset times")
+            )}
+          </h2>
+        </div>
         {refreshControl}
       </div>
-      {pools.length === 0 && !staleAccount ? null : (
-        <p className="text-xs text-muted-foreground">
-          {!staleAccount && headline
-            ? headline.detail
-            : uiText("Official quota data · Bars show used quota; markers show elapsed time.")}
-        </p>
-      )}
       {pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0 ? (
         <div
           data-usage-limits-empty
@@ -2171,7 +2187,7 @@ export function UsageLimitsPooled({
       ) : null}
       <div
         data-usage-limit-grid
-        className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+        className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2"
         data-highlighted={highlighted ?? undefined}
       >
         <SegmentPopoverContext value={segmentPopover}>
@@ -2258,17 +2274,24 @@ export function UsageLimitsPooled({
           <CursorUsageHint />
         </div>
       ) : null}
-      <LimitNotices notices={notices} />
+      <LimitNotices notices={notices} environmentLabels={environmentLabels} />
     </div>
   );
 }
-function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
+function LimitNotices({
+  notices,
+  environmentLabels,
+}: {
+  readonly notices: readonly string[];
+  readonly environmentLabels?: ReadonlySet<string>;
+}) {
   const text = useUiText();
   if (notices.length === 0) return null;
   return (
     <div className="space-y-2">
       {notices.map((notice) => {
-        const provider = notice.split(": ", 1)[0] ?? "";
+        const rawProvider = notice.split(": ", 1)[0] ?? "";
+        const provider = formatLimitNoticeProvider(rawProvider, environmentLabels);
         const needsLogin = /not authenticated|sign[ -]?in|log[ -]?in|unauthorized/i.test(notice);
         return (
           <Alert key={notice} variant="warning" controlAlignment="first-line">

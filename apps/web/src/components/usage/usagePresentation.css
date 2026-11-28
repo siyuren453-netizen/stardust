@@ -558,6 +558,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
 .usage-reset-timeline-wrap {
   grid-column: 1 / -1;
   min-width: 0;
+  margin-bottom: 4px;
 }
 .usage-limit-missing {
   grid-column: 1 / -1;
@@ -569,14 +570,18 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   font-size: 12px;
 }
 .usage-reset-timeline {
-  padding: 14px 18px;
+  padding: 16px 20px 20px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--card-foreground);
-  --usage-today: color-mix(in srgb, var(--primary) 12%, var(--card));
-  --usage-lane: color-mix(in srgb, var(--primary) 60%, var(--card));
-  --usage-gap-bg: color-mix(in srgb, var(--destructive) 12%, var(--card));
+  --usage-today: color-mix(in srgb, var(--foreground) 4.5%, var(--card));
+  --usage-track: color-mix(in srgb, var(--foreground) 12%, var(--card));
+  --usage-lane: color-mix(in srgb, var(--foreground) 34%, var(--card));
+  --usage-now: color-mix(in srgb, var(--foreground) 55%, var(--card));
+  --usage-reset-dot: var(--foreground);
+  --usage-gap-bg: color-mix(in srgb, var(--destructive) 16%, var(--card));
+  --usage-gap-stroke: color-mix(in srgb, var(--destructive) 55%, transparent);
 }
 .usage-reset-timeline svg {
   display: block;
@@ -2584,10 +2589,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     font-weight: 700;
   }
   .usage-reset-timeline {
-    padding: 16px 24px;
+    padding: 18px 24px 22px;
     border: 0;
-    --usage-today: color-mix(in srgb, var(--primary) 10%, var(--card));
-    --usage-lane: color-mix(in srgb, var(--primary) 55%, var(--card));
+    --usage-today: color-mix(in srgb, var(--foreground) 4.5%, var(--card));
+    --usage-track: color-mix(in srgb, var(--foreground) 12%, var(--card));
+    --usage-lane: color-mix(in srgb, var(--foreground) 34%, var(--card));
+    --usage-now: color-mix(in srgb, var(--foreground) 55%, var(--card));
+    --usage-reset-dot: var(--foreground);
   }
   .usage-reset-timeline text.usage-timeline-provider {
     font-size: 13px;

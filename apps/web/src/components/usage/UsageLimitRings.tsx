@@ -17,8 +17,9 @@ import { type QuotaTone, windowTone, worstTone } from "./limitsHealthModel";
 import { UsageCount } from "./UsageMotion";
 import { UsageDetailsSheet } from "./UsageDetailsSheet";
 import {
+  pooledForecastWindow,
+  pooledQuotaForecastState,
   quotaForecast,
-  quotaForecastState,
   quotaReadingLabel,
   quotaReadingStale,
   quotaWindowLabel,
@@ -152,20 +153,30 @@ export function UsageLimitRings({
         ]
       : windows;
   const all = usable.flatMap((w) => w.members.map((m) => m.window));
+  const pooledWindows = usable.flatMap((w) => {
+    const forecastWindow = pooledForecastWindow(w, now);
+    return forecastWindow ? [forecastWindow] : [];
+  });
   const staleAccount = pool.accounts.find((a) => quotaReadingStale(a.limits, now));
   const staleLabel = staleAccount ? quotaReadingLabel(staleAccount.limits) : null;
-  const state = staleLabel ? "stale" : all.length === 0 ? "unknown" : quotaForecastState(all, now);
+  const state = staleLabel
+    ? "stale"
+    : all.length === 0
+      ? "unknown"
+      : pooledQuotaForecastState(usable, now);
   const [open, setOpen] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const remaining = usable.length ? Math.min(...usable.map((w) => w.remainingPercent)) : null;
   const hasOnlyBlockedAccounts = Boolean(blockedAccounts) && all.length === 0;
   // Prefer the weekly window for the back-face burn curve; fall back to the first window.
-  const primaryWindow = all.find((w) => w.kind === "weekly") ?? all[0];
+  const primaryWindow =
+    pooledWindows.find((w) => w.kind === "weekly") ??
+    pooledWindows[0] ??
+    all.find((w) => w.kind === "weekly") ??
+    all[0];
 
   // V13: one verdict per card — does every fresh window last until its reset?
-  const tone = staleLabel
-    ? null
-    : worstTone(usable.flatMap((w) => w.members.map((m) => windowTone(m.window, now))));
+  const tone = staleLabel ? null : worstTone(pooledWindows.map((window) => windowTone(window, now)));
   const toneColor = tone === null ? "var(--fg-3)" : TONE_COLOR[tone];
   const tightest = usable.toSorted((a, b) => a.remainingPercent - b.remainingPercent)[0];
   const tightestWindow = tightest?.members[0]?.window;

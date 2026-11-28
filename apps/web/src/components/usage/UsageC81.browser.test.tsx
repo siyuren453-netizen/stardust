@@ -142,9 +142,7 @@ it.each([false, true])("opens reset details on demand in the v9=%s layout", asyn
   }
   expect(chart.innerHTML).toBe(markup);
   expect(commit).not.toHaveBeenCalled();
-  expect(chart.querySelector("[data-usage-readout]")!.textContent).toBe(
-    "点一行看详情，再点一次或按 Esc 收起",
-  );
+  expect(chart.querySelector("[data-usage-readout]")!.textContent).toBe("点击任意行查看详情");
 
   await userEvent.click(lane);
   await expect.element(lane).toHaveAttribute("aria-expanded", "true");
