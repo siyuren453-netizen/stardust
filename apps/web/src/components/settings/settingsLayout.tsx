@@ -247,14 +247,16 @@ export function SettingsSection({
           className="flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
+            <h2 className="flex min-h-7 min-w-0 items-center gap-2 break-words text-base font-semibold text-foreground">
               {icon}
               {title}
             </h2>
             {titleAction}
           </div>
           {headerAction ? (
-            <div className="flex min-h-7 min-w-7 items-center justify-end">{headerAction}</div>
+            <div className="flex min-h-7 min-w-7 max-w-full items-center justify-end">
+              {headerAction}
+            </div>
           ) : null}
         </div>
       )}
@@ -536,8 +538,8 @@ export function SettingsRow({
     >
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="text-sm font-medium text-foreground">{title}</h3>
+          <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-1.5">
+            <h3 className="min-w-0 break-words text-sm font-medium text-foreground">{title}</h3>
             {renderedInheritance ? (
               <span
                 className={cn(
@@ -565,7 +567,7 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:flex-nowrap @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
             {renderedControl}
           </div>
         ) : null}
@@ -655,12 +657,16 @@ export function SettingsPageContainer({
       onTargetHandled={clearTargetHash}
     >
       <div
-        className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
+        className="topbar-scroll-fade scrollbar-gutter-both min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
         data-settings-page-scroll
       >
-        <WorkspacePageContainer width={width} className={cn("gap-8", className)}>
+        <WorkspacePageContainer
+          width={width}
+          className={cn("gap-8 max-sm:px-3 max-sm:pt-4 max-sm:pb-8", className)}
+        >
           <SettingsScopeSentence />
           {children}
+          <div aria-hidden className="shrink-0 pb-safe sm:hidden" />
         </WorkspacePageContainer>
       </div>
     </SettingsSearchTargetProvider>

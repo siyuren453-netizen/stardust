@@ -357,4 +357,129 @@ describe("panoramicDashboard.logic", () => {
     expect(assistantChain.activeNodeIds.has(chatSession.initiatorNodeId)).toBe(true);
     expect(assistantChain.activeNodeIds.has(taskSession.initiatorNodeId)).toBe(true);
   });
+
+  it("enriches native subagents with external projection statuses, swarm phases, and summary counts", () => {
+    const nowMs = Date.parse("2026-11-28T12:00:00.000Z");
+    const parent = makeThread({
+      id: ThreadId.make("parent-1"),
+      title: "常驻管家",
+      updatedAt: "2026-11-28T11:50:00.000Z",
+      latestRun: makeLatestRun("completed"),
+      pendingBackgroundTasks: [
+        {
+          taskId: "bg-1",
+          kind: "subagent",
+          childThreadId: ThreadId.make("thread:subagent:bg"),
+        },
+      ],
+    });
+    const subSwarmRunning = makeThread({
+      id: ThreadId.make("thread:subagent:swarm-run"),
+      title: "@mobile-pages-ui",
+      latestRun: null,
+      runtime: null,
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-28T11:51:00.000Z",
+    });
+    const subSwarmWaiting = makeThread({
+      id: ThreadId.make("thread:subagent:swarm-wait"),
+      title: "@mobile-reconnect",
+      latestRun: null,
+      runtime: null,
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-28T11:52:00.000Z",
+    });
+    const subNativeFailed = makeThread({
+      id: ThreadId.make("thread:subagent:native-fail"),
+      title: "代码审查子代理",
+      latestRun: null,
+      runtime: null,
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-28T11:49:00.000Z",
+    });
+    const subPendingBg = makeThread({
+      id: ThreadId.make("thread:subagent:bg"),
+      title: "后台巡检",
+      latestRun: null,
+      runtime: null,
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-28T11:48:00.000Z",
+    });
+
+    const result = buildSessionsPanoramicData({
+      threads: [parent, subSwarmRunning, subSwarmWaiting, subNativeFailed, subPendingBg],
+      projects: PROJECTS,
+      externalSubagentStatuses: [
+        {
+          childThreadId: "thread:subagent:swarm-run",
+          status: "running",
+          title: "@mobile-pages-ui",
+        },
+        {
+          childThreadId: "thread:subagent:swarm-wait",
+          status: "running",
+          title: "@mobile-reconnect",
+        },
+        {
+          childThreadId: "thread:subagent:native-fail",
+          status: "failed",
+          title: "代码审查子代理",
+        },
+      ],
+      swarmMembers: [
+        {
+          swarmId: "swarm-1",
+          name: "mobile-pages-ui",
+          role: "worker",
+          model: "gemini-pro-orchestrator-neon",
+          phase: "RUNNING",
+          killed: false,
+          updatedAt: "2026-11-28T11:55:00.000Z",
+        },
+        {
+          swarmId: "swarm-1",
+          name: "mobile-reconnect",
+          role: "worker",
+          model: "gemini-pro-orchestrator-neon",
+          phase: "WAITING",
+          killed: false,
+          updatedAt: "2026-11-28T11:56:00.000Z",
+        },
+      ],
+      groupBy: "project",
+      timeRange: "today",
+      nowMs,
+    });
+
+    expect(result.totalSubagents).toBe(4);
+    expect(result.runningSubagents).toBe(2);
+    const session = result.groups[0]?.sessions[0];
+    expect(session?.effectiveColumn).toBe("running");
+    expect(session?.subagentSummary).toEqual({
+      total: 4,
+      running: 2,
+      waiting: 1,
+      needsYou: 0,
+      error: 1,
+      done: 0,
+    });
+    const byId = new Map(session?.subagents.map((child) => [String(child.thread.id), child]));
+    expect(byId.get("thread:subagent:swarm-run")?.status).toEqual({
+      column: "running",
+      labelKey: "Running",
+    });
+    expect(byId.get("thread:subagent:swarm-run")?.modelLabel).toBe("gemini-pro-orchestrator-neon");
+    expect(byId.get("thread:subagent:swarm-wait")?.status).toEqual({
+      column: "done",
+      labelKey: "Phase WAITING",
+    });
+    expect(byId.get("thread:subagent:native-fail")?.status).toEqual({
+      column: "error",
+      labelKey: "Run failed",
+    });
+    expect(byId.get("thread:subagent:bg")?.status).toEqual({
+      column: "running",
+      labelKey: "Running",
+    });
+  });
 });

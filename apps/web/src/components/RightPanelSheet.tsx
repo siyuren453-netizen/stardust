@@ -26,14 +26,14 @@ export function RightPanelSheet(props: {
         side="right"
         showCloseButton={false}
         keepMounted
-        className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
+        className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(92vw,24rem)] max-[760px]:min-w-0 wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"
       >
         <SheetHeader className="sr-only">
           <SheetTitle>
             <T>Workspace panel</T>
           </SheetTitle>
         </SheetHeader>
-        {props.children}
+        <div className="flex min-h-0 flex-1 flex-col pt-safe pb-safe">{props.children}</div>
       </SheetPopup>
     </Sheet>
   );

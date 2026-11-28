@@ -389,9 +389,15 @@ function parseMembers(raw: unknown): {
   if (isRecord(raw.members)) {
     for (const [name, entry] of Object.entries(raw.members)) {
       if (!isRecord(entry)) continue;
-      const phase = readNonEmptyString(entry.phase)?.toUpperCase() ?? "UNKNOWN";
-      const desiredState = readNonEmptyString(entry.desired_state)?.toUpperCase() ?? phase;
-      const killed = entry.killed === true || phase === "KILLED";
+      const rawPhase = readNonEmptyString(entry.phase)?.toUpperCase() ?? "UNKNOWN";
+      const desiredState = readNonEmptyString(entry.desired_state)?.toUpperCase() ?? rawPhase;
+      const wakeMode = readNonEmptyString(entry.wake_mode)?.toLowerCase() ?? null;
+      const killed = entry.killed === true || rawPhase === "KILLED";
+      // Native swarm persists wake_mode="mentions"|"all" when a running member parks in swarm_wait.
+      const phase =
+        !killed && rawPhase === "RUNNING" && (wakeMode === "mentions" || wakeMode === "all")
+          ? "WAITING"
+          : rawPhase;
       const model =
         readNonEmptyString(entry.applied_model) ??
         readNonEmptyString(entry.model) ??

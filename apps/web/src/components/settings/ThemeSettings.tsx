@@ -670,7 +670,7 @@ export function ThemeLibrary({
     pickColors(appearance === "light" ? lightOwner : darkOwner, appearance);
   const renderWireframe = (mode: ThemeMode) => (
     <ThemeWireframe
-      className="h-[8.75rem]"
+      className="h-24 sm:h-[8.75rem]"
       panes={
         mode === "system"
           ? [
@@ -682,7 +682,11 @@ export function ThemeLibrary({
     />
   );
   const renderModeTiles = () => (
-    <div aria-label={gt("Appearance mode")} className="grid w-full grid-cols-3 gap-3" role="group">
+    <div
+      aria-label={gt("Appearance mode")}
+      className="grid w-full grid-cols-3 gap-2 sm:gap-3"
+      role="group"
+    >
       {(["system", "light", "dark"] as const).map((mode) => {
         const isActive = appearanceMode === mode;
         return (

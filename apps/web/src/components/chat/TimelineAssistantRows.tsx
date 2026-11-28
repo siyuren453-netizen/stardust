@@ -218,8 +218,9 @@ function AssistantMessageMeta({
 
   return (
     <div
+      data-assistant-message-meta=""
       className={cn(
-        "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+        "flex min-w-0 items-center gap-2 text-xs tabular-nums transition-opacity duration-200 max-sm:gap-1",
         alwaysVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
@@ -242,7 +243,9 @@ function AssistantMessageMeta({
       ) : null}
       {!message.streaming && (
         <SharedTooltipTrigger
-          render={<p className="text-muted-foreground text-xs tabular-nums" />}
+          render={
+            <p className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
+          }
           label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
         >
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}

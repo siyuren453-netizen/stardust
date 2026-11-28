@@ -197,7 +197,7 @@ function ScopeMenu({
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
       render={<Button variant="outline" size="sm" />}
-      className="min-w-0 max-w-72"
+      className="min-w-0 max-w-full sm:max-w-72"
     >
       {icon}
       <span className="min-w-0 truncate">{label}</span>
@@ -231,7 +231,7 @@ function ScopeMenu({
         }}
       >
         {trigger}
-        <ComboboxPopup align="start" className="w-80">
+        <ComboboxPopup align="start" className="w-[min(20rem,calc(100vw-1.5rem))]">
           <ComboboxSearchInput
             aria-label={searchLabel}
             placeholder={searchLabel}
@@ -259,7 +259,7 @@ function ScopeMenu({
     <Menu>
       {trigger}
       <MenuPopup align="start">
-        <div className="w-72 max-w-full">
+        <div className="w-72 max-w-[calc(100vw-2rem)]">
           <MenuRadioGroup
             value={value}
             onValueChange={(next) => {

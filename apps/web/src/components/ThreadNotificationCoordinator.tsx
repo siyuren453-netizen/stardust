@@ -264,7 +264,21 @@ export function startThreadNotifications(
         });
       });
     } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+      // iOS Safari / Android Chrome reject `new Notification(...)`; fall back to Service Worker.
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        const url = `/${encodeURIComponent(environmentId)}/${encodeURIComponent(thread.id)}`;
+        void navigator.serviceWorker.ready
+          .then((registration) =>
+            registration.showNotification(title, {
+              body: thread.title,
+              icon: "/icon-192x192.png",
+              badge: "/icon-192x192.png",
+              tag: threadNotificationTag(environmentId, thread.id),
+              data: { url },
+            }),
+          )
+          .catch(() => undefined);
+      }
     }
   };
 

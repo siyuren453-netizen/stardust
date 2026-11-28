@@ -1082,7 +1082,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   html:root [data-composer-perm-mode],
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode],
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-composer-perm-mode] {
-    width: 28px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     justify-content: center;
   }
@@ -1100,18 +1101,32 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     gap: 4px;
   }
 
+  [data-v9-cosmic-tier-pill] {
+    padding: 1.5px 5px;
+    gap: 3px;
+  }
+
   html:root [data-chat-composer-footer="true"] {
-    padding: 4px 8px 8px;
+    padding: 2px 8px 7px;
     gap: 4px;
   }
 }
 
 @media (max-width: 767px) {
+  html:root [data-chat-composer-footer="true"] {
+    padding: 2px 8px 7px;
+    gap: 4px;
+  }
+
+  html:root [data-composer-leading] {
+    gap: 4px;
+  }
+
   html:root [data-chat-composer-form] button[type="submit"] {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
   }
 
   html:root [data-v10-home-chips] {

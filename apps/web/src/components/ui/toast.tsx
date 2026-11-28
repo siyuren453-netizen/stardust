@@ -594,10 +594,10 @@ function Toasts({ position }: { position: ToastPosition }) {
         aria-label={gt("Notifications", { $context: "screen reader name of the toast area" })}
         className={cn(
           "fixed z-100 mx-auto flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]",
-          "data-[position*=top]:top-[calc(var(--toast-inset)+var(--toast-header-offset))]",
-          "data-[position*=bottom]:bottom-(--toast-inset)",
-          "data-[position*=left]:left-(--toast-inset)",
-          "data-[position*=right]:right-(--toast-inset)",
+          "data-[position*=top]:top-[calc(env(safe-area-inset-top)+var(--toast-inset)+var(--toast-header-offset))]",
+          "data-[position*=bottom]:bottom-[calc(env(safe-area-inset-bottom)+var(--toast-inset))]",
+          "data-[position*=left]:left-[calc(env(safe-area-inset-left)+var(--toast-inset))]",
+          "data-[position*=right]:right-[calc(env(safe-area-inset-right)+var(--toast-inset))]",
           "data-[position*=center]:-translate-x-1/2 data-[position*=center]:left-1/2",
         )}
         data-position={position}

@@ -1262,7 +1262,7 @@ function NewKeybindingCommandSelect({
       >
         {draft.commandDraft ? commandLabel(draft.commandDraft, m) : gt("Command")}
       </ComboboxTrigger>
-      <ComboboxPopup aria-label={gt("Command")} className="w-96">
+      <ComboboxPopup aria-label={gt("Command")} className="w-[min(24rem,calc(100vw-1.5rem))]">
         <ComboboxSearchInput
           autoFocus
           placeholder={gt("Search", { $context: "search field placeholder" })}

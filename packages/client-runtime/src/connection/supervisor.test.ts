@@ -1226,33 +1226,77 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("restarts the retry ladder when a long resume interrupts connection setup", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        prepare: (attempt) => (attempt === 2 ? Effect.never : Effect.succeed(PREPARED_CONNECTION)),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect.each(["application-active-probe", "application-active-long"] as const)(
+    "restarts the retry ladder when %s interrupts connection setup",
+    (wakeup) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: (attempt) =>
+            attempt === 2 ? Effect.never : Effect.succeed(PREPARED_CONNECTION),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      yield* harness.closeLatestSession();
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "backoff" && state.attempt === 1,
-      );
-      yield* TestClock.adjust("3 seconds");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connecting" && state.attempt === 2,
-      );
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.closeLatestSession();
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === 1,
+        );
+        yield* TestClock.adjust("3 seconds");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connecting" && state.attempt === 2,
+        );
 
-      yield* harness.wake("application-active-long");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 1,
-      );
-    }).pipe(Effect.provide(TestClock.layer())),
+        yield* harness.wake(wakeup);
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2 && state.attempt === 1,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["application-active-probe", "application-active-long"] as const)(
+    "interrupts a long retry backoff immediately when %s arrives",
+    (wakeup) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: (attempt) =>
+            attempt <= 4
+              ? Effect.fail(transient("Network down."))
+              : Effect.succeed(PREPARED_CONNECTION),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          const waiting = yield* awaitState(
+            supervisor.state,
+            (state) => state.phase === "backoff" && state.attempt === attempt,
+          );
+          const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+          yield* TestClock.adjust(delay);
+        }
+        const longBackoff = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === 4,
+        );
+        expect(
+          (longBackoff.retryAt ?? 0) - (yield* Clock.currentTimeMillis),
+        ).toBeGreaterThanOrEqual(16_000);
+
+        // No clock advance needed: the mobile wakeup breaks the retry timer immediately.
+        yield* harness.wake(wakeup);
+        const reconnected = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.attempt === 1,
+        );
+        expect(reconnected.generation).toBe(1);
+        expect(yield* Ref.get(harness.prepareCount)).toBe(5);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("probes the active session without reconnecting on application activation", () =>
@@ -1384,6 +1428,30 @@ describe("EnvironmentSupervisor", () => {
         (state) => state.phase === "connected" && state.generation === 2,
       );
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "replaces a silent remote socket promptly when a long resume upgrades an active probe",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSilentSocketHarness();
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust("20 millis");
+        yield* harness.wake("application-active-long");
+        yield* TestClock.adjust("499 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("replaces a silent socket even while the network reports offline", () =>

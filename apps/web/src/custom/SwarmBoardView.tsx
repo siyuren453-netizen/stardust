@@ -99,8 +99,32 @@ export type FetchSwarmBoardsResult =
   | { readonly ok: true; readonly data: SwarmBoardsPayload }
   | { readonly ok: false; readonly error: string };
 
+export interface SubagentStatusEntryData {
+  readonly subagentId: string;
+  readonly parentThreadId: string;
+  readonly childThreadId: string;
+  readonly origin: string;
+  readonly status: string;
+  readonly title: string | null;
+  readonly role: string | null;
+  readonly providerInstanceId: string | null;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly updatedAt: string;
+}
+
+export interface SubagentStatusesPayload {
+  readonly scannedAt: string;
+  readonly subagents: readonly SubagentStatusEntryData[];
+}
+
+export type FetchSubagentStatusesResult =
+  | { readonly ok: true; readonly data: SubagentStatusesPayload }
+  | { readonly ok: false; readonly error: string };
+
 const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
 const SWARM_NATIVE_ENDPOINT = "/api/custom/swarm-native";
+const SUBAGENT_STATUSES_ENDPOINT = "/api/custom/subagent-statuses";
 const LONG_MESSAGE_THRESHOLD = 360;
 
 async function resolveCustomEndpointAndInit(
@@ -177,6 +201,48 @@ export async function fetchSwarmBoards(input?: {
     return {
       ok: true,
       data: raw as unknown as SwarmBoardsPayload,
+    };
+  } catch (error) {
+    if (input?.signal?.aborted) {
+      return { ok: false, error: "aborted" };
+    }
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : overviewText("Network error"),
+    };
+  }
+}
+
+export async function fetchSubagentStatuses(input?: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly limit?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<FetchSubagentStatusesResult> {
+  const params = new URLSearchParams();
+  if (input?.limit !== undefined) params.set("limit", String(input.limit));
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+
+  try {
+    const { url, init } = await resolveCustomEndpointAndInit(
+      `${SUBAGENT_STATUSES_ENDPOINT}${query}`,
+      input?.environmentId,
+    );
+    const response = await fetch(url, {
+      ...init,
+      method: "GET",
+      ...(input?.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !raw || !Array.isArray(raw.subagents)) {
+      const message =
+        raw && typeof raw.error === "string" && raw.error.trim().length > 0
+          ? raw.error
+          : `HTTP ${response.status}`;
+      return { ok: false, error: message };
+    }
+    return {
+      ok: true,
+      data: raw as unknown as SubagentStatusesPayload,
     };
   } catch (error) {
     if (input?.signal?.aborted) {
@@ -546,10 +612,10 @@ export function SwarmBoardView({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Control strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-4 py-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground sm:gap-3">
           {showNative && !showBoardList && activeBoard ? (
             <span className="truncate font-medium text-foreground">{activeBoard.title}</span>
           ) : null}
@@ -564,11 +630,11 @@ export function SwarmBoardView({
             {t("Auto refresh paused hint")}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <label
               htmlFor="swarm-auto-refresh-toggle"
-              className="cursor-pointer select-none text-xs text-foreground"
+              className="cursor-pointer select-none text-xs whitespace-nowrap text-foreground"
             >
               {t("Auto refresh 8s")}
             </label>
@@ -605,8 +671,8 @@ export function SwarmBoardView({
       </div>
 
       {nativeFailed ? (
-        <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          <p className="min-w-0 truncate">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:px-4">
+          <p className="min-w-0 flex-1 break-words">
             {tn("Native board failed")}
             {nativeFailure?.message ? ` (${nativeFailure.message})` : null}
           </p>
@@ -617,10 +683,10 @@ export function SwarmBoardView({
       ) : null}
 
       {error ? (
-        <div className="m-4 flex items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive">
-          <div className="min-w-0">
+        <div className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-3 text-xs text-destructive sm:m-4 sm:px-4">
+          <div className="min-w-0 flex-1">
             <p className="font-medium">{t("Swarm load failed")}</p>
-            <p className="mt-0.5 truncate opacity-90">{error}</p>
+            <p className="mt-0.5 break-words opacity-90">{error}</p>
           </div>
           <Button size="xs" variant="outline" onClick={onRefresh}>
             {t("Retry scan")}
@@ -629,20 +695,22 @@ export function SwarmBoardView({
       ) : null}
 
       {boards.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-card/70 text-muted-foreground">
-            <UsersIcon className="size-5" />
+        <div className="flex flex-1 flex-col pb-safe">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-card/70 text-muted-foreground">
+              <UsersIcon className="size-5" />
+            </div>
+            <p className="text-sm font-medium text-foreground">{t("No swarm boards found")}</p>
+            <p className="max-w-md text-xs text-muted-foreground">{t("No swarm boards hint")}</p>
           </div>
-          <p className="text-sm font-medium text-foreground">{t("No swarm boards found")}</p>
-          <p className="max-w-md text-xs text-muted-foreground">{t("No swarm boards hint")}</p>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row">
           {/* Swarm room selector */}
           {showBoardList ? (
             <aside
               className={cn(
-                "flex shrink-0 flex-col border-b border-border/60 bg-card/30 lg:border-r lg:border-b-0",
+                "flex min-w-0 shrink-0 flex-col border-b border-border/60 bg-card/30 lg:border-r lg:border-b-0",
                 showNative ? "lg:w-56" : "lg:w-64",
               )}
             >
@@ -652,7 +720,7 @@ export function SwarmBoardView({
                   {boards.length}
                 </Badge>
               </div>
-              <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto">
+              <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 [-webkit-overflow-scrolling:touch] lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto">
                 {boards.map((board) => {
                   const selected = board.swarmId === activeBoard?.swarmId;
                   return (
@@ -664,13 +732,13 @@ export function SwarmBoardView({
                         setMessageFilter("");
                       }}
                       className={cn(
-                        "flex min-w-52 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0",
+                        "flex min-w-44 max-w-64 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0 lg:max-w-none",
                         selected
                           ? "border-border bg-accent/65 text-foreground"
                           : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex w-full min-w-0 items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium text-foreground">
                           {board.title}
                         </span>
@@ -704,7 +772,7 @@ export function SwarmBoardView({
           ) : null}
 
           {showNative && activeBoard && nativeRootKey ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-safe">
               <SwarmNativeFrame
                 key={`${nativeKey}:${nativeAttempt}`}
                 rootKey={nativeRootKey}
@@ -714,13 +782,13 @@ export function SwarmBoardView({
               />
             </div>
           ) : activeBoard ? (
-            <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-4">
-              <div className="mx-auto flex max-w-6xl flex-col gap-4">
+            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both p-3 sm:p-4">
+              <div className="mx-auto flex max-w-6xl flex-col gap-4 pb-safe">
                 {/* Goal Banner */}
-                <section className="rounded-xl border border-border/70 bg-card/65 p-4">
+                <section className="rounded-xl border border-border/70 bg-card/65 p-3 sm:p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <TargetIcon className="size-4 shrink-0 text-primary" />
                         <span className="text-xs font-medium text-muted-foreground">
                           {t("Goal banner")}
@@ -729,11 +797,11 @@ export function SwarmBoardView({
                           {activeBoard.backend}
                         </Badge>
                       </div>
-                      <h2 className="mt-1 text-base font-semibold text-foreground">
+                      <h2 className="mt-1 break-words text-base font-semibold text-foreground">
                         {activeBoard.goal?.title || activeBoard.title}
                       </h2>
                       {activeBoard.goal?.line ? (
-                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
                           {activeBoard.goal.line}
                         </p>
                       ) : null}
@@ -766,12 +834,14 @@ export function SwarmBoardView({
                       {activeBoard.threads.map((group) => (
                         <div
                           key={group.id}
-                          className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3"
+                          className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3"
                         >
                           <div>
-                            <h3 className="text-xs font-semibold text-foreground">{group.title}</h3>
+                            <h3 className="break-words text-xs font-semibold text-foreground">
+                              {group.title}
+                            </h3>
                             {group.goal ? (
-                              <p className="mt-0.5 text-2xs leading-relaxed text-muted-foreground">
+                              <p className="mt-0.5 break-words text-2xs leading-relaxed text-muted-foreground">
                                 {group.goal}
                               </p>
                             ) : null}
@@ -783,7 +853,7 @@ export function SwarmBoardView({
                                 return (
                                   <li
                                     key={taskId}
-                                    className="text-2xs leading-snug text-foreground"
+                                    className="break-words text-2xs leading-snug text-foreground"
                                   >
                                     <span className="font-mono font-medium text-primary">
                                       {taskId}
@@ -800,13 +870,16 @@ export function SwarmBoardView({
                       ))}
 
                       {ungroupedTasks.length > 0 ? (
-                        <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3">
+                        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3">
                           <h3 className="text-xs font-semibold text-foreground">
                             {t("Ungrouped tasks")}
                           </h3>
                           <ul className="flex flex-col gap-1">
                             {ungroupedTasks.map((task) => (
-                              <li key={task.id} className="text-2xs leading-snug text-foreground">
+                              <li
+                                key={task.id}
+                                className="break-words text-2xs leading-snug text-foreground"
+                              >
                                 <span className="font-mono font-medium text-primary">
                                   {task.id}
                                 </span>
@@ -857,7 +930,7 @@ export function SwarmBoardView({
                         <div
                           key={member.name}
                           className={cn(
-                            "flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/60 px-3 py-2.5",
+                            "flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-card/60 px-3 py-2.5",
                             member.killed && "opacity-70",
                           )}
                         >
@@ -902,7 +975,7 @@ export function SwarmBoardView({
                 {/* Live message stream */}
                 <section className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
                       <MessageSquareTextIcon className="size-3.5" />
                       <span>{t("Live message stream")}</span>
                       <Badge size="sm" variant="secondary">
@@ -914,7 +987,7 @@ export function SwarmBoardView({
                         </span>
                       ) : null}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex w-full items-center gap-2 sm:w-auto">
                       <Input
                         size="compact"
                         type="search"
@@ -922,7 +995,7 @@ export function SwarmBoardView({
                         onChange={(event) => setMessageFilter(event.target.value)}
                         placeholder={t("Filter messages placeholder")}
                         aria-label={t("Filter messages placeholder")}
-                        className="w-48 sm:w-56"
+                        className="min-w-0 flex-1 sm:w-56 sm:flex-none"
                       />
                       <Button
                         size="xs"
@@ -951,7 +1024,7 @@ export function SwarmBoardView({
                         return (
                           <li
                             key={messageKey}
-                            className="rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
+                            className="min-w-0 rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
                           >
                             <div className="flex flex-wrap items-center gap-1.5 text-2xs">
                               <span className="font-mono font-semibold text-muted-foreground tabular-nums">
@@ -974,14 +1047,14 @@ export function SwarmBoardView({
                                 </span>
                               ) : null}
                             </div>
-                            <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
+                            <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
                               {displayText}
                             </p>
                             {isLong ? (
                               <button
                                 type="button"
                                 onClick={() => toggleMessageExpanded(messageKey)}
-                                className="mt-1 inline-flex cursor-pointer items-center gap-0.5 text-2xs font-medium text-primary hover:underline"
+                                className="mt-1 inline-flex min-h-0 min-w-0 cursor-pointer items-center gap-0.5 py-1 text-2xs font-medium text-primary hover:underline"
                               >
                                 {expanded ? (
                                   <>

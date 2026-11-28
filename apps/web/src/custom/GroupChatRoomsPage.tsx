@@ -510,7 +510,9 @@ export function GroupChatRoomsPage() {
     reportFailure: false,
   });
 
-  const [showParticipantsPanel, setShowParticipantsPanel] = useState(true);
+  const [showParticipantsPanel, setShowParticipantsPanel] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [roomPendingDelete, setRoomPendingDelete] = useState<GroupChatRoom | null>(null);
@@ -1187,21 +1189,27 @@ export function GroupChatRoomsPage() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* Page header */}
-        <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <WorkspacePageHeader
+          electron={isElectron}
+          showQuota={false}
+          className="gap-2 border-b sm:gap-3"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
             <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
               <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-primary" />
               <span className="truncate">{t("Group chat rooms")}</span>
             </h1>
             {activeRoom ? (
-              <Badge size="sm" variant={isActiveRoomRunning ? "info" : "secondary"}>
-                {t("Round counter", {
-                  current: isActiveRoomRunning
-                    ? Math.max(1, currentRound)
-                    : Math.min(effectiveMaxRounds, currentRound),
-                  max: effectiveMaxRounds,
-                })}
-              </Badge>
+              <span className="hidden shrink-0 sm:inline-flex">
+                <Badge size="sm" variant={isActiveRoomRunning ? "info" : "secondary"}>
+                  {t("Round counter", {
+                    current: isActiveRoomRunning
+                      ? Math.max(1, currentRound)
+                      : Math.min(effectiveMaxRounds, currentRound),
+                    max: effectiveMaxRounds,
+                  })}
+                </Badge>
+              </span>
             ) : null}
           </div>
 
@@ -1229,13 +1237,13 @@ export function GroupChatRoomsPage() {
         </WorkspacePageHeader>
 
         {/* Main 2-column body */}
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
           {/* Left rooms list */}
           <aside
             aria-label={t("Rooms sidebar title")}
-            className="flex shrink-0 flex-col border-b border-border/70 bg-card/45 md:w-64 md:border-r md:border-b-0"
+            className="flex min-w-0 shrink-0 flex-col border-b border-border/70 bg-card/45 md:w-64 md:border-r md:border-b-0"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
               <span className="text-xs font-semibold text-foreground">
                 {t("Rooms sidebar title")}
               </span>
@@ -1246,14 +1254,14 @@ export function GroupChatRoomsPage() {
             </div>
 
             {roomsState.rooms.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
+              <div className="flex flex-col items-center gap-2 px-4 py-4 text-center md:py-6">
                 <p className="text-xs font-medium text-foreground">{t("No rooms yet")}</p>
                 <p className="text-2xs leading-relaxed text-muted-foreground">
                   {t("No rooms hint")}
                 </p>
               </div>
             ) : (
-              <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto p-2 md:max-h-none md:flex-1">
+              <ul className="flex flex-row gap-1.5 overflow-x-auto p-2 [-webkit-overflow-scrolling:touch] md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto">
                 {roomsState.rooms.map((room) => {
                   const selected = activeRoom?.id === room.id;
                   const isRenaming = renamingRoomId === room.id;
@@ -1262,7 +1270,7 @@ export function GroupChatRoomsPage() {
                     <li
                       key={room.id}
                       className={cn(
-                        "group flex items-start gap-1 rounded-lg border px-2 py-2 transition-colors",
+                        "group flex min-w-48 max-w-60 shrink-0 items-start gap-1 rounded-lg border px-2 py-2 transition-colors md:w-full md:min-w-0 md:max-w-none",
                         selected
                           ? "border-border bg-accent/70 text-foreground"
                           : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
@@ -1384,16 +1392,28 @@ export function GroupChatRoomsPage() {
               </Button>
             </div>
           ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {/* Room toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-4 py-2.5">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="max-w-48 truncate text-sm font-semibold text-foreground">
-                    {activeRoom.name}
-                  </span>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/35 px-3 py-2 sm:px-4 sm:py-2.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="max-w-44 truncate text-sm font-semibold text-foreground sm:max-w-48">
+                      {activeRoom.name}
+                    </span>
+                    <span className="inline-flex shrink-0 sm:hidden">
+                      <Badge size="sm" variant={isActiveRoomRunning ? "info" : "secondary"}>
+                        {t("Round counter", {
+                          current: isActiveRoomRunning
+                            ? Math.max(1, currentRound)
+                            : Math.min(effectiveMaxRounds, currentRound),
+                          max: effectiveMaxRounds,
+                        })}
+                      </Badge>
+                    </span>
+                  </div>
 
                   {/* Project selector */}
-                  <div className="w-44">
+                  <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
                     <Select
                       value={activeRoom.projectKey}
                       onValueChange={(value) => {
@@ -1404,7 +1424,11 @@ export function GroupChatRoomsPage() {
                       }}
                       disabled={isActiveRoomRunning || liveProjects.length === 0}
                     >
-                      <SelectTrigger size="compact" aria-label={t("Room project")}>
+                      <SelectTrigger
+                        size="compact"
+                        className="w-full min-w-0"
+                        aria-label={t("Room project")}
+                      >
                         <SelectValue>
                           {activeProject ? activeProject.title : t("Select project")}
                         </SelectValue>
@@ -1426,7 +1450,7 @@ export function GroupChatRoomsPage() {
                   <div
                     role="group"
                     aria-label={t("Mode parallel")}
-                    className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border/70 bg-background/80 p-0.5"
                   >
                     {(["parallel", "turn-based"] as readonly GroupRoomMode[]).map((mode) => {
                       const active = activeRoom.mode === mode;
@@ -1444,7 +1468,7 @@ export function GroupChatRoomsPage() {
                               disabled={isActiveRoomRunning}
                               onClick={() => updateGroupRoom(activeRoom.id, { mode })}
                               className={cn(
-                                "cursor-pointer rounded-md px-2 py-1 text-2xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60",
+                                "min-h-7 min-w-0 cursor-pointer rounded-md px-2 py-1 text-2xs font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60 sm:min-h-0",
                                 active
                                   ? "bg-accent text-foreground"
                                   : "text-muted-foreground hover:text-foreground",
@@ -1459,9 +1483,11 @@ export function GroupChatRoomsPage() {
                   </div>
 
                   {/* Round budget selector (1-6, default 2) */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-2xs text-muted-foreground">{t("Round budget")}</span>
-                    <div className="w-24">
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="text-2xs whitespace-nowrap text-muted-foreground">
+                      {t("Round budget")}
+                    </span>
+                    <div className="w-24 shrink-0">
                       <Select
                         value={String(effectiveMaxRounds)}
                         onValueChange={(value) => {
@@ -1476,7 +1502,11 @@ export function GroupChatRoomsPage() {
                         }}
                         disabled={isActiveRoomRunning}
                       >
-                        <SelectTrigger size="compact" aria-label={t("Round budget")}>
+                        <SelectTrigger
+                          size="compact"
+                          className="w-full min-w-0"
+                          aria-label={t("Round budget")}
+                        >
                           <SelectValue>
                             {t("{count} rounds", { count: effectiveMaxRounds })}
                           </SelectValue>
@@ -1525,17 +1555,17 @@ export function GroupChatRoomsPage() {
 
               {/* Environment health notice */}
               {activeProject === null ? (
-                <div className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-warning-foreground">
+                <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-foreground sm:px-4">
                   <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
                   <span>{t("Room project required")}</span>
                 </div>
               ) : !activeEnvironmentOnline ? (
-                <div className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-warning-foreground">
+                <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-foreground sm:px-4">
                   <WifiOffIcon aria-hidden className="size-3.5 shrink-0" />
                   <span>{t("Room environment offline")}</span>
                 </div>
               ) : !activeEnvironmentOperable ? (
-                <div className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-warning-foreground">
+                <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-foreground sm:px-4">
                   <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
                   <span>{t("Room no operate scope")}</span>
                 </div>
@@ -1545,9 +1575,9 @@ export function GroupChatRoomsPage() {
               {showParticipantsPanel ? (
                 <section
                   aria-label={t("Participants panel")}
-                  className="flex flex-col gap-3 border-b border-border/60 bg-card/30 px-4 py-3"
+                  className="flex max-h-[45dvh] shrink-0 flex-col gap-3 overflow-y-auto border-b border-border/60 bg-card/30 px-3 py-2.5 sm:px-4 sm:py-3 md:max-h-none md:overflow-visible"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-semibold text-foreground">
                         {t("Participants panel")}
@@ -1575,7 +1605,7 @@ export function GroupChatRoomsPage() {
                         return (
                           <div
                             key={member.id}
-                            className="flex flex-col justify-between gap-2 rounded-lg border border-border/60 bg-background/85 p-2.5"
+                            className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-border/60 bg-background/85 p-2.5"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex min-w-0 items-center gap-2">
@@ -1720,7 +1750,7 @@ export function GroupChatRoomsPage() {
                       ) : (
                         <>
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                            <div>
+                            <div className="min-w-0">
                               <Select
                                 value={effectiveSelectedModelKey}
                                 onValueChange={(value) => {
@@ -1728,7 +1758,11 @@ export function GroupChatRoomsPage() {
                                 }}
                                 disabled={isActiveRoomRunning}
                               >
-                                <SelectTrigger size="compact" aria-label={t("Select model")}>
+                                <SelectTrigger
+                                  size="compact"
+                                  className="w-full min-w-0"
+                                  aria-label={t("Select model")}
+                                >
                                   <SelectValue>
                                     {modelCatalog.find(
                                       (option) => option.key === effectiveSelectedModelKey,
@@ -1808,7 +1842,7 @@ export function GroupChatRoomsPage() {
               ) : null}
 
               {/* Unified room message timeline */}
-              <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-4">
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-3 sm:px-4 sm:py-4">
                 {activeRoom.messages.length === 0 ? (
                   <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-12 text-center">
                     <h3 className="text-sm font-semibold text-foreground">
@@ -1826,10 +1860,10 @@ export function GroupChatRoomsPage() {
                           <div
                             key={message.id}
                             role="status"
-                            className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground"
+                            className="mx-auto inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1 text-center text-2xs text-muted-foreground"
                           >
                             <ShieldAlertIcon aria-hidden className="size-3 shrink-0" />
-                            <span>{message.text}</span>
+                            <span className="break-words">{message.text}</span>
                           </div>
                         );
                       }
@@ -1837,13 +1871,13 @@ export function GroupChatRoomsPage() {
                       if (message.role === "user") {
                         return (
                           <div key={message.id} className="flex justify-end">
-                            <article className="max-w-2xl rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-foreground">
+                            <article className="max-w-[90%] min-w-0 rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-foreground sm:max-w-2xl">
                               <div className="mb-1 flex items-center justify-between gap-3 text-2xs text-muted-foreground">
                                 <span className="font-semibold text-foreground">
                                   {message.authorName || t("You label")}
                                 </span>
                               </div>
-                              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed">
+                              <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed">
                                 {message.text}
                               </p>
                             </article>
@@ -1856,7 +1890,7 @@ export function GroupChatRoomsPage() {
                       return (
                         <article
                           key={message.id}
-                          className="flex flex-col gap-2 rounded-xl border border-border/70 bg-card/85 p-3.5"
+                          className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/85 p-3 sm:p-3.5"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2">
@@ -1893,25 +1927,27 @@ export function GroupChatRoomsPage() {
 
                             {message.threadRef ? (
                               <div className="flex shrink-0 items-center gap-1">
-                                <SharedTooltipTrigger
-                                  label={t("Open in split")}
-                                  render={
-                                    <Button
-                                      size="icon-xs"
-                                      variant="ghost-muted"
-                                      aria-label={t("Open in split")}
-                                      onClick={() =>
-                                        openThreadSplit(
-                                          message.threadRef!.environmentId as EnvironmentId,
-                                          message.threadRef!.threadId as ThreadId,
-                                          `[${activeRoom.name}] ${message.authorName}`,
-                                        )
-                                      }
-                                    >
-                                      <Columns2Icon aria-hidden />
-                                    </Button>
-                                  }
-                                />
+                                <span className="hidden md:inline-flex">
+                                  <SharedTooltipTrigger
+                                    label={t("Open in split")}
+                                    render={
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost-muted"
+                                        aria-label={t("Open in split")}
+                                        onClick={() =>
+                                          openThreadSplit(
+                                            message.threadRef!.environmentId as EnvironmentId,
+                                            message.threadRef!.threadId as ThreadId,
+                                            `[${activeRoom.name}] ${message.authorName}`,
+                                          )
+                                        }
+                                      >
+                                        <Columns2Icon aria-hidden />
+                                      </Button>
+                                    }
+                                  />
+                                </span>
                                 <Button
                                   size="xs"
                                   variant="ghost"
@@ -1930,7 +1966,7 @@ export function GroupChatRoomsPage() {
                           </div>
 
                           {displayedText.length > 0 ? (
-                            <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
+                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
                               {displayedText}
                             </p>
                           ) : message.status === "streaming" || message.status === "pending" ? (
@@ -1938,7 +1974,7 @@ export function GroupChatRoomsPage() {
                           ) : null}
 
                           {message.error ? (
-                            <p className="rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
+                            <p className="break-words rounded-md border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-destructive">
                               {message.error}
                             </p>
                           ) : null}
@@ -1952,65 +1988,69 @@ export function GroupChatRoomsPage() {
               <Separator />
 
               {/* Room composer footer */}
-              <div className="flex flex-col gap-2 bg-card/40 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-2xs text-muted-foreground">
-                    {t("Mention quick insert")}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isActiveRoomRunning}
-                    onClick={() => handleInsertMention("all")}
-                    className="cursor-pointer rounded-md border border-border/70 bg-background/80 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-60"
-                  >
-                    {t("Mention all")}
-                  </button>
-                  {activeRoom.participants.map((member) => (
+              <div className="shrink-0 bg-card/40 pb-safe sm:pb-0">
+                <div className="flex flex-col gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
+                    <span className="shrink-0 whitespace-nowrap text-2xs text-muted-foreground">
+                      {t("Mention quick insert")}
+                    </span>
                     <button
-                      key={member.id}
                       type="button"
                       disabled={isActiveRoomRunning}
-                      onClick={() => handleInsertMention(member.handle)}
-                      className="cursor-pointer rounded-md border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60"
+                      onClick={() => handleInsertMention("all")}
+                      className="min-h-7 min-w-0 shrink-0 cursor-pointer rounded-md border border-border/70 bg-background/80 px-2 py-0.5 text-2xs font-medium whitespace-nowrap text-foreground transition-colors hover:bg-accent disabled:opacity-60 sm:min-h-0"
                     >
-                      @{member.handle}
+                      {t("Mention all")}
                     </button>
-                  ))}
-                </div>
-
-                <div className="flex items-end gap-2">
-                  <div className="min-w-0 flex-1">
-                    <Textarea
-                      size="sm"
-                      rows={2}
-                      value={composerText}
-                      disabled={isActiveRoomRunning}
-                      onChange={(event) => setComposerText(event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-                          event.preventDefault();
-                          void handleSendRoomMessage();
-                        }
-                      }}
-                      placeholder={t("Room input placeholder")}
-                      aria-label={t("Room input placeholder")}
-                    />
+                    {activeRoom.participants.map((member) => (
+                      <button
+                        key={member.id}
+                        type="button"
+                        disabled={isActiveRoomRunning}
+                        onClick={() => handleInsertMention(member.handle)}
+                        className="min-h-7 min-w-0 shrink-0 cursor-pointer rounded-md border border-border/70 bg-background/80 px-2 py-0.5 font-mono text-2xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60 sm:min-h-0"
+                      >
+                        @{member.handle}
+                      </button>
+                    ))}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="default"
-                    disabled={
-                      isActiveRoomRunning ||
-                      composerText.trim().length === 0 ||
-                      activeRoom.participants.length === 0 ||
-                      !activeEnvironmentOnline ||
-                      !activeEnvironmentOperable
-                    }
-                    onClick={() => void handleSendRoomMessage()}
-                  >
-                    <SendIcon aria-hidden />
-                    <span>{isActiveRoomRunning ? t("Discussion running") : t("Send message")}</span>
-                  </Button>
+
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-0 flex-1">
+                      <Textarea
+                        size="sm"
+                        rows={2}
+                        value={composerText}
+                        disabled={isActiveRoomRunning}
+                        onChange={(event) => setComposerText(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                            event.preventDefault();
+                            void handleSendRoomMessage();
+                          }
+                        }}
+                        placeholder={t("Room input placeholder")}
+                        aria-label={t("Room input placeholder")}
+                      />
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={
+                        isActiveRoomRunning ||
+                        composerText.trim().length === 0 ||
+                        activeRoom.participants.length === 0 ||
+                        !activeEnvironmentOnline ||
+                        !activeEnvironmentOperable
+                      }
+                      onClick={() => void handleSendRoomMessage()}
+                    >
+                      <SendIcon aria-hidden />
+                      <span>
+                        {isActiveRoomRunning ? t("Discussion running") : t("Send message")}
+                      </span>
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>

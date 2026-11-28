@@ -1,5 +1,10 @@
 import { msg, T, Var } from "gt-react";
 
+import {
+  isMobileWakeupEnvironment,
+  MOBILE_RESUME_TOAST_SUPPRESSION_MS,
+  subscribeWebLifecycleWakeups,
+} from "../connection/mobileWakeups";
 import { m } from "../i18n/messages";
 import { type SlowRpcAckRequest, subscribeSlowRpcAckRequests } from "../rpc/requestLatencyState";
 import { toastManager } from "./ui/toast";
@@ -40,10 +45,22 @@ function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRe
 
 /** One warning toast that tracks the set of slow requests while any are outstanding. */
 export function startSlowRpcRequestToasts(): () => void {
+  const mobile = isMobileWakeupEnvironment();
   let toastId: ReturnType<typeof toastManager.add> | null = null;
+  let latestRequests: ReadonlyArray<SlowRpcAckRequest> = [];
+  let suppressUntilMs = 0;
+  let releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const unsubscribe = subscribeSlowRpcAckRequests((slowRequests) => {
-    if (slowRequests.length === 0) {
+  const clearReleaseTimer = () => {
+    if (releaseTimer !== null) {
+      clearTimeout(releaseTimer);
+      releaseTimer = null;
+    }
+  };
+
+  const syncToast = () => {
+    if (latestRequests.length === 0) {
+      clearReleaseTimer();
       if (toastId !== null) {
         toastManager.close(toastId);
         toastId = null;
@@ -51,13 +68,32 @@ export function startSlowRpcRequestToasts(): () => void {
       return;
     }
 
+    if (mobile && toastId === null) {
+      // Overdue timers fire immediately when iOS unfreezes a background tab; wait for the
+      // fast silent-socket reconnect window to settle dead-socket RPCs before warning.
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        clearReleaseTimer();
+        return;
+      }
+      const remainingMs = suppressUntilMs - Date.now();
+      if (remainingMs > 0) {
+        if (releaseTimer === null) {
+          releaseTimer = setTimeout(() => {
+            releaseTimer = null;
+            syncToast();
+          }, remainingMs);
+        }
+        return;
+      }
+    }
+
     const nextToast = {
       data: {
-        expandableContent: <SlowRequestDetails requests={slowRequests} />,
+        expandableContent: <SlowRequestDetails requests={latestRequests} />,
         expandableDescriptionTrigger: true,
         expandableLabels: { collapse: m(msg("Hide requests")), expand: m(msg("Show requests")) },
       },
-      description: describeSlowRequests(slowRequests),
+      description: describeSlowRequests(latestRequests),
       timeout: 0,
       title: m(msg("Some requests are slow")),
       type: "warning" as const,
@@ -68,10 +104,28 @@ export function startSlowRpcRequestToasts(): () => void {
     } else {
       toastManager.update(toastId, nextToast);
     }
+  };
+
+  const unsubscribeLifecycle = mobile
+    ? subscribeWebLifecycleWakeups(
+        () => {
+          suppressUntilMs = Date.now() + MOBILE_RESUME_TOAST_SUPPRESSION_MS;
+          clearReleaseTimer();
+          syncToast();
+        },
+        { mobile: true },
+      )
+    : () => {};
+
+  const unsubscribe = subscribeSlowRpcAckRequests((slowRequests) => {
+    latestRequests = slowRequests;
+    syncToast();
   });
 
   return () => {
     unsubscribe();
+    unsubscribeLifecycle();
+    clearReleaseTimer();
     if (toastId !== null) toastManager.close(toastId);
   };
 }

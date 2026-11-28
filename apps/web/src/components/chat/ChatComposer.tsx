@@ -3819,21 +3819,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
-      <PixelPetStage
-        overlayHost={props.petStageHost}
-        provider={selectedProvider}
-        model={selectedModel}
-        instanceId={selectedInstanceId}
-        phase={phase}
-        activeThread={activeThread}
-        pendingApprovalCount={pendingApprovals.length}
-        pendingUserInputCount={pendingUserInputs.length}
-        isSendBusy={isSendBusy}
-        threadKey={composerDraftTargetKey}
-        obscured={
-          composerSuggestionsVisible || isStashMenuOpen || hiddenThread || isComposerCollapsedMobile
-        }
-      />
+      {!(isMobileViewport && routeKind === "server") ? (
+        <PixelPetStage
+          overlayHost={props.petStageHost}
+          provider={selectedProvider}
+          model={selectedModel}
+          instanceId={selectedInstanceId}
+          phase={phase}
+          activeThread={activeThread}
+          pendingApprovalCount={pendingApprovals.length}
+          pendingUserInputCount={pendingUserInputs.length}
+          isSendBusy={isSendBusy}
+          threadKey={composerDraftTargetKey}
+          obscured={
+            composerSuggestionsVisible ||
+            isStashMenuOpen ||
+            hiddenThread ||
+            isComposerCollapsedMobile
+          }
+        />
+      ) : null}
       {activeThreadId ? (
         <InboxStrip
           threadRef={routeThreadRef}
@@ -3998,8 +4003,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               }}
               data-chat-composer-body="true"
               className={cn(
-                "relative px-4 pb-2",
-                "pt-3.5 sm:pt-4",
+                "relative px-3.5 pt-2.5 pb-1.5 sm:px-4 sm:pt-4 sm:pb-2",
                 isComposerCollapsedMobile && "hidden",
               )}
             >
@@ -4231,7 +4235,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton && !dictationTakesFooter ? (
-                  <div data-composer-attach-slot="true" className="shrink-0">
+                  <div data-composer-attach-slot="true" className="flex shrink-0 items-center">
                     {composerAttachButton}
                   </div>
                 ) : null}
@@ -4249,7 +4253,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1.5"
+                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 sm:gap-1.5"
                 >
                   <div
                     ref={attachExpandedComposerControls}

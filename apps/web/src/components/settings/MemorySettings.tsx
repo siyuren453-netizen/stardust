@@ -60,11 +60,11 @@ function MemoryEditor({
         onChange={(event) => setText(event.target.value)}
       />
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex min-w-0 max-w-full items-center gap-2 text-sm">
           {uiText("Scope")}
           <select
             aria-label={uiText("Memory scope")}
-            className="rounded-md border bg-background px-2 py-1"
+            className="min-w-0 max-w-full rounded-md border bg-background px-2 py-1"
             value={scopeId}
             onChange={(event) => setScopeId(event.target.value)}
           >
@@ -157,7 +157,7 @@ function MemoryEnvironment({
               : uiText("Agent proposal · {threadId}", { threadId: entry.source.threadId })}{" "}
             · {new Date(entry.updatedAt).toLocaleString()}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {pending ? (
               <Button
                 size="xs"

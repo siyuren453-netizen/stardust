@@ -64,6 +64,7 @@ import {
 import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
+import { subscribeWebLifecycleWakeups } from "./mobileWakeups";
 import { m } from "../i18n/messages";
 
 let nextObservedRpcRequestId = 0;
@@ -82,14 +83,25 @@ const layerConnectivity = Connectivity.layer({
       Effect.sync(() => {
         const online = () => Queue.offerUnsafe(queue, "online");
         const offline = () => Queue.offerUnsafe(queue, "offline");
+        // iOS Safari / PWA can miss an online event while suspended; re-sync on resume.
+        const resync = () => Queue.offerUnsafe(queue, currentNetworkStatus());
+        const onVisibilityChange = () => {
+          if (document.visibilityState === "visible") {
+            resync();
+          }
+        };
         window.addEventListener("online", online);
         window.addEventListener("offline", offline);
-        return { online, offline };
+        window.addEventListener("pageshow", resync);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        return { online, offline, resync, onVisibilityChange };
       }),
-      ({ online, offline }) =>
+      ({ online, offline, resync, onVisibilityChange }) =>
         Effect.sync(() => {
           window.removeEventListener("online", online);
           window.removeEventListener("offline", offline);
+          window.removeEventListener("pageshow", resync);
+          document.removeEventListener("visibilitychange", onVisibilityChange);
         }),
     ).pipe(Effect.asVoid),
   ),
@@ -128,39 +140,14 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
 const layerWakeups = Wakeups.layer({
   changes: Stream.mergeAll(
     [
-      Stream.callback<"application-active">((queue) =>
+      Stream.callback<Wakeups.ConnectionWakeup>((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
-            const listener = () => {
-              if (document.visibilityState === "visible") {
-                Queue.offerUnsafe(queue, "application-active");
-              }
-            };
-            document.addEventListener("visibilitychange", listener);
-            return listener;
-          }),
-          (listener) =>
-            Effect.sync(() => {
-              document.removeEventListener("visibilitychange", listener);
+          Effect.sync(() =>
+            subscribeWebLifecycleWakeups((wakeup) => {
+              Queue.offerUnsafe(queue, wakeup);
             }),
-        ).pipe(Effect.asVoid),
-      ),
-      // A window left visible beside another app never fires visibilitychange when refocused.
-      Stream.callback<"application-focused">((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const listener = () => {
-              if (document.visibilityState === "visible") {
-                Queue.offerUnsafe(queue, "application-focused");
-              }
-            };
-            window.addEventListener("focus", listener);
-            return listener;
-          }),
-          (listener) =>
-            Effect.sync(() => {
-              window.removeEventListener("focus", listener);
-            }),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
         ).pipe(Effect.asVoid),
       ),
       managedRelayAccountChanges(appAtomRegistry).pipe(

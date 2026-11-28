@@ -343,6 +343,7 @@ export function MarkdownCodeBlock({
       actions={
         <span
           className="flex items-center gap-0.5"
+          data-codeblock-actions=""
           role="toolbar"
           aria-label={gt("Code block actions")}
         >

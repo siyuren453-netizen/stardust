@@ -710,4 +710,57 @@ describe("GET /api/custom/swarm-boards", () => {
     expect(isolated.boards.map((board) => board.swarmId)).toEqual(["swarm-provider"]);
     expect(isolated.boards[0]?.nativeAvailable).toBe(false);
   });
+
+  it("normalizes RUNNING members parked in swarm_wait (wake_mode=mentions/all) to WAITING", async () => {
+    const stateDir = await makeTempDir("swarm-wake-mode-");
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-wake",
+      swarmJson: JSON.stringify({ swarm_id: "swarm-wake", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "Wake Mode Test",
+        members: {
+          coordinator: {
+            role: "coordinator",
+            phase: "RUNNING",
+            wake_mode: "working",
+            killed: false,
+            last_read_seq: 3,
+          },
+          "worker-busy": {
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "working",
+            killed: false,
+            last_read_seq: 3,
+          },
+          "worker-parked": {
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            killed: false,
+            last_read_seq: 3,
+          },
+          "worker-hunting": {
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "all",
+            killed: false,
+            last_read_seq: 2,
+          },
+        },
+      }),
+    });
+
+    const result = await scanSwarmBoards([stateDir]);
+    expect(result.boards).toHaveLength(1);
+    const board = result.boards[0]!;
+    const byName = new Map(board.members.map((member) => [member.name, member]));
+    expect(byName.get("coordinator")?.phase).toBe("RUNNING");
+    expect(byName.get("worker-busy")?.phase).toBe("RUNNING");
+    expect(byName.get("worker-parked")?.phase).toBe("WAITING");
+    expect(byName.get("worker-hunting")?.phase).toBe("WAITING");
+    expect(board.counts.runningMembers).toBe(2);
+    expect(board.counts.waitingMembers).toBe(2);
+  });
 });

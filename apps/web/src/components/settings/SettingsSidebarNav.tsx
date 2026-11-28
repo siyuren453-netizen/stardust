@@ -350,9 +350,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       {...navArea}
       role="navigation"
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground max-md:w-14 max-md:pb-safe",
         compactSearchOpen &&
-          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-10 max-md:w-full",
+          "max-md:absolute max-md:inset-y-0 max-md:start-0 max-md:z-30 max-md:w-full",
       )}
     >
       <SidebarContent className="overflow-x-hidden">
@@ -498,7 +498,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                           type="button"
                           aria-expanded={moreExpanded}
                           onClick={() => setMoreToggle({ path: activePath, open: !moreExpanded })}
-                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                          className={cn(
+                            "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                            !compactSearchOpen && "max-md:justify-center",
+                          )}
                         >
                           {moreExpanded ? (
                             <ChevronDownIcon className="size-3.5 shrink-0" />

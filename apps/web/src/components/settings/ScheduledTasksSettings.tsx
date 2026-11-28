@@ -1450,7 +1450,7 @@ function ScheduledTaskDestination({
             <span className="min-w-0 flex-1 truncate text-left">{currentLabel}</span>
             <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
           </ComboboxTrigger>
-          <ComboboxPopup align="start" side="bottom" className="w-80">
+          <ComboboxPopup align="start" side="bottom" className="w-[min(20rem,calc(100vw-1.5rem))]">
             <ComboboxSearchInput
               aria-label={gt("Search threads")}
               placeholder={gt("Search all threads...")}

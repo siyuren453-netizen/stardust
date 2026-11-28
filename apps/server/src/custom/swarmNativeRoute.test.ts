@@ -362,4 +362,10 @@ describe("/api/custom/swarm-native", () => {
     expect(pid).toBeGreaterThan(0);
     expect(() => process.kill(pid, 0)).toThrow();
   });
+
+  it("strips X-Sidecar-Background-Poll in preload fetch shim to avoid opaque-origin CORS preflights", () => {
+    const preload = buildNativePreloadJs(swarmNativeBasePath("0123456789abcdef"));
+    expect(preload).toContain("x-sidecar-background-poll");
+    expect(preload).toContain("stripPreflightHeaders");
+  });
 });

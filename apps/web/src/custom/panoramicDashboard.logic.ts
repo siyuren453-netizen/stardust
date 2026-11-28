@@ -80,6 +80,36 @@ export interface PanoramicHoverChain {
   readonly activeEdgeIds: ReadonlySet<string>;
 }
 
+export interface PanoramicExternalSubagentStatus {
+  readonly childThreadId: string;
+  readonly parentThreadId?: string | null | undefined;
+  readonly status: string;
+  readonly title?: string | null | undefined;
+  readonly role?: string | null | undefined;
+  readonly updatedAt?: string | null | undefined;
+}
+
+export interface PanoramicSwarmMemberStatus {
+  readonly swarmId: string;
+  readonly swarmTitle?: string | undefined;
+  readonly name: string;
+  readonly conversationId?: string | null | undefined;
+  readonly role: string;
+  readonly model?: string | null | undefined;
+  readonly phase: string;
+  readonly killed: boolean;
+  readonly updatedAt?: string | undefined;
+}
+
+export interface PanoramicSubagentSummary {
+  readonly total: number;
+  readonly running: number;
+  readonly waiting: number;
+  readonly needsYou: number;
+  readonly error: number;
+  readonly done: number;
+}
+
 export interface PanoramicSessionChildItem<
   T extends PanoramicThreadInput = EnvironmentThreadShell,
 > {
@@ -89,6 +119,7 @@ export interface PanoramicSessionChildItem<
   readonly status: PanoramicThreadStatus;
   readonly bucket: PanoramicBucket;
   readonly kind: "subagent" | "child_session";
+  readonly modelLabel?: string | null | undefined;
   readonly updatedAtMs: number;
 }
 
@@ -107,6 +138,7 @@ export interface PanoramicSessionItem<T extends PanoramicThreadInput = Environme
   readonly updatedAt: string;
   readonly effectiveUpdatedAtMs: number;
   readonly subagents: readonly PanoramicSessionChildItem<T>[];
+  readonly subagentSummary: PanoramicSubagentSummary;
 }
 
 export interface PanoramicSessionGroup<T extends PanoramicThreadInput = EnvironmentThreadShell> {
@@ -530,10 +562,136 @@ function defaultAgentIdentity(thread: PanoramicThreadInput): {
   return { id: String(instanceId), label };
 }
 
+function normalizeSubagentHandle(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/^@+/, "").toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function statusFromSwarmMember(member: PanoramicSwarmMemberStatus): PanoramicThreadStatus {
+  const phase = member.phase.trim().toUpperCase();
+  if (member.killed || phase === "KILLED") {
+    return { column: "done", labelKey: "Phase KILLED" };
+  }
+  if (phase === "RUNNING") {
+    return { column: "running", labelKey: "Running" };
+  }
+  if (phase === "WAITING") {
+    return { column: "done", labelKey: "Phase WAITING" };
+  }
+  if (phase === "STOPPED") {
+    return { column: "done", labelKey: "Stopped" };
+  }
+  return { column: "done", labelKey: "Idle" };
+}
+
+function statusFromExternalSubagent(rawStatus: string): PanoramicThreadStatus | null {
+  const status = rawStatus.trim().toLowerCase();
+  if (status === "running") return { column: "running", labelKey: "Running" };
+  if (status === "starting" || status === "pending") {
+    return { column: "running", labelKey: "Starting" };
+  }
+  if (status === "waiting") return { column: "running", labelKey: "Waiting" };
+  if (status === "failed") return { column: "error", labelKey: "Run failed" };
+  if (status === "cancelled" || status === "interrupted") {
+    return { column: "done", labelKey: "Stopped" };
+  }
+  if (status === "completed") return { column: "done", labelKey: "Completed" };
+  return null;
+}
+
+function indexExternalSubagents(
+  items: readonly PanoramicExternalSubagentStatus[] | undefined,
+): ReadonlyMap<string, PanoramicExternalSubagentStatus> {
+  const map = new Map<string, PanoramicExternalSubagentStatus>();
+  for (const item of items ?? []) {
+    if (!item.childThreadId || map.has(item.childThreadId)) continue;
+    map.set(item.childThreadId, item);
+  }
+  return map;
+}
+
+function indexSwarmMembers(
+  items: readonly PanoramicSwarmMemberStatus[] | undefined,
+): ReadonlyMap<string, PanoramicSwarmMemberStatus> {
+  const map = new Map<string, PanoramicSwarmMemberStatus>();
+  for (const member of items ?? []) {
+    const key = normalizeSubagentHandle(member.name);
+    if (!key) continue;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, member);
+      continue;
+    }
+    const existingMs = parseTimestampMs(existing.updatedAt);
+    const nextMs = parseTimestampMs(member.updatedAt);
+    if (nextMs > existingMs) {
+      map.set(key, member);
+    }
+  }
+  return map;
+}
+
+function resolveEnrichedChildStatus(input: {
+  readonly thread: PanoramicThreadInput;
+  readonly ownStatus: PanoramicThreadStatus;
+  readonly parentPendingChildIds: ReadonlySet<string>;
+  readonly externalByChildId: ReadonlyMap<string, PanoramicExternalSubagentStatus>;
+  readonly swarmByName: ReadonlyMap<string, PanoramicSwarmMemberStatus>;
+}): {
+  readonly status: PanoramicThreadStatus;
+  readonly modelLabel: string | null;
+  readonly updatedAtMs: number;
+} {
+  const external = input.externalByChildId.get(String(input.thread.id));
+  const swarmMatch =
+    input.swarmByName.get(normalizeSubagentHandle(input.thread.title) ?? "") ??
+    input.swarmByName.get(normalizeSubagentHandle(external?.title) ?? "");
+  const modelLabel =
+    shortModelName(swarmMatch?.model) ?? shortModelName(input.thread.modelSelection?.model);
+  const externalUpdatedMs = parseTimestampMs(external?.updatedAt);
+  const swarmUpdatedMs = parseTimestampMs(swarmMatch?.updatedAt);
+  const baseUpdatedMs = Math.max(
+    parseTimestampMs(input.thread.updatedAt),
+    parseTimestampMs(input.thread.createdAt),
+  );
+  const updatedAtMs = Math.max(baseUpdatedMs, externalUpdatedMs, swarmUpdatedMs);
+
+  // Preserve attention / error states directly on the thread shell first.
+  if (input.ownStatus.column === "needs_you" || input.ownStatus.column === "error") {
+    return { status: input.ownStatus, modelLabel, updatedAtMs };
+  }
+
+  // If this subagent maps to a Swarm member, its live phase (RUNNING vs WAITING vs KILLED) is authoritative.
+  if (swarmMatch !== undefined) {
+    return { status: statusFromSwarmMember(swarmMatch), modelLabel, updatedAtMs };
+  }
+
+  if (input.ownStatus.column === "running") {
+    return { status: input.ownStatus, modelLabel, updatedAtMs };
+  }
+
+  // Native provider subagent threads often have zero local runs; fall back to orchestration_v2_projection_subagents.
+  if (external !== undefined) {
+    const derived = statusFromExternalSubagent(external.status);
+    if (derived !== null) {
+      return { status: derived, modelLabel, updatedAtMs };
+    }
+  }
+
+  if (input.parentPendingChildIds.has(String(input.thread.id))) {
+    return { status: { column: "running", labelKey: "Running" }, modelLabel, updatedAtMs };
+  }
+
+  return { status: input.ownStatus, modelLabel, updatedAtMs };
+}
+
 export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input: {
   readonly threads: readonly T[];
   readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
   readonly groupRooms?: readonly PanoramicGroupRoomInput[] | undefined;
+  readonly externalSubagentStatuses?: readonly PanoramicExternalSubagentStatus[] | undefined;
+  readonly swarmMembers?: readonly PanoramicSwarmMemberStatus[] | undefined;
   readonly resolveAgent?:
     | ((thread: T) => { readonly id: string; readonly label: string })
     | undefined;
@@ -545,6 +703,8 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
   readonly query?: string | undefined;
   readonly nowMs: number;
 }): SessionsPanoramicResult<T> {
+  const externalByChildId = indexExternalSubagents(input.externalSubagentStatuses);
+  const swarmByName = indexSwarmMembers(input.swarmMembers);
   const includeArchived = input.includeArchived === true;
   const statusFilter: PanoramicBucketFilter = input.statusFilter ?? "all";
   const normalizedQuery = (input.query ?? "").trim().toLowerCase();
@@ -667,33 +827,54 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
 
     let maxUpdatedAtMs = entry.updatedAtMs;
     let runningDesc = 0;
+    let waitingDesc = 0;
     let needsYouDesc = 0;
     let errorDesc = 0;
     let doneDesc = 0;
 
+    const parentPendingChildIds = new Set<string>();
+    for (const task of entry.thread.pendingBackgroundTasks ?? []) {
+      if (task.kind === "subagent" && task.childThreadId) {
+        parentPendingChildIds.add(String(task.childThreadId));
+      }
+    }
+
     const childItems: PanoramicSessionChildItem<T>[] = descendants
       .map((child) => {
-        if (child.updatedAtMs > maxUpdatedAtMs) {
-          maxUpdatedAtMs = child.updatedAtMs;
+        const enriched = resolveEnrichedChildStatus({
+          thread: child.thread,
+          ownStatus: child.ownStatus,
+          parentPendingChildIds,
+          externalByChildId,
+          swarmByName,
+        });
+        if (enriched.updatedAtMs > maxUpdatedAtMs) {
+          maxUpdatedAtMs = enriched.updatedAtMs;
         }
-        if (child.ownStatus.column === "running") runningDesc += 1;
-        else if (child.ownStatus.column === "needs_you") needsYouDesc += 1;
-        else if (child.ownStatus.column === "error") errorDesc += 1;
+        if (enriched.status.column === "running") runningDesc += 1;
+        else if (enriched.status.column === "needs_you") needsYouDesc += 1;
+        else if (enriched.status.column === "error") errorDesc += 1;
+        else if (enriched.status.labelKey === "Phase WAITING") waitingDesc += 1;
         else doneDesc += 1;
         return {
           nodeId: `sub:${child.key}`,
           threadKey: child.key,
           thread: child.thread,
-          status: child.ownStatus,
-          bucket: columnToBucket(child.ownStatus.column),
+          status: enriched.status,
+          bucket: columnToBucket(enriched.status.column),
           kind: resolveChildKind(child.thread),
-          updatedAtMs: child.updatedAtMs,
+          modelLabel: enriched.modelLabel,
+          updatedAtMs: enriched.updatedAtMs,
         };
       })
       .toSorted((left, right) => {
         const rankDiff =
           columnPriorityRank(left.status.column) - columnPriorityRank(right.status.column);
         if (rankDiff !== 0) return rankDiff;
+        const waitingDiff =
+          Number(right.status.labelKey === "Phase WAITING") -
+          Number(left.status.labelKey === "Phase WAITING");
+        if (waitingDiff !== 0) return waitingDiff;
         if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
         return left.thread.id.localeCompare(right.thread.id);
       });
@@ -728,7 +909,7 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
       total: descendants.length,
       running: runningDesc,
       needsYou: needsYouDesc,
-      done: doneDesc,
+      done: doneDesc + waitingDesc,
       error: errorDesc,
     });
 
@@ -747,6 +928,17 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
       updatedAt: entry.thread.updatedAt,
       effectiveUpdatedAtMs: maxUpdatedAtMs,
       subagents: filteredChildren,
+      subagentSummary: {
+        total: filteredChildren.length,
+        running: filteredChildren.filter((child) => child.status.column === "running").length,
+        waiting: filteredChildren.filter((child) => child.status.labelKey === "Phase WAITING")
+          .length,
+        needsYou: filteredChildren.filter((child) => child.status.column === "needs_you").length,
+        error: filteredChildren.filter((child) => child.status.column === "error").length,
+        done: filteredChildren.filter(
+          (child) => child.status.column === "done" && child.status.labelKey !== "Phase WAITING",
+        ).length,
+      },
     });
   }
 
@@ -917,6 +1109,8 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
 export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(input: {
   readonly threads: readonly T[];
   readonly projects: readonly Pick<EnvironmentProject, "environmentId" | "id" | "title">[];
+  readonly externalSubagentStatuses?: readonly PanoramicExternalSubagentStatus[] | undefined;
+  readonly swarmMembers?: readonly PanoramicSwarmMemberStatus[] | undefined;
   readonly timeRange: PanoramicTimeRange;
   readonly includeAssistantChats: boolean;
   readonly includeIdleAssistants: boolean;
@@ -925,6 +1119,8 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
   readonly query?: string | undefined;
   readonly nowMs: number;
 }): AssistantsPanoramicResult<T> {
+  const externalByChildId = indexExternalSubagents(input.externalSubagentStatuses);
+  const swarmByName = indexSwarmMembers(input.swarmMembers);
   const includeArchived = input.includeArchived === true;
   const statusFilter: PanoramicBucketFilter = input.statusFilter ?? "all";
   const normalizedQuery = (input.query ?? "").trim().toLowerCase();
@@ -1038,13 +1234,24 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
     }
 
     const matched: CandidateSession[] = [];
+    const emptyPendingChildIds = new Set<string>();
     for (const item of rawItems) {
-      const status = classifyPanoramicThreadStatus(item.thread, { includeArchived });
-      if (status === null) continue;
-      const updatedAtMs = Math.max(
-        parseTimestampMs(item.thread.updatedAt),
-        parseTimestampMs(item.thread.createdAt),
-      );
+      const ownStatus = classifyPanoramicThreadStatus(item.thread, { includeArchived });
+      if (ownStatus === null) continue;
+      const enriched =
+        item.kind === "delegated_task"
+          ? resolveEnrichedChildStatus({
+              thread: item.thread,
+              ownStatus,
+              parentPendingChildIds: emptyPendingChildIds,
+              externalByChildId,
+              swarmByName,
+            })
+          : null;
+      const status = enriched?.status ?? ownStatus;
+      const updatedAtMs =
+        enriched?.updatedAtMs ??
+        Math.max(parseTimestampMs(item.thread.updatedAt), parseTimestampMs(item.thread.createdAt));
       if (!isWithinTimeRange(updatedAtMs, input.timeRange, input.nowMs)) continue;
 
       const projectKey = `${item.thread.environmentId}:${item.thread.projectId}`;

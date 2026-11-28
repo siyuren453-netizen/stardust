@@ -112,6 +112,20 @@ export function buildNativePreloadJs(basePath: string): string {
     return typeof url === "string" && ROUTED.test(url) ? BASE + url : url;
   }
 
+  function stripPreflightHeaders(options) {
+    if (!options || !options.headers) return options;
+    var headers = new Headers(options.headers);
+    headers.delete("x-sidecar-background-poll");
+    var hasAny = false;
+    headers.forEach(function () { hasAny = true; });
+    if (hasAny) {
+      return Object.assign({}, options, { headers: headers });
+    }
+    var copy = Object.assign({}, options);
+    delete copy.headers;
+    return copy;
+  }
+
   function secureFetch(url, options) {
     var target = route(url);
     if (token && typeof target === "string") {
@@ -119,7 +133,7 @@ export function buildNativePreloadJs(basePath: string): string {
       if (!resolved.searchParams.has("token")) resolved.searchParams.set("token", token);
       target = resolved.toString();
     }
-    return fetch(target, options);
+    return fetch(target, stripPreflightHeaders(options));
   }
 
   function schemeFromBackground() {

@@ -42,7 +42,7 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useIsMobile, useMediaQuery } from "../hooks/useMediaQuery";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -393,6 +393,7 @@ function QuickAddAssistants({
 export function AssistantHubPage() {
   const t = useAssistantText();
   const locale = useAssistantLocale();
+  const isMobile = useIsMobile();
   const singlePane = useMediaQuery("max-lg");
   const navigate = useNavigate();
   const router = useRouter();
@@ -570,7 +571,7 @@ export function AssistantHubPage() {
 
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
-      <WorkspacePageHeader electron={isElectron} className="max-sm:gap-1.5">
+      <WorkspacePageHeader electron={isElectron} showQuota={!isMobile} className="max-sm:gap-1.5">
         {singlePane && selectedRef && (
           <Button
             size="icon-sm"
@@ -612,89 +613,93 @@ export function AssistantHubPage() {
             onClick={() => void navigate({ to: "/bots", search: { ...search, create: true } })}
           >
             <PlusIcon />
-            {t("New assistant")}
+            <span className={selectedRef ? "max-sm:sr-only" : undefined}>{t("New assistant")}</span>
           </Button>
         </div>
       </WorkspacePageHeader>
-      <div className="flex min-h-0 flex-1 border-t border-border/60">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border-t border-border/60">
         <div
           className={cn(
             "min-h-0 w-full shrink-0 overflow-auto bg-muted/15 p-3 dark:bg-muted/10 lg:block lg:w-72 lg:border-r lg:border-border/60 xl:w-[21rem]",
             selectedRef !== null && "hidden",
           )}
         >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
-            <ToggleGroup
-              value={[filter]}
-              onValueChange={([value]) => {
-                const next = ASSISTANT_FILTERS.find((item) => item === value);
-                if (next) setFilter(next);
-              }}
-              aria-label={t("Assistant messages")}
-            >
-              {ASSISTANT_FILTERS.map((item) => (
-                <Toggle key={item} value={item}>
-                  {t(item)}
-                </Toggle>
-              ))}
-            </ToggleGroup>
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              aria-label={t("Search assistants and tasks")}
-              aria-expanded={searching}
-              onClick={() => {
-                setSearching(!searching);
-                if (searching) setQuery("");
-              }}
-            >
-              <SearchIcon />
-            </Button>
-          </div>
-          {searching && (
-            <div className="assistant-hub-enter mb-2.5 motion-reduce:animate-none">
-              <Input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("Search assistants and tasks")}
+          <div className="pb-safe lg:pb-0">
+            <div className="mb-3 flex items-center justify-between gap-1.5">
+              <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <ToggleGroup
+                  value={[filter]}
+                  onValueChange={([value]) => {
+                    const next = ASSISTANT_FILTERS.find((item) => item === value);
+                    if (next) setFilter(next);
+                  }}
+                  aria-label={t("Assistant messages")}
+                >
+                  {ASSISTANT_FILTERS.map((item) => (
+                    <Toggle key={item} value={item}>
+                      {t(item)}
+                    </Toggle>
+                  ))}
+                </ToggleGroup>
+              </div>
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
                 aria-label={t("Search assistants and tasks")}
-              />
+                aria-expanded={searching}
+                onClick={() => {
+                  setSearching(!searching);
+                  if (searching) setQuery("");
+                }}
+              >
+                <SearchIcon />
+              </Button>
             </div>
-          )}
-          <div className="space-y-0.5">
-            {pinned && renderAssistantRow(pinned, 0)}
-            {rows.map((group, index) => renderAssistantRow(group, index + (pinned ? 1 : 0)))}
-            {results.tasks.map(({ thread, assistant }, index) => (
-              <DelegatedTaskRow
-                key={assistantThreadKey(thread)}
-                thread={thread}
-                assistant={assistant}
-                index={index + results.assistants.length}
+            {searching && (
+              <div className="assistant-hub-enter mb-2.5 motion-reduce:animate-none">
+                <Input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t("Search assistants and tasks")}
+                  aria-label={t("Search assistants and tasks")}
+                />
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {pinned && renderAssistantRow(pinned, 0)}
+              {rows.map((group, index) => renderAssistantRow(group, index + (pinned ? 1 : 0)))}
+              {results.tasks.map(({ thread, assistant }, index) => (
+                <DelegatedTaskRow
+                  key={assistantThreadKey(thread)}
+                  thread={thread}
+                  assistant={assistant}
+                  index={index + results.assistants.length}
+                />
+              ))}
+            </div>
+            {showPresets && (
+              <QuickAddAssistants
+                installed={installed}
+                enabled={canCreate && !!defaultModel}
+                creating={creating}
+                onAdd={(preset) => void quickAdd(preset)}
               />
-            ))}
+            )}
+            {filter !== "Assistant" && (
+              <TaskFamilyState
+                roots={taskRoots}
+                empty={filter === "Delegated tasks" && !query.trim() && results.tasks.length === 0}
+              />
+            )}
+            {query.trim() && results.assistants.length === 0 && results.tasks.length === 0 ? (
+              <p className="px-3 py-5 text-sm text-muted-foreground">
+                {t("No matching assistants or tasks")}
+              </p>
+            ) : !showPresets && filter !== "Delegated tasks" && results.assistants.length === 0 ? (
+              <p className="px-3 py-5 text-sm text-muted-foreground">{t("No assistants yet")}</p>
+            ) : null}
           </div>
-          {showPresets && (
-            <QuickAddAssistants
-              installed={installed}
-              enabled={canCreate && !!defaultModel}
-              creating={creating}
-              onAdd={(preset) => void quickAdd(preset)}
-            />
-          )}
-          {filter !== "Assistant" && (
-            <TaskFamilyState
-              roots={taskRoots}
-              empty={filter === "Delegated tasks" && !query.trim() && results.tasks.length === 0}
-            />
-          )}
-          {query.trim() && results.assistants.length === 0 && results.tasks.length === 0 ? (
-            <p className="px-3 py-5 text-sm text-muted-foreground">
-              {t("No matching assistants or tasks")}
-            </p>
-          ) : !showPresets && filter !== "Delegated tasks" && results.assistants.length === 0 ? (
-            <p className="px-3 py-5 text-sm text-muted-foreground">{t("No assistants yet")}</p>
-          ) : null}
         </div>
         <div
           className={cn("min-h-0 min-w-0 flex-1 flex-col", selected ? "flex" : "hidden lg:flex")}

@@ -116,6 +116,7 @@ class PixelPetStageController {
   private bubbleSyncTimer: number | null = null;
   private stageWidth = 560;
   private stageVisible = true;
+  private windowFocused = typeof document !== "undefined" ? document.hasFocus() : true;
   private lastBubble: PetBubbleState | null = null;
   private lastHitboxLayerKey = "";
 
@@ -220,9 +221,17 @@ class PixelPetStageController {
     }
   }
 
+  private isAnimationActive(): boolean {
+    return (
+      this.stageVisible &&
+      this.windowFocused &&
+      (typeof document === "undefined" || !document.hidden)
+    );
+  }
+
   private schedule(forceImmediatePaint: boolean, syncBubbleNow: boolean): void {
     this.stopSchedulers();
-    if (!this.stageVisible || (typeof document !== "undefined" && document.hidden)) {
+    if (!this.isAnimationActive()) {
       return;
     }
 
@@ -238,7 +247,7 @@ class PixelPetStageController {
 
     if (this.engine.needsAnimation(now)) {
       this.intervalId = window.setInterval(() => {
-        if (!this.stageVisible || (typeof document !== "undefined" && document.hidden)) {
+        if (!this.isAnimationActive()) {
           this.stopSchedulers();
           return;
         }
@@ -283,7 +292,17 @@ class PixelPetStageController {
   }
 
   public handleVisibilityChange(): void {
-    if (typeof document !== "undefined" && document.hidden) {
+    if (!this.isAnimationActive()) {
+      this.stopSchedulers();
+    } else {
+      this.schedule(true, true);
+    }
+  }
+
+  public handleFocusChange(focused: boolean): void {
+    if (this.windowFocused === focused) return;
+    this.windowFocused = focused;
+    if (!this.isAnimationActive()) {
       this.stopSchedulers();
     } else {
       this.schedule(true, true);
@@ -482,10 +501,20 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
     const handleVisibilityChange = () => {
       controller.handleVisibilityChange();
     };
+    const handleWindowFocus = () => {
+      controller.handleFocusChange(true);
+    };
+    const handleWindowBlur = () => {
+      controller.handleFocusChange(false);
+    };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("blur", handleWindowBlur);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("blur", handleWindowBlur);
       const activeGesture = gestureRef.current;
       if (activeGesture?.longPressTimer != null) {
         window.clearTimeout(activeGesture.longPressTimer);

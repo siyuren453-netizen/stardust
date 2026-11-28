@@ -110,14 +110,14 @@ export function AssistantConversation({
           ? "error"
           : "idle";
   const header = (
-    <header className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/60 bg-background/80 px-3 py-2 backdrop-blur-sm dark:bg-background/65 sm:px-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+    <header className="flex min-w-0 shrink-0 flex-col gap-2 border-b border-border/60 bg-background/80 px-3 py-2 backdrop-blur-sm dark:bg-background/65 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1.5 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2 sm:flex-wrap sm:gap-2.5">
         <AssistantAvatar preset={preset} seed={assistant.id} mood={activeMood} pokeable />
         <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">{assistant.title}</h2>
         <SharedTooltipTrigger
           label={active.modelSelection.model}
           render={
-            <span className="max-w-44 truncate rounded-full border border-border/60 bg-muted/45 px-2.5 py-0.5 text-2xs font-medium text-muted-foreground" />
+            <span className="max-w-32 shrink-0 truncate rounded-full border border-border/60 bg-muted/45 px-2 py-0.5 text-2xs font-medium text-muted-foreground sm:max-w-44 sm:px-2.5" />
           }
         >
           {formatModelSlugName(active.modelSelection.model)}
@@ -128,7 +128,7 @@ export function AssistantConversation({
           </Badge>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
+      <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:ml-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
         <Button size="xs" variant="ghost-muted" onClick={() => setDialog("materials")}>
           <BookOpenIcon />
           {t("Materials and rules")}
@@ -159,7 +159,11 @@ export function AssistantConversation({
               if (id !== null) onSelect(id);
             }}
           >
-            <SelectTrigger size="compact" aria-label={t("Conversation history")}>
+            <SelectTrigger
+              size="compact"
+              className="w-auto min-w-0 shrink-0"
+              aria-label={t("Conversation history")}
+            >
               <HistoryIcon className="size-3.5" />
               <SelectValue>{t("Conversation history")}</SelectValue>
             </SelectTrigger>
@@ -185,7 +189,7 @@ export function AssistantConversation({
     </header>
   );
   const greeting = (
-    <div className="assistant-hub-enter mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 items-center gap-3.5 rounded-2xl border border-border/55 bg-card/75 px-4 py-3.5 text-sm shadow-2xs sm:w-[calc(100%-2.5rem)] motion-reduce:animate-none">
+    <div className="assistant-hub-enter mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-4xl shrink-0 items-start gap-3 rounded-2xl border border-border/55 bg-card/75 px-3.5 py-3 text-sm shadow-2xs sm:w-[calc(100%-2.5rem)] sm:items-center sm:gap-3.5 sm:px-4 sm:py-3.5 motion-reduce:animate-none">
       <AssistantAvatar preset={preset} seed={assistant.id} size="lg" mood={activeMood} pokeable />
       <div className="min-w-0 space-y-1">
         <div className="font-semibold tracking-tight">{assistant.title}</div>

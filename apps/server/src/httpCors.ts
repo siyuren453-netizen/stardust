@@ -7,6 +7,8 @@ export const browserApiCorsAllowedHeaders = [
   "traceparent",
   "content-type",
   "dpop",
+  "x-sidecar-background-poll",
+  "x-sidecar-token",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
 

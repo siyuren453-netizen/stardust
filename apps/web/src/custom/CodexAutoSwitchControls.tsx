@@ -282,13 +282,14 @@ export function CodexAutoSwitchCapsule({
   if (codexProviders.length < 2) return null;
 
   const active = codexProviders.find(({ instanceId }) => instanceId === activeInstanceId);
+  if (active === undefined) return null;
   const authIssue = codexAccountAuthIssueCopy(active);
-  const activeQuota = active && accountQuota(active, now);
+  const activeQuota = accountQuota(active, now);
   const capsule = codexAutoSwitchCapsuleStatus({
     enabled: settings.codexQuotaPoolEnabled,
-    limits: active?.usageLimits,
-    available: activeQuota?.available ?? false,
-    percent: activeQuota?.percent ?? null,
+    limits: active.usageLimits,
+    available: activeQuota.available,
+    percent: activeQuota.percent,
     authIssue,
     t,
   });

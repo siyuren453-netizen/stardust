@@ -300,7 +300,7 @@ export function ConversationOutlineRail({
     <div
       ref={railRef}
       data-conversation-outline-rail="true"
-      className="pointer-events-none absolute right-3 top-1/2 z-30 -translate-y-1/2"
+      className="pointer-events-none absolute right-3 top-1/2 z-30 hidden -translate-y-1/2 md:block"
     >
       <div
         role="toolbar"

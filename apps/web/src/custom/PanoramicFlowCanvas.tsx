@@ -8,6 +8,7 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   Columns2Icon,
+  ListIcon,
   MessagesSquareIcon,
   MonitorIcon,
   UsersIcon,
@@ -21,6 +22,7 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
+import { useUiText } from "~/i18n/useUiText";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { useOverviewText } from "./i18n/overviewText";
 import {
@@ -38,6 +40,7 @@ import {
   type PanoramicSessionGroup,
   type PanoramicSessionGroupBy,
   type PanoramicSessionItem,
+  type PanoramicSubagentSummary,
   type PanoramicThreadStatus,
   type SessionsPanoramicResult,
 } from "./panoramicDashboard.logic";
@@ -63,6 +66,7 @@ interface MeasuredGraphState {
 }
 
 const SUBAGENT_COLLAPSE_LIMIT = 6;
+const COMPACT_CANVAS_BREAKPOINT_PX = 768;
 
 const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
   width: 0,
@@ -70,18 +74,76 @@ const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
   edges: [],
 };
 
-function statusDotClassName(column: PanoramicColumnId): string {
-  if (column === "running") return "bg-success";
-  if (column === "needs_you") return "bg-warning";
+function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null }): boolean {
+  const [isNarrow, setIsNarrow] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track canvas container width via ResizeObserver so phone viewports and narrow panes render the stacked card layout while wide containers keep the 3-column flow graph.
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const sync = (width: number) => {
+      if (width <= 0) return;
+      const next = width < COMPACT_CANVAS_BREAKPOINT_PX;
+      setIsNarrow((previous) => (previous === next ? previous : next));
+    };
+    sync(element.clientWidth);
+    return observeResize(element, (entries) => {
+      const entry = entries[0];
+      if (entry) sync(entry.contentRect.width);
+    });
+  }, [containerRef]);
+
+  return isNarrow;
+}
+
+function statusDotClassName(
+  column: PanoramicColumnId,
+  labelKey?: PanoramicThreadStatus["labelKey"],
+): string {
+  if (column === "running") return "bg-success animate-pulse";
+  if (column === "needs_you") return "bg-warning animate-pulse";
   if (column === "error") return "bg-destructive";
+  if (labelKey === "Phase WAITING") return "bg-info";
   return "bg-muted-foreground/55";
 }
 
-function statusTextClassName(column: PanoramicColumnId): string {
+function statusTextClassName(
+  column: PanoramicColumnId,
+  labelKey?: PanoramicThreadStatus["labelKey"],
+): string {
   if (column === "running") return "text-success-foreground";
   if (column === "needs_you") return "text-warning-foreground";
   if (column === "error") return "text-destructive-foreground";
+  if (labelKey === "Phase WAITING") return "text-info-foreground";
   return "text-muted-foreground";
+}
+
+function subagentStatusPillClassName(status: PanoramicThreadStatus): string {
+  if (status.column === "running") {
+    return "border-success/35 bg-success/12 text-success-foreground";
+  }
+  if (status.column === "needs_you") {
+    return "border-warning/40 bg-warning/15 text-warning-foreground";
+  }
+  if (status.column === "error") {
+    return "border-destructive/40 bg-destructive/12 text-destructive-foreground";
+  }
+  if (status.labelKey === "Phase WAITING") {
+    return "border-info/35 bg-info/12 text-info-foreground";
+  }
+  return "border-border/60 bg-muted/45 text-muted-foreground";
+}
+
+function subagentSurfaceAccentClassName(
+  status: PanoramicThreadStatus,
+  highlighted: boolean,
+): string {
+  if (highlighted) return "";
+  if (status.column === "running") return "border-success/35 bg-success/5 dark:border-success/30";
+  if (status.column === "needs_you") return "border-warning/40 bg-warning/5";
+  if (status.column === "error") return "border-destructive/40 bg-destructive/5";
+  if (status.labelKey === "Phase WAITING") return "border-info/30 bg-info/5";
+  return "";
 }
 
 function deriveAssistantCardMood(
@@ -115,11 +177,13 @@ function estimateTurns(thread: EnvironmentThreadShell): number | null {
 function useMeasuredFlowEdges(
   stageRef: { current: HTMLDivElement | null },
   edges: readonly PanoramicFlowEdge[],
+  enabled: boolean,
 ): MeasuredGraphState {
   const [measured, setMeasured] = useState<MeasuredGraphState>(EMPTY_MEASURED_GRAPH);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure card DOM anchors relative to the flow canvas whenever edges, subagent collapse DOM, or container size change.
   useEffect(() => {
+    if (!enabled) return;
     const stage = stageRef.current;
     if (!stage) return;
 
@@ -188,7 +252,7 @@ function useMeasuredFlowEdges(
       mutationObserver?.disconnect();
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
-  }, [edges, stageRef]);
+  }, [edges, enabled, stageRef]);
 
   return measured;
 }
@@ -258,10 +322,71 @@ function FlowSvgOverlay({
   );
 }
 
+function MobileCanvasModeBar({
+  summary,
+  viewMode,
+  onChange,
+}: {
+  readonly summary: string;
+  readonly viewMode: "list" | "canvas";
+  readonly onChange: (mode: "list" | "canvas") => void;
+}) {
+  const { t } = useOverviewText();
+  const uiText = useUiText();
+  const listLabel = uiText("Flat view");
+  const canvasLabel = t("Panoramic board");
+
+  return (
+    <div
+      data-slot="panoramic-mobile-mode-bar"
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-background/90 px-3 py-2 backdrop-blur-xs"
+    >
+      <span className="min-w-0 truncate text-xs font-medium tabular-nums text-muted-foreground">
+        {summary}
+      </span>
+      <div
+        role="group"
+        aria-label={t("Panoramic board")}
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border/65 bg-muted/40 p-0.5"
+      >
+        <button
+          type="button"
+          aria-pressed={viewMode === "list"}
+          onClick={() => onChange("list")}
+          className={cn(
+            "inline-flex h-7 min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            viewMode === "list"
+              ? "bg-background text-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <ListIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{listLabel}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={viewMode === "canvas"}
+          onClick={() => onChange("canvas")}
+          className={cn(
+            "inline-flex h-7 min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            viewMode === "canvas"
+              ? "bg-background text-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <WorkflowIcon className="size-3.5 shrink-0" aria-hidden />
+          <span>{canvasLabel}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SessionFlowCard({
   nodeId,
   thread,
   status,
+  subagentSummary,
   badgeText,
   initiatorLabel,
   startedAt,
@@ -270,6 +395,7 @@ function SessionFlowCard({
   nowMs,
   highlighted,
   dimmed,
+  compactMobile = false,
   onHoverChange,
   onOpenThread,
   onOpenSplit,
@@ -278,6 +404,7 @@ function SessionFlowCard({
   readonly nodeId: string;
   readonly thread: EnvironmentThreadShell;
   readonly status: PanoramicThreadStatus;
+  readonly subagentSummary?: PanoramicSubagentSummary | undefined;
   readonly badgeText: string;
   readonly initiatorLabel: string;
   readonly startedAt: string | null;
@@ -286,6 +413,7 @@ function SessionFlowCard({
   readonly nowMs: number;
   readonly highlighted: boolean;
   readonly dimmed: boolean;
+  readonly compactMobile?: boolean;
   readonly onHoverChange: (nodeId: string | null) => void;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
   readonly onOpenSplit: (thread: EnvironmentThreadShell) => void;
@@ -303,7 +431,8 @@ function SessionFlowCard({
   const recentLabel = formatCanvasTimestamp(updatedAt, nowMs);
   const isArchived = thread.archivedAt != null;
   const canArchive = isArchived || threadRuntimeCanArchive(thread.runtime);
-  const showStatusTag = status.column !== "done" || isArchived;
+  const showStatusTag =
+    status.column !== "done" || status.labelKey === "Phase WAITING" || isArchived;
 
   return (
     <article
@@ -318,65 +447,86 @@ function SessionFlowCard({
         }
       }}
       className={cn(
-        "group/flow-card relative flex min-w-0 flex-col rounded-xl border px-3.5 py-2.5 transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        "group/flow-card relative flex min-w-0 flex-col rounded-xl border transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        compactMobile ? "px-3 py-2.5" : "px-3.5 py-2.5",
         cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={cn("flex min-w-0 gap-2", compactMobile ? "items-start" : "items-center")}>
         <span
           aria-hidden
-          className={cn("size-2 shrink-0 rounded-full", statusDotClassName(status.column))}
+          className={cn(
+            "size-2 shrink-0 rounded-full",
+            compactMobile && "mt-1.5",
+            statusDotClassName(status.column, status.labelKey),
+          )}
         />
         <button
           type="button"
           onClick={() => onOpenThread(thread)}
-          className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline"
+          className={cn(
+            "min-w-0 flex-1 cursor-pointer text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
+            compactMobile ? "line-clamp-2 min-h-0 leading-snug" : "truncate",
+          )}
         >
           {title}
         </button>
 
-        {/* Keep provider badge and quick actions in adjacent flex slots so hover controls never overlap text. */}
-        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
-          <span
-            data-slot="provider-account-badge"
-            className="inline-flex max-w-32 shrink-0 items-center gap-1 truncate rounded-md border border-border/65 bg-muted/45 px-1.5 py-0.5 text-2xs leading-tight text-muted-foreground"
-          >
-            <MonitorIcon className="size-3 shrink-0 opacity-75" aria-hidden />
-            <span className="truncate">{badgeText}</span>
-          </span>
-          <div
-            data-slot="session-hover-actions"
-            className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/flow-card:opacity-100 group-hover/flow-card:opacity-100 pointer-coarse:opacity-100"
-          >
-            <SharedTooltipTrigger
-              label={t("Open in split")}
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={t("Open in split")}
-                  onClick={() => onOpenSplit(thread)}
-                >
-                  <Columns2Icon />
-                </Button>
-              }
-            />
-            <SharedTooltipTrigger
-              label={isArchived ? t("Unarchive thread") : t("Archive thread")}
-              render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  disabled={!canArchive}
-                  aria-label={isArchived ? t("Unarchive thread") : t("Archive thread")}
-                  onClick={() => onToggleArchive(thread)}
-                >
-                  {isArchived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-                </Button>
-              }
-            />
+        {compactMobile ? (
+          showStatusTag ? (
+            <span
+              className={cn(
+                "mt-0.5 shrink-0 text-2xs font-medium",
+                statusTextClassName(status.column, status.labelKey),
+              )}
+            >
+              {t(status.labelKey)}
+            </span>
+          ) : null
+        ) : (
+          /* Keep provider badge and quick actions in adjacent flex slots so hover controls never overlap text. */
+          <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+            <span
+              data-slot="provider-account-badge"
+              className="inline-flex max-w-32 shrink-0 items-center gap-1 truncate rounded-md border border-border/65 bg-muted/45 px-1.5 py-0.5 text-2xs leading-tight text-muted-foreground"
+            >
+              <MonitorIcon className="size-3 shrink-0 opacity-75" aria-hidden />
+              <span className="truncate">{badgeText}</span>
+            </span>
+            <div
+              data-slot="session-hover-actions"
+              className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/flow-card:opacity-100 group-hover/flow-card:opacity-100 pointer-coarse:opacity-100"
+            >
+              <SharedTooltipTrigger
+                label={t("Open in split")}
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={t("Open in split")}
+                    onClick={() => onOpenSplit(thread)}
+                  >
+                    <Columns2Icon />
+                  </Button>
+                }
+              />
+              <SharedTooltipTrigger
+                label={isArchived ? t("Unarchive thread") : t("Archive thread")}
+                render={
+                  <Button
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    disabled={!canArchive}
+                    aria-label={isArchived ? t("Unarchive thread") : t("Archive thread")}
+                    onClick={() => onToggleArchive(thread)}
+                  >
+                    {isArchived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+                  </Button>
+                }
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-2xs text-muted-foreground">
@@ -437,12 +587,88 @@ function SessionFlowCard({
           ) : null}
         </div>
 
-        {showStatusTag ? (
-          <span className={cn("shrink-0 font-medium", statusTextClassName(status.column))}>
+        {!compactMobile && showStatusTag ? (
+          <span
+            className={cn(
+              "shrink-0 font-medium",
+              statusTextClassName(status.column, status.labelKey),
+            )}
+          >
             {t(status.labelKey)}
           </span>
         ) : null}
       </div>
+
+      {subagentSummary && subagentSummary.total > 0 ? (
+        <div
+          data-slot="session-subagent-summary"
+          className="mt-1.5 flex flex-wrap items-center gap-1.5 text-2xs"
+        >
+          <span className="font-medium text-muted-foreground tabular-nums">
+            {t("Subagents badge {count}", { count: subagentSummary.total })}
+          </span>
+          {subagentSummary.running > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-success/35 bg-success/12 px-1.5 py-0.5 font-medium tabular-nums text-success-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-success animate-pulse" />
+              {t("Subagent summary running", { count: subagentSummary.running })}
+            </span>
+          ) : null}
+          {subagentSummary.needsYou > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 font-medium tabular-nums text-warning-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-warning animate-pulse" />
+              {t("Subagent summary attention", { count: subagentSummary.needsYou })}
+            </span>
+          ) : null}
+          {subagentSummary.error > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-destructive/40 bg-destructive/12 px-1.5 py-0.5 font-medium tabular-nums text-destructive-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
+              {t("Subagent summary failed", { count: subagentSummary.error })}
+            </span>
+          ) : null}
+          {subagentSummary.waiting > 0 ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-info/35 bg-info/12 px-1.5 py-0.5 font-medium tabular-nums text-info-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-info" />
+              {t("Subagent summary waiting", { count: subagentSummary.waiting })}
+            </span>
+          ) : null}
+          {subagentSummary.done > 0 ? (
+            <span className="inline-flex items-center rounded-full border border-border/60 bg-muted/45 px-1.5 py-0.5 tabular-nums text-muted-foreground">
+              {t("Subagent summary done", { count: subagentSummary.done })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {compactMobile ? (
+        <div className="relative z-10 mt-2 flex items-center justify-between gap-2 border-t border-border/45 pt-2">
+          <span
+            data-slot="provider-account-badge"
+            className="inline-flex min-w-0 max-w-[60%] items-center gap-1 truncate rounded-md border border-border/65 bg-muted/45 px-1.5 py-0.5 text-2xs leading-tight text-muted-foreground"
+          >
+            <MonitorIcon className="size-3 shrink-0 opacity-75" aria-hidden />
+            <span className="truncate">{badgeText}</span>
+          </span>
+          <div data-slot="session-hover-actions" className="flex shrink-0 items-center gap-1">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={t("Open in split")}
+              onClick={() => onOpenSplit(thread)}
+            >
+              <Columns2Icon />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              disabled={!canArchive}
+              aria-label={isArchived ? t("Unarchive thread") : t("Archive thread")}
+              onClick={() => onToggleArchive(thread)}
+            >
+              {isArchived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </article>
   );
 }
@@ -464,26 +690,34 @@ function SubagentCapsuleCard({
 }) {
   const { t } = useOverviewText();
   const title = child.thread.title.trim() || t("Untitled thread");
+  const statusLabel = t(child.status.labelKey);
   const tagLabel = child.kind === "subagent" ? t("Subagent tag") : t("Child session tag");
+  const tooltipParts = [title, statusLabel, child.modelLabel ?? tagLabel].filter(Boolean);
 
   return (
     <button
       type="button"
       data-flow-node-id={child.nodeId}
       data-flow-highlighted={highlighted ? "true" : undefined}
+      data-subagent-status={child.status.column}
+      aria-label={tooltipParts.join(" · ")}
       onClick={() => onOpenThread(child.thread)}
       onMouseEnter={() => onHoverChange(child.nodeId)}
       onMouseLeave={() => onHoverChange(null)}
       onFocus={() => onHoverChange(child.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed),
+        subagentSurfaceAccentClassName(child.status, highlighted),
       )}
     >
       <span
         aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", statusDotClassName(child.status.column))}
+        className={cn(
+          "size-2 shrink-0 rounded-full",
+          statusDotClassName(child.status.column, child.status.labelKey),
+        )}
       />
       <ProviderInstanceIcon
         driverKind={providerDisplay.driverKind}
@@ -494,8 +728,18 @@ function SubagentCapsuleCard({
         size="compact"
         iconClassName="size-3.5"
       />
-      <span className="min-w-0 flex-1 truncate text-xs text-foreground/90">{title}</span>
-      <span className="shrink-0 text-2xs text-muted-foreground">{tagLabel}</span>
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground/90">
+        {title}
+      </span>
+      <span
+        data-slot="subagent-status-pill"
+        className={cn(
+          "shrink-0 rounded-full border px-1.5 py-0.5 text-3xs font-medium leading-none whitespace-nowrap",
+          subagentStatusPillClassName(child.status),
+        )}
+      >
+        {statusLabel}
+      </span>
     </button>
   );
 }
@@ -644,9 +888,12 @@ export type PanoramicFlowCanvasProps = SessionsCanvasProps | AssistantsCanvasPro
 
 function SessionsCanvasBody(props: SessionsCanvasProps) {
   const { t } = useOverviewText();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const isMobile = useNarrowCanvasContainer(containerRef);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [expandedSessions, setExpandedSessions] = useState<ReadonlySet<string>>(() => new Set());
+  const [mobileViewMode, setMobileViewMode] = useState<"list" | "canvas">("list");
 
   const toggleSessionSubagents = (threadKey: string) => {
     setExpandedSessions((previous) => {
@@ -680,14 +927,15 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const effectiveHoveredId =
     hoveredNodeId !== null && allNodeIds.has(hoveredNodeId) ? hoveredNodeId : null;
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
-  const measured = useMeasuredFlowEdges(stageRef, props.data.edges);
+  const showMobileList = isMobile && mobileViewMode === "list";
+  const measured = useMeasuredFlowEdges(stageRef, props.data.edges, !showMobileList);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);
   const isDimmed = (nodeId: string) =>
     effectiveHoveredId !== null && !hoverChain.activeNodeIds.has(nodeId);
 
-  const renderSessionCard = (session: PanoramicSessionItem) => {
+  const renderSessionCard = (session: PanoramicSessionItem, compactMobile = false) => {
     const providerDisplay = props.resolveProviderDisplay(session.thread);
     const initiatorLabel =
       props.groupBy === "conversation" && session.projectTitle ? session.projectTitle : t("Me");
@@ -696,6 +944,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
         nodeId={session.nodeId}
         thread={session.thread}
         status={session.ownStatus}
+        subagentSummary={session.subagentSummary}
         badgeText={providerDisplay.displayName}
         initiatorLabel={initiatorLabel}
         startedAt={session.startedAt}
@@ -704,6 +953,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
         nowMs={props.nowMs}
         highlighted={isHighlighted(session.nodeId)}
         dimmed={isDimmed(session.nodeId)}
+        compactMobile={compactMobile}
         onHoverChange={setHoveredNodeId}
         onOpenThread={props.onOpenThread}
         onOpenSplit={props.onOpenSplit}
@@ -712,44 +962,31 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
     );
   };
 
+  const mobileSummary = t("Col sessions {count}", { count: props.data.totalSessions });
+
   const outerGridClassName = hasSubagents
     ? "grid grid-cols-[196px_minmax(360px,560px)_248px] gap-x-12"
     : "grid grid-cols-[196px_minmax(360px,680px)] gap-x-12";
 
   return (
-    <div
-      data-slot="panoramic-flow-canvas"
-      className="panoramic-graph flex min-h-0 flex-1 flex-col overflow-auto bg-muted/15 dark:bg-background"
-    >
-      <div
-        className={cn(
-          "relative flex min-h-full w-full flex-1 flex-col",
-          hasSubagents ? "min-w-[940px]" : "min-w-[644px]",
-        )}
-      >
+    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {showMobileList ? (
         <div
-          className={cn(
-            "sticky top-0 z-20 border-b border-border/60 bg-background/90 px-5 py-2.5 text-xs font-medium text-muted-foreground/85 backdrop-blur-xs select-none",
-            outerGridClassName,
-          )}
+          data-slot="panoramic-flow-canvas"
+          data-mobile-view="list"
+          className="panoramic-graph flex min-w-0 flex-1 flex-col bg-muted/15 pb-safe dark:bg-background"
         >
-          <span>{props.groupBy === "project" ? t("Col project") : t("Col conversation")}</span>
-          <span className="tabular-nums">
-            {t("Col sessions {count}", { count: props.data.totalSessions })}
-          </span>
-          {hasSubagents ? <span>{t("Col subagents")}</span> : null}
-        </div>
-
-        <div ref={stageRef} className="relative flex-1 px-5 py-5">
-          <FlowSvgOverlay
-            measured={measured}
-            hasHover={effectiveHoveredId !== null}
-            activeEdgeIds={hoverChain.activeEdgeIds}
+          <MobileCanvasModeBar
+            summary={mobileSummary}
+            viewMode={mobileViewMode}
+            onChange={setMobileViewMode}
           />
-
-          <div data-slot="panoramic-flow-content" className="relative z-10 flex flex-col gap-6">
+          <div
+            data-slot="panoramic-flow-content"
+            className="flex min-w-0 flex-col gap-4 px-3 pt-3 pb-5"
+          >
             {props.data.groups.map((group) => (
-              <div key={group.key} className={cn(outerGridClassName, "items-start")}>
+              <section key={group.key} className="flex min-w-0 flex-col gap-2">
                 <SessionGroupCard
                   group={group}
                   projectsByKey={props.projectsByKey}
@@ -757,25 +994,21 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                   dimmed={isDimmed(group.nodeId)}
                   onHoverChange={setHoveredNodeId}
                 />
+                <div className="flex min-w-0 flex-col gap-2 pl-2">
+                  {group.sessions.map((session) => {
+                    const isExpanded = expandedSessions.has(session.threadKey);
+                    const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
+                    const visibleSubagents =
+                      hasOverflow && !isExpanded
+                        ? session.subagents.slice(0, SUBAGENT_COLLAPSE_LIMIT)
+                        : session.subagents;
+                    const hiddenCount = session.subagents.length - visibleSubagents.length;
 
-                {hasSubagents ? (
-                  <div className="col-span-2 flex min-w-0 flex-col gap-2.5">
-                    {group.sessions.map((session) => {
-                      const isExpanded = expandedSessions.has(session.threadKey);
-                      const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
-                      const visibleSubagents =
-                        hasOverflow && !isExpanded
-                          ? session.subagents.slice(0, SUBAGENT_COLLAPSE_LIMIT)
-                          : session.subagents;
-                      const hiddenCount = session.subagents.length - visibleSubagents.length;
-
-                      return (
-                        <div
-                          key={session.threadKey}
-                          className="grid min-w-0 grid-cols-[minmax(0,1fr)_248px] items-start gap-x-12"
-                        >
-                          {renderSessionCard(session)}
-                          <div className="flex min-w-0 flex-col gap-1.5">
+                    return (
+                      <div key={session.threadKey} className="flex min-w-0 flex-col gap-1.5">
+                        {renderSessionCard(session, true)}
+                        {session.subagents.length > 0 ? (
+                          <div className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l-2 border-border/60 pl-2.5">
                             {visibleSubagents.map((child) => (
                               <SubagentCapsuleCard
                                 key={child.threadKey}
@@ -793,7 +1026,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                 data-slot="subagents-expand-toggle"
                                 data-session-key={session.threadKey}
                                 onClick={() => toggleSessionSubagents(session.threadKey)}
-                                className="flex w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-border/80 bg-card/55 px-2.5 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                className="flex min-h-8 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-border/80 bg-card/55 px-2.5 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                               >
                                 {isExpanded
                                   ? t("Show less")
@@ -801,32 +1034,154 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                               </button>
                             ) : null}
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flex min-w-0 flex-col gap-2.5">
-                    {group.sessions.map((session) => (
-                      <div key={session.threadKey} className="min-w-0">
-                        {renderSessionCard(session)}
+                        ) : null}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    );
+                  })}
+                </div>
+              </section>
             ))}
           </div>
         </div>
-      </div>
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            isMobile && "min-h-[360px] pb-safe",
+          )}
+        >
+          {isMobile ? (
+            <MobileCanvasModeBar
+              summary={mobileSummary}
+              viewMode={mobileViewMode}
+              onChange={setMobileViewMode}
+            />
+          ) : null}
+          <div
+            data-slot="panoramic-flow-canvas"
+            className={cn(
+              "panoramic-graph flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-muted/15 dark:bg-background",
+              isMobile &&
+                "w-full max-w-full touch-pan-x touch-pan-y [-webkit-overflow-scrolling:touch]",
+            )}
+          >
+            <div
+              className={cn(
+                "relative flex min-h-full w-full flex-1 flex-col",
+                hasSubagents ? "min-w-[940px]" : "min-w-[644px]",
+              )}
+            >
+              <div
+                className={cn(
+                  "sticky top-0 z-20 border-b border-border/60 bg-background/90 px-5 py-2.5 text-xs font-medium text-muted-foreground/85 backdrop-blur-xs select-none",
+                  outerGridClassName,
+                )}
+              >
+                <span>
+                  {props.groupBy === "project" ? t("Col project") : t("Col conversation")}
+                </span>
+                <span className="tabular-nums">
+                  {t("Col sessions {count}", { count: props.data.totalSessions })}
+                </span>
+                {hasSubagents ? <span>{t("Col subagents")}</span> : null}
+              </div>
+
+              <div ref={stageRef} className="relative flex-1 px-5 py-5">
+                <FlowSvgOverlay
+                  measured={measured}
+                  hasHover={effectiveHoveredId !== null}
+                  activeEdgeIds={hoverChain.activeEdgeIds}
+                />
+
+                <div
+                  data-slot="panoramic-flow-content"
+                  className="relative z-10 flex flex-col gap-6"
+                >
+                  {props.data.groups.map((group) => (
+                    <div key={group.key} className={cn(outerGridClassName, "items-start")}>
+                      <SessionGroupCard
+                        group={group}
+                        projectsByKey={props.projectsByKey}
+                        highlighted={isHighlighted(group.nodeId)}
+                        dimmed={isDimmed(group.nodeId)}
+                        onHoverChange={setHoveredNodeId}
+                      />
+
+                      {hasSubagents ? (
+                        <div className="col-span-2 flex min-w-0 flex-col gap-2.5">
+                          {group.sessions.map((session) => {
+                            const isExpanded = expandedSessions.has(session.threadKey);
+                            const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
+                            const visibleSubagents =
+                              hasOverflow && !isExpanded
+                                ? session.subagents.slice(0, SUBAGENT_COLLAPSE_LIMIT)
+                                : session.subagents;
+                            const hiddenCount = session.subagents.length - visibleSubagents.length;
+
+                            return (
+                              <div
+                                key={session.threadKey}
+                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_248px] items-start gap-x-12"
+                              >
+                                {renderSessionCard(session)}
+                                <div className="flex min-w-0 flex-col gap-1.5">
+                                  {visibleSubagents.map((child) => (
+                                    <SubagentCapsuleCard
+                                      key={child.threadKey}
+                                      child={child}
+                                      providerDisplay={props.resolveProviderDisplay(child.thread)}
+                                      highlighted={isHighlighted(child.nodeId)}
+                                      dimmed={isDimmed(child.nodeId)}
+                                      onHoverChange={setHoveredNodeId}
+                                      onOpenThread={props.onOpenThread}
+                                    />
+                                  ))}
+                                  {hasOverflow ? (
+                                    <button
+                                      type="button"
+                                      data-slot="subagents-expand-toggle"
+                                      data-session-key={session.threadKey}
+                                      onClick={() => toggleSessionSubagents(session.threadKey)}
+                                      className="flex w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-border/80 bg-card/55 px-2.5 py-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                    >
+                                      {isExpanded
+                                        ? t("Show less")
+                                        : t("Show {count} more", { count: hiddenCount })}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="flex min-w-0 flex-col gap-2.5">
+                          {group.sessions.map((session) => (
+                            <div key={session.threadKey} className="min-w-0">
+                              {renderSessionCard(session)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function AssistantsCanvasBody(props: AssistantsCanvasProps) {
   const { t } = useOverviewText();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const isMobile = useNarrowCanvasContainer(containerRef);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [mobileViewMode, setMobileViewMode] = useState<"list" | "canvas">("list");
 
   const allNodeIds = new Set<string>();
   for (const initiator of props.data.initiators) {
@@ -841,14 +1196,18 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
   const effectiveHoveredId =
     hoveredNodeId !== null && allNodeIds.has(hoveredNodeId) ? hoveredNodeId : null;
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
-  const measured = useMeasuredFlowEdges(stageRef, props.data.edges);
+  const showMobileList = isMobile && mobileViewMode === "list";
+  const measured = useMeasuredFlowEdges(stageRef, props.data.edges, !showMobileList);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);
   const isDimmed = (nodeId: string) =>
     effectiveHoveredId !== null && !hoverChain.activeNodeIds.has(nodeId);
 
-  const renderAssistantSession = (session: PanoramicAssistantSessionItem) => {
+  const renderAssistantSession = (
+    session: PanoramicAssistantSessionItem,
+    compactMobile = false,
+  ) => {
     const providerDisplay = props.resolveProviderDisplay(session.thread);
     const badgeText =
       session.kind === "assistant_chat" ? t("Assistant chat tag") : t("Delegated task tag");
@@ -871,6 +1230,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         nowMs={props.nowMs}
         highlighted={isHighlighted(session.nodeId)}
         dimmed={isDimmed(session.nodeId)}
+        compactMobile={compactMobile}
         onHoverChange={setHoveredNodeId}
         onOpenThread={props.onOpenThread}
         onOpenSplit={props.onOpenSplit}
@@ -879,125 +1239,203 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
     );
   };
 
-  return (
-    <div
-      data-slot="panoramic-flow-canvas"
-      className="panoramic-graph flex min-h-0 flex-1 flex-col overflow-auto bg-muted/15 dark:bg-background"
-    >
-      <div className="relative flex min-h-full w-full min-w-[940px] flex-1 flex-col">
-        <div className="sticky top-0 z-20 grid grid-cols-[196px_248px_minmax(360px,560px)] gap-x-12 border-b border-border/60 bg-background/90 px-5 py-2.5 text-xs font-medium text-muted-foreground/85 backdrop-blur-xs select-none">
-          <span>{t("Col initiator")}</span>
-          <span>{t("Col assistants")}</span>
-          <span className="tabular-nums">
-            {t("Col sessions {count}", { count: props.data.visibleSessionCount })}
-          </span>
-        </div>
+  const renderAssistantHeaderButton = (row: AssistantsPanoramicResult["assistants"][number]) => {
+    const providerDisplay = props.resolveProviderDisplay(row.assistant);
+    const isButler = row.assistant.assistantProfile?.kind === "butler";
+    const modelText =
+      providerDisplay.modelDisplayName ??
+      shortModelName(row.assistant.modelSelection?.model) ??
+      providerDisplay.displayName;
+    const statusLine =
+      row.sessions.length === 0
+        ? t("No sessions in period")
+        : t("Assistant active summary", {
+            status: t(row.status.labelKey),
+            count: row.sessions.length,
+          });
+    const mood = deriveAssistantCardMood(row.status, row.sessions.length > 0);
+    const highlighted = isHighlighted(row.nodeId);
+    const dimmed = isDimmed(row.nodeId);
 
-        <div ref={stageRef} className="relative flex-1 px-5 py-5">
-          <FlowSvgOverlay
-            measured={measured}
-            hasHover={effectiveHoveredId !== null}
-            activeEdgeIds={hoverChain.activeEdgeIds}
+    return (
+      <button
+        type="button"
+        data-flow-node-id={row.nodeId}
+        data-flow-highlighted={highlighted ? "true" : undefined}
+        onClick={() => props.onOpenAssistant(row.assistant)}
+        onMouseEnter={() => setHoveredNodeId(row.nodeId)}
+        onMouseLeave={() => setHoveredNodeId(null)}
+        onFocus={() => setHoveredNodeId(row.nodeId)}
+        onBlur={() => setHoveredNodeId(null)}
+        className={cn(
+          "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          cardSurfaceClassName(highlighted, dimmed),
+        )}
+      >
+        <span className="relative shrink-0">
+          <AssistantAvatar
+            preset={isButler ? "butler" : row.assistant.assistantProfile?.preset}
+            seed={row.assistant.id}
+            size="md"
+            mood={mood}
           />
+          <span
+            aria-hidden
+            className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full border border-border/80 bg-card shadow-2xs"
+          >
+            <ProviderInstanceIcon
+              driverKind={providerDisplay.driverKind}
+              displayName={providerDisplay.displayName}
+              accentColor={providerDisplay.accentColor}
+              acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
+              acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
+              size="compact"
+              iconClassName="size-2.5"
+            />
+          </span>
+        </span>
 
-          <div className="relative z-10 grid grid-cols-[196px_248px_minmax(360px,560px)] items-start gap-x-12">
-            <div className="flex min-w-0 flex-col gap-3">
-              {props.data.initiators.map((initiator) => (
-                <InitiatorCard
-                  key={initiator.key}
-                  initiator={initiator}
-                  projectsByKey={props.projectsByKey}
-                  highlighted={isHighlighted(initiator.nodeId)}
-                  dimmed={isDimmed(initiator.nodeId)}
-                  onHoverChange={setHoveredNodeId}
-                />
-              ))}
-            </div>
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block truncate text-sm font-semibold leading-snug text-foreground">
+            {row.assistant.title}
+          </span>
+          <span className="block truncate text-xs leading-snug text-muted-foreground">
+            {statusLine}
+          </span>
+          <span className="block truncate font-mono text-2xs leading-snug text-muted-foreground/80">
+            {modelText}
+          </span>
+        </span>
+      </button>
+    );
+  };
 
-            <div className="col-span-2 flex min-w-0 flex-col gap-3">
-              {props.data.assistants.map((row) => {
-                const providerDisplay = props.resolveProviderDisplay(row.assistant);
-                const isButler = row.assistant.assistantProfile?.kind === "butler";
-                const modelText =
-                  providerDisplay.modelDisplayName ??
-                  shortModelName(row.assistant.modelSelection?.model) ??
-                  providerDisplay.displayName;
-                const statusLine =
-                  row.sessions.length === 0
-                    ? t("No sessions in period")
-                    : t("Assistant active summary", {
-                        status: t(row.status.labelKey),
-                        count: row.sessions.length,
-                      });
-                const mood = deriveAssistantCardMood(row.status, row.sessions.length > 0);
-                const highlighted = isHighlighted(row.nodeId);
-                const dimmed = isDimmed(row.nodeId);
+  const mobileSummary = t("Col sessions {count}", { count: props.data.visibleSessionCount });
 
-                return (
-                  <div
-                    key={row.assistantKey}
-                    className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-x-12"
-                  >
-                    <button
-                      type="button"
-                      data-flow-node-id={row.nodeId}
-                      data-flow-highlighted={highlighted ? "true" : undefined}
-                      onClick={() => props.onOpenAssistant(row.assistant)}
-                      onMouseEnter={() => setHoveredNodeId(row.nodeId)}
-                      onMouseLeave={() => setHoveredNodeId(null)}
-                      onFocus={() => setHoveredNodeId(row.nodeId)}
-                      onBlur={() => setHoveredNodeId(null)}
-                      className={cn(
-                        "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                        cardSurfaceClassName(highlighted, dimmed),
-                      )}
-                    >
-                      <span className="relative shrink-0">
-                        <AssistantAvatar
-                          preset={isButler ? "butler" : row.assistant.assistantProfile?.preset}
-                          seed={row.assistant.id}
-                          size="md"
-                          mood={mood}
-                        />
-                        <span
-                          aria-hidden
-                          className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full border border-border/80 bg-card shadow-2xs"
-                        >
-                          <ProviderInstanceIcon
-                            driverKind={providerDisplay.driverKind}
-                            displayName={providerDisplay.displayName}
-                            accentColor={providerDisplay.accentColor}
-                            acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
-                            acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
-                            size="compact"
-                            iconClassName="size-2.5"
-                          />
-                        </span>
-                      </span>
-
-                      <span className="min-w-0 flex-1 space-y-0.5">
-                        <span className="block truncate text-sm font-semibold leading-snug text-foreground">
-                          {row.assistant.title}
-                        </span>
-                        <span className="block truncate text-xs leading-snug text-muted-foreground">
-                          {statusLine}
-                        </span>
-                        <span className="block truncate font-mono text-2xs leading-snug text-muted-foreground/80">
-                          {modelText}
-                        </span>
-                      </span>
-                    </button>
-
-                    <div className="flex min-w-0 flex-col gap-2">
-                      {row.sessions.map((session) => renderAssistantSession(session))}
+  return (
+    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {showMobileList ? (
+        <div
+          data-slot="panoramic-flow-canvas"
+          data-mobile-view="list"
+          className="panoramic-graph flex min-w-0 flex-1 flex-col bg-muted/15 pb-safe dark:bg-background"
+        >
+          <MobileCanvasModeBar
+            summary={mobileSummary}
+            viewMode={mobileViewMode}
+            onChange={setMobileViewMode}
+          />
+          <div
+            data-slot="panoramic-flow-content"
+            className="flex min-w-0 flex-col gap-4 px-3 pt-3 pb-5"
+          >
+            {props.data.initiators.length > 0 ? (
+              <section className="flex min-w-0 flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("Col initiator")}
+                </span>
+                <div className="flex gap-2 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {props.data.initiators.map((initiator) => (
+                    <div key={initiator.key} className="min-w-44 max-w-60 shrink-0">
+                      <InitiatorCard
+                        initiator={initiator}
+                        projectsByKey={props.projectsByKey}
+                        highlighted={isHighlighted(initiator.nodeId)}
+                        dimmed={isDimmed(initiator.nodeId)}
+                        onHoverChange={setHoveredNodeId}
+                      />
                     </div>
-                  </div>
-                );
-              })}
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            <div className="flex min-w-0 flex-col gap-3">
+              {props.data.assistants.map((row) => (
+                <section key={row.assistantKey} className="flex min-w-0 flex-col gap-2">
+                  {renderAssistantHeaderButton(row)}
+                  {row.sessions.length > 0 ? (
+                    <div className="ml-2.5 flex min-w-0 flex-col gap-2 border-l-2 border-border/60 pl-2.5">
+                      {row.sessions.map((session) => renderAssistantSession(session, true))}
+                    </div>
+                  ) : null}
+                </section>
+              ))}
             </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            isMobile && "min-h-[360px] pb-safe",
+          )}
+        >
+          {isMobile ? (
+            <MobileCanvasModeBar
+              summary={mobileSummary}
+              viewMode={mobileViewMode}
+              onChange={setMobileViewMode}
+            />
+          ) : null}
+          <div
+            data-slot="panoramic-flow-canvas"
+            className={cn(
+              "panoramic-graph flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-muted/15 dark:bg-background",
+              isMobile &&
+                "w-full max-w-full touch-pan-x touch-pan-y [-webkit-overflow-scrolling:touch]",
+            )}
+          >
+            <div className="relative flex min-h-full w-full min-w-[940px] flex-1 flex-col">
+              <div className="sticky top-0 z-20 grid grid-cols-[196px_248px_minmax(360px,560px)] gap-x-12 border-b border-border/60 bg-background/90 px-5 py-2.5 text-xs font-medium text-muted-foreground/85 backdrop-blur-xs select-none">
+                <span>{t("Col initiator")}</span>
+                <span>{t("Col assistants")}</span>
+                <span className="tabular-nums">
+                  {t("Col sessions {count}", { count: props.data.visibleSessionCount })}
+                </span>
+              </div>
+
+              <div ref={stageRef} className="relative flex-1 px-5 py-5">
+                <FlowSvgOverlay
+                  measured={measured}
+                  hasHover={effectiveHoveredId !== null}
+                  activeEdgeIds={hoverChain.activeEdgeIds}
+                />
+
+                <div className="relative z-10 grid grid-cols-[196px_248px_minmax(360px,560px)] items-start gap-x-12">
+                  <div className="flex min-w-0 flex-col gap-3">
+                    {props.data.initiators.map((initiator) => (
+                      <InitiatorCard
+                        key={initiator.key}
+                        initiator={initiator}
+                        projectsByKey={props.projectsByKey}
+                        highlighted={isHighlighted(initiator.nodeId)}
+                        dimmed={isDimmed(initiator.nodeId)}
+                        onHoverChange={setHoveredNodeId}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="col-span-2 flex min-w-0 flex-col gap-3">
+                    {props.data.assistants.map((row) => (
+                      <div
+                        key={row.assistantKey}
+                        className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-x-12"
+                      >
+                        {renderAssistantHeaderButton(row)}
+
+                        <div className="flex min-w-0 flex-col gap-2">
+                          {row.sessions.map((session) => renderAssistantSession(session))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

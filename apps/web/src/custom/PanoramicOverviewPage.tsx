@@ -38,7 +38,13 @@ import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/en
 import { useConnectedEnvironmentIds, useEnvironmentProviders } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { PanoramicFlowCanvas, type PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
-import { SwarmBoardView, fetchSwarmBoards, type SwarmBoardsPayload } from "./SwarmBoardView";
+import {
+  SwarmBoardView,
+  fetchSubagentStatuses,
+  fetchSwarmBoards,
+  type SubagentStatusEntryData,
+  type SwarmBoardsPayload,
+} from "./SwarmBoardView";
 import { useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 import {
@@ -48,6 +54,7 @@ import {
   shortModelName,
   type PanoramicBucketFilter,
   type PanoramicSessionGroupBy,
+  type PanoramicSwarmMemberStatus,
   type PanoramicTab,
   type PanoramicTimeRange,
 } from "./panoramicDashboard.logic";
@@ -177,16 +184,18 @@ function KpiFilterCard({
       aria-pressed={selected}
       onClick={onClick}
       className={cn(
-        "flex min-w-20 cursor-pointer flex-col items-start rounded-lg border px-3 py-2 text-left outline-none transition-[background-color,border-color,color] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-w-0 cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left outline-none transition-[background-color,border-color,color] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:min-w-20 sm:px-3 sm:py-2",
         selected
           ? "border-primary/50 bg-primary/14 text-foreground dark:border-info/50 dark:bg-info/16"
-          : "border-transparent bg-transparent text-foreground hover:bg-accent/45",
+          : "border-border/50 bg-background/55 text-foreground hover:bg-accent/45 sm:border-transparent sm:bg-transparent",
       )}
     >
-      <span className="text-xl font-semibold leading-none tabular-nums">{count}</span>
-      <span className="mt-1.5 inline-flex items-center gap-1.5 text-2xs leading-none text-muted-foreground">
-        {dotClass ? <span aria-hidden className={cn("size-1.5 rounded-full", dotClass)} /> : null}
-        <span>{label}</span>
+      <span className="text-lg font-semibold leading-none tabular-nums sm:text-xl">{count}</span>
+      <span className="mt-1 inline-flex max-w-full items-center gap-1.5 text-2xs leading-none text-muted-foreground sm:mt-1.5">
+        {dotClass ? (
+          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+        ) : null}
+        <span className="truncate">{label}</span>
       </span>
     </button>
   );
@@ -200,11 +209,13 @@ function KpiMetricBlock({
   readonly label: string;
 }) {
   return (
-    <div className="flex flex-col items-start px-2 py-1">
-      <span className="text-xl font-semibold leading-none tabular-nums text-foreground">
+    <div className="flex min-w-0 flex-col items-start px-1 py-0.5 sm:px-2 sm:py-1">
+      <span className="text-base font-semibold leading-none tabular-nums text-foreground sm:text-xl">
         {value}
       </span>
-      <span className="mt-1.5 text-2xs leading-none text-muted-foreground">{label}</span>
+      <span className="mt-1 max-w-full truncate text-2xs leading-none text-muted-foreground sm:mt-1.5">
+        {label}
+      </span>
     </div>
   );
 }
@@ -222,7 +233,7 @@ function FilterCheckbox({
   return (
     <label
       htmlFor={id}
-      className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground select-none hover:text-foreground"
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground select-none hover:text-foreground"
     >
       <Checkbox
         id={id}
@@ -265,14 +276,17 @@ export function PanoramicOverviewPage() {
   const [assistantStatusFilter, setAssistantStatusFilter] = useState<PanoramicBucketFilter>("all");
   const [assistantQuery, setAssistantQuery] = useState("");
 
-  // Swarm tab state
+  // Swarm & live native subagent status state
   const [swarmPayload, setSwarmPayload] = useState<SwarmBoardsPayload | null>(null);
+  const [subagentStatuses, setSubagentStatuses] = useState<readonly SubagentStatusEntryData[]>([]);
   const [swarmLoading, setSwarmLoading] = useState(false);
   const [swarmError, setSwarmError] = useState<string | null>(null);
   const [swarmAutoRefresh, setSwarmAutoRefresh] = useState(true);
   const swarmAbortRef = useRef<AbortController | null>(null);
   const swarmInFlightRef = useRef(false);
   const swarmLastFetchedAtRef = useRef<number | null>(null);
+  const subagentAbortRef = useRef<AbortController | null>(null);
+  const subagentInFlightRef = useRef(false);
 
   const shouldLoadArchived =
     (activeTab === "sessions" && sessionIncludeArchived) ||
@@ -294,16 +308,37 @@ export function PanoramicOverviewPage() {
     });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort any in-flight Swarm board request on unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort any in-flight Swarm or subagent status request on unmount.
   useEffect(() => {
     return () => {
       swarmAbortRef.current?.abort();
       swarmInFlightRef.current = false;
+      subagentAbortRef.current?.abort();
+      subagentInFlightRef.current = false;
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Issue one initial Swarm scan and run visibility-aware 8s polling only while the Swarm tab is active.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep Swarm boards and native subagent statuses fresh with visibility-aware 8s polling.
   useEffect(() => {
+    const triggerSubagentFetch = () => {
+      subagentAbortRef.current?.abort();
+      const controller = new AbortController();
+      subagentAbortRef.current = controller;
+      subagentInFlightRef.current = true;
+      void fetchSubagentStatuses({ limit: 200, signal: controller.signal })
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          if (result.ok) {
+            setSubagentStatuses(result.data.subagents);
+          }
+        })
+        .finally(() => {
+          if (subagentAbortRef.current === controller) {
+            subagentInFlightRef.current = false;
+          }
+        });
+    };
+
     const triggerFetch = () => {
       void requestSwarmBoards({
         abortRef: swarmAbortRef,
@@ -315,19 +350,17 @@ export function PanoramicOverviewPage() {
         onError: setSwarmError,
         onLoadingChange: setSwarmLoading,
       });
+      triggerSubagentFetch();
     };
 
     const lastFetchedAt = swarmLastFetchedAtRef.current;
     const isFresh = lastFetchedAt !== null && Date.now() - lastFetchedAt < SWARM_POLL_INTERVAL_MS;
 
-    if (
-      !swarmInFlightRef.current &&
-      (lastFetchedAt === null || (activeTab === "swarm" && !isFresh))
-    ) {
+    if (!swarmInFlightRef.current && (lastFetchedAt === null || !isFresh)) {
       triggerFetch();
     }
 
-    if (activeTab !== "swarm" || !swarmAutoRefresh) {
+    if (!swarmAutoRefresh) {
       return;
     }
 
@@ -347,7 +380,7 @@ export function PanoramicOverviewPage() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [activeTab, swarmAutoRefresh]);
+  }, [swarmAutoRefresh]);
 
   const providerEntriesByEnv = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
@@ -400,10 +433,30 @@ export function PanoramicOverviewPage() {
   const resolveProviderDisplay = (thread: EnvironmentThreadShell): PanoramicProviderDisplay =>
     resolveThreadProviderInfo(thread, providerEntriesByEnv);
 
+  const swarmMembers: PanoramicSwarmMemberStatus[] = [];
+  for (const board of swarmPayload?.boards ?? []) {
+    for (const member of board.members) {
+      if (member.role === "coordinator") continue;
+      swarmMembers.push({
+        swarmId: board.swarmId,
+        swarmTitle: board.title,
+        name: member.name,
+        conversationId: member.conversationId,
+        role: member.role,
+        model: member.model,
+        phase: member.phase,
+        killed: member.killed,
+        updatedAt: board.updatedAt,
+      });
+    }
+  }
+
   const sessionsData = buildSessionsPanoramicData({
     threads: mergedThreads,
     projects: normalizedProjects,
     groupRooms: groupRoomsState.rooms,
+    externalSubagentStatuses: subagentStatuses,
+    swarmMembers,
     resolveAgent: (thread) => {
       const instanceId =
         thread.runtime?.providerInstanceId ??
@@ -424,6 +477,8 @@ export function PanoramicOverviewPage() {
   const assistantsData = buildAssistantsPanoramicData({
     threads: mergedThreads,
     projects: normalizedProjects,
+    externalSubagentStatuses: subagentStatuses,
+    swarmMembers,
     timeRange: assistantTimeRange,
     includeAssistantChats,
     includeIdleAssistants,
@@ -550,17 +605,17 @@ export function PanoramicOverviewPage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="@container/panoramic flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="border-b border-border/60 bg-card/45"
+          className="gap-2 border-b border-border/60 bg-card/45 sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
             <div
               role="tablist"
               aria-label={t("Panoramic board")}
-              className="[-webkit-app-region:no-drag] flex h-full shrink-0 items-center gap-4"
+              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-none sm:shrink-0 sm:gap-4"
             >
               {tabs.map((tab) => {
                 const selected = activeTab === tab.id;
@@ -575,7 +630,7 @@ export function PanoramicOverviewPage() {
                       setNowMs(Date.now());
                     }}
                     className={cn(
-                      "relative inline-flex h-9 cursor-pointer items-center gap-1.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                      "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 text-stardust-body font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:text-sm",
                       selected
                         ? "font-semibold text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -616,13 +671,13 @@ export function PanoramicOverviewPage() {
         </WorkspacePageHeader>
 
         {activeTab === "sessions" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Row 2: Sessions KPI strip */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/50 bg-card/30 px-4 py-2.5 sm:px-5">
+            <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/50 bg-card/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-2.5">
               <div
                 role="group"
                 aria-label={t("Filter by status")}
-                className="flex flex-wrap items-center gap-1.5"
+                className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center"
               >
                 <KpiFilterCard
                   count={sessionsData.kpi.total}
@@ -653,7 +708,7 @@ export function PanoramicOverviewPage() {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-5">
+              <div className="grid w-full grid-cols-3 gap-2 border-t border-border/40 pt-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-5 sm:border-t-0 sm:pt-0">
                 <KpiMetricBlock
                   value={sessionsData.totalGroups}
                   label={
@@ -669,89 +724,93 @@ export function PanoramicOverviewPage() {
             </div>
 
             {/* Row 3: Sessions compact filter bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 bg-card/20 px-4 py-2 sm:px-5">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div
-                  role="group"
-                  aria-label={t("Grouping mode")}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
-                >
-                  {(
-                    [
-                      { id: "project", labelKey: "Group by project" },
-                      { id: "conversation", labelKey: "Group by conversation" },
-                    ] as const
-                  ).map((option) => {
-                    const selected = sessionGroupBy === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => setSessionGroupBy(option.id)}
-                        className={cn(
-                          "h-6 cursor-pointer rounded-sm px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                          selected
-                            ? "bg-accent text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t(option.labelKey)}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div
-                  role="group"
-                  aria-label={t("Time range")}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
-                >
-                  {TIME_RANGE_ITEMS.map((item) => {
-                    const selected = sessionTimeRange === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setSessionTimeRange(item.id);
-                          setNowMs(Date.now());
-                        }}
-                        className={cn(
-                          "h-6 cursor-pointer rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                          selected
-                            ? "bg-accent text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t(item.labelKey)}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <Select
-                  value={selectedAgentId}
-                  onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
-                >
-                  <SelectTrigger
-                    size="compact"
-                    aria-label={t("Filter by agent")}
-                    className="w-36 shrink-0"
+            <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 bg-card/20 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
+                <div className="flex w-full items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:contents">
+                  <div
+                    role="group"
+                    aria-label={t("Grouping mode")}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
                   >
-                    <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
-                    <SelectValue>{selectedAgentLabel}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
-                    {sessionsData.agentOptions.map((option) => (
-                      <SelectItem key={option.id} value={option.id}>
-                        {option.label} ({option.count})
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
+                    {(
+                      [
+                        { id: "project", labelKey: "Group by project" },
+                        { id: "conversation", labelKey: "Group by conversation" },
+                      ] as const
+                    ).map((option) => {
+                      const selected = sessionGroupBy === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSessionGroupBy(option.id)}
+                          className={cn(
+                            "h-7 min-h-7 min-w-0 shrink-0 cursor-pointer rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:h-6 sm:min-h-0",
+                            selected
+                              ? "bg-accent text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {t(option.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label={t("Time range")}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
+                  >
+                    {TIME_RANGE_ITEMS.map((item) => {
+                      const selected = sessionTimeRange === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSessionTimeRange(item.id);
+                            setNowMs(Date.now());
+                          }}
+                          className={cn(
+                            "h-7 min-h-7 min-w-0 shrink-0 cursor-pointer rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:h-6 sm:min-h-0",
+                            selected
+                              ? "bg-accent text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {t(item.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
+                  <Select
+                    value={selectedAgentId}
+                    onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
+                  >
+                    <SelectTrigger
+                      size="compact"
+                      aria-label={t("Filter by agent")}
+                      className="w-full min-w-0"
+                    >
+                      <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                      <SelectValue>{selectedAgentLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
+                      {sessionsData.agentOptions.map((option) => (
+                        <SelectItem key={option.id} value={option.id}>
+                          {option.label} ({option.count})
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
 
                 <FilterCheckbox
                   checked={sessionIncludeArchived}
@@ -766,7 +825,7 @@ export function PanoramicOverviewPage() {
                 ) : null}
               </div>
 
-              <div className="flex w-52 items-center gap-1.5 sm:w-64">
+              <div className="flex w-full items-center gap-1.5 sm:w-64">
                 <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="relative min-w-0 flex-1">
                   <Input
@@ -782,7 +841,7 @@ export function PanoramicOverviewPage() {
                       type="button"
                       aria-label={t("Clear search")}
                       onClick={() => setSessionQuery("")}
-                      className="absolute top-1/2 right-2 z-10 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                      className="absolute top-1/2 right-1.5 z-10 inline-flex size-6 min-h-0 min-w-0 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground sm:right-2 sm:size-4"
                     >
                       <XIcon className="size-3" />
                     </button>
@@ -792,18 +851,20 @@ export function PanoramicOverviewPage() {
             </div>
 
             {sessionsData.groups.length === 0 ? (
-              <div className="panoramic-graph flex flex-1 flex-col items-center justify-center gap-2 bg-muted/15 px-6 py-12 text-center dark:bg-background">
-                <p className="text-sm font-medium text-foreground">
-                  {hasSessionFilter ? t("No matching threads") : t("No sessions yet")}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {hasSessionFilter ? t("No matching threads hint") : t("No sessions hint")}
-                </p>
-                {hasSessionFilter ? (
-                  <Button size="xs" variant="outline" onClick={handleResetSessionFilters}>
-                    {t("Clear filters")}
-                  </Button>
-                ) : null}
+              <div className="panoramic-graph flex flex-1 flex-col bg-muted/15 pb-safe dark:bg-background md:pb-0">
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    {hasSessionFilter ? t("No matching threads") : t("No sessions yet")}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {hasSessionFilter ? t("No matching threads hint") : t("No sessions hint")}
+                  </p>
+                  {hasSessionFilter ? (
+                    <Button size="xs" variant="outline" onClick={handleResetSessionFilters}>
+                      {t("Clear filters")}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <PanoramicFlowCanvas
@@ -820,11 +881,11 @@ export function PanoramicOverviewPage() {
             )}
           </div>
         ) : activeTab === "assistants" ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
             {/* Row 2: Assistants KPI strip */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/50 bg-card/30 px-4 py-2.5 sm:px-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-4 pr-2">
+            <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/50 bg-card/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-2.5">
+              <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+                <div className="grid w-full grid-cols-2 gap-2 border-b border-border/40 pb-2 sm:flex sm:w-auto sm:items-center sm:gap-4 sm:border-b-0 sm:pr-2 sm:pb-0">
                   <KpiMetricBlock value={assistantsData.initiatorCount} label={t("KPI people")} />
                   <KpiMetricBlock
                     value={`${assistantsData.activeAssistantCount}/${assistantsData.totalAssistantCount}`}
@@ -835,7 +896,7 @@ export function PanoramicOverviewPage() {
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="flex flex-wrap items-center gap-1.5"
+                  className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center"
                 >
                   <KpiFilterCard
                     count={assistantsData.kpi.total}
@@ -869,35 +930,37 @@ export function PanoramicOverviewPage() {
             </div>
 
             {/* Row 3: Assistants compact filter bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 bg-card/20 px-4 py-2 sm:px-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  role="group"
-                  aria-label={t("Time range")}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
-                >
-                  {TIME_RANGE_ITEMS.map((item) => {
-                    const selected = assistantTimeRange === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          setAssistantTimeRange(item.id);
-                          setNowMs(Date.now());
-                        }}
-                        className={cn(
-                          "h-6 cursor-pointer rounded-sm px-2 text-xs font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                          selected
-                            ? "bg-accent text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {t(item.labelKey)}
-                      </button>
-                    );
-                  })}
+            <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 bg-card/20 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:px-5">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="max-w-full overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:pb-0">
+                  <div
+                    role="group"
+                    aria-label={t("Time range")}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-border/65 bg-background/60 p-0.5"
+                  >
+                    {TIME_RANGE_ITEMS.map((item) => {
+                      const selected = assistantTimeRange === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setAssistantTimeRange(item.id);
+                            setNowMs(Date.now());
+                          }}
+                          className={cn(
+                            "h-7 min-h-7 min-w-0 shrink-0 cursor-pointer rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:h-6 sm:min-h-0",
+                            selected
+                              ? "bg-accent text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {t(item.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <FilterCheckbox
@@ -923,7 +986,7 @@ export function PanoramicOverviewPage() {
                 ) : null}
               </div>
 
-              <div className="flex w-52 items-center gap-1.5 sm:w-64">
+              <div className="flex w-full items-center gap-1.5 sm:w-64">
                 <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="relative min-w-0 flex-1">
                   <Input
@@ -939,7 +1002,7 @@ export function PanoramicOverviewPage() {
                       type="button"
                       aria-label={t("Clear search")}
                       onClick={() => setAssistantQuery("")}
-                      className="absolute top-1/2 right-2 z-10 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                      className="absolute top-1/2 right-1.5 z-10 inline-flex size-6 min-h-0 min-w-0 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground sm:right-2 sm:size-4"
                     >
                       <XIcon className="size-3" />
                     </button>
@@ -949,22 +1012,24 @@ export function PanoramicOverviewPage() {
             </div>
 
             {assistantsData.assistants.length === 0 ? (
-              <div className="panoramic-graph flex flex-1 flex-col items-center justify-center gap-2 bg-muted/15 px-6 py-12 text-center dark:bg-background">
-                <p className="text-sm font-medium text-foreground">
-                  {assistantsData.totalAssistantCount === 0
-                    ? t("No assistants configured")
-                    : t("No matching assistants")}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {assistantsData.totalAssistantCount === 0
-                    ? t("No assistants hint")
-                    : t("No matching threads hint")}
-                </p>
-                {assistantsData.totalAssistantCount > 0 && hasAssistantFilter ? (
-                  <Button size="xs" variant="outline" onClick={handleResetAssistantFilters}>
-                    {t("Clear filters")}
-                  </Button>
-                ) : null}
+              <div className="panoramic-graph flex flex-1 flex-col bg-muted/15 pb-safe dark:bg-background md:pb-0">
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    {assistantsData.totalAssistantCount === 0
+                      ? t("No assistants configured")
+                      : t("No matching assistants")}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {assistantsData.totalAssistantCount === 0
+                      ? t("No assistants hint")
+                      : t("No matching threads hint")}
+                  </p>
+                  {assistantsData.totalAssistantCount > 0 && hasAssistantFilter ? (
+                    <Button size="xs" variant="outline" onClick={handleResetAssistantFilters}>
+                      {t("Clear filters")}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <PanoramicFlowCanvas

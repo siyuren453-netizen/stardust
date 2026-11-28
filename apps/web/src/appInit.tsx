@@ -28,6 +28,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
+import { startWebPushSync } from "./custom/webPushClient";
 import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { appBaseName, appDisplayName, APP_STAGE_LABEL, RELEASE_CHANNEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
@@ -265,6 +266,26 @@ function startThreadOverlayRetention(router: AppRouter): void {
 }
 
 /**
+ * Marks the document when the window loses focus or hides so desktop CSS can
+ * pause infinite ambient animations and heavy backdrop blurs while unfocused.
+ */
+function startWindowBlurPerformanceMode(): void {
+  const root = document.documentElement;
+  const sync = () => {
+    const blurred = document.hidden || !document.hasFocus();
+    if (blurred) {
+      root.dataset.windowBlurred = "true";
+    } else {
+      delete root.dataset.windowBlurred;
+    }
+  };
+  window.addEventListener("focus", sync);
+  window.addEventListener("blur", sync);
+  document.addEventListener("visibilitychange", sync);
+  sync();
+}
+
+/**
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
  */
@@ -285,6 +306,7 @@ export function startAppServices(): AppRouter {
   guardDomAgainstPageTranslation();
 
   startClientAppearance();
+  startWindowBlurPerformanceMode();
   startI18n();
   startDocumentTitle(router);
   startHostEnvironmentLookup();
@@ -326,6 +348,7 @@ export function startAppServices(): AppRouter {
   startLegacyThreadMigrationToast();
   startPermissionUpdateNotices(router);
   startThreadNotifications(appAtomRegistry, router);
+  if (!isElectron) startWebPushSync(router);
   startGuideRunNotifications(appAtomRegistry, router);
   if (isElectron) startDesktopUpdateLaunchNotice();
 

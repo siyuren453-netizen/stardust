@@ -658,8 +658,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "BetterRouteAvailable":
           break;
         case "Wakeup":
-          // An attempt that ran into a long suspension is likely stuck.
-          if (next.reason === "application-active-long") {
+          // An attempt that ran into mobile suspension or a network change is likely stuck.
+          if (
+            next.reason === "application-active-long" ||
+            next.reason === "application-active-probe" ||
+            next.reason === "network-changed"
+          ) {
             return true;
           }
           if (next.reason === "credentials-changed" && usesRelay) {
@@ -939,6 +943,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (isLongResume(probeEvent.signal) && !longResume) {
             longResume = true;
             longResumeStartedAt = yield* Clock.monotonicTimeNanos;
+            if (silentSocket !== undefined) {
+              yield* Fiber.interrupt(silentSocket);
+              silentSocket = undefined;
+            }
           }
           yield* armSilentSocketCheck(probeEvent.signal);
           const signalDeadline =

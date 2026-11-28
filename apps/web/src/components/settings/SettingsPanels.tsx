@@ -1053,7 +1053,7 @@ export function ChatSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-auto min-w-0"
+                className="w-auto min-w-0 max-w-full"
                 aria-label={gt("Follow-up behavior")}
               >
                 <SelectValue>
@@ -1110,7 +1110,7 @@ export function ChatSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-auto min-w-0"
+                className="w-auto min-w-0 max-w-full"
                 aria-label={gt("Open subagents and side chats in")}
               >
                 <SelectValue>
@@ -1899,7 +1899,7 @@ export function ThreadsSettingsPanel() {
                 <T>No text generation providers available.</T>
               </span>
             ) : (
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center justify-start gap-1.5 @min-[32rem]/settings-row:justify-end">
                 <ProviderModelPicker
                   environmentId={environmentId}
                   activeInstanceId={textGenInstanceId}

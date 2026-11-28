@@ -268,16 +268,17 @@ export const ChatHeader = memo(function ChatHeader({
             <WorkspaceBreadcrumbItem
               className={cn(
                 "shrink",
-                activeProject.isScratch && !isServerThread && "max-sm:hidden",
+                activeProject.isScratch ? "max-sm:hidden" : isServerThread && "max-sm:shrink-0",
               )}
             >
               <SharedTooltipTrigger
                 render={
                   <button
                     type="button"
+                    data-project-breadcrumb-trigger=""
                     aria-label={gt("New thread in {project}", { project: activeProjectName })}
                     onClick={onNewThreadInProject}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
                   />
                 }
                 label={
@@ -288,17 +289,18 @@ export const ChatHeader = memo(function ChatHeader({
                   </>
                 }
               >
-                <ProjectFavicon project={activeProject} className="size-3.5" />
+                <ProjectFavicon project={activeProject} className="size-3.5 shrink-0" />
                 <MiddleTruncate
                   data-slot="workspace-breadcrumb-text"
                   value={activeProjectName ?? ""}
                   showTitle={false}
                   variant="cap-aligned"
+                  className={cn(isServerThread && "max-sm:hidden")}
                 />
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator
-              className={cn(activeProject.isScratch && !isServerThread && "max-sm:hidden")}
+              className={cn((activeProject.isScratch || isServerThread) && "max-sm:hidden")}
             >
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
@@ -375,12 +377,14 @@ export const ChatHeader = memo(function ChatHeader({
               label={localizedThreadTitle}
             >
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{localizedThreadTitle}</WorkspaceBreadcrumbText>
+                <WorkspaceBreadcrumbText className="max-sm:font-semibold max-sm:text-foreground">
+                  {localizedThreadTitle}
+                </WorkspaceBreadcrumbText>
               </h2>
               <ChevronDownIcon
                 aria-hidden
                 data-thread-title-chevron
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100 max-sm:opacity-60"
               />
             </SharedTooltipTrigger>
           ) : (

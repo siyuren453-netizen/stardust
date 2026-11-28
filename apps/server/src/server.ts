@@ -115,9 +115,12 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
+import * as SubagentStatusRoute from "./custom/subagentStatusRoute.ts";
 import * as SwarmBoardRoute from "./custom/swarmBoardRoute.ts";
 import * as SwarmNativeRoute from "./custom/swarmNativeRoute.ts";
 import * as ThoughtTranslateRoute from "./custom/thoughtTranslateRoute.ts";
+import * as WebPushRoute from "./custom/webPushRoute.ts";
+import * as WebPushService from "./custom/webPushService.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -870,6 +873,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
+  Layer.provideMerge(WebPushService.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
@@ -935,9 +939,11 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     CustomApiScanRoute.layerCustomApiScanRoute,
     SubagentArchiveRoute.layerSubagentArchiveRoute,
+    SubagentStatusRoute.layerSubagentStatusRoute,
     SwarmBoardRoute.layerSwarmBoardRoute,
     SwarmNativeRoute.layerSwarmNativeRoute,
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
+    WebPushRoute.layerWebPushRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
@@ -956,6 +962,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
+  WebPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

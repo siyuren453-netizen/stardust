@@ -612,18 +612,24 @@ export function MasterOrchestratorPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} showQuota={false} className="border-b">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <WorkspacePageHeader
+          electron={isElectron}
+          showQuota={false}
+          className="gap-2 border-b sm:gap-3"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
             <h1 className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
               <CompassIcon aria-hidden className="size-4 shrink-0 text-primary" />
               <span className="truncate">{t("Master orchestrator")}</span>
             </h1>
-            <Badge size="sm" variant={pinnedBinding !== null ? "success" : "secondary"}>
-              {pinnedBinding !== null ? t("Bound status") : t("Unbound status")}
-            </Badge>
+            <span className="shrink-0">
+              <Badge size="sm" variant={pinnedBinding !== null ? "success" : "secondary"}>
+                {pinnedBinding !== null ? t("Bound status") : t("Unbound status")}
+              </Badge>
+            </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [-webkit-app-region:no-drag]">
             <label
               htmlFor="orchestrator-pin-sidebar-toggle"
               className="hidden cursor-pointer select-none items-center gap-1.5 text-xs text-muted-foreground md:inline-flex"
@@ -651,14 +657,14 @@ export function MasterOrchestratorPage() {
           </div>
         </WorkspacePageHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-5 sm:px-6">
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-3 py-4 sm:px-6 sm:py-5">
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 pb-safe sm:gap-5">
             <p className="text-xs text-muted-foreground">{t("Master orchestrator subtitle")}</p>
 
             {/* 1. Pinned Master Thread Card */}
             <section
               aria-label={t("Pinned master thread")}
-              className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-4"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-3 sm:p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
@@ -776,7 +782,7 @@ export function MasterOrchestratorPage() {
                           statusDotClassName(pinnedStatusKind),
                         )}
                       />
-                      <span className="truncate text-sm font-semibold text-foreground">
+                      <span className="min-w-0 truncate text-sm font-semibold text-foreground">
                         {pinnedThread?.title.trim() || pinnedBinding.title || t("Untitled thread")}
                       </span>
                       <Badge size="sm" variant={statusBadgeVariant(pinnedStatusKind)}>
@@ -843,11 +849,11 @@ export function MasterOrchestratorPage() {
               )}
 
               {/* Quick create & bind row */}
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+              <div className="flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <span className="text-2xs font-medium text-muted-foreground">
                   {t("Select project")}
                 </span>
-                <div className="min-w-44 max-w-xs flex-1">
+                <div className="w-full min-w-0 sm:min-w-44 sm:max-w-xs sm:flex-1">
                   <Select
                     value={effectiveProjectKey}
                     onValueChange={(value) => {
@@ -855,7 +861,11 @@ export function MasterOrchestratorPage() {
                     }}
                     disabled={liveProjects.length === 0}
                   >
-                    <SelectTrigger size="compact" aria-label={t("Select project")}>
+                    <SelectTrigger
+                      size="compact"
+                      className="w-full min-w-0"
+                      aria-label={t("Select project")}
+                    >
                       <SelectValue>
                         {effectiveProject ? effectiveProject.title : t("No projects available")}
                       </SelectValue>
@@ -880,24 +890,26 @@ export function MasterOrchestratorPage() {
                     </SelectPopup>
                   </Select>
                 </div>
-                <Button
-                  size="compact"
-                  variant="secondary"
-                  disabled={creatingThread || effectiveProject === null}
-                  onClick={() => void handleCreateAndBindMaster()}
-                >
-                  <MessageSquarePlusIcon aria-hidden />
-                  <span>
-                    {creatingThread ? t("Creating master thread") : t("Create and bind new")}
-                  </span>
-                </Button>
+                <div className="flex shrink-0 justify-end sm:justify-start">
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    disabled={creatingThread || effectiveProject === null}
+                    onClick={() => void handleCreateAndBindMaster()}
+                  >
+                    <MessageSquarePlusIcon aria-hidden />
+                    <span>
+                      {creatingThread ? t("Creating master thread") : t("Create and bind new")}
+                    </span>
+                  </Button>
+                </div>
               </div>
             </section>
 
             {/* 2. Cross-project live situation bar */}
             <section
               aria-label={t("Cross-project situation")}
-              className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-4"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-3 sm:p-4"
             >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-foreground">
@@ -911,41 +923,41 @@ export function MasterOrchestratorPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="rounded-lg border border-border/60 bg-background/80 p-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-2.5">
+                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
                   <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                     <span
                       aria-hidden
                       className="size-2 shrink-0 rounded-full bg-sidebar-running-dot"
                     />
-                    <span>{t("Running threads")}</span>
+                    <span className="truncate">{t("Running threads")}</span>
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
                     {activeSummary.running.length}
                   </div>
                 </div>
-                <div className="rounded-lg border border-border/60 bg-background/80 p-3">
+                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
                   <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-                    <span>{t("Attention threads")}</span>
+                    <span className="truncate">{t("Attention threads")}</span>
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
                     {activeSummary.attention.length}
                   </div>
                 </div>
-                <div className="rounded-lg border border-border/60 bg-background/80 p-3">
+                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
                   <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-destructive" />
-                    <span>{t("Error threads")}</span>
+                    <span className="truncate">{t("Error threads")}</span>
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
                     {activeSummary.error.length}
                   </div>
                 </div>
-                <div className="rounded-lg border border-border/60 bg-background/80 p-3">
+                <div className="min-w-0 rounded-lg border border-border/60 bg-background/80 p-2.5 sm:p-3">
                   <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-primary" />
-                    <span>{t("Active projects")}</span>
+                    <span className="truncate">{t("Active projects")}</span>
                   </div>
                   <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
                     {activeProjectKeys.size}
@@ -962,7 +974,7 @@ export function MasterOrchestratorPage() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
-                  <ul className="flex flex-col gap-1">
+                  <ul className="flex flex-col gap-1.5">
                     {visibleSituationEntries.map(({ thread, status }) => {
                       const projectTitle =
                         projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
@@ -970,7 +982,7 @@ export function MasterOrchestratorPage() {
                       return (
                         <li
                           key={`${thread.environmentId}:${thread.id}`}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2"
+                          className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2">
                             <span
@@ -983,55 +995,62 @@ export function MasterOrchestratorPage() {
                             <Badge size="sm" variant={statusBadgeVariant(status.kind)}>
                               {statusTextForKind(status.kind)}
                             </Badge>
-                            <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                            <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
                               {thread.title.trim() || t("Untitled thread")}
                             </span>
                             <span className="hidden max-w-36 shrink-0 truncate text-2xs text-muted-foreground sm:inline">
                               {projectTitle}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <SharedTooltipTrigger
-                              label={t("Quote into command")}
-                              render={
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost-muted"
-                                  aria-label={t("Quote into command")}
-                                  onClick={() => handleQuoteThread(thread, status.kind)}
-                                >
-                                  <QuoteIcon aria-hidden />
-                                </Button>
-                              }
-                            />
-                            <SharedTooltipTrigger
-                              label={t("Open in split")}
-                              render={
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost-muted"
-                                  aria-label={t("Open in split")}
-                                  onClick={() =>
-                                    openThreadSplit(thread.environmentId, thread.id, thread.title)
-                                  }
-                                >
-                                  <Columns2Icon aria-hidden />
-                                </Button>
-                              }
-                            />
-                            <SharedTooltipTrigger
-                              label={t("Open in primary")}
-                              render={
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost-muted"
-                                  aria-label={t("Open in primary")}
-                                  onClick={() => openThreadPrimary(thread.environmentId, thread.id)}
-                                >
-                                  <ArrowUpRightIcon aria-hidden />
-                                </Button>
-                              }
-                            />
+                          <div className="flex items-center justify-between gap-2 sm:shrink-0 sm:justify-end">
+                            <span className="min-w-0 truncate text-2xs text-muted-foreground sm:hidden">
+                              {projectTitle}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <SharedTooltipTrigger
+                                label={t("Quote into command")}
+                                render={
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost-muted"
+                                    aria-label={t("Quote into command")}
+                                    onClick={() => handleQuoteThread(thread, status.kind)}
+                                  >
+                                    <QuoteIcon aria-hidden />
+                                  </Button>
+                                }
+                              />
+                              <SharedTooltipTrigger
+                                label={t("Open in split")}
+                                render={
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost-muted"
+                                    aria-label={t("Open in split")}
+                                    onClick={() =>
+                                      openThreadSplit(thread.environmentId, thread.id, thread.title)
+                                    }
+                                  >
+                                    <Columns2Icon aria-hidden />
+                                  </Button>
+                                }
+                              />
+                              <SharedTooltipTrigger
+                                label={t("Open in primary")}
+                                render={
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost-muted"
+                                    aria-label={t("Open in primary")}
+                                    onClick={() =>
+                                      openThreadPrimary(thread.environmentId, thread.id)
+                                    }
+                                  >
+                                    <ArrowUpRightIcon aria-hidden />
+                                  </Button>
+                                }
+                              />
+                            </div>
                           </div>
                         </li>
                       );
@@ -1056,7 +1075,7 @@ export function MasterOrchestratorPage() {
             {/* 3. Direct dispatch box */}
             <section
               aria-label={t("Quick command dispatch")}
-              className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-4"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-3 sm:p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-foreground">
@@ -1089,7 +1108,7 @@ export function MasterOrchestratorPage() {
                 <span className="text-2xs text-muted-foreground">
                   {pinnedBinding === null ? t("Bind master thread first") : ""}
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
                   <Button
                     size="xs"
                     variant="ghost-muted"
@@ -1129,7 +1148,7 @@ export function MasterOrchestratorPage() {
             {/* 4. Quick dispatch templates */}
             <section
               aria-label={t("Quick templates")}
-              className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-4"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/75 p-3 sm:p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1256,12 +1275,12 @@ export function MasterOrchestratorPage() {
                     return (
                       <article
                         key={template.id}
-                        className="flex flex-col justify-between gap-2.5 rounded-lg border border-border/60 bg-background/85 p-3"
+                        className="flex min-w-0 flex-col justify-between gap-2.5 rounded-lg border border-border/60 bg-background/85 p-3"
                       >
-                        <div className="flex flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-1.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <h3 className="truncate text-xs font-semibold text-foreground">
+                              <h3 className="min-w-0 truncate text-xs font-semibold text-foreground">
                                 {template.title}
                               </h3>
                               {template.tag.length > 0 ? (
@@ -1289,7 +1308,7 @@ export function MasterOrchestratorPage() {
                               }
                             />
                           </div>
-                          <p className="line-clamp-3 text-2xs leading-relaxed text-muted-foreground">
+                          <p className="line-clamp-3 break-words text-2xs leading-relaxed text-muted-foreground">
                             {template.content}
                           </p>
                         </div>

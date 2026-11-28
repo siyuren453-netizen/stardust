@@ -109,8 +109,13 @@
     },
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, render scenarios run via
-      // scripts/render-metrics.ts, and evidence fixtures run under node.
-      "entry": ["scripts/warm-dep-cache.ts", "test/*.renders.tsx", "test/fixtures/**/*.mjs"],
+      // scripts/render-metrics.ts, evidence fixtures run under node, and the browser registers public/sw.js by URL.
+      "entry": [
+        "public/sw.js!",
+        "scripts/warm-dep-cache.ts",
+        "test/*.renders.tsx",
+        "test/fixtures/**/*.mjs",
+      ],
       // Retained for Vercel preview CLI workflows without rewriting the lockfile.
       "ignoreDependencies": ["@vercel/config"],
       // UI component modules are copied and adapted as cohesive sets. Keep their

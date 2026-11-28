@@ -161,6 +161,8 @@ describe("browser API CORS", () => {
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
               "dpop",
+              "x-sidecar-background-poll",
+              "x-sidecar-token",
             ].join(", "),
           },
         }),
@@ -176,6 +178,8 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+      expect(allowedHeaders.has("x-sidecar-background-poll")).toBe(true);
+      expect(allowedHeaders.has("x-sidecar-token")).toBe(true);
     } finally {
       await dispose();
     }

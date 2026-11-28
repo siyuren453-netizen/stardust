@@ -202,7 +202,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { useTheme } from "../hooks/useTheme";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
-import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useIsMobile, useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
@@ -801,6 +801,7 @@ export default function ChatView(props: ChatViewProps) {
     return () => window.removeEventListener("dragend", clearWorkspaceFileDrag);
   }, [isWorkspaceFileDragActive]);
   const prefersPlanSidebarSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
+  const isMobile = useIsMobile();
   const isMobileViewport = useMediaQuery("max-sm");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -3748,11 +3749,9 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!splitPane && !inlineRightPanelOwnsTitleBar}
-      showTerminalControl={!(isMobileViewport && isDraftHeroState) || terminalUiState.terminalOpen}
-      showRightPanelControl={
-        !(isMobileViewport && isDraftHeroState && activeProjectIsScratch) || rightPanelOpen
-      }
-      showSplitWorkbenchControl={!splitPane && !isMobileViewport}
+      showTerminalControl={!isMobile || terminalUiState.terminalOpen}
+      showRightPanelControl={!isMobile || rightPanelOpen}
+      showSplitWorkbenchControl={!splitPane && !isMobile}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4363,7 +4362,10 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </ComposerSurface.Host>
                         {isServerThread && serverProjection && activeThreadShell ? (
-                          <div data-session-stats-dock className="pointer-events-auto">
+                          <div
+                            data-session-stats-dock
+                            className="pointer-events-auto max-md:hidden"
+                          >
                             <SessionStatsBar
                               projection={serverProjection}
                               environmentId={environmentId}
@@ -4467,7 +4469,11 @@ export default function ChatView(props: ChatViewProps) {
                     </div>
                     <div
                       aria-hidden
-                      className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                      className={cn(
+                        isDraftHeroState
+                          ? "h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
+                          : "h-[calc(env(safe-area-inset-bottom)+0.375rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                      )}
                     />
                   </div>
                 </div>
