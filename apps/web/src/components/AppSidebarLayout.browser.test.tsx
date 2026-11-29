@@ -142,7 +142,7 @@ describe("activity rail layout", () => {
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
     expect(rail.getBoundingClientRect().width).toBe(44);
-    expect(sidebarContainer.getBoundingClientRect().right).toBe(44);
+    expect(sidebarContainer.getBoundingClientRect().right).toBe(0);
 
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
@@ -150,5 +150,46 @@ describe("activity rail layout", () => {
 
     await page.viewport(390, 800);
     await vi.waitFor(() => expect(rail.getBoundingClientRect().width).toBe(0));
+  });
+
+  it("auto-collapses the threads sidebar on dedicated rail pages and restores it on conversation routes", async () => {
+    window.localStorage.removeItem("chat_thread_sidebar_open");
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SidebarInset className="h-dvh">
+          <header>Workspace</header>
+        </SidebarInset>
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="activity-rail-sidebar-toggle"]',
+    )!;
+
+    const router = screen.router!;
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+
+    await act(async () => {
+      await router.navigate({ to: "/overview" as never });
+    });
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+
+    await act(async () => {
+      await router.navigate({ to: "/bots" as never });
+    });
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+
+    await act(async () => {
+      await router.navigate({ to: "/" as never });
+    });
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
   });
 });

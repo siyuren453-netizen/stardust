@@ -78,8 +78,10 @@ function RailItemFrame({
 
 export function AppActivityRail({
   reserveMacosTrafficLights = false,
+  onToggleOverride,
 }: {
   readonly reserveMacosTrafficLights?: boolean;
+  readonly onToggleOverride?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const uiText = useUiText();
@@ -149,10 +151,12 @@ export function AppActivityRail({
   const handleConversationClick = () => {
     if (!isConversation) {
       void navigateToMainApp();
+      if (!open) {
+        setOpen(true);
+      }
+      return;
     }
-    if (!open) {
-      setOpen(true);
-    }
+    toggleSidebar();
   };
 
   const brandToggleButton = (
@@ -166,7 +170,7 @@ export function AppActivityRail({
           data-slot="activity-rail-sidebar-toggle"
           aria-label={toggleLabel}
           aria-pressed={open}
-          onClick={toggleSidebar}
+          onClick={onToggleOverride ?? toggleSidebar}
           className={cn(
             "group/rail-brand relative flex size-8 cursor-pointer items-center justify-center rounded-lg border outline-none transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             open

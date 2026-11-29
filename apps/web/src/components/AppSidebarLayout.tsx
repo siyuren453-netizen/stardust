@@ -49,7 +49,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -323,9 +323,11 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
 function SidebarControl({
   showSidebar,
   hideDesktopTrigger = false,
+  onToggleOverride,
 }: {
   readonly showSidebar: boolean;
   readonly hideDesktopTrigger?: boolean;
+  readonly onToggleOverride?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -375,18 +377,28 @@ function SidebarControl({
 
       event.preventDefault();
       event.stopPropagation();
-      toggleSidebar();
+      if (onToggleOverride) {
+        onToggleOverride();
+      } else {
+        toggleSidebar();
+      }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
-      if (action === "sidebar.toggle") toggleSidebar();
+      if (action === "sidebar.toggle") {
+        if (onToggleOverride) {
+          onToggleOverride();
+        } else {
+          toggleSidebar();
+        }
+      }
     });
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [keybindings, onToggleOverride, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -494,11 +506,28 @@ export function AppSidebarLayout({
     ...titlebarContentLeftStyle,
   } as CSSProperties;
 
+  const [peekSidebarPath, setPeekSidebarPath] = useState<string | null>(null);
+  const isDedicatedRailPage = isSidebarUtilityPage(pathname) || isAppModalPage(pathname);
+  const isPeekingDedicatedSidebar =
+    showDesktopActivityRail && isDedicatedRailPage && peekSidebarPath === pathname;
+  const autoHideThreadsSidebar =
+    showDesktopActivityRail && isDedicatedRailPage && peekSidebarPath !== pathname;
+  const focusSuspended = workbenchMode === "focus" && !pathname.startsWith("/settings");
+  const closeDedicatedPeek = isPeekingDedicatedSidebar ? () => setPeekSidebarPath(null) : undefined;
+
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        suspended={workbenchMode === "focus" && !pathname.startsWith("/settings")}
-        onResume={() => useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode)}
+        suspended={focusSuspended || autoHideThreadsSidebar}
+        onResume={() => {
+          if (focusSuspended) {
+            useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
+            return;
+          }
+          if (autoHideThreadsSidebar) {
+            setPeekSidebarPath(pathname);
+          }
+        }}
         className="h-dvh! min-h-0!"
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
@@ -507,12 +536,15 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
-            <AppActivityRail reserveMacosTrafficLights={isMacosDesktop && !isWindowFullscreen} />
+            <AppActivityRail
+              reserveMacosTrafficLights={isMacosDesktop && !isWindowFullscreen}
+              onToggleOverride={closeDedicatedPeek}
+            />
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"
-              className="md:translate-x-11"
+              className="md:translate-x-11 group-data-[collapsible=offcanvas]:md:translate-x-0"
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
@@ -541,7 +573,11 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} hideDesktopTrigger={!isMacosDesktop} />
+        <SidebarControl
+          showSidebar={showSidebar}
+          hideDesktopTrigger={!isMacosDesktop}
+          onToggleOverride={closeDedicatedPeek}
+        />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
