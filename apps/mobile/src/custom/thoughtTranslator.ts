@@ -1,0 +1,494 @@
+import { useSyncExternalStore } from "react";
+
+import {
+  buildCustomApiUrl,
+  buildCustomAuthHeaders,
+  type CustomServerConnection,
+} from "./customHttp";
+
+export type ThoughtTranslatorMode = "off" | "machine" | "llm";
+export type ThoughtTranslatorView = "immersive" | "bilingual";
+export type ThoughtTranslationKind = "thought" | "title";
+
+export interface ThoughtTranslatorConfig {
+  readonly mode: ThoughtTranslatorMode;
+  readonly view: ThoughtTranslatorView;
+  readonly translateTitles: boolean;
+  readonly targetLang: string;
+  readonly baseUrl: string;
+  readonly model: string;
+}
+
+/**
+ * Matches the server route registered in `apps/server/src/custom/thoughtTranslateRoute.ts`.
+ * Callers may still override via `endpointPath` if a custom proxy mounts another path.
+ */
+export const DEFAULT_THOUGHT_TRANSLATE_ENDPOINT = "/api/custom/translate";
+export const DEFAULT_THOUGHT_DIAGNOSE_ENDPOINT = "/api/custom/translate/diagnose";
+
+export const DEFAULT_THOUGHT_TRANSLATOR_CONFIG: ThoughtTranslatorConfig = Object.freeze({
+  mode: "machine",
+  view: "immersive",
+  translateTitles: false,
+  targetLang: "zh-CN",
+  baseUrl: "http://127.0.0.1:11434/v1",
+  model: "",
+});
+
+const MAX_CACHE_ENTRIES = 300;
+const MAX_THOUGHT_TITLE_LENGTH = 240;
+
+const configListeners = new Set<() => void>();
+let currentConfig: ThoughtTranslatorConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
+let currentApiKey = "";
+
+const translationCache = new Map<string, string>();
+const inFlightTranslations = new Map<string, Promise<ThoughtTranslationResult>>();
+
+function normalizeMode(value: unknown): ThoughtTranslatorMode {
+  if (value === "machine" || value === "llm" || value === "off") return value;
+  return DEFAULT_THOUGHT_TRANSLATOR_CONFIG.mode;
+}
+
+function normalizeView(value: unknown): ThoughtTranslatorView {
+  if (value === "immersive" || value === "bilingual") return value;
+  return DEFAULT_THOUGHT_TRANSLATOR_CONFIG.view;
+}
+
+function normalizeString(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value.trim() : fallback;
+}
+
+function emitConfigChange(): void {
+  for (const listener of configListeners) {
+    listener();
+  }
+}
+
+export function getThoughtTranslatorConfigSnapshot(): ThoughtTranslatorConfig {
+  return currentConfig;
+}
+
+function subscribeThoughtTranslatorConfig(listener: () => void): () => void {
+  configListeners.add(listener);
+  return () => {
+    configListeners.delete(listener);
+  };
+}
+
+export function useThoughtTranslatorConfig(): ThoughtTranslatorConfig {
+  return useSyncExternalStore(
+    subscribeThoughtTranslatorConfig,
+    getThoughtTranslatorConfigSnapshot,
+    () => DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+  );
+}
+
+export function updateThoughtTranslatorConfig(
+  patch: Partial<ThoughtTranslatorConfig>,
+): ThoughtTranslatorConfig {
+  const next: ThoughtTranslatorConfig = Object.freeze({
+    mode: patch.mode !== undefined ? normalizeMode(patch.mode) : currentConfig.mode,
+    view: patch.view !== undefined ? normalizeView(patch.view) : currentConfig.view,
+    translateTitles:
+      patch.translateTitles !== undefined
+        ? Boolean(patch.translateTitles)
+        : currentConfig.translateTitles,
+    targetLang:
+      patch.targetLang !== undefined
+        ? normalizeString(patch.targetLang, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang) ||
+          DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang
+        : currentConfig.targetLang,
+    baseUrl: patch.baseUrl !== undefined ? patch.baseUrl.trim() : currentConfig.baseUrl,
+    model: patch.model !== undefined ? patch.model.trim() : currentConfig.model,
+  });
+
+  if (
+    next.mode === currentConfig.mode &&
+    next.view === currentConfig.view &&
+    next.translateTitles === currentConfig.translateTitles &&
+    next.targetLang === currentConfig.targetLang &&
+    next.baseUrl === currentConfig.baseUrl &&
+    next.model === currentConfig.model
+  ) {
+    return currentConfig;
+  }
+
+  currentConfig = next;
+  emitConfigChange();
+  return next;
+}
+
+export function getThoughtTranslatorApiKey(): string {
+  return currentApiKey;
+}
+
+export function setThoughtTranslatorApiKey(apiKey: string): string {
+  currentApiKey = apiKey.trim();
+  return currentApiKey;
+}
+
+function hashText(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
+
+export function buildThoughtTranslationCacheKey(input: {
+  readonly config: ThoughtTranslatorConfig;
+  readonly text: string;
+  readonly kind: ThoughtTranslationKind;
+  readonly endpointPath?: string | undefined;
+}): string {
+  const providerIdentity =
+    input.config.mode === "llm" ? `${input.config.baseUrl}|${input.config.model}` : "machine";
+  const endpoint = input.endpointPath ?? DEFAULT_THOUGHT_TRANSLATE_ENDPOINT;
+  return `${endpoint}|${input.config.mode}|${input.config.targetLang}|${providerIdentity}|${input.kind}|${hashText(input.text)}`;
+}
+
+export function getCachedThoughtTranslation(cacheKey: string): string | null {
+  return translationCache.get(cacheKey) ?? null;
+}
+
+export function getThoughtTranslationCacheSize(): number {
+  return translationCache.size;
+}
+
+function storeCachedThoughtTranslation(cacheKey: string, translatedText: string): void {
+  if (translationCache.has(cacheKey)) {
+    translationCache.delete(cacheKey);
+  }
+  translationCache.set(cacheKey, translatedText);
+  if (translationCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = translationCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      translationCache.delete(oldestKey);
+    }
+  }
+}
+
+export function clearThoughtTranslationCache(): void {
+  translationCache.clear();
+  inFlightTranslations.clear();
+}
+
+function sliceWithoutSplittingSurrogatePair(text: string, maxLength: number): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  const lastCodeUnit = text.charCodeAt(maxLength - 1);
+  const end = lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff ? maxLength - 1 : maxLength;
+  return text.slice(0, end).trimEnd();
+}
+
+export function normalizeThoughtTitleSource(sourceText: string): string {
+  const collapsed = sourceText.trim().replace(/\s+/g, " ");
+  if (collapsed.length === 0) return "";
+  return sliceWithoutSplittingSurrogatePair(collapsed, MAX_THOUGHT_TITLE_LENGTH);
+}
+
+export function isAlreadyTargetChinese(text: string, targetLang: string): boolean {
+  if (!targetLang.toLowerCase().startsWith("zh")) {
+    return false;
+  }
+  const stripped = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/https?:\/\/\S+/gi, " ");
+  const withoutPaths = parseSourcePathSpans(stripped)
+    .filter((span) => span.kind === "text")
+    .map((span) => span.text)
+    .join(" ");
+  const hasEnglishWords = /[A-Za-z]{3,}/.test(withoutPaths);
+  const hasCjk = /[\u4e00-\u9fff]/.test(withoutPaths);
+  return !hasEnglishWords && hasCjk;
+}
+
+export function shouldTranslateThoughtTitle(input: {
+  readonly config: ThoughtTranslatorConfig;
+  readonly sourceText: string;
+  readonly isStreaming?: boolean | undefined;
+}): boolean {
+  if (input.isStreaming) return false;
+  if (input.config.mode === "off" || !input.config.translateTitles) return false;
+  const titleText = normalizeThoughtTitleSource(input.sourceText);
+  return titleText.length > 0 && /[A-Za-z]{3,}/.test(titleText);
+}
+
+export type ThoughtTranslationResult =
+  | { readonly ok: true; readonly translatedText: string; readonly fromCache: boolean }
+  | {
+      readonly ok: false;
+      readonly skipped?: boolean | undefined;
+      readonly fallbackText: string;
+      readonly error: string;
+    };
+
+export async function requestThoughtTranslation(input: {
+  readonly text: string;
+  readonly kind?: ThoughtTranslationKind | undefined;
+  readonly isStreaming?: boolean | undefined;
+  readonly forceRetry?: boolean | undefined;
+  readonly config?: ThoughtTranslatorConfig | undefined;
+  readonly apiKey?: string | undefined;
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly endpointPath?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}): Promise<ThoughtTranslationResult> {
+  const config = input.config ?? getThoughtTranslatorConfigSnapshot();
+  const kind = input.kind ?? "thought";
+  const text = kind === "title" ? normalizeThoughtTitleSource(input.text) : input.text.trim();
+
+  if (config.mode === "off") {
+    return {
+      ok: false,
+      skipped: true,
+      fallbackText: text,
+      error: "思考翻译已关闭。",
+    };
+  }
+
+  if (input.isStreaming && !input.forceRetry) {
+    return {
+      ok: false,
+      skipped: true,
+      fallbackText: text,
+      error: "等待思考内容输出完成。",
+    };
+  }
+
+  if (text.length === 0) {
+    return {
+      ok: false,
+      skipped: true,
+      fallbackText: "",
+      error: "没有可翻译的内容。",
+    };
+  }
+
+  if (!input.forceRetry && isAlreadyTargetChinese(text, config.targetLang)) {
+    return {
+      ok: false,
+      skipped: true,
+      fallbackText: text,
+      error: "原文已是中文。",
+    };
+  }
+
+  const endpointPath = input.endpointPath ?? DEFAULT_THOUGHT_TRANSLATE_ENDPOINT;
+  const cacheKey = buildThoughtTranslationCacheKey({ config, text, kind, endpointPath });
+
+  if (input.forceRetry) {
+    translationCache.delete(cacheKey);
+  } else {
+    const cached = getCachedThoughtTranslation(cacheKey);
+    if (cached !== null) {
+      return { ok: true, translatedText: cached, fromCache: true };
+    }
+    const pending = inFlightTranslations.get(cacheKey);
+    if (pending) {
+      return pending;
+    }
+  }
+
+  const url = input.connection
+    ? buildCustomApiUrl(input.connection.httpBaseUrl, endpointPath)
+    : null;
+  if (!url) {
+    return {
+      ok: false,
+      fallbackText: text,
+      error: "当前未连接到微光服务端。",
+    };
+  }
+
+  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
+  const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
+  const headers = buildCustomAuthHeaders(input.connection, { includeJsonContentType: true });
+
+  const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
+    try {
+      const response = await fetchImpl(url, {
+        method: "POST",
+        headers,
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        body: JSON.stringify({
+          mode: config.mode,
+          text,
+          targetLang: config.targetLang,
+          kind,
+          ...(config.mode === "llm"
+            ? {
+                baseUrl: config.baseUrl,
+                model: config.model,
+                ...(apiKey.length > 0 ? { apiKey } : {}),
+              }
+            : {}),
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!response.ok || !payload || payload.ok !== true) {
+        const message =
+          payload && typeof payload.message === "string" && payload.message.trim().length > 0
+            ? payload.message
+            : `HTTP ${response.status}`;
+        return { ok: false, fallbackText: text, error: message };
+      }
+
+      const translatedText =
+        typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
+      if (translatedText.length === 0) {
+        return { ok: false, fallbackText: text, error: "服务端返回了空译文。" };
+      }
+
+      storeCachedThoughtTranslation(cacheKey, translatedText);
+      return { ok: true, translatedText, fromCache: false };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "网络请求失败。";
+      return { ok: false, fallbackText: text, error: message };
+    } finally {
+      inFlightTranslations.delete(cacheKey);
+    }
+  })();
+
+  if (!input.forceRetry) {
+    inFlightTranslations.set(cacheKey, requestPromise);
+  }
+  return requestPromise;
+}
+
+export type SourcePathSpan =
+  | { readonly kind: "text"; readonly text: string }
+  | {
+      readonly kind: "path";
+      readonly raw: string;
+      readonly path: string;
+      readonly line: number | null;
+      readonly endLine: number | null;
+      readonly column: number | null;
+    };
+
+const SOURCE_FILE_EXTENSIONS =
+  "tsx|ts|jsx|js|mjs|cjs|json|scss|css|less|html|mdx|md|py|rs|go|java|kt|swift|cpp|cc|c|hpp|h|yaml|yml|toml|sh|ps1|sql|vue|svelte|xml|prisma|graphql|txt";
+
+const SOURCE_PATH_REGEX = new RegExp(
+  String.raw`(?:(?:\.{1,2}\/)?(?:[A-Za-z0-9_@.-]+\/)+[A-Za-z0-9_.-]+\.(?:${SOURCE_FILE_EXTENSIONS})(?![A-Za-z0-9_])(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+|:\d+)?)?|[A-Za-z0-9_.-]+\.(?:${SOURCE_FILE_EXTENSIONS})(?![A-Za-z0-9_])(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+|:\d+)?))`,
+  "g",
+);
+
+function isInsideUrlPrefix(text: string, index: number): boolean {
+  const prefix = text.slice(Math.max(0, index - 16), index);
+  return /(?:https?|wss?|file|ftp):\/\/[^\s]*$/i.test(prefix);
+}
+
+function parseLineAnchor(anchor: string): {
+  readonly line: number | null;
+  readonly endLine: number | null;
+  readonly column: number | null;
+} {
+  if (anchor.length === 0) {
+    return { line: null, endLine: null, column: null };
+  }
+  const hashMatch = /^#L(\d+)(?:-L?(\d+))?$/i.exec(anchor);
+  if (hashMatch) {
+    const line = Number(hashMatch[1]);
+    const endLine = hashMatch[2] ? Number(hashMatch[2]) : null;
+    return {
+      line: line > 0 ? line : null,
+      endLine: endLine !== null && endLine > 0 ? endLine : null,
+      column: null,
+    };
+  }
+  const colonRange = /^:(\d+)-(\d+)$/.exec(anchor);
+  if (colonRange) {
+    const line = Number(colonRange[1]);
+    const endLine = Number(colonRange[2]);
+    return {
+      line: line > 0 ? line : null,
+      endLine: endLine > 0 ? endLine : null,
+      column: null,
+    };
+  }
+  const colonCol = /^:(\d+)(?::(\d+))?$/.exec(anchor);
+  if (colonCol) {
+    const line = Number(colonCol[1]);
+    const column = colonCol[2] ? Number(colonCol[2]) : null;
+    return {
+      line: line > 0 ? line : null,
+      endLine: null,
+      column: column !== null && column > 0 ? column : null,
+    };
+  }
+  return { line: null, endLine: null, column: null };
+}
+
+export function parseSourcePathSpans(text: string): readonly SourcePathSpan[] {
+  if (text.length === 0) return [];
+  const spans: SourcePathSpan[] = [];
+  let cursor = 0;
+
+  for (const match of text.matchAll(SOURCE_PATH_REGEX)) {
+    const raw = match[0];
+    const index = match.index;
+    if (index === undefined) continue;
+
+    const prevChar = index > 0 ? text[index - 1] : "";
+    if (prevChar && /[A-Za-z0-9_:]/.test(prevChar)) {
+      continue;
+    }
+    if (isInsideUrlPrefix(text, index)) {
+      continue;
+    }
+
+    const anchorMatch = /(#L\d+(?:-L?\d+)?|:\d+(?:-\d+|:\d+)?)$/i.exec(raw);
+    const anchor = anchorMatch ? anchorMatch[1]! : "";
+    const filePath = anchor.length > 0 ? raw.slice(0, raw.length - anchor.length) : raw;
+
+    if (index > cursor) {
+      spans.push({ kind: "text", text: text.slice(cursor, index) });
+    }
+    const parsedAnchor = parseLineAnchor(anchor);
+    spans.push({
+      kind: "path",
+      raw,
+      path: filePath,
+      line: parsedAnchor.line,
+      endLine: parsedAnchor.endLine,
+      column: parsedAnchor.column,
+    });
+    cursor = index + raw.length;
+  }
+
+  if (cursor < text.length) {
+    spans.push({ kind: "text", text: text.slice(cursor) });
+  }
+
+  return spans;
+}
+
+export function extractUniqueSourcePaths(
+  text: string,
+): readonly Extract<SourcePathSpan, { readonly kind: "path" }>[] {
+  const seen = new Set<string>();
+  const unique: Array<Extract<SourcePathSpan, { readonly kind: "path" }>> = [];
+  for (const span of parseSourcePathSpans(text)) {
+    if (span.kind !== "path") continue;
+    const key = `${span.path}:${span.line ?? ""}:${span.endLine ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(span);
+  }
+  return unique;
+}
+
+export function __resetThoughtTranslatorStateForTests(): void {
+  currentConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
+  currentApiKey = "";
+  clearThoughtTranslationCache();
+  emitConfigChange();
+}

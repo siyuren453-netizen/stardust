@@ -149,6 +149,11 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+  const handleOpenAssistants = () =>
+    navigation.navigate(
+      "AssistantHub",
+      selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
+    );
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -166,6 +171,7 @@ export function HomeRouteScreen() {
         <WorkspaceListHeader
           accessibilityLabel={gt("T3 Code, Threads")}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          onOpenAssistants={handleOpenAssistants}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -192,6 +198,7 @@ export function HomeRouteScreen() {
           catalogState={catalogState}
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          onOpenAssistants={handleOpenAssistants}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   Platform,
+  Pressable,
   ScrollView,
   useWindowDimensions,
   View,
@@ -48,7 +49,10 @@ import {
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { hasUnreadAssistantReply, isAvailableAssistant } from "../../custom";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -125,6 +129,7 @@ interface HomeScreenProps {
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
+  readonly onOpenAssistants?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -629,6 +634,29 @@ export function HomeScreen(props: HomeScreenProps) {
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
+  const assistantUnreadCount = props.threads.filter(
+    (thread) =>
+      isAvailableAssistant(thread, props.selectedEnvironmentId) && hasUnreadAssistantReply(thread),
+  ).length;
+  const assistantEntryPill = props.onOpenAssistants ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("助手")}
+      onPress={props.onOpenAssistants}
+      className="h-8 flex-row items-center gap-1.5 self-start rounded-full border border-border bg-card px-3 active:opacity-70"
+    >
+      <SymbolView name="robot" size={14} tintColorClassName="accent-primary" />
+      <AppText textRole="caption" className="font-t3-medium text-foreground">
+        {gt("助手")}
+      </AppText>
+      {assistantUnreadCount > 0 ? (
+        <View
+          accessibilityLabel={gt("助手有未读回复")}
+          className="h-2 w-2 rounded-full bg-primary"
+        />
+      ) : null}
+    </Pressable>
+  ) : null;
 
   if (!hasAnyThreads) {
     return (
@@ -666,6 +694,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
+              {assistantEntryPill ? (
+                <View className="mt-4 items-center">{assistantEntryPill}</View>
+              ) : null}
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -702,7 +733,11 @@ export function HomeScreen(props: HomeScreenProps) {
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          onOpenAssistants={props.onOpenAssistants}
+          assistantUnreadCount={assistantUnreadCount}
         />
+      ) : assistantEntryPill ? (
+        <View className="px-5 pb-2 pt-1">{assistantEntryPill}</View>
       ) : null}
     </>
   );

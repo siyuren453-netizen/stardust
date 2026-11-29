@@ -20,6 +20,7 @@ import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
+import { ThoughtTranslationBlock, type SourcePathSpan } from "../../custom";
 import { MaskedView } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -488,6 +489,7 @@ interface ThreadWorkLogProps {
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: (text: string) => ReactNode;
+  readonly onPressSourcePath?: (span: Extract<SourcePathSpan, { readonly kind: "path" }>) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
@@ -505,6 +507,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       onToggleRow={props.onToggleRow}
       renderImage={props.renderImage}
       renderReasoning={props.renderReasoning}
+      onPressSourcePath={props.onPressSourcePath}
       onPressPreview={props.onPressPreview}
       themeAppearance={props.themeAppearance}
     />
@@ -539,7 +542,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         <ThreadReasoningGroup
           activities={props.activities}
           edgeFadeColor={props.edgeFadeColor}
+          environmentId={props.environmentId}
           renderReasoning={props.renderReasoning}
+          onPressSourcePath={props.onPressSourcePath}
         />
       </WorkLogBlock>
     );
@@ -567,7 +572,9 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
 function ThreadReasoningGroup(props: {
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly edgeFadeColor: string;
+  readonly environmentId: EnvironmentId;
   readonly renderReasoning: (text: string) => ReactNode;
+  readonly onPressSourcePath?: (span: Extract<SourcePathSpan, { readonly kind: "path" }>) => void;
 }) {
   const scrollOffset = useSharedValue(0);
   const contentHeight = useSharedValue(0);
@@ -598,9 +605,24 @@ function ThreadReasoningGroup(props: {
           contentHeight.set(height);
         }}
       >
-        {props.activities.map((row) => (
-          <View key={row.id}>{props.renderReasoning(row.workEntry.detail ?? "")}</View>
-        ))}
+        {props.activities.map((row) => {
+          const reasoningText =
+            row.projectedItem.item.type === "reasoning"
+              ? row.projectedItem.item.text
+              : (row.workEntry.detail ?? "");
+          const isStreaming = row.live === true || row.lifecycleStatus === "inProgress";
+          return (
+            <View key={row.id}>
+              <ThoughtTranslationBlock
+                text={reasoningText}
+                isStreaming={isStreaming}
+                environmentId={props.environmentId}
+                originalNode={props.renderReasoning(reasoningText)}
+                onPressSourcePath={props.onPressSourcePath}
+              />
+            </View>
+          );
+        })}
       </Animated.ScrollView>
       <Animated.View
         pointerEvents="none"
@@ -1329,7 +1351,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             contentContainerStyle={{ paddingRight: 8 }}
           >
             {reasoning ? (
-              props.renderReasoning(reasoning.text)
+              <ThoughtTranslationBlock
+                text={reasoning.text}
+                isStreaming={row.live === true || row.lifecycleStatus === "inProgress"}
+                environmentId={props.environmentId}
+                originalNode={props.renderReasoning(reasoning.text)}
+                onPressSourcePath={props.onPressSourcePath}
+              />
             ) : call ? (
               [
                 call.command ? (

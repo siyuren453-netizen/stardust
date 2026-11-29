@@ -210,6 +210,13 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { RainyWindowBackground } from "./RainyWindowBackground";
+import {
+  deriveMobilePetSessionStatus,
+  PixelPetStage,
+  PixelPetTogglePill,
+  usePetPreferences,
+} from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1469,8 +1476,49 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
+  const petPreferences = usePetPreferences();
+  const petModelSelection = reportedModelSelection ?? props.selectedThread.modelSelection;
+  const petProvider =
+    props.serverConfig?.providers.find(
+      (provider) => provider.instanceId === petModelSelection.instanceId,
+    )?.driver ?? null;
+  const petLatestRunStatus =
+    props.activityRun?.status ?? props.selectedThread.latestRun?.status ?? null;
+  const latestFeedEntry = selectedThreadFeed[selectedThreadFeed.length - 1];
+  const petIsThinking =
+    props.activeThreadBusy &&
+    (latestFeedEntry?.type === "thinking" ||
+      (latestFeedEntry?.type === "activity-group" &&
+        latestFeedEntry.activities.some(
+          (activity) => activity.live === true && activity.projectedItem.item.type === "reasoning",
+        )));
+  const petIsStreaming = selectedThreadFeed.some(
+    (entry) => entry.type === "message" && entry.message.streaming,
+  );
+  const petSessionStatus = deriveMobilePetSessionStatus({
+    phase: props.selectedThread.runtime?.status ?? null,
+    isThinking: petIsThinking,
+    isRunning:
+      props.activeThreadBusy ||
+      props.activeWorkStartedAt !== null ||
+      props.runlessWorkActive === true ||
+      props.isCompacting ||
+      props.creationState?.kind === "preparing",
+    isStreaming: petIsStreaming,
+    hasPendingApproval:
+      props.activePendingApproval !== null ||
+      props.activePendingApprovals.length > 0 ||
+      props.selectedThread.hasPendingApprovals,
+    hasPendingUserInput:
+      props.activePendingUserInput !== null || props.selectedThread.hasPendingUserInput,
+    hasError:
+      composerError !== null ||
+      props.creationState?.kind === "failed" ||
+      props.selectedThread.runtime?.status === "failed",
+    latestRunStatus: petLatestRunStatus,
+  });
 
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
@@ -1527,6 +1575,9 @@ function ThreadDetailBody(
                 : "absolute inset-0 bg-screen"
             }
           />
+          {themeId === "rainy-window" ? (
+            <RainyWindowBackground appearance={themeAppearance} />
+          ) : null}
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}
@@ -1924,6 +1975,31 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (
+                        <View
+                          className="w-full self-center px-3"
+                          style={{ maxWidth: contentMaxWidth }}
+                          pointerEvents="box-none"
+                        >
+                          {petPreferences.enabled ? (
+                            <PixelPetStage
+                              status={petSessionStatus}
+                              provider={petProvider}
+                              model={petModelSelection.model}
+                              instanceId={petModelSelection.instanceId}
+                              threadKey={selectedThreadKey}
+                              latestRunStatus={petLatestRunStatus}
+                              appearance={themeAppearance}
+                              themeVariables={themeVariables}
+                              obscured={!showContent || isKeyboardVisible || composerSlotHidden}
+                            />
+                          ) : (
+                            <View className="items-end pb-1" pointerEvents="box-none">
+                              <PixelPetTogglePill />
+                            </View>
+                          )}
+                        </View>
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}

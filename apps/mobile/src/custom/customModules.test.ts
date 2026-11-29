@@ -1,0 +1,726 @@
+import { beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+
+import {
+  ALL_ASSISTANT_PRESETS,
+  ASSISTANT_PRESET_CATALOG,
+  buildMobileAssistantCards,
+  createAssistantPresetDraft,
+  filterMobileAssistantHub,
+  resolveAssistantVisual,
+  type MobileAssistantThread,
+} from "./assistantProfiles";
+import {
+  BARK_PUSH_CONFIG_PATH,
+  BARK_PUSH_TEST_PATH,
+  fetchBarkPushConfig,
+  maskBarkServerUrl,
+  normalizeAndValidateBarkUrl,
+  saveBarkPushConfig,
+  sendBarkPushTest,
+} from "./barkPush";
+import {
+  buildCustomApiUrl,
+  buildCustomAuthHeaders,
+  resolveCustomServerConnectionFromPrepared,
+  type CustomServerConnection,
+} from "./customHttp";
+import {
+  __resetPetPreferencesForTests,
+  CELEBRATE_DURATION_MS,
+  deriveMobilePetSessionStatus,
+  getPetPreferencesSnapshot,
+  IDLE_SLEEP_MS,
+  PixelPetEngine,
+  resolveOnDutyPetId,
+  resolvePetFaction,
+  setPixelPetEnabled,
+  togglePetEnabled,
+  togglePixelPetEnabled,
+} from "./pet/petEngine";
+import {
+  ALL_PET_IDS,
+  compilePixelMatrixToColorPaths,
+  getMicroEffectColorPaths,
+  getPetSpriteColorPaths,
+  type PetPose,
+} from "./pet/petSprites";
+import {
+  __resetThoughtTranslatorStateForTests,
+  DEFAULT_THOUGHT_TRANSLATE_ENDPOINT,
+  extractUniqueSourcePaths,
+  getThoughtTranslationCacheSize,
+  isAlreadyTargetChinese,
+  parseSourcePathSpans,
+  requestThoughtTranslation,
+  updateThoughtTranslatorConfig,
+} from "./thoughtTranslator";
+
+const ENV_ID = EnvironmentId.make("env-mobile-test");
+const TEST_CONNECTION: CustomServerConnection = {
+  httpBaseUrl: "https://glimmer.example.test/",
+  bearerToken: "secret-token-123",
+};
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("customHttp helpers", () => {
+  it("normalizes base URLs and builds Bearer / DPoP auth headers", () => {
+    expect(buildCustomApiUrl("https://host.example.test/", "/api/custom/translate")).toBe(
+      "https://host.example.test/api/custom/translate",
+    );
+    expect(
+      buildCustomApiUrl("https://host.example.test/glimmer/", "api/custom/bark-push/test"),
+    ).toBe("https://host.example.test/glimmer/api/custom/bark-push/test");
+    expect(buildCustomApiUrl("ftp://host.example.test", "/api/custom/translate")).toBeNull();
+    expect(buildCustomApiUrl("", "/api/custom/translate")).toBeNull();
+
+    const headers = buildCustomAuthHeaders(TEST_CONNECTION, { includeJsonContentType: true });
+    expect(headers.Authorization).toBe("Bearer secret-token-123");
+    expect(headers["Content-Type"]).toBe("application/json");
+    expect(headers.Accept).toBe("application/json");
+
+    const fromPrepared = resolveCustomServerConnectionFromPrepared({
+      httpBaseUrl: "https://desktop.example.test",
+      httpAuthorization: { _tag: "Bearer", token: "paired-tok" },
+    });
+    expect(fromPrepared).toEqual({
+      httpBaseUrl: "https://desktop.example.test",
+      bearerToken: "paired-tok",
+    });
+  });
+});
+
+describe("mobile pixel pet sprites & engine", () => {
+  beforeEach(() => {
+    __resetPetPreferencesForTests();
+  });
+
+  it("compiles all 4 pets and all poses into merged SVG color paths with flipX mirroring", () => {
+    const poses: readonly PetPose[] = [
+      "idle",
+      "blink",
+      "walkA",
+      "walkB",
+      "workA",
+      "workB",
+      "sleep",
+      "cheer",
+      "angry",
+      "petted",
+      "dragged",
+      "approval",
+    ];
+
+    for (const petId of ALL_PET_IDS) {
+      for (const pose of poses) {
+        const normal = getPetSpriteColorPaths(petId, pose, false);
+        const flipped = getPetSpriteColorPaths(petId, pose, true);
+        expect(normal.length).toBeGreaterThan(0);
+        expect(flipped.length).toBe(normal.length);
+        for (const layer of normal) {
+          expect(layer.color).toMatch(/^#[0-9A-Fa-f]{6}$/);
+          expect(layer.d).toContain("M");
+        }
+      }
+    }
+
+    const tiny = compilePixelMatrixToColorPaths(["a..b"], { a: "#111111", b: "#222222" }, false);
+    const tinyFlipped = compilePixelMatrixToColorPaths(
+      ["a..b"],
+      { a: "#111111", b: "#222222" },
+      true,
+    );
+    expect(tiny.find((p) => p.color === "#111111")?.d).toBe("M0 0h1v1h-1Z");
+    expect(tinyFlipped.find((p) => p.color === "#111111")?.d).toBe("M3 0h1v1h-1Z");
+    expect(getMicroEffectColorPaths("heart").length).toBeGreaterThan(0);
+  });
+
+  it("maps model providers to pet factions and derives session status", () => {
+    expect(resolvePetFaction({ model: "claude-opus-4" })).toBe("fox");
+    expect(resolvePetFaction({ model: "gemini-pro-orchestrator-neon" })).toBe("cat");
+    expect(resolvePetFaction({ model: "gpt-6.2-sol" })).toBe("owl");
+    expect(resolvePetFaction({ provider: "acpRegistry_devin" })).toBe("owl");
+    expect(resolvePetFaction({ model: "deepseek-r1" })).toBe("penguin");
+    expect(resolveOnDutyPetId("cat", ["fox", "owl"])).toBe("fox");
+
+    expect(deriveMobilePetSessionStatus({ hasPendingApproval: true, isThinking: true })).toBe(
+      "approval",
+    );
+    expect(deriveMobilePetSessionStatus({ isThinking: true, isRunning: true })).toBe("thinking");
+    expect(deriveMobilePetSessionStatus({ isRunning: true })).toBe("running");
+    expect(deriveMobilePetSessionStatus({ latestRunStatus: "failed" })).toBe("error");
+    expect(deriveMobilePetSessionStatus({ latestRunStatus: "cancelled", hasError: true })).toBe(
+      "idle",
+    );
+  });
+
+  it("handles thinking -> running -> idle celebration, approval, error calming, pokes, and sleep", () => {
+    const engine = new PixelPetEngine(1_000);
+
+    // 1. Initial idle
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "idle",
+        threadKey: "t-1",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      1_000,
+    );
+    expect(engine.getOnDutyPetId()).toBe("cat");
+    expect(engine.isAsleep(1_000)).toBe(false);
+
+    // 2. Enter thinking
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "thinking",
+        threadKey: "t-1",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      2_000,
+    );
+    const thinkingSnap = engine.getSnapshot(2_000);
+    const catThinking = thinkingSnap.actors.find((actor) => actor.id === "cat");
+    expect(catThinking?.pose).toMatch(/^work[AB]$/);
+    expect(catThinking?.showThinkingSpark).toBe(true);
+    expect(thinkingSnap.bubble?.text).toBe("认真思考中…");
+    expect(engine.needsAnimation(2_000)).toBe(true);
+
+    // 3. Running -> clean idle triggers celebrate
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "running",
+        threadKey: "t-1",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      3_000,
+    );
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "idle",
+        threadKey: "t-1",
+        latestRunStatus: "completed",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      4_000,
+    );
+    expect(engine.isCelebrating(4_100)).toBe(true);
+    const celebrateSnap = engine.getSnapshot(4_100);
+    expect(celebrateSnap.actors.every((actor) => actor.pose === "cheer")).toBe(true);
+    expect(celebrateSnap.bubble?.text).toBe("大功告成！");
+
+    // 4. Error -> poke calms on-duty pet
+    const afterCelebrate = 4_000 + CELEBRATE_DURATION_MS + 500;
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "error",
+        threadKey: "t-1",
+        latestRunStatus: "failed",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      afterCelebrate,
+    );
+    const errSnap = engine.getSnapshot(afterCelebrate);
+    expect(errSnap.actors.find((a) => a.id === "cat")?.pose).toBe("angry");
+    expect(errSnap.actors.find((a) => a.id === "cat")?.showAngerMark).toBe(true);
+
+    engine.pokePet("cat", afterCelebrate + 200);
+    const calmedSnap = engine.getSnapshot(afterCelebrate + 250);
+    expect(calmedSnap.actors.find((a) => a.id === "cat")?.pose).toBe("petted");
+    expect(calmedSnap.bubble?.text).toBe("好吧，原谅你啦~");
+
+    // 5. Back to idle (failed run must NOT celebrate), then 4 pokes -> angry -> feed calms
+    const tIdle = afterCelebrate + 3_000;
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "idle",
+        threadKey: "t-1",
+        latestRunStatus: "failed",
+        mode: "vivid",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      tIdle,
+    );
+    expect(engine.isCelebrating(tIdle)).toBe(false);
+
+    engine.pokePet("owl", tIdle + 100);
+    engine.pokePet("owl", tIdle + 300);
+    engine.pokePet("owl", tIdle + 500);
+    engine.pokePet("owl", tIdle + 700);
+    expect(engine.getSnapshot(tIdle + 750).actors.find((a) => a.id === "owl")?.pose).toBe("angry");
+    expect(engine.getSnapshot(tIdle + 750).bubble?.text).toBe("哼！要投喂才哄得好！");
+
+    engine.feedPet("owl", "donut", tIdle + 900);
+    expect(engine.getSnapshot(tIdle + 950).actors.find((a) => a.id === "owl")?.pose).toBe("petted");
+    expect(engine.getSnapshot(tIdle + 950).bubble?.text).toBe("好吧，原谅你啦~");
+
+    // 6. Idle long enough -> sleep at 0fps
+    const sleepAt = tIdle + 900 + IDLE_SLEEP_MS + 3_000;
+    engine.step(sleepAt);
+    expect(engine.isAsleep(sleepAt)).toBe(true);
+    expect(engine.needsAnimation(sleepAt)).toBe(false);
+    expect(
+      engine.getSnapshot(sleepAt).actors.every((a) => a.pose === "sleep" && a.showSleepZzz),
+    ).toBe(true);
+
+    // 7. Off mode hides actors
+    engine.sync(
+      {
+        enabledPets: ALL_PET_IDS,
+        factionPetId: "cat",
+        status: "idle",
+        threadKey: "t-1",
+        mode: "off",
+        reducedMotion: false,
+        stageWidth: 360,
+      },
+      sleepAt + 100,
+    );
+    expect(engine.getSnapshot(sleepAt + 100).actors).toHaveLength(0);
+  });
+
+  it("manages pet switch preferences and guarantees at least one active pet", () => {
+    expect(getPetPreferencesSnapshot().enabled).toBe(true);
+    togglePixelPetEnabled();
+    expect(getPetPreferencesSnapshot().enabled).toBe(false);
+    expect(getPetPreferencesSnapshot().mode).toBe("off");
+
+    setPixelPetEnabled(true);
+    expect(getPetPreferencesSnapshot().enabled).toBe(true);
+    expect(getPetPreferencesSnapshot().mode).toBe("vivid");
+
+    togglePetEnabled("fox");
+    togglePetEnabled("owl");
+    togglePetEnabled("penguin");
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["cat"]);
+    // Trying to disable the last remaining pet is ignored.
+    togglePetEnabled("cat");
+    expect(getPetPreferencesSnapshot().enabledPets).toEqual(["cat"]);
+  });
+});
+
+describe("mobile thought translator", () => {
+  beforeEach(() => {
+    __resetThoughtTranslatorStateForTests();
+  });
+
+  it("sends authenticated translation requests, caches hits, and deduplicates in-flight calls", async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      const url = String(input);
+      expect(url).toBe(`https://glimmer.example.test${DEFAULT_THOUGHT_TRANSLATE_ENDPOINT}`);
+      expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBe(
+        "Bearer secret-token-123",
+      );
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(body.mode).toBe("machine");
+      expect(body.targetLang).toBe("zh-CN");
+      expect(body.kind).toBe("thought");
+      return makeJsonResponse({
+        ok: true,
+        translatedText: "正在检查 src/app.ts:42 中的类型定义。",
+      });
+    }) as unknown as typeof fetch;
+
+    const text = "Checking type definitions in src/app.ts:42 before refactoring.";
+
+    // Concurrent calls should deduplicate into a single HTTP request.
+    const [first, second] = await Promise.all([
+      requestThoughtTranslation({ text, connection: TEST_CONNECTION, fetchImpl: fetchMock }),
+      requestThoughtTranslation({ text, connection: TEST_CONNECTION, fetchImpl: fetchMock }),
+    ]);
+
+    expect(calls).toBe(1);
+    expect(first).toEqual({
+      ok: true,
+      translatedText: "正在检查 src/app.ts:42 中的类型定义。",
+      fromCache: false,
+    });
+    expect(second).toEqual(first);
+    expect(getThoughtTranslationCacheSize()).toBe(1);
+
+    // Subsequent call hits local memory cache.
+    const cached = await requestThoughtTranslation({
+      text,
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchMock,
+    });
+    expect(calls).toBe(1);
+    expect(cached).toEqual({
+      ok: true,
+      translatedText: "正在检查 src/app.ts:42 中的类型定义。",
+      fromCache: true,
+    });
+
+    // forceRetry bypasses cache.
+    const retried = await requestThoughtTranslation({
+      text,
+      forceRetry: true,
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchMock,
+    });
+    expect(calls).toBe(2);
+    expect(retried.ok).toBe(true);
+  });
+
+  it("silently degrades to original text on network errors, HTTP failures, or missing connection", async () => {
+    const source = "Analyzing the root cause of the mobile layout overflow.";
+
+    const offline = await requestThoughtTranslation({
+      text: source,
+      connection: null,
+    });
+    expect(offline.ok).toBe(false);
+    if (!offline.ok) {
+      expect(offline.fallbackText).toBe(source);
+    }
+
+    const networkFailFetch = vi.fn(async () => {
+      throw new Error("Network request failed");
+    }) as unknown as typeof fetch;
+    const netResult = await requestThoughtTranslation({
+      text: source,
+      connection: TEST_CONNECTION,
+      fetchImpl: networkFailFetch,
+    });
+    expect(netResult.ok).toBe(false);
+    if (!netResult.ok) {
+      expect(netResult.fallbackText).toBe(source);
+    }
+
+    const serverErrorFetch = vi.fn(async () =>
+      makeJsonResponse({ ok: false, message: "Upstream timed out" }, 504),
+    ) as unknown as typeof fetch;
+    const httpResult = await requestThoughtTranslation({
+      text: source,
+      connection: TEST_CONNECTION,
+      fetchImpl: serverErrorFetch,
+    });
+    expect(httpResult.ok).toBe(false);
+    if (!httpResult.ok) {
+      expect(httpResult.fallbackText).toBe(source);
+      expect(httpResult.error).toContain("Upstream timed out");
+    }
+  });
+
+  it("skips streaming thoughts, already-Chinese thoughts, and parses source path spans", async () => {
+    const fetchSpy = vi.fn() as unknown as typeof fetch;
+
+    const streaming = await requestThoughtTranslation({
+      text: "Planning next edits...",
+      isStreaming: true,
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchSpy,
+    });
+    expect(streaming.ok).toBe(false);
+    if (!streaming.ok) expect(streaming.skipped).toBe(true);
+
+    expect(
+      isAlreadyTargetChinese("正在核对 `apps/mobile/src/custom/index.ts` 的导出", "zh-CN"),
+    ).toBe(true);
+    expect(
+      isAlreadyTargetChinese("Checking apps/mobile/src/custom/index.ts exports", "zh-CN"),
+    ).toBe(false);
+
+    const chinese = await requestThoughtTranslation({
+      text: "先检查 `src/custom/barkPush.ts` 中的地址校验逻辑。",
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchSpy,
+    });
+    expect(chinese.ok).toBe(false);
+    if (!chinese.ok) expect(chinese.skipped).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    updateThoughtTranslatorConfig({ mode: "off" });
+    const disabled = await requestThoughtTranslation({
+      text: "Still English text",
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchSpy,
+    });
+    expect(disabled.ok).toBe(false);
+    if (!disabled.ok) expect(disabled.skipped).toBe(true);
+
+    const spans = parseSourcePathSpans(
+      "Inspect apps/mobile/src/custom/pet/petEngine.ts:42 and ignore https://example.com/a.ts",
+    );
+    const paths = extractUniqueSourcePaths(
+      "Inspect apps/mobile/src/custom/pet/petEngine.ts:42 and apps/mobile/src/custom/pet/petEngine.ts:42",
+    );
+    expect(spans.some((span) => span.kind === "path" && span.line === 42)).toBe(true);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]?.path).toBe("apps/mobile/src/custom/pet/petEngine.ts");
+  });
+});
+
+describe("mobile Bark push validation & API", () => {
+  it("normalizes valid Bark URLs and rejects malformed or keyless URLs", () => {
+    expect(normalizeAndValidateBarkUrl("  https://api.day.app/AbCdEf123456///  ")).toEqual({
+      ok: true,
+      normalizedUrl: "https://api.day.app/AbCdEf123456",
+      isEmpty: false,
+    });
+    expect(normalizeAndValidateBarkUrl("http://192.168.1.20:8080/my-device-key/")).toEqual({
+      ok: true,
+      normalizedUrl: "http://192.168.1.20:8080/my-device-key",
+      isEmpty: false,
+    });
+    expect(normalizeAndValidateBarkUrl("   ")).toEqual({
+      ok: true,
+      normalizedUrl: "",
+      isEmpty: true,
+    });
+
+    expect(normalizeAndValidateBarkUrl("https://api.day.app").ok).toBe(false);
+    expect(normalizeAndValidateBarkUrl("https://api.day.app/").ok).toBe(false);
+    expect(normalizeAndValidateBarkUrl("ftp://api.day.app/key123").ok).toBe(false);
+    expect(normalizeAndValidateBarkUrl("https://user:pass@api.day.app/key123").ok).toBe(false);
+    expect(normalizeAndValidateBarkUrl("https://api.day.app/key with space").ok).toBe(false);
+    expect(normalizeAndValidateBarkUrl("not-a-url").ok).toBe(false);
+
+    expect(maskBarkServerUrl("https://api.day.app/AbCdEf123456")).toBe(
+      "https://api.day.app/AbC****456",
+    );
+  });
+
+  it("calls GET/POST bark-push endpoints with Bearer auth and guards invalid saves", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBe(
+        "Bearer secret-token-123",
+      );
+
+      if (url.endsWith(BARK_PUSH_CONFIG_PATH) && method === "GET") {
+        return makeJsonResponse({
+          ok: true,
+          enabled: true,
+          configured: true,
+          serverUrl: "https://api.day.app/AbCdEf123456",
+          maskedUrl: "https://api.day.app/AbC****456",
+        });
+      }
+      if (url.endsWith(BARK_PUSH_CONFIG_PATH) && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as { enabled: boolean; serverUrl: string };
+        return makeJsonResponse({
+          ok: true,
+          enabled: body.enabled,
+          serverUrl: body.serverUrl,
+          updatedAt: "2026-11-29T04:00:00.000Z",
+        });
+      }
+      if (url.endsWith(BARK_PUSH_TEST_PATH) && method === "POST") {
+        return makeJsonResponse({ ok: true, statusCode: 200 });
+      }
+      return makeJsonResponse({ ok: false, error: "Not found" }, 404);
+    }) as unknown as typeof fetch;
+
+    const fetched = await fetchBarkPushConfig({
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchMock,
+    });
+    expect(fetched.ok).toBe(true);
+    if (fetched.ok) {
+      expect(fetched.config.enabled).toBe(true);
+      expect(fetched.config.serverUrl).toBe("https://api.day.app/AbCdEf123456");
+    }
+
+    // Enabling without URL fails client-side before calling fetch.
+    const invalidSave = await saveBarkPushConfig({
+      connection: TEST_CONNECTION,
+      enabled: true,
+      serverUrl: "",
+      fetchImpl: fetchMock,
+    });
+    expect(invalidSave.ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const saved = await saveBarkPushConfig({
+      connection: TEST_CONNECTION,
+      enabled: true,
+      serverUrl: "https://api.day.app/NewKey999///",
+      fetchImpl: fetchMock,
+    });
+    expect(saved.ok).toBe(true);
+    if (saved.ok) {
+      expect(saved.config.serverUrl).toBe("https://api.day.app/NewKey999");
+    }
+
+    const tested = await sendBarkPushTest({
+      connection: TEST_CONNECTION,
+      fetchImpl: fetchMock,
+    });
+    expect(tested).toEqual({ ok: true, statusCode: 200 });
+  });
+});
+
+describe("mobile assistant hub profiles & mapping", () => {
+  it("provides all 7 core Glimmer assistant presets with localized metadata and distinct visuals", () => {
+    expect(ALL_ASSISTANT_PRESETS).toEqual([
+      "butler",
+      "development",
+      "slides",
+      "writing",
+      "intelligence",
+      "research",
+      "design",
+    ]);
+
+    const shapes = new Set<string>();
+    for (const preset of ALL_ASSISTANT_PRESETS) {
+      const def = ASSISTANT_PRESET_CATALOG[preset];
+      const draft = createAssistantPresetDraft(preset);
+      const visual = resolveAssistantVisual(preset);
+      expect(draft.name).toBe(def.name);
+      expect(draft.profile.role.length).toBeGreaterThan(4);
+      expect(draft.profile.instructions.length).toBeGreaterThan(10);
+      expect(visual.shape.path).toContain("M");
+      shapes.add(visual.shape.id);
+    }
+    expect(shapes.size).toBe(7);
+
+    // Custom non-preset assistants resolve deterministically by seed.
+    const customA = resolveAssistantVisual(undefined, "thread-xyz");
+    const customB = resolveAssistantVisual(undefined, "thread-xyz");
+    expect(customA).toEqual(customB);
+  });
+
+  it("pins butler first, groups history, tracks unread & delegated tasks, and filters by query", () => {
+    const threads: MobileAssistantThread[] = [
+      {
+        id: "t-dev",
+        environmentId: ENV_ID,
+        title: "代码开发",
+        createdAt: "2026-11-29T01:00:00.000Z",
+        updatedAt: "2026-11-29T03:00:00.000Z",
+        assistantProfile: createAssistantPresetDraft("development").profile,
+        assistantReply: {
+          text: "已完成单元测试修复。",
+          updatedAt: "2026-11-29T03:05:00.000Z",
+        },
+        modelSelection: { provider: "codex", model: "gpt-6.2-sol" },
+        runtime: { status: "running" },
+      },
+      {
+        id: "t-butler",
+        environmentId: ENV_ID,
+        title: "常驻管家",
+        createdAt: "2026-11-28T10:00:00.000Z",
+        updatedAt: "2026-11-29T02:00:00.000Z",
+        lastVisitedAt: "2026-11-29T02:00:00.000Z",
+        assistantProfile: createAssistantPresetDraft("butler").profile,
+        assistantReply: {
+          text: "所有并行任务已同步推进。",
+          updatedAt: "2026-11-29T02:30:00.000Z",
+        },
+        modelSelection: { provider: "claudeAgent", model: "claude-opus-4" },
+      },
+      {
+        id: "t-butler-conv-2",
+        environmentId: ENV_ID,
+        title: "移动端第二批统筹",
+        createdAt: "2026-11-29T02:10:00.000Z",
+        updatedAt: "2026-11-29T02:40:00.000Z",
+        assistantConversationOf: "t-butler",
+        assistantReply: {
+          text: "四个模块已进入最终核验。",
+          updatedAt: "2026-11-29T02:45:00.000Z",
+        },
+      },
+      {
+        id: "t-delegated-1",
+        environmentId: ENV_ID,
+        title: "实现原生像素小宠物",
+        createdAt: "2026-11-29T02:15:00.000Z",
+        updatedAt: "2026-11-29T02:50:00.000Z",
+        delegatedFrom: { environmentId: ENV_ID, threadId: "t-butler-conv-2" } as never,
+        hasPendingApprovals: true,
+        modelSelection: { provider: "antigravity", model: "gemini-4-neon" },
+      },
+    ];
+
+    const hub = buildMobileAssistantCards({
+      threads,
+      environmentId: ENV_ID,
+      localVisitsByKey: {
+        [`${ENV_ID}:t-dev`]: "2026-11-29T03:00:00.000Z",
+      },
+    });
+
+    // Butler is always pinned before other assistants even if dev is newer.
+    expect(hub.configured.map((item) => item.thread.id)).toEqual(["t-butler", "t-dev"]);
+    expect(hub.configured[0]?.isButler).toBe(true);
+    expect(hub.configured[0]?.conversationCount).toBe(2);
+    expect(hub.configured[0]?.subtitle).toBe("四个模块已进入最终核验。");
+    expect(hub.configured[0]?.unread).toBe(true);
+
+    expect(hub.configured[1]?.mood).toBe("working");
+    expect(hub.configured[1]?.unread).toBe(true);
+
+    // Remaining 5 uninstalled presets are surfaced for quick creation.
+    expect(hub.presets.map((item) => item.preset)).toEqual([
+      "slides",
+      "writing",
+      "intelligence",
+      "research",
+      "design",
+    ]);
+
+    // Delegated child task linked through butler's follow-up conversation.
+    expect(hub.tasks).toHaveLength(1);
+    expect(hub.tasks[0]?.thread.id).toBe("t-delegated-1");
+    expect(hub.tasks[0]?.assistant.id).toBe("t-butler");
+    expect(hub.tasks[0]?.status).toBe("waiting");
+
+    // Search & filter
+    const filteredSlides = filterMobileAssistantHub({
+      configured: hub.configured,
+      presets: hub.presets,
+      tasks: hub.tasks,
+      filter: "assistants",
+      query: "ppt",
+    });
+    expect(filteredSlides.configured).toHaveLength(0);
+    expect(filteredSlides.presets.map((p) => p.preset)).toEqual(["slides"]);
+    expect(filteredSlides.tasks).toHaveLength(0);
+
+    const filteredDelegated = filterMobileAssistantHub({
+      configured: hub.configured,
+      presets: hub.presets,
+      tasks: hub.tasks,
+      filter: "delegated",
+      query: "像素小宠物",
+    });
+    expect(filteredDelegated.configured).toHaveLength(0);
+    expect(filteredDelegated.presets).toHaveLength(0);
+    expect(filteredDelegated.tasks).toHaveLength(1);
+  });
+});

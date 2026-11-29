@@ -49,6 +49,7 @@ import {
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
+import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
@@ -206,6 +207,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsOpenSourceLicense: msg("License notice"),
   SettingsUsage: msg("Usage"),
   ComponentCatalog: msg("UI components"),
+  AssistantHub: msg("助手"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),
   NewTaskBranch: msg("Branch"),
@@ -656,8 +658,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
-      linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
+      linking: {
+        path: "threads/:environmentId?/:threadId?",
+        alias: ["new/draft", "thread/:environmentId?/:threadId?"],
+      },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
+    }),
+    AssistantHub: createNativeStackScreen({
+      screen: AssistantHubRouteScreen,
+      linking: "assistants",
+      options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({
       screen: NewTaskRouteScreen,

@@ -1,0 +1,145 @@
+name: Build unsigned Glimmer iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: iOS bundle identifier
+        required: true
+        default: com.siyu.glimmer
+        type: string
+      app_version:
+        description: App version, or leave blank for the project default
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    name: Build unsigned iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      APP_VARIANT: production
+      T3CODE_IOS_PERSONAL_TEAM: "1"
+      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ inputs.bundle_id }}
+      EXPO_NO_GIT_STATUS: "1"
+      NODE_OPTIONS: --max-old-space-size=6144
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select the newest installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)"
+          if [[ -z "$xcode_app" ]]; then
+            echo "No Xcode installation was found" >&2
+            exit 1
+          fi
+          sudo xcode-select --switch "$xcode_app/Contents/Developer"
+          xcodebuild -version
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Set requested app version
+        if: ${{ inputs.app_version != '' }}
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+        shell: bash
+        run: echo "T3CODE_MOBILE_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        shell: bash
+        run: vp pm exec expo prebuild --clean --platform ios --no-install
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('apps/mobile/ios/Podfile', 'apps/mobile/package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-cocoapods-
+
+      - name: Install CocoaPods dependencies
+        working-directory: apps/mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          pod install --ansi
+
+      - name: Build the unsigned Release app
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d -print -quit)"
+          if [[ -z "$workspace" ]]; then
+            echo "No iOS workspace was generated" >&2
+            exit 1
+          fi
+          scheme="$(xcodebuild -list -json -workspace "$workspace" | jq -r '.workspace.schemes[] | select(test("Pods") | not) | select(test("Tests") | not)' | head -n 1)"
+          if [[ -z "$scheme" || "$scheme" == "null" ]]; then
+            echo "No application scheme was found in $workspace" >&2
+            exit 1
+          fi
+          echo "Building workspace $workspace with scheme $scheme"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
+            build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS="" \
+            RCT_NO_LAUNCH_PACKAGER=1
+
+      - name: Package the unsigned IPA
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find "$GITHUB_WORKSPACE/.build/ios/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          if [[ -z "$app" ]]; then
+            echo "No Release iOS app was produced" >&2
+            exit 1
+          fi
+          if [[ ! -f "$app/main.jsbundle" ]]; then
+            echo "The Release app does not contain main.jsbundle" >&2
+            exit 1
+          fi
+          rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$GITHUB_WORKSPACE/Glimmer-iOS-unsigned.ipa"
+          mkdir -p "$GITHUB_WORKSPACE/.build/Payload"
+          cp -R "$app" "$GITHUB_WORKSPACE/.build/Payload/"
+          (cd "$GITHUB_WORKSPACE/.build" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Glimmer-iOS-unsigned.ipa" Payload)
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ### 已生成无签名微光 iOS 安装包
+          - 产物文件：`Glimmer-iOS-unsigned.ipa`
+          - 下载后导入 **SideStore**、**AltStore** 或 **Sideloadly**，用你的个人 Apple 账号完成侧载签名即可安装到 iPhone。
+          EOF
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glimmer-iOS-unsigned
+          path: Glimmer-iOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

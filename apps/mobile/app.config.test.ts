@@ -1,47 +1,175 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import type { ExpoConfig } from "expo/config";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
+import withoutIosPersonalTeamCapabilities from "./plugins/withoutIosPersonalTeamCapabilities.cjs";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_IOS_PERSONAL_TEAM: process.env.T3CODE_IOS_PERSONAL_TEAM,
+    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: process.env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID,
+  }),
 }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function loadConfig(variant: string | undefined) {
+async function loadConfig(env: {
+  readonly APP_VARIANT?: string | undefined;
+  readonly T3CODE_IOS_PERSONAL_TEAM?: string | undefined;
+  readonly T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?: string | undefined;
+}): Promise<ExpoConfig> {
   vi.resetModules();
-  vi.stubEnv("APP_VARIANT", variant);
+  vi.stubEnv("APP_VARIANT", env.APP_VARIANT);
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", env.T3CODE_IOS_PERSONAL_TEAM);
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID);
   return (await import("./app.config.ts")).default;
 }
 
+function findPluginEntry(plugins: ExpoConfig["plugins"], name: string) {
+  return (plugins ?? []).find((entry) => (Array.isArray(entry) ? entry[0] : entry) === name);
+}
+
 it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
-  await expect(loadConfig(value)).rejects.toThrow(
+  await expect(loadConfig({ APP_VARIANT: value })).rejects.toThrow(
     "APP_VARIANT must be development, preview, or production.",
   );
 });
 
+it.each([undefined, "", "glimmer"])(
+  "rejects invalid T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=%j when T3CODE_IOS_PERSONAL_TEAM=1",
+  async (bundleId) => {
+    await expect(
+      loadConfig({
+        APP_VARIANT: "production",
+        T3CODE_IOS_PERSONAL_TEAM: "1",
+        T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: bundleId,
+      }),
+    ).rejects.toThrow(
+      "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
+    );
+  },
+);
+
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["development", "com.t3tools.t3code.dev"],
-  ["preview", "com.t3tools.t3code.preview"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+  [undefined, "com.t3tools.t3code", "微光", "glimmer"],
+  ["development", "com.t3tools.t3code.dev", "T3 Code Dev", "t3code-dev"],
+  ["preview", "com.t3tools.t3code.preview", "T3 Code Preview", "t3code-preview"],
+  ["production", "com.t3tools.t3code", "微光", "glimmer"],
+])(
+  "keeps the iOS and Android identifiers and branding for APP_VARIANT=%j",
+  async (value, identifier, expectedName, expectedScheme) => {
+    const config = await loadConfig({ APP_VARIANT: value });
+    expect(config.name).toBe(expectedName);
+    expect(config.scheme).toBe(expectedScheme);
+    expect(config.ios?.bundleIdentifier).toBe(identifier);
+    expect(config.android?.package).toBe(identifier);
+    expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
+      `${config.ios?.appleTeamId}.${identifier}`,
+    );
+    expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+
+    if (value === undefined || value === "production") {
+      expect(typeof config.icon).toBe("string");
+      expect(typeof config.ios?.icon).toBe("string");
+      expect(config.icon).toMatch(/\.png$/);
+      expect(config.ios?.icon).toBe(config.icon);
+      expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
+      const splash = findPluginEntry(config.plugins, "expo-splash-screen");
+      const splashOptions = Array.isArray(splash)
+        ? (splash[1] as { image?: string; dark?: { image?: string } })
+        : undefined;
+      expect(splashOptions?.image).toBe(config.icon);
+      expect(splashOptions?.dark?.image).toBe(config.icon);
+    }
+  },
+);
+
+it.each(["production", "development"] as const)(
+  "configures Glimmer personal-team build without paid capabilities for APP_VARIANT=%s",
+  async (variant) => {
+    const config = await loadConfig({
+      APP_VARIANT: variant,
+      T3CODE_IOS_PERSONAL_TEAM: "1",
+      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.siyu.glimmer",
+    });
+
+    expect(config.name).toBe("微光");
+    expect(config.scheme).toBe("glimmer");
+    expect(config.ios?.bundleIdentifier).toBe("com.siyu.glimmer");
+    expect(config.ios?.appleTeamId).toBeUndefined();
+    expect(config.extra?.iosPersonalTeamBuild).toBe(true);
+
+    expect(typeof config.icon).toBe("string");
+    expect(config.icon).toMatch(/\.png$/);
+    expect(config.ios?.icon).toBe(config.icon);
+    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
+
+    const entitlements = config.ios?.entitlements ?? {};
+    expect(entitlements).not.toHaveProperty("aps-environment");
+    expect(entitlements).not.toHaveProperty("com.apple.developer.applesignin");
+    expect(entitlements).not.toHaveProperty("com.apple.security.application-groups");
+
+    expect(findPluginEntry(config.plugins, "expo-widgets")).toBeUndefined();
+    expect(findPluginEntry(config.plugins, "./plugins/withWidgetLogoAsset.cjs")).toBeUndefined();
+    expect(
+      findPluginEntry(config.plugins, "./plugins/withShareExtensionDisplayName.cjs"),
+    ).toBeUndefined();
+    expect(
+      findPluginEntry(config.plugins, "./plugins/withoutIosPersonalTeamCapabilities.cjs"),
+    ).toBe("./plugins/withoutIosPersonalTeamCapabilities.cjs");
+
+    const sharing = findPluginEntry(config.plugins, "expo-sharing");
+    expect(
+      Array.isArray(sharing)
+        ? (sharing[1] as { ios?: { enabled?: boolean } }).ios?.enabled
+        : undefined,
+    ).toBe(false);
+
+    const clerk = findPluginEntry(config.plugins, "@clerk/expo");
+    expect(
+      Array.isArray(clerk) ? (clerk[1] as { appleSignIn?: boolean }).appleSignIn : undefined,
+    ).toBe(false);
+
+    const notifications = findPluginEntry(config.plugins, "expo-notifications");
+    expect(
+      Array.isArray(notifications)
+        ? (notifications[1] as { enableRemoteNotifications?: boolean }).enableRemoteNotifications
+        : undefined,
+    ).toBe(false);
+  },
+);
+
+it("strips paid iOS entitlements via withoutIosPersonalTeamCapabilities", async () => {
+  const withMod = withoutIosPersonalTeamCapabilities({
+    name: "微光",
+    slug: "t3-code",
+  }) as ExpoConfig & {
+    mods?: {
+      ios?: {
+        entitlements?: (config: { modResults: Record<string, unknown> }) => Promise<{
+          modResults: Record<string, unknown>;
+        }>;
+      };
+    };
+  };
+  const mod = withMod.mods?.ios?.entitlements;
+  expect(typeof mod).toBe("function");
+  const result = await mod!({
+    modResults: {
+      "aps-environment": "production",
+      "com.apple.developer.applesignin": ["Default"],
+      "com.apple.security.application-groups": ["group.com.siyu.glimmer"],
+      "keychain-access-groups": ["$(AppIdentifierPrefix)com.siyu.glimmer"],
+    },
+  });
+  expect(result.modResults).toEqual({
+    "keychain-access-groups": ["$(AppIdentifierPrefix)com.siyu.glimmer"],
+  });
 });

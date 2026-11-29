@@ -76,6 +76,17 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onOpen: openSearch,
         onClose: closeSearch,
       }}
+      actions={
+        props.onOpenAssistants
+          ? [
+              {
+                icon: "robot",
+                accessibilityLabel: gt("助手"),
+                onPress: props.onOpenAssistants,
+              },
+            ]
+          : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [

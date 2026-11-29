@@ -62,10 +62,13 @@ import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { BarkPushSettingsCard } from "../../custom";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
@@ -188,23 +191,46 @@ function useNotificationsReady(): boolean {
 }
 
 export function SettingsNotificationsRouteScreen() {
-  const gt = useGT();
   if (!hasCloudPublicConfig()) {
-    return (
-      <SettingsScreen title={gt("Notifications")}>
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
-        >
-          <Text className="text-base text-foreground-muted">
-            {gt("Notifications require {product} in this app build.", { product: "T3 Connect" })}
-          </Text>
-        </ScrollView>
-      </SettingsScreen>
-    );
+    return <LocalSettingsNotificationsRouteScreen />;
   }
 
   return <ConfiguredSettingsNotificationsRouteScreen />;
+}
+
+function LocalSettingsNotificationsRouteScreen() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const targetEnvironmentId =
+    selectedTargets[0]?.environmentId ??
+    availableTargets[0]?.environmentId ??
+    Object.values(savedConnectionsById)[0]?.environmentId ??
+    null;
+
+  return (
+    <SettingsScreen
+      title={gt("Notifications")}
+      menus={availableTargets.length > 1 ? [environmentMenu] : undefined}
+    >
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, 18) + 18,
+        }}
+      >
+        <BarkPushSettingsCard environmentId={targetEnvironmentId} />
+        <Text className="px-1 text-sm text-foreground-muted">
+          {gt("Notifications require {product} in this app build.", { product: "T3 Connect" })}
+        </Text>
+      </ScrollView>
+    </SettingsScreen>
+  );
 }
 
 function ConfiguredSettingsNotificationsRouteScreen() {
@@ -221,6 +247,8 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const navigation = useNavigation();
   const { getToken, isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const environmentMenu = useSettingsEnvironmentMenu();
   const notificationStatus = useAtomValue(notificationStatusAtom);
   const setNotificationStatus = useAtomSet(notificationStatusAtom);
   // A write in progress or a failed one shows its own status until the auth or
@@ -551,8 +579,17 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     liveActivityWriteInFlight.current = false;
   };
 
+  const targetEnvironmentId =
+    selectedTargets[0]?.environmentId ??
+    availableTargets[0]?.environmentId ??
+    connections[0]?.environmentId ??
+    null;
+
   return (
-    <SettingsScreen title={gt("Notifications")}>
+    <SettingsScreen
+      title={gt("Notifications")}
+      menus={availableTargets.length > 1 ? [environmentMenu] : undefined}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -562,6 +599,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
+        <BarkPushSettingsCard environmentId={targetEnvironmentId} />
         <SettingsSection title={gt("Agent activity")}>
           <SettingsSwitchRow
             icon="bell.badge"

@@ -16,14 +16,16 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
 import { useMemo, useRef, useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { hasUnreadAssistantReply, isAvailableAssistant } from "../../custom";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
@@ -96,6 +98,7 @@ interface ThreadNavigationSidebarProps {
   readonly visible: boolean;
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
+  readonly onOpenAssistants?: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
@@ -539,6 +542,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       accessibilityLabel={gt("{appName}, Threads", { appName: "T3 Code" })}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
+      onOpenAssistants={props.onOpenAssistants}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -566,6 +570,37 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
+  const assistantUnreadCount = threads.filter(
+    (thread) =>
+      isAvailableAssistant(thread, options.selectedEnvironmentId) &&
+      hasUnreadAssistantReply(thread),
+  ).length;
+  const sidebarAssistantHeader = props.onOpenAssistants ? (
+    <View className={Platform.OS === "android" ? "px-3 pb-2 pt-1" : "px-2 pb-2 pt-0.5"}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("助手")}
+        onPress={props.onOpenAssistants}
+        className="flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+      >
+        <View className="flex-row items-center gap-2">
+          <SymbolView name="robot" size={15} tintColorClassName="accent-primary" />
+          <Text textRole="footnote" className="font-t3-medium text-foreground">
+            {gt("助手")}
+          </Text>
+        </View>
+        <View className="flex-row items-center gap-1.5">
+          {assistantUnreadCount > 0 ? (
+            <View
+              accessibilityLabel={gt("助手有未读回复")}
+              className="h-2 w-2 rounded-full bg-primary"
+            />
+          ) : null}
+          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+        </View>
+      </Pressable>
+    </View>
+  ) : null;
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
@@ -642,6 +677,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={sidebarAssistantHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -667,7 +703,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         }}
       >
         {listItems.length === 0 ? (
-          <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          <View className="flex-1">
+            {sidebarAssistantHeader}
+            <View className="flex-1 items-center justify-center">{listEmpty}</View>
+          </View>
         ) : (
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
@@ -695,6 +734,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={sidebarAssistantHeader}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

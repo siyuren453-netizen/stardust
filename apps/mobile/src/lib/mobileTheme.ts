@@ -1,5 +1,7 @@
 import {
   BUILT_IN_THEMES,
+  IRIS_THEME,
+  RAINY_WINDOW_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
   T3_CODE_DARK_THEME_COLORS,
@@ -15,6 +17,13 @@ import {
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
 
+const MOBILE_PALETTE_THEMES = [
+  RAINY_WINDOW_THEME,
+  T3_CHAT_THEME,
+  ...BUILT_IN_THEMES,
+  IRIS_THEME,
+] as const;
+
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
 export type MobileThemeId = SharedMobileThemeId | "material-you";
@@ -25,10 +34,30 @@ export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeI
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
   readonly label: string;
+  readonly labelZh?: string;
 }> = [
-  { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },
+  {
+    id: DEFAULT_MOBILE_THEME_ID,
+    label: RAINY_WINDOW_THEME.label,
+    ...(RAINY_WINDOW_THEME.labelZh ? { labelZh: RAINY_WINDOW_THEME.labelZh } : {}),
+  },
+  { id: "t3-code", label: "T3 Code" },
   { id: "material-you", label: "Material You" },
-  ...BUILT_IN_THEMES.map((theme) => ({ id: theme.id as MobileThemeId, label: theme.label })),
+  {
+    id: T3_CHAT_THEME.id as MobileThemeId,
+    label: T3_CHAT_THEME.label,
+    ...(T3_CHAT_THEME.labelZh ? { labelZh: T3_CHAT_THEME.labelZh } : {}),
+  },
+  ...BUILT_IN_THEMES.map((theme) => ({
+    id: theme.id as MobileThemeId,
+    label: theme.label,
+    ...(theme.labelZh ? { labelZh: theme.labelZh } : {}),
+  })),
+  {
+    id: IRIS_THEME.id as MobileThemeId,
+    label: IRIS_THEME.label,
+    ...(IRIS_THEME.labelZh ? { labelZh: IRIS_THEME.labelZh } : {}),
+  },
 ];
 
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
@@ -452,10 +481,11 @@ export function getMobileThemeColors(
   themeId: SharedMobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID) {
+  if (themeId === "t3-code") {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
+  const theme =
+    MOBILE_PALETTE_THEMES.find((candidate) => candidate.id === themeId) ?? RAINY_WINDOW_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
@@ -466,7 +496,7 @@ export function getMobileThemeVariables(
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
   const groupedCard =
-    themeId === DEFAULT_MOBILE_THEME_ID
+    themeId === "t3-code" || themeId === DEFAULT_MOBILE_THEME_ID
       ? appearance === "light"
         ? colors.toolbarControlHover
         : colors.sidebarRowActive
@@ -476,7 +506,7 @@ export function getMobileThemeVariables(
           : colors.surface
         : colors.muted;
   const mobileColors =
-    themeId === DEFAULT_MOBILE_THEME_ID
+    themeId === "t3-code"
       ? {
           ...colors,
           messageSurface: flattenThemeColor(
@@ -494,7 +524,7 @@ export function getMobileThemeVariables(
     groupedCard,
     themeId === "t3-chat" && appearance === "dark"
       ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"
+      : themeId !== "t3-code" && themeId !== DEFAULT_MOBILE_THEME_ID && themeId !== "t3-chat"
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
@@ -506,9 +536,10 @@ export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
-  if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
+  if (themeId === "t3-code" || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
+  const theme =
+    MOBILE_PALETTE_THEMES.find((candidate) => candidate.id === themeId) ?? RAINY_WINDOW_THEME;
   const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
   return {
     canvas: themeColorToNativeColor(colors.canvas),

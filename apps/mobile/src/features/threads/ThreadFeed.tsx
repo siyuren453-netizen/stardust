@@ -46,6 +46,7 @@ import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import type { SourcePathSpan } from "../../custom";
 import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
@@ -2000,6 +2001,7 @@ function renderFeedEntry(
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
     readonly renderReasoning: (text: string) => ReactNode;
+    readonly onPressSourcePath: (span: Extract<SourcePathSpan, { readonly kind: "path" }>) => void;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
@@ -2747,6 +2749,7 @@ function renderFeedEntry(
       onToggleRow={props.onToggleWorkRow}
       renderImage={props.renderViewedImage}
       renderReasoning={props.renderReasoning}
+      onPressSourcePath={props.onPressSourcePath}
       onPressPreview={props.onPressPreview}
     />
   );
@@ -4259,6 +4262,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             renderMarkdownImage,
             renderViewedImage,
             renderReasoning,
+            onPressSourcePath: (span) => onMarkdownLinkPress(span.raw),
             iconSubtleColor,
             replyActionSize,
             screenColor,

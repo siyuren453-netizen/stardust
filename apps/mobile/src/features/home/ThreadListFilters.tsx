@@ -1,6 +1,7 @@
 import { useGT } from "gt-react-native";
-import { Pressable, ScrollView } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
@@ -15,6 +16,8 @@ export function ThreadListFilters(props: {
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onOpenAssistants?: () => void;
+  readonly assistantUnreadCount?: number;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -32,6 +35,25 @@ export function ThreadListFilters(props: {
       style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
+      {props.onOpenAssistants ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("助手")}
+          onPress={props.onOpenAssistants}
+          className="h-8 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:opacity-70"
+        >
+          <SymbolView name="robot" size={14} tintColorClassName="accent-primary" />
+          <AppText textRole="caption" className="font-t3-medium text-foreground">
+            {gt("助手")}
+          </AppText>
+          {(props.assistantUnreadCount ?? 0) > 0 ? (
+            <View
+              accessibilityLabel={gt("助手有未读回复")}
+              className="h-2 w-2 rounded-full bg-primary"
+            />
+          ) : null}
+        </Pressable>
+      ) : null}
       <ListFilterMenu
         label={selectedEnvironment?.label ?? gt("All environments")}
         accessibilityLabel={gt("Filter threads by environment")}

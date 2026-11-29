@@ -1,9 +1,10 @@
-import { msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useLocale, useMessages } from "gt-react-native";
 import { memo, useId } from "react";
 import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
+import { themeDisplayLabel } from "@t3tools/shared/themePalettes";
 import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
@@ -29,9 +30,13 @@ const THEME_NAMES: Readonly<Record<string, string>> = {
 };
 
 function themeName(
-  theme: { readonly id: string; readonly label: string },
+  theme: { readonly id: string; readonly label: string; readonly labelZh?: string },
   resolve: MessageResolver,
+  locale: string,
 ) {
+  if (theme.labelZh && locale.toLowerCase().startsWith("zh")) {
+    return themeDisplayLabel(theme, locale);
+  }
   const name = THEME_NAMES[theme.id];
   return name === undefined ? theme.label : resolve(name);
 }
@@ -313,6 +318,7 @@ function SectionLabel({ children }: { readonly children: string }) {
 
 export function ThemeAppearanceSection() {
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
   const {
     isReady,
@@ -352,7 +358,7 @@ export function ThemeAppearanceSection() {
             <ThemeCard
               disabled={!isReady}
               key={theme.id}
-              label={themeName(theme, m)}
+              label={themeName(theme, m, locale)}
               darkSelected={theme.id === themeIds.dark}
               lightSelected={theme.id === themeIds.light}
               onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
