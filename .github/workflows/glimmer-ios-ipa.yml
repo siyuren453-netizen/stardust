@@ -23,7 +23,7 @@ permissions:
 jobs:
   build-ios-ipa:
     name: Build unsigned iOS IPA
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       APP_VARIANT: production
@@ -41,6 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
           xcode_app="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n 1)"
           if [[ -z "$xcode_app" ]]; then
             echo "No Xcode installation was found" >&2
@@ -48,6 +49,7 @@ jobs:
           fi
           sudo xcode-select --switch "$xcode_app/Contents/Developer"
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
