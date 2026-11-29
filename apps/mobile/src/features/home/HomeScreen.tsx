@@ -49,10 +49,13 @@ import {
   deriveCenteredContentHorizontalPadding,
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { Menu } from "../../components/ui/Menu";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
-import { hasUnreadAssistantReply, isAvailableAssistant } from "../../custom";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import type { WorkspaceEnvironment, WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
@@ -94,10 +97,15 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
-import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import type {
+  HomeListFilterMenuEnvironment,
+  HomeListFilterMenuProject,
+} from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  filterHomeThreadsByAssistantVisibility,
   findHomeProjectScope,
+  isAssistantOwnedThread,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -106,7 +114,6 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-sw
 import { useFabScroll } from "./FabScrollContext";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 
 interface HomeScreenProps {
@@ -160,19 +167,269 @@ interface HomeScreenProps {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
 }
 
-const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
+const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 78;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
 const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 
 function HomeTopContentSpacer() {
-  return <View className="h-4" />;
+  return <View className="h-2.5" />;
+}
+
+function resolveFilterPillSurface(options: {
+  readonly active: boolean;
+  readonly isRainyWindow: boolean;
+  readonly appearance: MobileThemeAppearance;
+}) {
+  if (options.active) return undefined;
+  if (options.isRainyWindow) {
+    return options.appearance === "dark"
+      ? {
+          backgroundColor: "rgba(24, 28, 54, 0.74)",
+          borderColor: "rgba(165, 178, 225, 0.22)",
+        }
+      : {
+          backgroundColor: "rgba(246, 242, 234, 0.8)",
+          borderColor: "rgba(120, 108, 92, 0.18)",
+        };
+  }
+  return undefined;
+}
+
+function HomeFilterPillLabel(props: {
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly trailingIcon?: AppSymbolName;
+  readonly active: boolean;
+  readonly isRainyWindow: boolean;
+  readonly appearance: MobileThemeAppearance;
+}) {
+  const pillSurface = resolveFilterPillSurface({
+    active: props.active,
+    isRainyWindow: props.isRainyWindow,
+    appearance: props.appearance,
+  });
+  const iconTint = props.active ? "accent-primary-foreground" : "accent-icon-muted";
+  return (
+    <View
+      className={cn(
+        "h-[34px] flex-row items-center gap-1.5 rounded-full border px-3",
+        props.active
+          ? "border-primary bg-primary"
+          : props.isRainyWindow
+            ? undefined
+            : "border-border bg-card",
+      )}
+      style={pillSurface}
+    >
+      <SymbolView name={props.icon} size={13} tintColorClassName={iconTint} type="monochrome" />
+      <AppText
+        textRole="caption"
+        numberOfLines={1}
+        className={cn(
+          "max-w-[140px] font-t3-medium",
+          props.active ? "text-primary-foreground" : "text-foreground",
+        )}
+      >
+        {props.label}
+      </AppText>
+      {props.trailingIcon ? (
+        <SymbolView
+          name={props.trailingIcon}
+          size={10}
+          tintColorClassName={iconTint}
+          type="monochrome"
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function HomeGlassFilterBar(props: {
+  readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
+  readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedProjectKey: string | null;
+  readonly showAssistants: boolean;
+  readonly onToggleShowAssistants: () => void;
+  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+  readonly onProjectChange: (projectKey: string | null) => void;
+  readonly gutter: number;
+  readonly showDropdownMenus: boolean;
+  readonly isRainyWindow: boolean;
+  readonly appearance: MobileThemeAppearance;
+}) {
+  const gt = useGT();
+  const selectedEnvironment = props.environments.find(
+    (environment) => environment.environmentId === props.selectedEnvironmentId,
+  );
+  const selectedProject = props.projects.find(
+    (project) => project.key === props.selectedProjectKey,
+  );
+  const hasAnyFilter =
+    props.selectedEnvironmentId !== null ||
+    props.selectedProjectKey !== null ||
+    props.showAssistants;
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
+      contentContainerStyle={{
+        paddingHorizontal: 14,
+        paddingTop: 4,
+        paddingBottom: 10,
+        gap: 8,
+        alignItems: "center",
+      }}
+    >
+      {props.showDropdownMenus ? (
+        <>
+          <Menu
+            title={gt("Filter threads by environment")}
+            actions={[
+              {
+                id: "all",
+                title: gt("All environments"),
+                state: props.selectedEnvironmentId === null ? "on" : "off",
+              },
+              ...props.environments.map((environment) => ({
+                id: JSON.stringify(environment.environmentId),
+                title: environment.label,
+                state:
+                  environment.environmentId === props.selectedEnvironmentId
+                    ? ("on" as const)
+                    : ("off" as const),
+              })),
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              const id = nativeEvent.event;
+              if (id === "all") props.onEnvironmentChange(null);
+              else {
+                const environment = props.environments.find(
+                  (candidate) => JSON.stringify(candidate.environmentId) === id,
+                );
+                if (environment) props.onEnvironmentChange(environment.environmentId);
+              }
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Filter threads by environment")}
+              accessibilityState={{ selected: selectedEnvironment !== undefined }}
+              hitSlop={4}
+              style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+            >
+              <HomeFilterPillLabel
+                label={selectedEnvironment?.label ?? gt("All environments")}
+                icon="server.rack"
+                trailingIcon="chevron.down"
+                active={selectedEnvironment !== undefined}
+                isRainyWindow={props.isRainyWindow}
+                appearance={props.appearance}
+              />
+            </Pressable>
+          </Menu>
+          <Menu
+            title={gt("Filter threads by project")}
+            actions={[
+              {
+                id: "all",
+                title: gt("All projects"),
+                state: props.selectedProjectKey === null ? "on" : "off",
+              },
+              ...props.projects.map((project) => ({
+                id: JSON.stringify(project.key),
+                title: project.label,
+                state:
+                  project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
+              })),
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              const id = nativeEvent.event;
+              if (id === "all") props.onProjectChange(null);
+              else {
+                const project = props.projects.find(
+                  (candidate) => JSON.stringify(candidate.key) === id,
+                );
+                if (project) props.onProjectChange(project.key);
+              }
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Filter threads by project")}
+              accessibilityState={{ selected: selectedProject !== undefined }}
+              hitSlop={4}
+              style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+            >
+              <HomeFilterPillLabel
+                label={selectedProject?.label ?? gt("All projects")}
+                icon="folder"
+                trailingIcon="chevron.down"
+                active={selectedProject !== undefined}
+                isRainyWindow={props.isRainyWindow}
+                appearance={props.appearance}
+              />
+            </Pressable>
+          </Menu>
+        </>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("显示助手")}
+        accessibilityState={{ selected: props.showAssistants }}
+        hitSlop={4}
+        onPress={props.onToggleShowAssistants}
+        style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+      >
+        <HomeFilterPillLabel
+          label={gt("显示助手")}
+          icon="robot"
+          active={props.showAssistants}
+          isRainyWindow={props.isRainyWindow}
+          appearance={props.appearance}
+        />
+      </Pressable>
+      {hasAnyFilter ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Reset thread filters")}
+          className="h-[34px] w-[34px] items-center justify-center rounded-full border"
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.65 : 1,
+            ...(props.isRainyWindow
+              ? props.appearance === "dark"
+                ? {
+                    backgroundColor: "rgba(24, 28, 54, 0.74)",
+                    borderColor: "rgba(165, 178, 225, 0.22)",
+                  }
+                : {
+                    backgroundColor: "rgba(246, 242, 234, 0.8)",
+                    borderColor: "rgba(120, 108, 92, 0.18)",
+                  }
+              : { borderColor: "transparent" }),
+          })}
+          onPress={() => {
+            props.onEnvironmentChange(null);
+            props.onProjectChange(null);
+            if (props.showAssistants) props.onToggleShowAssistants();
+          }}
+        >
+          <SymbolView name="xmark.circle.fill" size={16} tintColorClassName="accent-icon-muted" />
+        </Pressable>
+      ) : null}
+    </ScrollView>
+  );
 }
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  const { themeId } = useAppearancePreferences();
+  const isRainyWindow = !sidebarSurface && themeId === "rainy-window";
   if (Platform.OS !== "ios") return <ScrollView {...props} />;
 
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
@@ -186,8 +443,11 @@ function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
     >
       <ScrollView
         {...props}
-        // UIKit's scroll-edge material needs the scroll view's own surface color.
-        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-screen")}
+        // Keep transparent for rainy-window so the scenic backdrop remains visible underneath.
+        className={cn(
+          props.className,
+          isRainyWindow ? "bg-transparent" : sidebarSurface ? "bg-drawer" : "bg-screen",
+        )}
       />
     </ScrollViewMarker>
   );
@@ -201,11 +461,14 @@ function renderHomeScrollView(props: ScrollViewProps) {
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
   const m = useMessages();
+  const { themeId, themeAppearance } = useAppearancePreferences();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabs();
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
+  const [showAssistants, setShowAssistants] = useState(false);
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  const isRainyWindow = !sidebarSurface && themeId === "rainy-window";
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
   const containerClassName = cn(
     "flex-1",
@@ -326,7 +589,23 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
-  const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const { projects, selectedEnvironmentId, projectGroupingMode, threads } = props;
+  const visibleThreads = useMemo(
+    () => filterHomeThreadsByAssistantVisibility(threads, showAssistants),
+    [threads, showAssistants],
+  );
+  const hiddenAssistantThreadCount = useMemo(
+    () =>
+      showAssistants
+        ? 0
+        : threads.filter(
+            (thread) =>
+              thread.archivedAt === null &&
+              (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId) &&
+              isAssistantOwnedThread(thread),
+          ).length,
+    [selectedEnvironmentId, showAssistants, threads],
+  );
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -361,7 +640,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ? {}
       : { projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId) },
   );
-  const threadSearchMatchByKey = useThreadListSearchMatches(props.threads, threadSearch);
+  const threadSearchMatchByKey = useThreadListSearchMatches(visibleThreads, threadSearch);
   const v2ProjectTitleByProjectKey = new Map(
     projectScopes.flatMap((scope) =>
       scope.projectRefs.map(
@@ -384,7 +663,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${showAssistants ? "1" : "0"}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -402,7 +681,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
-  const now = useThreadListNow(props.threads);
+  const now = useThreadListNow(visibleThreads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     providersByEnvironmentId,
@@ -424,7 +703,7 @@ export function HomeScreen(props: HomeScreenProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
+    threads: visibleThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -509,6 +788,7 @@ export function HomeScreen(props: HomeScreenProps) {
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleWorkingShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }
@@ -519,6 +799,7 @@ export function HomeScreen(props: HomeScreenProps) {
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleSnoozedShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }
@@ -529,6 +810,7 @@ export function HomeScreen(props: HomeScreenProps) {
           disabled={item.disabled}
           expanded={item.expanded}
           onToggle={toggleSettledShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
         />
       );
     }
@@ -548,6 +830,7 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozePresetMinute={item.snoozePresetMinute ?? ""}
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
+        showActiveDivider={item.showActiveDivider}
         showTrailingDivider={item.showTrailingDivider}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
@@ -616,6 +899,8 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKey,
     threadSearchMatchByKey,
     workingShelfEnabled,
+    themeId,
+    themeAppearance,
   };
 
   const hasAnyThreads =
@@ -634,29 +919,13 @@ export function HomeScreen(props: HomeScreenProps) {
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
-  const assistantUnreadCount = props.threads.filter(
-    (thread) =>
-      isAvailableAssistant(thread, props.selectedEnvironmentId) && hasUnreadAssistantReply(thread),
-  ).length;
-  const assistantEntryPill = props.onOpenAssistants ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("助手")}
-      onPress={props.onOpenAssistants}
-      className="h-8 flex-row items-center gap-1.5 self-start rounded-full border border-border bg-card px-3 active:opacity-70"
-    >
-      <SymbolView name="robot" size={14} tintColorClassName="accent-primary" />
-      <AppText textRole="caption" className="font-t3-medium text-foreground">
-        {gt("助手")}
-      </AppText>
-      {assistantUnreadCount > 0 ? (
-        <View
-          accessibilityLabel={gt("助手有未读回复")}
-          className="h-2 w-2 rounded-full bg-primary"
-        />
-      ) : null}
-    </Pressable>
-  ) : null;
+  const localizedScopeTitle = (scope: {
+    readonly title: string;
+    readonly representative: EnvironmentProject;
+  }) =>
+    scope.representative.isScratch === true || scope.title === "No project"
+      ? gt("No project")
+      : scope.title;
 
   if (!hasAnyThreads) {
     return (
@@ -665,7 +934,7 @@ export function HomeScreen(props: HomeScreenProps) {
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
-              Platform.OS !== "android" && contentBackground,
+              !isRainyWindow && Platform.OS !== "android" && contentBackground,
             )}
             style={{
               paddingBottom:
@@ -675,6 +944,7 @@ export function HomeScreen(props: HomeScreenProps) {
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
           >
+            {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
             <View className="w-full max-w-[430px]">
               <EmptyState
                 title={emptyState.title}
@@ -694,9 +964,6 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
-              {assistantEntryPill ? (
-                <View className="mt-4 items-center">{assistantEntryPill}</View>
-              ) : null}
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -710,44 +977,46 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
+  const showDropdownFilterMenus = Platform.OS === "ios" && workspace !== null;
+  const filterProjects = pickableProjectGroups(
+    sortHomeProjectScopes({
+      scopes: projectScopes,
+      threads: visibleThreads,
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    }),
+  ).map((scope) => ({
+    key: scope.key,
+    label: localizedScopeTitle(scope),
+  }));
 
   const v2ListHeader = (
     <>
       {listHeader}
-      {Platform.OS === "ios" && workspace ? (
-        <ThreadListFilters
-          gutter={sidebarSurface ? 8 : 0}
-          environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          selectedProjectKey={props.selectedProjectKey}
-          onEnvironmentChange={props.onEnvironmentChange}
-          onProjectChange={props.onProjectChange}
-          onOpenAssistants={props.onOpenAssistants}
-          assistantUnreadCount={assistantUnreadCount}
-        />
-      ) : assistantEntryPill ? (
-        <View className="px-5 pb-2 pt-1">{assistantEntryPill}</View>
-      ) : null}
+      <HomeGlassFilterBar
+        gutter={sidebarSurface ? 8 : 0}
+        environments={props.environments}
+        projects={filterProjects}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        selectedProjectKey={props.selectedProjectKey}
+        showAssistants={showAssistants}
+        onToggleShowAssistants={() => setShowAssistants((current) => !current)}
+        onEnvironmentChange={props.onEnvironmentChange}
+        onProjectChange={props.onProjectChange}
+        showDropdownMenus={showDropdownFilterMenus}
+        isRainyWindow={isRainyWindow}
+        appearance={themeAppearance}
+      />
     </>
   );
 
+  const emptyVariant = Platform.OS === "android" || isRainyWindow ? "plain" : undefined;
   const v2ListEmpty =
     hasSearchQuery && threadSearch.isPending ? (
       <EmptyState
         title={gt("Searching thread messages…")}
         detail={gt('Looking for "{query}" in messages.', { query: props.searchQuery })}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
       />
     ) : hasSearchQuery && threadSearch.failed ? (
       <EmptyState
@@ -755,31 +1024,41 @@ export function HomeScreen(props: HomeScreenProps) {
         detail={gt('Couldn\'t search messages for "{query}". Change the search to try again.', {
           query: props.searchQuery,
         })}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
       />
     ) : hasSearchQuery ? (
       <EmptyState
         title={gt("No results")}
         detail={gt('No threads matching "{query}".', { query: props.searchQuery })}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
       />
     ) : v2ScopedProjectGroup !== null ? (
       <EmptyState
-        title={gt("No threads in {name}", { name: v2ScopedProjectGroup.title })}
+        title={gt("No threads in {name}", { name: localizedScopeTitle(v2ScopedProjectGroup) })}
         detail={gt("Choose another project or create a new task.")}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
       />
     ) : selectedEnvironmentLabel ? (
       <EmptyState
         title={gt("No threads in {name}", { name: selectedEnvironmentLabel })}
         detail={gt("Choose another environment or create a new task.")}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
+      />
+    ) : hiddenAssistantThreadCount > 0 && !showAssistants ? (
+      <EmptyState
+        title={gt("暂无普通会话")}
+        detail={gt("已默认隐藏 {count} 个助手对话，可切换到底部「助手」页或点下方查看。", {
+          count: hiddenAssistantThreadCount,
+        })}
+        actionLabel={gt("显示助手")}
+        onAction={() => setShowAssistants(true)}
+        variant={emptyVariant}
       />
     ) : (
       <EmptyState
         title={gt("No threads yet")}
         detail={gt("Create a task to start a new coding session.")}
-        variant={Platform.OS === "android" ? "plain" : undefined}
+        variant={emptyVariant}
       />
     );
 
@@ -790,6 +1069,7 @@ export function HomeScreen(props: HomeScreenProps) {
           className="flex-1 items-center justify-center px-4"
           style={{ paddingBottom: insets.bottom }}
         >
+          {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
           {v2ListEmpty}
         </View>
       </ScreenContent>
@@ -799,7 +1079,10 @@ export function HomeScreen(props: HomeScreenProps) {
   return (
     <View className={containerClassName}>
       <ScreenContent surface="screen">
-        <View className={cn("flex-1", Platform.OS !== "android" && contentBackground)}>
+        <View
+          className={cn("flex-1", !isRainyWindow && Platform.OS !== "android" && contentBackground)}
+        >
+          {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList

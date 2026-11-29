@@ -1,6 +1,6 @@
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
-import { memo, useId, useMemo, useState } from "react";
-import { Pressable, ScrollView, useColorScheme, View } from "react-native";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
@@ -186,6 +186,16 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly onCreateAssistant?: ((payload: CreateAssistantPayload) => void) | undefined;
   /** 点击交办任务行，打开对应子会话 */
   readonly onOpenDelegatedTask?: ((payload: OpenDelegatedTaskPayload<T>) => void) | undefined;
+  /** 可选顶部插槽（例如常驻管家高亮主卡），随列表自然滚动 */
+  readonly header?: ReactNode | undefined;
+  /** 隐藏列表中的常驻管家项（当顶部已用独立主卡展示时避免重复） */
+  readonly excludeButler?: boolean | undefined;
+  /** 可选雨窗等主题下的半透明卡片样式 */
+  readonly cardStyle?: ViewStyle | undefined;
+  /** 可选搜索框表面样式 */
+  readonly inputStyle?: ViewStyle | undefined;
+  /** 列表底部额外留白（适配底部导航栏与安全区） */
+  readonly bottomPadding?: number | undefined;
 }
 
 const DELEGATED_STATUS_META: Readonly<
@@ -216,6 +226,40 @@ const DELEGATED_STATUS_META: Readonly<
   },
 };
 
+function AssistantHubSection(props: {
+  readonly title: string;
+  readonly titleIcon: ReactNode;
+  readonly footer?: string | undefined;
+  readonly cardStyle?: ViewStyle | undefined;
+  readonly children: ReactNode;
+}) {
+  if (!props.cardStyle) {
+    return (
+      <ListSection title={props.title} titleIcon={props.titleIcon} footer={props.footer}>
+        {props.children}
+      </ListSection>
+    );
+  }
+  return (
+    <View className="gap-2">
+      <View className="flex-row items-center gap-2 px-1">
+        {props.titleIcon}
+        <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
+          {props.title}
+        </AppText>
+      </View>
+      <View className="overflow-hidden rounded-2xl border" style={props.cardStyle}>
+        {props.children}
+      </View>
+      {props.footer ? (
+        <AppText textRole="footnote" className="px-2 text-foreground-muted">
+          {props.footer}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}
+
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
   props: AssistantHubPanelProps<T>,
 ) {
@@ -233,31 +277,49 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     [props.environmentId, props.localVisitsByKey, props.showPresets, props.threads],
   );
 
-  const filtered = useMemo(
-    () =>
-      filterMobileAssistantHub({
-        configured: hubData.configured,
-        presets: hubData.presets,
-        tasks: hubData.tasks,
-        filter,
-        query,
-      }),
-    [filter, hubData.configured, hubData.presets, hubData.tasks, query],
-  );
+  const filtered = useMemo(() => {
+    const raw = filterMobileAssistantHub({
+      configured: hubData.configured,
+      presets: hubData.presets,
+      tasks: hubData.tasks,
+      filter,
+      query,
+    });
+    if (props.excludeButler !== true || query.trim().length > 0) {
+      return raw;
+    }
+    return {
+      ...raw,
+      configured: raw.configured.filter((card) => !card.isButler),
+      presets: raw.presets.filter((card) => !card.isButler),
+    };
+  }, [filter, hubData.configured, hubData.presets, hubData.tasks, props.excludeButler, query]);
 
   const showSearch = props.showSearch ?? true;
   const showFilters = props.showFilters ?? true;
   const hasAnyResult =
     filtered.configured.length > 0 || filtered.presets.length > 0 || filtered.tasks.length > 0;
+  const useCustomSurface = props.cardStyle !== undefined;
 
   return (
     <ScrollView
       className="flex-1"
+      keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      contentContainerClassName="gap-4 px-4 pt-3 pb-8"
+      showsVerticalScrollIndicator={false}
+      contentContainerClassName="gap-4 px-4 pt-3"
+      contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
     >
+      {props.header}
+
       {showSearch ? (
-        <View className="flex-row items-center gap-2 rounded-2xl border border-input-border bg-input px-3">
+        <View
+          className={cn(
+            "flex-row items-center gap-2 rounded-2xl border px-3",
+            !props.inputStyle && "border-input-border bg-input",
+          )}
+          style={props.inputStyle}
+        >
           <SymbolView name="magnifyingglass" size={16} tintColorClassName="accent-icon-muted" />
           <AppTextInput
             accessibilityLabel="搜索专长助手或交办任务"
@@ -299,9 +361,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       ) : null}
 
       {filtered.configured.length > 0 ? (
-        <ListSection
+        <AssistantHubSection
           title="我的专长助手"
           titleIcon={<SymbolView name="robot" size={14} tintColorClassName="accent-icon-muted" />}
+          cardStyle={props.cardStyle}
         >
           {filtered.configured.map((card, index) => {
             const isSelected = card.thread.id === props.selectedThreadId;
@@ -379,14 +442,15 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               </Pressable>
             );
           })}
-        </ListSection>
+        </AssistantHubSection>
       ) : null}
 
       {filtered.presets.length > 0 ? (
-        <ListSection
+        <AssistantHubSection
           title={filtered.configured.length > 0 ? "快速新建专长助手" : "选择专长助手开始对话"}
           titleIcon={<SymbolView name="plus" size={14} tintColorClassName="accent-icon-muted" />}
           footer="点击任意专长助手卡片即可快速创建并进入专属会话。"
+          cardStyle={props.cardStyle}
         >
           {filtered.presets.map((card, index) => {
             const isCreating = props.creatingPreset === card.preset;
@@ -443,15 +507,16 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               </Pressable>
             );
           })}
-        </ListSection>
+        </AssistantHubSection>
       ) : null}
 
       {filtered.tasks.length > 0 ? (
-        <ListSection
+        <AssistantHubSection
           title="交办任务"
           titleIcon={
             <SymbolView name="list.number" size={14} tintColorClassName="accent-icon-muted" />
           }
+          cardStyle={props.cardStyle}
         >
           {filtered.tasks.map((task, index) => {
             const badge = DELEGATED_STATUS_META[task.status];
@@ -493,11 +558,17 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               </Pressable>
             );
           })}
-        </ListSection>
+        </AssistantHubSection>
       ) : null}
 
       {!hasAnyResult ? (
-        <View className="items-center justify-center gap-1.5 rounded-2xl border border-border-subtle bg-grouped-card px-4 py-8">
+        <View
+          className={cn(
+            "items-center justify-center gap-1.5 rounded-2xl border px-4 py-8",
+            !useCustomSurface && "border-border-subtle bg-grouped-card",
+          )}
+          style={props.cardStyle}
+        >
           <SymbolView name="robot" size={24} tintColorClassName="accent-icon-muted" />
           <AppText textRole="footnote" className="font-t3-medium text-foreground">
             {query.trim().length > 0 ? "没有找到匹配的助手或交办任务" : "暂无可展示的助手或任务"}

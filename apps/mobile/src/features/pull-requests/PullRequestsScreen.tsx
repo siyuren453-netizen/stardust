@@ -261,6 +261,18 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
+  const hasPullRequestCapability = targets.some(
+    (target) => configs.get(target.environmentId)?.environment.capabilities.pullRequests === true,
+  );
+  const hasAuthOrCredentialError =
+    /github|gh\b|auth|token|credential|login|unauthenticated|permission/i.test(
+      `${result.error ?? ""} ${(result.data?.errors ?? []).map((item) => item.message).join(" ")}`,
+    );
+  const showOptionalGithubSetupHint =
+    targets.length > 0 &&
+    connectedTargets.length > 0 &&
+    (!hasPullRequestCapability || hasAuthOrCredentialError);
+
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
@@ -409,23 +421,31 @@ export function PullRequestsScreen(
             <View className="px-8 py-12">
               <EmptyState
                 title={
-                  result.error
-                    ? gt("Couldn't load pull requests")
-                    : targets.length && connectedTargets.length === 0
-                      ? gt("Environment offline")
-                      : targets.length
-                        ? query
-                          ? gt("No results")
-                          : gt("No matching pull requests")
-                        : gt("Connect an environment")
+                  showOptionalGithubSetupHint
+                    ? gt("尚未配置 GitHub PR（可选）")
+                    : result.error
+                      ? gt("无法加载 GitHub PR")
+                      : targets.length && connectedTargets.length === 0
+                        ? gt("主机环境当前离线")
+                        : targets.length
+                          ? query
+                            ? gt("未找到匹配的 GitHub PR")
+                            : gt("暂无匹配的 GitHub PR")
+                          : gt("请先连接主机环境")
                 }
                 detail={
-                  result.error ??
-                  (targets.length && connectedTargets.length === 0
-                    ? gt("Reconnect to load pull requests that aren't saved on this device.")
-                    : targets.length
-                      ? gt("Pull requests from the selected environments' projects appear here.")
-                      : gt("Add an environment in Settings to browse its pull requests."))
+                  showOptionalGithubSetupHint
+                    ? gt(
+                        "这是可选的 GitHub Pull Request 视图，未配置 GitHub 凭据不影响正常对话、助手与看板。如需浏览 PR，请在对应电脑环境中执行 gh auth login 登录 GitHub。",
+                      )
+                    : (result.error ??
+                      (targets.length && connectedTargets.length === 0
+                        ? gt("重新连接主机环境后即可同步并查看 GitHub PR。")
+                        : targets.length
+                          ? gt(
+                              "这是可选的 GitHub PR 视图，所选环境关联仓库的 Pull Request 会显示在这里。",
+                            )
+                          : gt("在「设置」中连接主机环境后，可按需浏览关联仓库的 GitHub PR。")))
                 }
                 variant="plain"
               />

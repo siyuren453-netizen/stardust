@@ -5,7 +5,12 @@ import type {
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildHomeProjectScopes, findHomeProjectScope } from "./homeThreadList";
+import {
+  buildHomeProjectScopes,
+  filterHomeThreadsByAssistantVisibility,
+  findHomeProjectScope,
+  isAssistantOwnedThread,
+} from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
 
@@ -221,5 +226,85 @@ describe("home project scopes", () => {
     expect(findHomeProjectScope(scopes, "environment-local:project-target")).toBe(targetScope);
     expect(findHomeProjectScope(scopes, "environment-local:missing")).toBeNull();
     expect(findHomeProjectScope(scopes, null)).toBeNull();
+  });
+
+  it("localizes both scratch and literal No project labels through the message resolver", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const projects = [
+      makeProject({
+        environmentId,
+        id: ProjectId.make("scratch"),
+        title: "No project",
+        isScratch: true,
+      }),
+      makeProject({
+        environmentId,
+        id: ProjectId.make("named-no-project"),
+        title: "No project",
+      }),
+      makeProject({
+        environmentId,
+        id: ProjectId.make("real-project"),
+        title: "Stardust",
+      }),
+    ];
+    const resolve = ((message: string) =>
+      message.includes("No project") ? "无项目" : message) as Parameters<
+      typeof buildHomeProjectScopes
+    >[1];
+    const scopes = buildHomeProjectScopes(
+      { projects, environmentId: null, projectGroupingMode: "separate" },
+      resolve,
+    );
+    expect(scopes.map((scope) => scope.title)).toEqual(["无项目", "无项目", "Stardust"]);
+  });
+
+  it("filters out assistant-owned threads by default while keeping regular and delegated threads", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const projectId = ProjectId.make("project-1");
+    const regular = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("regular"),
+      title: "Fix mobile layout",
+    });
+    const delegated = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("delegated"),
+      title: "Delegated task",
+      delegatedFrom: { environmentId, threadId: ThreadId.make("butler"), title: "常驻管家" },
+    });
+    const butler = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("butler"),
+      title: "常驻管家",
+      assistantProfile: { kind: "butler", preset: "butler", role: "统筹" },
+    });
+    const butlerChat = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("butler-chat"),
+      title: "管家新对话",
+      assistantConversationOf: ThreadId.make("butler"),
+    });
+    const all = [regular, delegated, butler, butlerChat];
+
+    expect(isAssistantOwnedThread(butler)).toBe(true);
+    expect(isAssistantOwnedThread(butlerChat)).toBe(true);
+    expect(isAssistantOwnedThread(regular)).toBe(false);
+    expect(isAssistantOwnedThread(delegated)).toBe(false);
+
+    expect(filterHomeThreadsByAssistantVisibility(all, false).map((t) => t.id)).toEqual([
+      regular.id,
+      delegated.id,
+    ]);
+    expect(filterHomeThreadsByAssistantVisibility(all, true).map((t) => t.id)).toEqual([
+      regular.id,
+      delegated.id,
+      butler.id,
+      butlerChat.id,
+    ]);
   });
 });

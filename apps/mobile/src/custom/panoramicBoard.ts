@@ -1,0 +1,800 @@
+import {
+  threadRuntimeIsActive,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
+import {
+  buildCustomApiUrl,
+  buildCustomAuthHeaders,
+  type CustomServerConnection,
+} from "./customHttp";
+
+export type BoardStatus = "running" | "needs_you" | "done" | "error";
+export type BoardRange = "today" | "7d" | "30d" | "all";
+export type BoardBucket = "all" | "needs_you" | "running" | "done" | "error";
+export type BoardRelationKind =
+  | "subagent"
+  | "delegated"
+  | "side_chat"
+  | "workflow_step"
+  | "assistant_conversation";
+
+export const BOARD_NO_PROJECT_KEY = "__no_project__";
+const DAY_MS = 86_400_000;
+
+export interface BoardStatusInfo {
+  readonly status: BoardStatus;
+  readonly label: string;
+}
+
+export interface BoardChildItem {
+  readonly threadKey: string;
+  readonly parentKey: string;
+  readonly depth: number;
+  readonly relation: BoardRelationKind;
+  readonly thread: EnvironmentThreadShell;
+  readonly status: BoardStatus;
+  readonly statusLabel: string;
+  readonly projectKey: string;
+  readonly projectName: string;
+  readonly modelLabel: string | null;
+  readonly updatedAtMs: number;
+}
+
+export interface BoardItem {
+  readonly threadKey: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly ownStatus: BoardStatus;
+  readonly status: BoardStatus;
+  readonly statusLabel: string;
+  readonly projectKey: string;
+  readonly projectName: string;
+  readonly modelLabel: string | null;
+  readonly updatedAtMs: number;
+  readonly effectiveUpdatedAtMs: number;
+  readonly children: readonly EnvironmentThreadShell[];
+  readonly childItems: readonly BoardChildItem[];
+  readonly activeChildren: number;
+  readonly needsYouChildren: number;
+  readonly errorChildren: number;
+}
+
+export interface BoardDelegationTree {
+  readonly root: BoardItem;
+  readonly children: readonly BoardChildItem[];
+  readonly totalChildren: number;
+  readonly runningChildren: number;
+  readonly needsYouChildren: number;
+  readonly errorChildren: number;
+  readonly doneChildren: number;
+}
+
+export interface BoardProjectOption {
+  readonly projectKey: string;
+  readonly name: string;
+  readonly count: number;
+}
+
+export interface BoardCounts {
+  readonly total: number;
+  readonly needsYou: number;
+  readonly running: number;
+  readonly done: number;
+  readonly error: number;
+}
+
+export interface PanoramicBoardResult {
+  readonly counts: BoardCounts;
+  readonly items: readonly BoardItem[];
+  readonly delegationTrees: readonly BoardDelegationTree[];
+  readonly projectOptions: readonly BoardProjectOption[];
+  readonly totalActiveSubagents: number;
+}
+
+export interface BuildPanoramicBoardInput {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly projects: readonly Pick<
+    EnvironmentProject,
+    "environmentId" | "id" | "title" | "isScratch"
+  >[];
+  readonly range: BoardRange;
+  readonly bucket: BoardBucket;
+  readonly projectKey?: string | null | undefined;
+  readonly query?: string | undefined;
+  readonly now?: number | undefined;
+}
+
+export function boardThreadKey(environmentId: string, threadId: string): string {
+  return JSON.stringify([environmentId, threadId]);
+}
+
+export function boardProjectKey(environmentId: string, projectId: string): string {
+  return JSON.stringify([environmentId, projectId]);
+}
+
+export function boardShortModelName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const segments = trimmed.split("/");
+  return segments.at(-1) ?? trimmed;
+}
+
+export function projectDisplayName(name: string | null | undefined, isScratch?: boolean): string {
+  if (isScratch === true) return "无项目";
+  const trimmed = name?.trim() ?? "";
+  if (trimmed.length === 0 || trimmed.toLowerCase() === "no project") {
+    return "无项目";
+  }
+  return trimmed;
+}
+
+export function classifyBoardStatus(thread: EnvironmentThreadShell): BoardStatusInfo {
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
+    return { status: "needs_you", label: "待审批" };
+  }
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
+    return { status: "needs_you", label: "待回复" };
+  }
+  if (thread.pendingSubagentRequest != null) {
+    return { status: "needs_you", label: "待确认" };
+  }
+  if (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) {
+    return { status: "needs_you", label: "方案待确认" };
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
+    return { status: "needs_you", label: "待处理" };
+  }
+  if (threadRuntimeIsActive(thread.runtime)) {
+    const runtimeStatus = thread.runtime?.status;
+    if (runtimeStatus === "preparing" || runtimeStatus === "starting") {
+      return { status: "running", label: "启动中" };
+    }
+    if (runtimeStatus === "queued") {
+      return { status: "running", label: "排队中" };
+    }
+    if (runtimeStatus === "waiting" || thread.blockedOnThreadWait) {
+      return { status: "running", label: "等待中" };
+    }
+    return { status: "running", label: "运行中" };
+  }
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)) {
+    return { status: "running", label: "后台运行" };
+  }
+  if (thread.settledOverride === "settled") {
+    return { status: "done", label: "已完结" };
+  }
+  const latestRunStatus = thread.latestRun?.status;
+  if (latestRunStatus === "completed") {
+    return { status: "done", label: "已完成" };
+  }
+  if (
+    latestRunStatus === "interrupted" ||
+    latestRunStatus === "cancelled" ||
+    latestRunStatus === "rolled_back"
+  ) {
+    return { status: "done", label: "已停止" };
+  }
+  if (latestRunStatus === "failed" || thread.runtime?.status === "failed") {
+    return { status: "error", label: "运行失败" };
+  }
+  if (thread.runtime?.lastError != null) {
+    return { status: "error", label: "连接出错" };
+  }
+  return { status: "done", label: "空闲" };
+}
+
+export function boardStatus(thread: EnvironmentThreadShell): BoardStatus {
+  return classifyBoardStatus(thread).status;
+}
+
+export function boardParentKey(thread: EnvironmentThreadShell): string | null {
+  if (thread.delegatedFrom != null) {
+    return boardThreadKey(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId);
+  }
+  const lineage = thread.lineage;
+  if (
+    lineage.parentThreadId !== null &&
+    (lineage.relationshipToParent === "subagent" ||
+      lineage.sideChat === true ||
+      lineage.workflowStep === true)
+  ) {
+    return boardThreadKey(thread.environmentId, lineage.parentThreadId);
+  }
+  if (thread.assistantConversationOf !== undefined) {
+    return boardThreadKey(thread.environmentId, thread.assistantConversationOf);
+  }
+  return null;
+}
+
+export function boardRelationKind(thread: EnvironmentThreadShell): BoardRelationKind {
+  if (thread.delegatedFrom != null) return "delegated";
+  if (thread.lineage.sideChat === true) return "side_chat";
+  if (thread.lineage.workflowStep === true) return "workflow_step";
+  if (thread.lineage.relationshipToParent === "subagent") return "subagent";
+  return "assistant_conversation";
+}
+
+export function formatBoardRelativeTime(
+  isoTimestamp: string | null | undefined,
+  nowMs: number,
+): string {
+  const targetMs = parseTimestampMs(isoTimestamp);
+  if (targetMs <= 0) return "";
+  const deltaSeconds = Math.max(0, Math.floor((nowMs - targetMs) / 1000));
+  if (deltaSeconds < 45) return "刚刚";
+  const minutes = Math.max(1, Math.floor(deltaSeconds / 60));
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  const target = new Date(targetMs);
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  const day = String(target.getDate()).padStart(2, "0");
+  return `${month}-${day}`;
+}
+
+function parseTimestampMs(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function rangeCutoffMs(range: BoardRange, now: number): number {
+  if (range === "all") return -Infinity;
+  if (range === "today") {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return start.getTime();
+  }
+  return now - (range === "7d" ? 7 : 30) * DAY_MS;
+}
+
+function statusPriority(status: BoardStatus): number {
+  if (status === "needs_you") return 0;
+  if (status === "error") return 1;
+  if (status === "running") return 2;
+  return 3;
+}
+
+function isUnusedAssistantPlaceholder(thread: EnvironmentThreadShell): boolean {
+  if (thread.assistantProfile === undefined) return false;
+  return (
+    thread.latestRun === null &&
+    thread.latestUserMessageAt === null &&
+    thread.assistantReply === undefined &&
+    thread.visibleItemCount === 0
+  );
+}
+
+function deriveEffectiveStatus(
+  own: BoardStatusInfo,
+  children: readonly BoardChildItem[],
+): BoardStatusInfo {
+  if (own.status === "needs_you") return own;
+  const childNeedsYou = children.find((child) => child.status === "needs_you");
+  if (childNeedsYou) return { status: "needs_you", label: childNeedsYou.statusLabel };
+  if (own.status === "running") return own;
+  if (own.status === "error") return own;
+  const childRunning = children.find((child) => child.status === "running");
+  if (childRunning) return { status: "running", label: "子任务运行中" };
+  const childError = children.find((child) => child.status === "error");
+  if (childError) return { status: "error", label: "子任务出错" };
+  return own;
+}
+
+function matchesQuery(
+  thread: EnvironmentThreadShell,
+  projectName: string,
+  normalizedQuery: string,
+): boolean {
+  if (normalizedQuery.length === 0) return true;
+  const haystacks = [
+    thread.title,
+    projectName,
+    thread.branch ?? "",
+    thread.modelSelection?.model ?? "",
+    thread.runtime?.providerName ?? "",
+    thread.runtime?.lastError ?? "",
+  ];
+  return haystacks.some((field) => field.toLocaleLowerCase().includes(normalizedQuery));
+}
+
+function matchesBucket(status: BoardStatus, bucket: BoardBucket): boolean {
+  if (bucket === "all") return true;
+  if (bucket === "needs_you") return status === "needs_you" || status === "error";
+  return status === bucket;
+}
+
+function matchesProjectFilter(
+  itemProjectKey: string,
+  itemProjectName: string,
+  filterKey: string | null | undefined,
+): boolean {
+  if (!filterKey) return true;
+  if (filterKey === BOARD_NO_PROJECT_KEY) {
+    return itemProjectName === "无项目";
+  }
+  return itemProjectKey === filterKey;
+}
+
+interface IndexedEntry {
+  readonly threadKey: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly ownStatus: BoardStatusInfo;
+  readonly projectKey: string;
+  readonly projectName: string;
+  readonly parentKey: string | null;
+  readonly updatedAtMs: number;
+}
+
+export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicBoardResult {
+  const now = input.now ?? Date.now();
+  const cutoff = rangeCutoffMs(input.range, now);
+  const normalizedQuery = input.query?.trim().toLocaleLowerCase() ?? "";
+
+  const projectNames = new Map<string, string>();
+  for (const project of input.projects) {
+    projectNames.set(
+      boardProjectKey(project.environmentId, project.id),
+      projectDisplayName(project.title, project.isScratch),
+    );
+  }
+
+  const activeThreads = input.threads.filter(
+    (thread) => thread.deletedAt == null && thread.archivedAt == null,
+  );
+  const entriesByKey = new Map<string, IndexedEntry>();
+  for (const thread of activeThreads) {
+    const threadKey = boardThreadKey(thread.environmentId, thread.id);
+    const projectKey = boardProjectKey(thread.environmentId, thread.projectId);
+    entriesByKey.set(threadKey, {
+      threadKey,
+      thread,
+      ownStatus: classifyBoardStatus(thread),
+      projectKey,
+      projectName: projectNames.get(projectKey) ?? "无项目",
+      parentKey: boardParentKey(thread),
+      updatedAtMs: Math.max(parseTimestampMs(thread.updatedAt), parseTimestampMs(thread.createdAt)),
+    });
+  }
+
+  const directChildrenByParent = new Map<string, IndexedEntry[]>();
+  const attachedChildKeys = new Set<string>();
+  for (const entry of entriesByKey.values()) {
+    if (
+      entry.parentKey === null ||
+      entry.parentKey === entry.threadKey ||
+      !entriesByKey.has(entry.parentKey)
+    ) {
+      continue;
+    }
+    const seen = new Set<string>([entry.threadKey]);
+    let cursor: string | null = entry.parentKey;
+    let hasCycle = false;
+    while (cursor !== null) {
+      if (seen.has(cursor)) {
+        hasCycle = true;
+        break;
+      }
+      seen.add(cursor);
+      cursor = entriesByKey.get(cursor)?.parentKey ?? null;
+    }
+    if (hasCycle) continue;
+
+    attachedChildKeys.add(entry.threadKey);
+    const list = directChildrenByParent.get(entry.parentKey);
+    if (list) list.push(entry);
+    else directChildrenByParent.set(entry.parentKey, [entry]);
+  }
+
+  const collectChildItems = (rootKey: string): BoardChildItem[] => {
+    const collected: BoardChildItem[] = [];
+    const queue: {
+      readonly entry: IndexedEntry;
+      readonly parentKey: string;
+      readonly depth: number;
+    }[] = (directChildrenByParent.get(rootKey) ?? []).map((entry) => ({
+      entry,
+      parentKey: rootKey,
+      depth: 1,
+    }));
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index];
+      if (!current) continue;
+      const { entry, parentKey, depth } = current;
+      collected.push({
+        threadKey: entry.threadKey,
+        parentKey,
+        depth,
+        relation: boardRelationKind(entry.thread),
+        thread: entry.thread,
+        status: entry.ownStatus.status,
+        statusLabel: entry.ownStatus.label,
+        projectKey: entry.projectKey,
+        projectName: entry.projectName,
+        modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
+        updatedAtMs: entry.updatedAtMs,
+      });
+      const nested = directChildrenByParent.get(entry.threadKey);
+      if (nested && nested.length > 0) {
+        for (const nextEntry of nested) {
+          queue.push({ entry: nextEntry, parentKey: entry.threadKey, depth: depth + 1 });
+        }
+      }
+    }
+    return [...collected].sort((left, right) => {
+      if (left.depth !== right.depth) return left.depth - right.depth;
+      const rankDiff = statusPriority(left.status) - statusPriority(right.status);
+      if (rankDiff !== 0) return rankDiff;
+      if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+      return left.thread.id.localeCompare(right.thread.id);
+    });
+  };
+
+  const rangeAndQueryMatched: BoardItem[] = [];
+  for (const entry of entriesByKey.values()) {
+    if (attachedChildKeys.has(entry.threadKey)) continue;
+    const allChildItems = collectChildItems(entry.threadKey);
+    if (allChildItems.length === 0 && isUnusedAssistantPlaceholder(entry.thread)) {
+      continue;
+    }
+
+    let effectiveUpdatedAtMs = entry.updatedAtMs;
+    for (const child of allChildItems) {
+      if (child.updatedAtMs > effectiveUpdatedAtMs) {
+        effectiveUpdatedAtMs = child.updatedAtMs;
+      }
+    }
+    if (input.range !== "all" && effectiveUpdatedAtMs < cutoff) {
+      continue;
+    }
+
+    const rootMatchesQuery = matchesQuery(entry.thread, entry.projectName, normalizedQuery);
+    const matchingChildren =
+      normalizedQuery.length === 0 || rootMatchesQuery
+        ? allChildItems
+        : allChildItems.filter((child) =>
+            matchesQuery(child.thread, child.projectName, normalizedQuery),
+          );
+    if (normalizedQuery.length > 0 && !rootMatchesQuery && matchingChildren.length === 0) {
+      continue;
+    }
+
+    const effective = deriveEffectiveStatus(entry.ownStatus, matchingChildren);
+    rangeAndQueryMatched.push({
+      threadKey: entry.threadKey,
+      thread: entry.thread,
+      ownStatus: entry.ownStatus.status,
+      status: effective.status,
+      statusLabel: effective.label,
+      projectKey: entry.projectKey,
+      projectName: entry.projectName,
+      modelLabel: boardShortModelName(entry.thread.modelSelection?.model),
+      updatedAtMs: entry.updatedAtMs,
+      effectiveUpdatedAtMs,
+      children: matchingChildren.map((child) => child.thread),
+      childItems: matchingChildren,
+      activeChildren: matchingChildren.filter((child) => child.status === "running").length,
+      needsYouChildren: matchingChildren.filter((child) => child.status === "needs_you").length,
+      errorChildren: matchingChildren.filter((child) => child.status === "error").length,
+    });
+  }
+
+  const projectCountMap = new Map<string, { readonly name: string; count: number }>();
+  for (const item of rangeAndQueryMatched) {
+    const optionKey = item.projectName === "无项目" ? BOARD_NO_PROJECT_KEY : item.projectKey;
+    const existing = projectCountMap.get(optionKey);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      projectCountMap.set(optionKey, { name: item.projectName, count: 1 });
+    }
+  }
+  const projectOptions: BoardProjectOption[] = [...projectCountMap.entries()]
+    .map(([projectKey, info]) => ({ projectKey, name: info.name, count: info.count }))
+    .sort((left, right) => {
+      if (left.projectKey === BOARD_NO_PROJECT_KEY) return 1;
+      if (right.projectKey === BOARD_NO_PROJECT_KEY) return -1;
+      if (right.count !== left.count) return right.count - left.count;
+      return left.name.localeCompare(right.name, "zh-CN");
+    });
+
+  const projectFiltered = rangeAndQueryMatched.filter((item) =>
+    matchesProjectFilter(item.projectKey, item.projectName, input.projectKey),
+  );
+
+  let needsYou = 0;
+  let running = 0;
+  let done = 0;
+  let error = 0;
+  for (const item of projectFiltered) {
+    if (item.status === "needs_you") {
+      needsYou += 1;
+    } else if (item.status === "error") {
+      needsYou += 1;
+      error += 1;
+    } else if (item.status === "running") {
+      running += 1;
+    } else {
+      done += 1;
+    }
+  }
+  const counts: BoardCounts = {
+    total: projectFiltered.length,
+    needsYou,
+    running,
+    done,
+    error,
+  };
+
+  const compareItems = (left: BoardItem, right: BoardItem): number => {
+    const rankDiff = statusPriority(left.status) - statusPriority(right.status);
+    if (rankDiff !== 0) return rankDiff;
+    if (right.effectiveUpdatedAtMs !== left.effectiveUpdatedAtMs) {
+      return right.effectiveUpdatedAtMs - left.effectiveUpdatedAtMs;
+    }
+    return left.thread.id.localeCompare(right.thread.id);
+  };
+
+  const items = projectFiltered
+    .filter((item) => matchesBucket(item.status, input.bucket))
+    .sort(compareItems);
+
+  const delegationTrees: BoardDelegationTree[] = projectFiltered
+    .filter((item) => item.childItems.length > 0)
+    .sort(compareItems)
+    .map((root) => {
+      let runningChildren = 0;
+      let needsYouChildren = 0;
+      let errorChildren = 0;
+      let doneChildren = 0;
+      for (const child of root.childItems) {
+        if (child.status === "running") runningChildren += 1;
+        else if (child.status === "needs_you") needsYouChildren += 1;
+        else if (child.status === "error") errorChildren += 1;
+        else doneChildren += 1;
+      }
+      return {
+        root,
+        children: root.childItems,
+        totalChildren: root.childItems.length,
+        runningChildren,
+        needsYouChildren,
+        errorChildren,
+        doneChildren,
+      };
+    });
+
+  const totalActiveSubagents = delegationTrees.reduce((sum, tree) => sum + tree.runningChildren, 0);
+
+  return {
+    counts,
+    items,
+    delegationTrees,
+    projectOptions,
+    totalActiveSubagents,
+  };
+}
+
+export const SWARM_BOARDS_API_PATH = "/api/custom/swarm-boards";
+
+export type BoardSwarmMemberState = "running" | "waiting" | "stopped" | "killed";
+
+export interface BoardSwarmMember {
+  readonly name: string;
+  readonly conversationId: string | null;
+  readonly role: string;
+  readonly model: string | null;
+  readonly phase: string;
+  readonly state: BoardSwarmMemberState;
+  readonly stateLabel: string;
+  readonly killed: boolean;
+}
+
+export interface BoardSwarmMessage {
+  readonly seq: number;
+  readonly agent: string;
+  readonly text: string;
+  readonly time: string;
+  readonly kind: string | null;
+}
+
+export interface BoardSwarmSummary {
+  readonly swarmId: string;
+  readonly conversationId: string;
+  readonly title: string;
+  readonly updatedAt: string;
+  readonly updatedAtMs: number;
+  readonly goalTitle: string | null;
+  readonly goalLine: string | null;
+  readonly members: readonly BoardSwarmMember[];
+  readonly latestMessage: BoardSwarmMessage | null;
+  readonly recentMessages: readonly BoardSwarmMessage[];
+  readonly runningMembers: number;
+  readonly waitingMembers: number;
+  readonly activeMembers: number;
+  readonly totalMembers: number;
+  readonly messageCount: number;
+}
+
+export function classifySwarmMemberState(input: {
+  readonly phase: string;
+  readonly killed?: boolean | undefined;
+}): { readonly state: BoardSwarmMemberState; readonly label: string } {
+  const phase = input.phase.trim().toUpperCase();
+  if (input.killed === true || phase === "KILLED") {
+    return { state: "killed", label: "已结束" };
+  }
+  if (phase === "RUNNING" || phase === "WORKING" || phase === "ACTIVE") {
+    return { state: "running", label: "运行中" };
+  }
+  if (phase === "WAITING" || phase === "IDLE") {
+    return { state: "waiting", label: "待命中" };
+  }
+  return { state: "stopped", label: "已停止" };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function nonNegativeInt(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : fallback;
+}
+
+export function parseSwarmBoardsResponse(payload: unknown): readonly BoardSwarmSummary[] {
+  if (!isPlainRecord(payload) || !Array.isArray(payload.boards)) {
+    return [];
+  }
+
+  const parsed: BoardSwarmSummary[] = [];
+  for (const rawBoard of payload.boards) {
+    if (!isPlainRecord(rawBoard)) continue;
+    const swarmId = nonEmptyString(rawBoard.swarmId);
+    const conversationId = nonEmptyString(rawBoard.conversationId) ?? "";
+    if (!swarmId) continue;
+
+    const rawMembers = Array.isArray(rawBoard.members) ? rawBoard.members : [];
+    const members: BoardSwarmMember[] = [];
+    for (const rawMember of rawMembers) {
+      if (!isPlainRecord(rawMember)) continue;
+      const name = nonEmptyString(rawMember.name);
+      if (!name) continue;
+      const phase = nonEmptyString(rawMember.phase) ?? "WAITING";
+      const killed = rawMember.killed === true;
+      const classified = classifySwarmMemberState({ phase, killed });
+      members.push({
+        name,
+        conversationId: nonEmptyString(rawMember.conversationId),
+        role: nonEmptyString(rawMember.role) ?? "worker",
+        model: boardShortModelName(nonEmptyString(rawMember.model)),
+        phase,
+        state: classified.state,
+        stateLabel: classified.label,
+        killed,
+      });
+    }
+
+    const sortedMembers = [...members].sort((left, right) => {
+      const rank = (state: BoardSwarmMemberState) =>
+        state === "running" ? 0 : state === "waiting" ? 1 : state === "stopped" ? 2 : 3;
+      const diff = rank(left.state) - rank(right.state);
+      if (diff !== 0) return diff;
+      if (left.role === "coordinator" && right.role !== "coordinator") return -1;
+      if (right.role === "coordinator" && left.role !== "coordinator") return 1;
+      return left.name.localeCompare(right.name);
+    });
+
+    const rawMessages = Array.isArray(rawBoard.messages) ? rawBoard.messages : [];
+    const messages: BoardSwarmMessage[] = [];
+    for (const rawMessage of rawMessages) {
+      if (!isPlainRecord(rawMessage)) continue;
+      const text = nonEmptyString(rawMessage.text);
+      if (!text) continue;
+      messages.push({
+        seq: nonNegativeInt(rawMessage.seq),
+        agent: nonEmptyString(rawMessage.agent) ?? "system",
+        text,
+        time: nonEmptyString(rawMessage.time) ?? "",
+        kind: nonEmptyString(rawMessage.kind),
+      });
+    }
+    const recentMessages = messages.slice(-4).reverse();
+    const latestMessage = recentMessages[0] ?? null;
+
+    const rawCounts = isPlainRecord(rawBoard.counts) ? rawBoard.counts : null;
+    const runningMembers = rawCounts
+      ? nonNegativeInt(rawCounts.runningMembers)
+      : sortedMembers.filter((member) => member.state === "running").length;
+    const waitingMembers = rawCounts
+      ? nonNegativeInt(rawCounts.waitingMembers)
+      : sortedMembers.filter((member) => member.state === "waiting").length;
+    const activeMembers = rawCounts
+      ? nonNegativeInt(rawCounts.activeMembers)
+      : sortedMembers.filter((member) => !member.killed).length;
+    const totalMembers = rawCounts ? nonNegativeInt(rawCounts.totalMembers) : sortedMembers.length;
+    const messageCount = rawCounts ? nonNegativeInt(rawCounts.messageCount) : messages.length;
+
+    const rawGoal = isPlainRecord(rawBoard.goal) ? rawBoard.goal : null;
+    const updatedAt = nonEmptyString(rawBoard.updatedAt) ?? "";
+    parsed.push({
+      swarmId,
+      conversationId,
+      title: nonEmptyString(rawBoard.title) ?? "协作团队",
+      updatedAt,
+      updatedAtMs: parseTimestampMs(updatedAt),
+      goalTitle: rawGoal ? nonEmptyString(rawGoal.title) : null,
+      goalLine: rawGoal ? nonEmptyString(rawGoal.line) : null,
+      members: sortedMembers,
+      latestMessage,
+      recentMessages,
+      runningMembers,
+      waitingMembers,
+      activeMembers,
+      totalMembers,
+      messageCount,
+    });
+  }
+
+  return [...parsed].sort((left, right) => {
+    const leftRunning = left.runningMembers > 0 ? 1 : 0;
+    const rightRunning = right.runningMembers > 0 ? 1 : 0;
+    if (rightRunning !== leftRunning) return rightRunning - leftRunning;
+    if (right.updatedAtMs !== left.updatedAtMs) return right.updatedAtMs - left.updatedAtMs;
+    return left.swarmId.localeCompare(right.swarmId);
+  });
+}
+
+export async function fetchSwarmBoardsSnapshot(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly limit?: number | undefined;
+  readonly boardTail?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+}): Promise<
+  | { readonly ok: true; readonly boards: readonly BoardSwarmSummary[] }
+  | { readonly ok: false; readonly error: string }
+> {
+  const limit = input.limit ?? 10;
+  const boardTail = input.boardTail ?? 8;
+  const url = input.connection
+    ? buildCustomApiUrl(
+        input.connection.httpBaseUrl,
+        `${SWARM_BOARDS_API_PATH}?limit=${limit}&boardTail=${boardTail}`,
+      )
+    : null;
+  if (!url) {
+    return { ok: false, error: "当前未连接到主机环境" };
+  }
+
+  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: buildCustomAuthHeaders(input.connection),
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    if (!response.ok) {
+      return { ok: false, error: `读取协作动态失败（HTTP ${response.status}）` };
+    }
+    const payload = (await response.json().catch(() => null)) as unknown;
+    return { ok: true, boards: parseSwarmBoardsResponse(payload) };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return { ok: false, error: "请求已取消" };
+    }
+    return { ok: false, error: "无法连接协作服务" };
+  }
+}

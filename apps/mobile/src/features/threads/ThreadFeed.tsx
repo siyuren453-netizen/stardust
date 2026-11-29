@@ -363,6 +363,25 @@ const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
+const RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING = 14;
+const RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION =
+  RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING * 2;
+const RAINY_WINDOW_BUBBLE_PALETTE = {
+  light: {
+    assistantBackground: "#F6F2EAD4",
+    assistantBorder: "rgba(120, 108, 92, 0.14)",
+    userBackground: "#ECE4D6E0",
+    userBorder: "rgba(120, 108, 92, 0.2)",
+    userFadeColor: "#ECE4D6",
+  },
+  dark: {
+    assistantBackground: "#181B33D4",
+    assistantBorder: "rgba(165, 178, 225, 0.16)",
+    userBackground: "#282E54DF",
+    userBorder: "rgba(165, 178, 225, 0.24)",
+    userFadeColor: "#282E54",
+  },
+} as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
 const FRESH_ENTRY_WINDOW_MS = 3_000;
 function isFreshTimestamp(input: string): boolean {
@@ -421,6 +440,8 @@ export interface ThreadFeedProps {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
+  readonly isRainyWindow?: boolean;
+  readonly themeAppearance?: "light" | "dark";
 }
 
 const USER_MESSAGE_COPY_MENU_ACTIONS = [
@@ -1712,6 +1733,7 @@ function ThreadAutomationMessageRow(props: {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly bubbleColor: ColorValue;
+  readonly bubbleBorderColor: string | null;
   readonly bubbleMaxWidth: number | "85%";
   readonly contentMaxWidth: number;
   readonly iconSubtleColor: ColorValue;
@@ -1737,6 +1759,9 @@ function ThreadAutomationMessageRow(props: {
         className="min-w-0 rounded-[20px]"
         style={{
           backgroundColor: props.bubbleColor,
+          ...(props.bubbleBorderColor !== null
+            ? { borderWidth: StyleSheet.hairlineWidth, borderColor: props.bubbleBorderColor }
+            : null),
           maxWidth: props.bubbleMaxWidth,
           ...(props.expanded ? { width: props.bubbleMaxWidth } : null),
         }}
@@ -2006,13 +2031,17 @@ function renderFeedEntry(
     readonly replyActionSize: { readonly button: number; readonly icon: number };
     readonly screenColor: string;
     readonly userBubbleColor: string | import("react-native").ColorValue;
+    readonly userBubbleBorderColor: string | null;
+    readonly userBubbleFadeColor: string | import("react-native").ColorValue;
     readonly markdownStyles: MarkdownStyleSets;
     readonly reviewCommentColors: ReviewCommentColors;
     readonly reviewCommentBubbleWidth: number;
+    readonly isRainyWindow: boolean;
     readonly themeAppearance: "light" | "dark";
     readonly duoColumns: boolean;
     readonly userBubbleMaxWidth: number;
     readonly markdownContentWidth: number;
+    readonly assistantMarkdownContentWidth: number;
     readonly contentWidth: number;
     readonly threadTitle: string;
     readonly workflowOpening: WorkflowOpening | null;
@@ -2119,19 +2148,31 @@ function renderFeedEntry(
   }
 
   if (entry.type === "sent-message") {
+    const sentBubbleStyle = props.isRainyWindow
+      ? {
+          backgroundColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBackground,
+          borderColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBorder,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderRadius: 16,
+          paddingVertical: 10,
+          paddingHorizontal: RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING,
+        }
+      : undefined;
     return (
       <View className="mb-1 px-1">
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={entry.text}
-            environmentId={props.environmentId}
-            markdownStyles={markdownStyles.assistant}
-            linkHandlers={props.markdownLinkHandlers}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-          />
-        </MarkdownImageAvailableWidthContext>
+        <View className="min-w-0" style={sentBubbleStyle}>
+          <MarkdownImageAvailableWidthContext value={props.assistantMarkdownContentWidth}>
+            <AssistantMarkdownContent
+              markdown={entry.text}
+              environmentId={props.environmentId}
+              markdownStyles={markdownStyles.assistant}
+              linkHandlers={props.markdownLinkHandlers}
+              onUseArtifactTemplate={props.onUseArtifactTemplate}
+              renderImage={props.renderMarkdownImage}
+              skills={props.skills}
+            />
+          </MarkdownImageAvailableWidthContext>
+        </View>
       </View>
     );
   }
@@ -2328,6 +2369,7 @@ function renderFeedEntry(
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
           bubbleColor={userBubbleColor}
+          bubbleBorderColor={props.userBubbleBorderColor}
           bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
           contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
           iconSubtleColor={iconSubtleColor}
@@ -2458,6 +2500,12 @@ function renderFeedEntry(
               className="min-w-0 rounded-[20px]"
               style={{
                 backgroundColor: userBubbleColor,
+                ...(props.userBubbleBorderColor !== null
+                  ? {
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: props.userBubbleBorderColor,
+                    }
+                  : null),
                 maxWidth: props.duoColumns ? "85%" : props.userBubbleMaxWidth,
                 ...(!bubbleBodyVisible
                   ? null
@@ -2568,7 +2616,7 @@ function renderFeedEntry(
                         onToggle={() =>
                           props.onToggleUserMessage(`message:${message.id}`, entry.id)
                         }
-                        bubbleColor={userBubbleColor}
+                        bubbleColor={props.userBubbleFadeColor}
                       >
                         <UserMessageContent
                           text={renderedText}
@@ -2671,18 +2719,20 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
-    return (
-      <Animated.View
-        className={cn(
-          showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-            ? "mb-5 px-1"
-            : "mb-1 px-1",
-          hasWideBlock && "w-full",
-        )}
-        {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
-      >
+    const assistantBubbleStyle = props.isRainyWindow
+      ? {
+          backgroundColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBackground,
+          borderColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBorder,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderRadius: 16,
+          paddingVertical: 10,
+          paddingHorizontal: RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING,
+        }
+      : null;
+    const assistantContent = (
+      <>
         {renderedText.trim().length > 0 ? (
-          <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+          <MarkdownImageAvailableWidthContext value={props.assistantMarkdownContentWidth}>
             <AssistantMarkdownContent
               markdown={renderedText}
               environmentId={props.environmentId}
@@ -2703,6 +2753,25 @@ function renderFeedEntry(
           onPressPreview={props.onPressPreview}
           onPlaybackStart={props.onPlaybackStart}
         />
+      </>
+    );
+    return (
+      <Animated.View
+        className={cn(
+          showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
+            ? "mb-5 px-1"
+            : "mb-1 px-1",
+          hasWideBlock && "w-full",
+        )}
+        {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
+      >
+        {assistantBubbleStyle !== null ? (
+          <View className={cn("min-w-0", hasWideBlock && "w-full")} style={assistantBubbleStyle}>
+            {assistantContent}
+          </View>
+        ) : (
+          assistantContent
+        )}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -3129,7 +3198,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance: preferenceThemeAppearance } = useAppearancePreferences();
+  const themeAppearance = props.themeAppearance ?? preferenceThemeAppearance;
+  const isRainyWindow = props.isRainyWindow === true;
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -3226,6 +3297,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
   const userBubbleMaxWidth = contentWidth * 0.85;
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
+  const assistantMarkdownContentWidth = Math.max(
+    0,
+    markdownContentWidth - (isRainyWindow ? RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION : 0),
+  );
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();
@@ -3248,7 +3323,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [androidButtonSize, androidIconSize],
   );
   const screenColor = theme["--color-screen"];
-  const userBubbleColor = theme["--color-user-bubble"];
+  const rainyBubblePalette = isRainyWindow ? RAINY_WINDOW_BUBBLE_PALETTE[themeAppearance] : null;
+  const userBubbleColor = rainyBubblePalette?.userBackground ?? theme["--color-user-bubble"];
+  const userBubbleBorderColor = rainyBubblePalette?.userBorder ?? null;
+  const userBubbleFadeColor = rainyBubblePalette?.userFadeColor ?? theme["--color-user-bubble"];
   const openSkillInstructions = (path: string) => {
     void Haptics.selectionAsync();
     navigation.navigate("ThreadFile", {
@@ -3768,8 +3846,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     iconSubtleColor,
     markdownStyles,
     reviewCommentColors,
+    isRainyWindow,
     themeAppearance,
     userBubbleColor,
+    userBubbleBorderColor,
+    userBubbleFadeColor,
+    assistantMarkdownContentWidth,
     viewportWidth,
     contentWidth,
     skills: props.skills,
@@ -4267,13 +4349,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             replyActionSize,
             screenColor,
             userBubbleColor,
+            userBubbleBorderColor,
+            userBubbleFadeColor,
             markdownStyles,
             reviewCommentColors,
             reviewCommentBubbleWidth,
+            isRainyWindow,
             themeAppearance,
             duoColumns,
             userBubbleMaxWidth,
             markdownContentWidth,
+            assistantMarkdownContentWidth,
             contentWidth,
             threadTitle: props.threadTitle,
             skills: props.skills,

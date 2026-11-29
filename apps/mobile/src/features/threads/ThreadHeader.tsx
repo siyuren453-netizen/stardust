@@ -45,11 +45,17 @@ export function ThreadHeader(props: {
       ]
     : [];
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const localizedSubtitle = props.subtitle
+    ? props.subtitle
+        .split(" · ")
+        .map((segment) => (segment === "No project" ? gt("No project") : segment))
+        .join(" · ")
+    : props.subtitle;
 
   return (
     <AppBar
       title={props.title}
-      subtitle={props.subtitle}
+      subtitle={localizedSubtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

@@ -2,11 +2,15 @@ import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import type {
+  MobileThemeAppearance,
+  MobileThemeId,
+  MobileThemeVariables,
+} from "../../lib/mobileTheme";
 
 export const THREAD_LIST_V2_MONO_FONT = "Menlo";
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-5 py-2.5";
-export const THREAD_LIST_V2_ROW_DIVIDERS = true;
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3.5 py-3";
+export const THREAD_LIST_V2_ROW_DIVIDERS = false;
 export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
   borderRadius: 12,
   paddingHorizontal: 12,
@@ -17,12 +21,33 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
   overflow: "hidden",
 } satisfies ViewStyle;
 
+const CARD_ROW_CONTAINER_STYLE = {
+  borderRadius: 16,
+  overflow: "hidden",
+  marginHorizontal: 14,
+  marginVertical: 4.5,
+} satisfies ViewStyle;
+
+const SLIM_ROW_CONTAINER_STYLE = {
+  borderRadius: 14,
+  overflow: "hidden",
+  marginHorizontal: 14,
+  marginVertical: 3.5,
+} satisfies ViewStyle;
+
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
   mutedForegroundClassName: "text-thread-selected-foreground-muted",
   iconTintClassName: "accent-thread-selected-foreground",
   mutedIconTintClassName: "accent-thread-selected-foreground-muted",
 };
+
+export interface ThreadListV2RowAppearanceOptions {
+  readonly themeId?: MobileThemeId;
+  readonly themeAppearance?: MobileThemeAppearance;
+  readonly isWorking?: boolean;
+  readonly variant?: "card" | "slim";
+}
 
 export function getThreadListV2NewBranchMenuTitle(_branch: string, resolve: MessageResolver = m) {
   return resolve(msg("New thread on branch"));
@@ -32,43 +57,99 @@ export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
+  options?: ThreadListV2RowAppearanceOptions,
 ) {
+  const isRainyWindow = !sidebarPane && options?.themeId === "rainy-window";
+  const isDark = options?.themeAppearance === "dark";
+  const isWorking = options?.isWorking === true;
+  const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const style: ViewStyle | undefined = sidebarPane
-    ? {
-        backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
-        borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
-      }
-    : undefined;
-  const swipeContainerStyle: ViewStyle | undefined = sidebarPane
-    ? THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE
-    : undefined;
+  const workingBorderColor = isDark ? "rgba(52, 211, 153, 0.46)" : "rgba(16, 185, 129, 0.42)";
+
+  if (sidebarPane) {
+    const style: ViewStyle = {
+      backgroundColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
+      borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
+      ...(isWorking && !selected ? { borderWidth: 1, borderColor: workingBorderColor } : {}),
+    };
+    return {
+      className: undefined,
+      interactionClassName: "bg-thread-hover",
+      interactionOpacity: selected ? 0 : 1,
+      foregroundClassName: "text-drawer-foreground",
+      mutedForegroundClassName: "text-drawer-foreground-muted",
+      tertiaryForegroundClassName: "text-drawer-foreground-muted",
+      mutedIconTintClassName: "accent-drawer-foreground-muted",
+      tertiaryIconTintClassName: "accent-drawer-foreground-muted",
+      style,
+      cardStyle: { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE },
+      swipeContainerStyle: THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+      swipeBackgroundColor: theme["--color-drawer"],
+      providerIconSurfaceColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
+    };
+  }
+
+  const cardBackgroundColor = selected
+    ? selectedBackgroundColor
+    : isRainyWindow
+      ? isDark
+        ? isWorking
+          ? "#152336D8"
+          : isSlim
+            ? "#181B3399"
+            : "#181B33CC"
+        : isWorking
+          ? "#F5FAF6E2"
+          : isSlim
+            ? "#F6F2EAA8"
+            : "#F6F2EAD4"
+      : isSlim
+        ? theme["--color-card-translucent"]
+        : theme["--color-card"];
+
+  const cardBorderColor = selected
+    ? "transparent"
+    : isWorking
+      ? workingBorderColor
+      : isRainyWindow
+        ? isDark
+          ? isSlim
+            ? "rgba(165, 178, 225, 0.12)"
+            : "rgba(165, 178, 225, 0.16)"
+          : isSlim
+            ? "rgba(120, 108, 92, 0.11)"
+            : "rgba(120, 108, 92, 0.14)"
+        : isSlim
+          ? theme["--color-separator"]
+          : theme["--color-border-subtle"];
+
+  const borderRadius = isSlim ? 14 : 16;
+  const surfaceStyle: ViewStyle = {
+    backgroundColor: cardBackgroundColor,
+    borderColor: cardBorderColor,
+    borderWidth: 1,
+    borderRadius,
+  };
 
   return {
-    className: sidebarPane ? undefined : "bg-screen",
-    interactionClassName: sidebarPane ? "bg-thread-hover" : "bg-row-hover",
+    className: undefined,
+    interactionClassName: "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
-    foregroundClassName: sidebarPane ? "text-drawer-foreground" : "text-foreground",
-    mutedForegroundClassName: sidebarPane
-      ? "text-drawer-foreground-muted"
-      : "text-foreground-muted",
-    tertiaryForegroundClassName: sidebarPane
-      ? "text-drawer-foreground-muted"
-      : "text-foreground-tertiary",
-    mutedIconTintClassName: sidebarPane
-      ? "accent-drawer-foreground-muted"
-      : "accent-foreground-muted",
-    tertiaryIconTintClassName: sidebarPane
-      ? "accent-drawer-foreground-muted"
-      : "accent-foreground-tertiary",
-    style,
-    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : undefined,
-    swipeContainerStyle,
-    swipeBackgroundColor: theme[sidebarPane ? "--color-drawer" : "--color-screen"],
-    providerIconSurfaceColor: sidebarPane
-      ? selected
-        ? selectedBackgroundColor
-        : theme["--color-drawer"]
-      : theme["--color-screen"],
+    foregroundClassName: "text-foreground",
+    mutedForegroundClassName: "text-foreground-muted",
+    tertiaryForegroundClassName: "text-foreground-tertiary",
+    mutedIconTintClassName: "accent-foreground-muted",
+    tertiaryIconTintClassName: "accent-foreground-tertiary",
+    style: surfaceStyle,
+    cardStyle: surfaceStyle,
+    swipeContainerStyle: isSlim ? SLIM_ROW_CONTAINER_STYLE : CARD_ROW_CONTAINER_STYLE,
+    swipeBackgroundColor: "transparent",
+    providerIconSurfaceColor: selected
+      ? selectedBackgroundColor
+      : isRainyWindow
+        ? isDark
+          ? "#181B33"
+          : "#F6F2EA"
+        : theme["--color-card"],
   };
 }

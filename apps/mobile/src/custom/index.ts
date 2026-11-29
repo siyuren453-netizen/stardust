@@ -175,3 +175,102 @@ export {
   type OpenAssistantPayload,
   type OpenDelegatedTaskPayload,
 } from "./AssistantHubPanel";
+
+// 5. 手机端快捷提示词、对话大纲、上下文水位与实时 Swarm 看板
+export {
+  DEFAULT_MOBILE_QUICK_PROMPTS,
+  QUICK_PROMPTS_STORAGE_FILE,
+  __resetQuickPromptsForTests,
+  addMobileQuickPrompt,
+  appendQuickPromptToDraft,
+  configureQuickPromptsStorage,
+  getMobileQuickPromptsSnapshot,
+  hydrateMobileQuickPrompts,
+  parseQuickPromptsJson,
+  removeMobileQuickPrompt,
+  resetMobileQuickPrompts,
+  useMobileQuickPrompts,
+  type MobileQuickPrompt,
+  type QuickPromptsStorageAdapter,
+} from "./quickPrompts";
+
+export { QuickPromptsSheet, type QuickPromptsSheetProps } from "./QuickPromptsSheet";
+
+export {
+  cleanOutlineSummaryText,
+  extractConversationOutlineItems,
+  filterConversationOutline,
+  formatOutlineTimeLabel,
+  type MobileConversationOutlineItem,
+} from "./conversationOutline";
+
+export {
+  ConversationOutlineSheet,
+  type ConversationOutlineSheetProps,
+} from "./ConversationOutlineSheet";
+
+export {
+  MOBILE_CONTEXT_DANGER_THRESHOLD,
+  MOBILE_CONTEXT_WARNING_THRESHOLD,
+  computeMobileContextLiquidState,
+  deriveMobileContextLiquidState,
+  deriveMobileContextWindowSnapshot,
+  formatCompactTokenCount,
+  getMobileContextPalette,
+  resolveMobileContextLevel,
+  type MobileContextLiquidLevel,
+  type MobileContextLiquidPalette,
+  type MobileContextLiquidState,
+} from "./contextLiquid";
+
+export { ContextUsagePill, type ContextUsagePillProps } from "./ContextUsagePill";
+
+export {
+  MOBILE_SWARM_BOARDS_PATH,
+  boardMatchesThread,
+  fetchMobileSwarmBoards,
+  formatSwarmMemberPhaseLabel,
+  selectRelevantSwarmBoard,
+  type FetchMobileSwarmBoardsResult,
+  type MobileSwarmBoardSummary,
+  type MobileSwarmGoal,
+  type MobileSwarmMember,
+  type MobileSwarmMessage,
+} from "./threadSwarm";
+
+export { ThreadSwarmPill, type ThreadSwarmPillProps } from "./ThreadSwarmSheet";
+
+// 6. 手机端原生全景看板逻辑与实时 Swarm 追踪
+export {
+  BOARD_NO_PROJECT_KEY,
+  SWARM_BOARDS_API_PATH,
+  boardParentKey,
+  boardProjectKey,
+  boardRelationKind,
+  boardShortModelName,
+  boardStatus,
+  boardThreadKey,
+  buildPanoramicBoard,
+  classifyBoardStatus,
+  classifySwarmMemberState,
+  fetchSwarmBoardsSnapshot,
+  formatBoardRelativeTime,
+  parseSwarmBoardsResponse,
+  projectDisplayName,
+  type BoardBucket,
+  type BoardChildItem,
+  type BoardCounts,
+  type BoardDelegationTree,
+  type BoardItem,
+  type BoardProjectOption,
+  type BoardRange,
+  type BoardRelationKind,
+  type BoardStatus,
+  type BoardStatusInfo,
+  type BoardSwarmMember,
+  type BoardSwarmMemberState,
+  type BoardSwarmMessage,
+  type BoardSwarmSummary,
+  type BuildPanoramicBoardInput,
+  type PanoramicBoardResult,
+} from "./panoramicBoard";

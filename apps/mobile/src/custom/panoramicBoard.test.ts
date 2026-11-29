@@ -1,0 +1,464 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { makeThreadShellFixture } from "../test-fixtures";
+import {
+  BOARD_NO_PROJECT_KEY,
+  boardParentKey,
+  boardProjectKey,
+  boardShortModelName,
+  boardStatus,
+  buildPanoramicBoard,
+  classifyBoardStatus,
+  classifySwarmMemberState,
+  fetchSwarmBoardsSnapshot,
+  formatBoardRelativeTime,
+  parseSwarmBoardsResponse,
+  projectDisplayName,
+} from "./panoramicBoard";
+
+describe("panoramic board", () => {
+  it("classifies all 4 statuses with accurate priorities and Chinese labels", () => {
+    const approval = makeThreadShellFixture({
+      id: ThreadId.make("approval"),
+      hasPendingApprovals: true,
+    });
+    const plan = makeThreadShellFixture({
+      id: ThreadId.make("plan"),
+      interactionMode: "plan",
+      hasActionableProposedPlan: true,
+    });
+    const running = makeThreadShellFixture({
+      id: ThreadId.make("running"),
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: approval.providerInstanceId,
+        providerName: "Codex",
+        lastError: null,
+        updatedAt: approval.updatedAt,
+      },
+    });
+    const error = makeThreadShellFixture({
+      id: ThreadId.make("error"),
+      runtime: {
+        status: "failed",
+        activeRunId: null,
+        providerInstanceId: approval.providerInstanceId,
+        providerName: null,
+        lastError: "rate limited",
+        updatedAt: approval.updatedAt,
+      },
+    });
+    const settled = makeThreadShellFixture({
+      id: ThreadId.make("settled"),
+      settledOverride: "settled",
+    });
+
+    expect(classifyBoardStatus(approval)).toEqual({ status: "needs_you", label: "待审批" });
+    expect(classifyBoardStatus(plan)).toEqual({ status: "needs_you", label: "方案待确认" });
+    expect(classifyBoardStatus(running)).toEqual({ status: "running", label: "运行中" });
+    expect(classifyBoardStatus(error)).toEqual({ status: "error", label: "运行失败" });
+    expect(classifyBoardStatus(settled)).toEqual({ status: "done", label: "已完结" });
+    expect(boardStatus(approval)).toBe("needs_you");
+
+    const needsYouView = buildPanoramicBoard({
+      threads: [settled, running, error, approval],
+      projects: [],
+      range: "all",
+      bucket: "needs_you",
+    });
+    expect(needsYouView.counts).toEqual({
+      total: 4,
+      needsYou: 2,
+      running: 1,
+      done: 1,
+      error: 1,
+    });
+    expect(needsYouView.items.map((item) => item.thread.id)).toEqual([approval.id, error.id]);
+
+    const errorOnlyView = buildPanoramicBoard({
+      threads: [settled, running, error, approval],
+      projects: [],
+      range: "all",
+      bucket: "error",
+    });
+    expect(errorOnlyView.items.map((item) => item.thread.id)).toEqual([error.id]);
+  });
+
+  it("filters by time range (today, 7d, 30d, all) and drops deleted or archived threads", () => {
+    const now = new Date(2026, 10, 29, 15, 0, 0).getTime();
+    const today = makeThreadShellFixture({
+      id: ThreadId.make("today"),
+      updatedAt: new Date(2026, 10, 29, 10, 0, 0).toISOString(),
+    });
+    const week = makeThreadShellFixture({
+      id: ThreadId.make("week"),
+      updatedAt: new Date(2026, 10, 25, 10, 0, 0).toISOString(),
+    });
+    const month = makeThreadShellFixture({
+      id: ThreadId.make("month"),
+      updatedAt: new Date(2026, 10, 5, 10, 0, 0).toISOString(),
+    });
+    const older = makeThreadShellFixture({
+      id: ThreadId.make("older"),
+      updatedAt: new Date(2026, 8, 1, 10, 0, 0).toISOString(),
+    });
+    const archived = makeThreadShellFixture({
+      id: ThreadId.make("archived"),
+      updatedAt: "2026-11-29T12:00:00Z",
+      archivedAt: "2026-11-29T12:00:00Z",
+    });
+    const deleted = makeThreadShellFixture({
+      id: ThreadId.make("deleted"),
+      updatedAt: "2026-11-29T12:00:00Z",
+      deletedAt: "2026-11-29T12:00:00Z",
+    });
+    const allThreads = [today, week, month, older, archived, deleted];
+
+    expect(
+      buildPanoramicBoard({
+        threads: allThreads,
+        projects: [],
+        range: "today",
+        bucket: "all",
+        now,
+      }).items.map((item) => item.thread.id),
+    ).toEqual([today.id]);
+    expect(
+      buildPanoramicBoard({
+        threads: allThreads,
+        projects: [],
+        range: "7d",
+        bucket: "all",
+        now,
+      }).items.map((item) => item.thread.id),
+    ).toEqual([today.id, week.id]);
+    expect(
+      buildPanoramicBoard({
+        threads: allThreads,
+        projects: [],
+        range: "30d",
+        bucket: "all",
+        now,
+      }).items.map((item) => item.thread.id),
+    ).toEqual([today.id, week.id, month.id]);
+    expect(
+      buildPanoramicBoard({ threads: allThreads, projects: [], range: "all", bucket: "all", now })
+        .counts.total,
+    ).toBe(4);
+  });
+
+  it("normalizes No project and scratch projects to 无项目 and supports project/query filters", () => {
+    const envId = EnvironmentId.make("env-1");
+    const appProjectId = ProjectId.make("proj-app");
+    const scratchProjectId = ProjectId.make("proj-scratch");
+    const noProjectId = ProjectId.make("proj-none");
+
+    const projects = [
+      { environmentId: envId, id: appProjectId, title: "微光客户端" },
+      { environmentId: envId, id: scratchProjectId, title: "Scratch", isScratch: true as const },
+      { environmentId: envId, id: noProjectId, title: "No project" },
+    ];
+    const appThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId: appProjectId,
+      id: ThreadId.make("t-app"),
+      title: "升级底部导航栏",
+      branch: "feat/nav",
+    });
+    const scratchThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId: scratchProjectId,
+      id: ThreadId.make("t-scratch"),
+      title: "随手问个问题",
+    });
+    const noProjectThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId: noProjectId,
+      id: ThreadId.make("t-none"),
+      title: "临时备忘",
+    });
+
+    expect(projectDisplayName("No project")).toBe("无项目");
+    expect(projectDisplayName("Scratch", true)).toBe("无项目");
+    expect(projectDisplayName("  微光客户端  ")).toBe("微光客户端");
+
+    const full = buildPanoramicBoard({
+      threads: [appThread, scratchThread, noProjectThread],
+      projects,
+      range: "all",
+      bucket: "all",
+    });
+    expect(full.projectOptions).toEqual([
+      {
+        projectKey: boardProjectKey(envId, appProjectId),
+        name: "微光客户端",
+        count: 1,
+      },
+      {
+        projectKey: BOARD_NO_PROJECT_KEY,
+        name: "无项目",
+        count: 2,
+      },
+    ]);
+
+    const onlyNoProject = buildPanoramicBoard({
+      threads: [appThread, scratchThread, noProjectThread],
+      projects,
+      range: "all",
+      bucket: "all",
+      projectKey: BOARD_NO_PROJECT_KEY,
+    });
+    expect(onlyNoProject.counts.total).toBe(2);
+    expect(onlyNoProject.items.every((item) => item.projectName === "无项目")).toBe(true);
+
+    const byProject = buildPanoramicBoard({
+      threads: [appThread, scratchThread, noProjectThread],
+      projects,
+      range: "all",
+      bucket: "all",
+      projectKey: boardProjectKey(envId, appProjectId),
+    });
+    expect(byProject.items.map((item) => item.thread.id)).toEqual([appThread.id]);
+
+    const byQuery = buildPanoramicBoard({
+      threads: [appThread, scratchThread, noProjectThread],
+      projects,
+      range: "all",
+      bucket: "all",
+      query: "feat/nav",
+    });
+    expect(byQuery.items.map((item) => item.thread.id)).toEqual([appThread.id]);
+  });
+
+  it("aggregates multi-level delegation trees, lifts child status, and guards against cycles", () => {
+    const now = Date.parse("2026-11-29T13:00:00Z");
+    const envId = EnvironmentId.make("env-1");
+    const root = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("root"),
+      title: "总控任务",
+      updatedAt: "2026-11-29T11:00:00Z",
+    });
+    const subagent = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("sub-1"),
+      title: "实现全景看板",
+      updatedAt: "2026-11-29T12:00:00Z",
+      lineage: {
+        rootThreadId: root.id,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent",
+      },
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: root.providerInstanceId,
+        providerName: "Gemini",
+        lastError: null,
+        updatedAt: "2026-11-29T12:00:00Z",
+      },
+    });
+    const grandChild = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("sub-2"),
+      title: "跨环境委派验证",
+      updatedAt: "2026-11-29T12:30:00Z",
+      delegatedFrom: {
+        environmentId: envId,
+        threadId: subagent.id,
+        title: subagent.title,
+      },
+      hasPendingUserInput: true,
+    });
+    const fork = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("fork-1"),
+      title: "分叉对比方案",
+      updatedAt: "2026-11-29T11:30:00Z",
+      lineage: {
+        rootThreadId: root.id,
+        parentThreadId: root.id,
+        relationshipToParent: "fork",
+      },
+    });
+    const cycleA = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("cycle-a"),
+      updatedAt: "2026-11-29T10:00:00Z",
+      delegatedFrom: { environmentId: envId, threadId: ThreadId.make("cycle-b"), title: "cycle-b" },
+    });
+    const cycleB = makeThreadShellFixture({
+      environmentId: envId,
+      id: ThreadId.make("cycle-b"),
+      updatedAt: "2026-11-29T10:00:00Z",
+      delegatedFrom: { environmentId: envId, threadId: cycleA.id, title: "cycle-a" },
+    });
+
+    expect(boardParentKey(fork)).toBeNull();
+    expect(boardParentKey(subagent)).not.toBeNull();
+
+    const result = buildPanoramicBoard({
+      threads: [root, subagent, grandChild, fork, cycleA, cycleB],
+      projects: [],
+      range: "7d",
+      bucket: "all",
+      now,
+    });
+
+    const rootItem = result.items.find((item) => item.thread.id === root.id);
+    expect(rootItem).toBeDefined();
+    expect(rootItem?.status).toBe("needs_you");
+    expect(rootItem?.activeChildren).toBe(1);
+    expect(rootItem?.needsYouChildren).toBe(1);
+    expect(
+      rootItem?.childItems.map((child) => ({ id: child.thread.id, depth: child.depth })),
+    ).toEqual([
+      { id: subagent.id, depth: 1 },
+      { id: grandChild.id, depth: 2 },
+    ]);
+    expect(result.items.some((item) => item.thread.id === subagent.id)).toBe(false);
+    expect(result.items.some((item) => item.thread.id === fork.id)).toBe(true);
+
+    expect(result.delegationTrees).toHaveLength(1);
+    expect(result.delegationTrees[0]).toMatchObject({
+      totalChildren: 2,
+      runningChildren: 1,
+      needsYouChildren: 1,
+      errorChildren: 0,
+      doneChildren: 0,
+    });
+    expect(result.totalActiveSubagents).toBe(1);
+
+    const childQuery = buildPanoramicBoard({
+      threads: [root, subagent, grandChild],
+      projects: [],
+      range: "7d",
+      bucket: "all",
+      query: "跨环境委派",
+      now,
+    });
+    expect(childQuery.items).toHaveLength(1);
+    expect(childQuery.items[0]?.childItems.map((child) => child.thread.id)).toEqual([
+      grandChild.id,
+    ]);
+  });
+
+  it("formats model names and compact Chinese relative timestamps", () => {
+    const now = Date.parse("2026-11-29T12:00:00Z");
+    expect(boardShortModelName("openai/gpt-5.4")).toBe("gpt-5.4");
+    expect(boardShortModelName("  ")).toBeNull();
+    expect(formatBoardRelativeTime("2026-11-29T11:59:40Z", now)).toBe("刚刚");
+    expect(formatBoardRelativeTime("2026-11-29T11:45:00Z", now)).toBe("15 分钟前");
+    expect(formatBoardRelativeTime("2026-11-29T09:00:00Z", now)).toBe("3 小时前");
+    expect(formatBoardRelativeTime("2026-11-26T12:00:00Z", now)).toBe("3 天前");
+    expect(formatBoardRelativeTime("2026-10-05T12:00:00Z", now)).toBe("10-05");
+  });
+
+  it("parses and sorts native swarm boards and fetches snapshot with auth headers", async () => {
+    expect(classifySwarmMemberState({ phase: "RUNNING" })).toEqual({
+      state: "running",
+      label: "运行中",
+    });
+    expect(classifySwarmMemberState({ phase: "WAITING" })).toEqual({
+      state: "waiting",
+      label: "待命中",
+    });
+    expect(classifySwarmMemberState({ phase: "RUNNING", killed: true })).toEqual({
+      state: "killed",
+      label: "已结束",
+    });
+
+    const parsed = parseSwarmBoardsResponse({
+      boards: [
+        {
+          swarmId: "swarm-idle",
+          conversationId: "conv-1",
+          title: "已完成调研",
+          updatedAt: "2026-11-29T12:30:00Z",
+          members: [{ name: "researcher", role: "worker", phase: "WAITING", killed: false }],
+          messages: [],
+          counts: {
+            totalMembers: 1,
+            activeMembers: 1,
+            runningMembers: 0,
+            waitingMembers: 1,
+            messageCount: 0,
+          },
+        },
+        {
+          swarmId: "swarm-live",
+          conversationId: "conv-2",
+          title: "手机看板升级",
+          updatedAt: "2026-11-29T12:00:00Z",
+          goal: { title: "交付原生看板", line: "三段切换与实时追踪" },
+          members: [
+            {
+              name: "verifier",
+              role: "worker",
+              phase: "WAITING",
+              killed: false,
+              model: "openai/gpt-6.2-sol",
+            },
+            {
+              name: "board-dev",
+              role: "worker",
+              phase: "RUNNING",
+              killed: false,
+              model: "google/gemini-neon",
+            },
+          ],
+          messages: [
+            { seq: 1, agent: "coordinator", text: "开始施工", time: "17:00", kind: "brief" },
+            { seq: 2, agent: "board-dev", text: "看板逻辑已完成", time: "17:20", kind: null },
+          ],
+          counts: {
+            totalMembers: 2,
+            activeMembers: 2,
+            runningMembers: 1,
+            waitingMembers: 1,
+            messageCount: 2,
+          },
+        },
+      ],
+    });
+    expect(parsed.map((board) => board.swarmId)).toEqual(["swarm-live", "swarm-idle"]);
+    expect(parsed[0]?.members.map((member) => member.name)).toEqual(["board-dev", "verifier"]);
+    expect(parsed[0]?.members[0]?.model).toBe("gemini-neon");
+    expect(parsed[0]?.latestMessage?.text).toBe("看板逻辑已完成");
+
+    let seenUrl = "";
+    let seenAuth = "";
+    const result = await fetchSwarmBoardsSnapshot({
+      connection: { httpBaseUrl: "https://glimmer.test/", bearerToken: "tok-1" },
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        seenUrl = String(input);
+        seenAuth = String(
+          (init?.headers as Record<string, string> | undefined)?.Authorization ?? "",
+        );
+        return new Response(
+          JSON.stringify({
+            boards: [
+              {
+                swarmId: "swarm-live",
+                conversationId: "conv-2",
+                title: "手机看板升级",
+                updatedAt: "2026-11-29T12:00:00Z",
+                members: [],
+                messages: [],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+    expect(seenUrl).toBe("https://glimmer.test/api/custom/swarm-boards?limit=10&boardTail=8");
+    expect(seenAuth).toBe("Bearer tok-1");
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.boards).toHaveLength(1);
+    }
+  });
+});

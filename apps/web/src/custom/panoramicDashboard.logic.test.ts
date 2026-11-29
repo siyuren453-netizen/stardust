@@ -481,5 +481,20 @@ describe("panoramicDashboard.logic", () => {
       column: "running",
       labelKey: "Running",
     });
+
+    const edgeById = new Map(result.edges.map((edge) => [edge.id, edge]));
+    const parentNodeId = session!.nodeId;
+    const groupNodeId = result.groups[0]!.nodeId;
+    expect(edgeById.get(`${groupNodeId}->${parentNodeId}`)?.isRunning).toBe(true);
+    expect(
+      edgeById.get(`${parentNodeId}->sub:env-local:thread:subagent:swarm-run`)?.isRunning,
+    ).toBe(true);
+    expect(edgeById.get(`${parentNodeId}->sub:env-local:thread:subagent:bg`)?.isRunning).toBe(true);
+    expect(
+      edgeById.get(`${parentNodeId}->sub:env-local:thread:subagent:swarm-wait`)?.isRunning,
+    ).toBe(false);
+    expect(
+      edgeById.get(`${parentNodeId}->sub:env-local:thread:subagent:native-fail`)?.isRunning,
+    ).toBe(false);
   });
 });

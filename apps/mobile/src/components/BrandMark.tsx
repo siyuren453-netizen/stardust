@@ -1,48 +1,39 @@
-import Constants from "expo-constants";
-import { Image } from "expo-image";
-import { msg, T, useMessages } from "gt-react-native";
 import { View } from "react-native";
+import Svg, { Path } from "react-native-svg";
+import { withUniwind } from "uniwind";
 
 import { AppText as Text } from "./ui/AppText";
-import { T3_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
 
-const appVariant = Constants.expoConfig?.extra?.appVariant;
-const DEFAULT_STAGE_LABEL =
-  appVariant === "development"
-    ? msg("Dev", { $context: "app release stage badge" })
-    : appVariant === "preview"
-      ? msg("Preview", { $context: "app release stage badge" })
-      : msg("Beta", { $context: "app release stage badge" });
+const ThemedPath = withUniwind(Path);
 
 export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
-  const m = useMessages();
   const compact = props.compact ?? false;
   const iconSize = compact ? 32 : 44;
-  const stageLabel = props.stageLabel ?? m(DEFAULT_STAGE_LABEL);
+  const glyphSize = compact ? 19 : 25;
 
   return (
     <View className="flex-row items-center gap-3">
-      <Image
-        source={T3_CODE_BRAND_MARK_SOURCE}
-        accessibilityIgnoresInvertColors
+      <View
+        className="items-center justify-center border border-border-subtle bg-subtle"
         style={{
           width: iconSize,
           height: iconSize,
           borderRadius: compact ? 10 : 14,
         }}
-      />
-      <View className="gap-1">
-        <View className="flex-row items-center gap-2">
-          <Text className="text-lg font-t3-bold tracking-[-0.4px] text-foreground">T3 Code</Text>
-          <View className="rounded-full bg-subtle px-2 py-1">
-            <Text className="text-3xs font-t3-bold tracking-[1.1px] uppercase text-foreground-muted">
-              {stageLabel}
-            </Text>
-          </View>
-        </View>
+      >
+        <Svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" accessibilityElementsHidden>
+          <ThemedPath
+            d="M10.5 3.5L12.1 8.4L17 10L12.1 11.6L10.5 16.5L8.9 11.6L4 10L8.9 8.4L10.5 3.5ZM18 13.5L18.9 16.1L21.5 17L18.9 17.9L18 20.5L17.1 17.9L14.5 17L17.1 16.1L18 13.5Z"
+            colorClassName="accent-primary"
+            fill="currentColor"
+          />
+        </Svg>
+      </View>
+      <View className="gap-0.5">
+        <Text className="font-t3-bold text-lg tracking-[-0.3px] text-foreground">微光</Text>
         {!compact ? (
           <Text className="text-xs font-medium text-foreground-muted">
-            <T>Mobile control surface for your live coding environments</T>
+            随时掌控你的智能体与协作工作台
           </Text>
         ) : null}
       </View>

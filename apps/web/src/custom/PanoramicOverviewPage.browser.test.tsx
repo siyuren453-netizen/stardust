@@ -237,11 +237,39 @@ describe("PanoramicOverviewPage", () => {
     await expect.element(screen.getByText("Audit orthogonal SVG curve")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Research Assistant");
 
-    // SVG orthogonal connectors are measured and rendered.
+    // SVG orthogonal connectors are measured and rendered, with running edges animated.
     await vi.waitFor(() => {
-      const paths = screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] path');
-      expect(paths.length).toBe(3);
+      const primaryPaths = screen.container.querySelectorAll(
+        '[data-slot="panoramic-flow-edges"] path[data-edge-id]',
+      );
+      expect(primaryPaths.length).toBe(3);
+      const runningPaths = screen.container.querySelectorAll(
+        '[data-slot="panoramic-flow-edges"] path[data-edge-running="true"]',
+      );
+      expect(runningPaths.length).toBe(1);
+      const flowOverlays = screen.container.querySelectorAll(
+        '[data-slot="panoramic-flow-edges"] path[data-edge-flow="true"]',
+      );
+      expect(flowOverlays.length).toBe(1);
+      const pulseDots = screen.container.querySelectorAll(
+        '[data-slot="panoramic-flow-edges"] circle[data-edge-pulse="true"]',
+      );
+      expect(pulseDots.length).toBe(1);
+      expect(pulseDots[0]?.querySelector("animateMotion")).not.toBeNull();
     });
+
+    // Running session card carries the breathing glow and ping dot, while idle sessionB does not.
+    const sessionANodeBeforeHover = screen.container.querySelector<HTMLElement>(
+      `[data-flow-node-id="session:${ENV_ID}:${sessionA.id}"]`,
+    )!;
+    const sessionBNodeBeforeHover = screen.container.querySelector<HTMLElement>(
+      `[data-flow-node-id="session:${ENV_ID}:${sessionB.id}"]`,
+    )!;
+    expect(sessionANodeBeforeHover.dataset.flowRunning).toBe("true");
+    expect(sessionANodeBeforeHover.classList.contains("panoramic-card-running")).toBe(true);
+    expect(sessionANodeBeforeHover.querySelector(".panoramic-dot-ping")).not.toBeNull();
+    expect(sessionBNodeBeforeHover.dataset.flowRunning).toBeUndefined();
+    expect(sessionBNodeBeforeHover.querySelector(".panoramic-dot-ping")).toBeNull();
 
     // Hovering sessionB highlights ONLY the left group <-> sessionB edge, not sessionA's subagent.
     const sessionBNode = screen.container.querySelector<HTMLElement>(
@@ -364,5 +392,169 @@ describe("PanoramicOverviewPage", () => {
     await vi.waitFor(() => {
       expect(screen.container.querySelectorAll('[data-flow-node-id^="sub:"]')).toHaveLength(6);
     });
+  });
+
+  it("animates parent-to-running-subagent Swarm edges and pauses SVG pulse dots in quiet or blurred modes", async () => {
+    const parentSession = makeThread({
+      id: ThreadId.make("sess-parent"),
+      title: "Coordinator session",
+      updatedAt: "2026-11-28T11:30:00.000Z",
+    });
+    const runningWorker = makeThread({
+      id: ThreadId.make("sub-chat-dev"),
+      title: "@chat-dev",
+      updatedAt: "2026-11-28T11:31:00.000Z",
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: parentSession.id,
+        rootThreadId: parentSession.id,
+      },
+    });
+    const waitingWorker = makeThread({
+      id: ThreadId.make("sub-board-dev"),
+      title: "@board-dev",
+      updatedAt: "2026-11-28T11:31:00.000Z",
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: parentSession.id,
+        rootThreadId: parentSession.id,
+      },
+    });
+
+    mockState.projects = [makeProject(PROJ_ALPHA, "Glimmer Repo")];
+    mockState.threads = [parentSession, runningWorker, waitingWorker];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/custom/swarm-boards")) {
+          return Response.json({
+            scannedAt: "2026-11-28T11:32:00.000Z",
+            boards: [
+              {
+                swarmId: "swarm-live",
+                conversationId: "coord-conv",
+                title: "Live swarm",
+                backend: "local",
+                createdAt: null,
+                updatedAt: "2026-11-28T11:32:00.000Z",
+                goal: null,
+                tasks: [],
+                threads: [],
+                members: [
+                  {
+                    name: "chat-dev",
+                    conversationId: "conv-chat-dev",
+                    role: "worker",
+                    model: "gpt-6.2-sol",
+                    phase: "RUNNING",
+                    desiredState: "RUNNING",
+                    killed: false,
+                    lastReadSeq: 5,
+                  },
+                  {
+                    name: "board-dev",
+                    conversationId: "conv-board-dev",
+                    role: "worker",
+                    model: "gpt-6.2-sol",
+                    phase: "WAITING",
+                    desiredState: "WAITING",
+                    killed: false,
+                    lastReadSeq: 5,
+                  },
+                ],
+                messages: [],
+                counts: {
+                  totalMembers: 2,
+                  activeMembers: 2,
+                  runningMembers: 1,
+                  waitingMembers: 1,
+                  killedMembers: 0,
+                  messageCount: 0,
+                  lastSeq: 5,
+                },
+                truncatedBoard: false,
+                hasPlan: false,
+                nativeAvailable: false,
+              },
+            ],
+          });
+        }
+        return Response.json({
+          scannedAt: "2026-11-28T11:32:00.000Z",
+          subagents: [],
+        });
+      }),
+    );
+
+    const root = document.documentElement;
+    const prevPerf = root.dataset.stardustPerf;
+    const prevBlurred = root.dataset.windowBlurred;
+    delete root.dataset.stardustPerf;
+    delete root.dataset.windowBlurred;
+
+    try {
+      await using screen = await render(
+        <div className="h-[720px] w-[1180px]">
+          <PanoramicOverviewPage />
+        </div>,
+      );
+
+      const runningEdgeId = `session:${ENV_ID}:${parentSession.id}->sub:${ENV_ID}:${runningWorker.id}`;
+      const waitingEdgeId = `session:${ENV_ID}:${parentSession.id}->sub:${ENV_ID}:${waitingWorker.id}`;
+      const groupEdgeId = `group:project:${ENV_ID}:${PROJ_ALPHA}->session:${ENV_ID}:${parentSession.id}`;
+
+      await vi.waitFor(() => {
+        expect(
+          screen.container
+            .querySelector(`[data-edge-id="${runningEdgeId}"]`)
+            ?.getAttribute("data-edge-running"),
+        ).toBe("true");
+        expect(
+          screen.container
+            .querySelector(`[data-edge-id="${groupEdgeId}"]`)
+            ?.getAttribute("data-edge-running"),
+        ).toBe("true");
+        expect(
+          screen.container
+            .querySelector(`[data-edge-id="${waitingEdgeId}"]`)
+            ?.getAttribute("data-edge-running"),
+        ).toBe("false");
+        expect(
+          screen.container.querySelector(`path[data-edge-flow-for="${runningEdgeId}"]`),
+        ).not.toBeNull();
+        expect(
+          screen.container.querySelector(`circle[data-edge-pulse-for="${runningEdgeId}"]`),
+        ).not.toBeNull();
+        expect(
+          screen.container.querySelector(`circle[data-edge-pulse-for="${waitingEdgeId}"]`),
+        ).toBeNull();
+      });
+
+      // Quiet perf preset pauses and unmounts SVG SMIL motion dots immediately.
+      root.dataset.stardustPerf = "quiet";
+      await vi.waitFor(() => {
+        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(0);
+      });
+
+      // Restoring normal mode re-enables pulse dots; window blur pauses them again.
+      delete root.dataset.stardustPerf;
+      await vi.waitFor(() => {
+        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(2);
+      });
+
+      root.dataset.windowBlurred = "true";
+      await vi.waitFor(() => {
+        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(0);
+      });
+    } finally {
+      if (prevPerf === undefined) delete root.dataset.stardustPerf;
+      else root.dataset.stardustPerf = prevPerf;
+      if (prevBlurred === undefined) delete root.dataset.windowBlurred;
+      else root.dataset.windowBlurred = prevBlurred;
+      vi.unstubAllGlobals();
+      mockState.threads = [];
+      mockState.projects = [];
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
+import { ThreadSwarmBoardDrawer } from "../custom/ThreadSwarmBoardDrawer";
 import { StardustParticles } from "./chat/StardustParticles";
 import { uiText } from "~/i18n";
 import { SendFeedback } from "./chat/SendFeedback";
@@ -3771,6 +3772,26 @@ export default function ChatView(props: ChatViewProps) {
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
   });
+  const swarmCandidateIds: (string | null | undefined)[] = [
+    activeThread.id,
+    activeThreadShell?.lineage?.rootThreadId,
+    activeThreadShell?.lineage?.parentThreadId,
+    activeThreadShell?.activeProviderThreadId,
+  ];
+  for (const providerThread of serverProjection?.providerThreads ?? []) {
+    swarmCandidateIds.push(
+      providerThread.id,
+      providerThread.providerSessionId,
+      providerThread.nativeThreadRef?.nativeId,
+      providerThread.nativeConversationHeadRef?.nativeId,
+    );
+  }
+  const swarmBoardControl = (
+    <ThreadSwarmBoardDrawer
+      environmentId={activeThread.environmentId}
+      candidateIds={swarmCandidateIds}
+    />
+  );
 
   const content = (
     <div
@@ -3845,6 +3866,7 @@ export default function ChatView(props: ChatViewProps) {
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
+              swarmBoardControl={swarmBoardControl}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}

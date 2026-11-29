@@ -37,12 +37,16 @@ export function DraftThreadHeader(props: {
     reportFailure: false,
   });
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
+  const localizedProjectTitle =
+    props.project.isScratch || props.project.title === "No project"
+      ? gt("No project")
+      : props.project.title;
   const openFiles = () => {
     if (!props.cwd || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
       environmentId,
       cwd: props.cwd,
-      projectName: props.project.title,
+      projectName: localizedProjectTitle,
     });
   };
   const requiresThread = () =>

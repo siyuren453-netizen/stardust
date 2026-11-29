@@ -10,7 +10,7 @@ import {
   TargetIcon,
   UsersIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -523,6 +523,7 @@ export function SwarmBoardView({
   onAutoRefreshChange,
   onRefresh,
   nowMs,
+  preferredSwarmId,
 }: {
   readonly payload: SwarmBoardsPayload | null;
   readonly loading: boolean;
@@ -531,9 +532,11 @@ export function SwarmBoardView({
   readonly onAutoRefreshChange: (enabled: boolean) => void;
   readonly onRefresh: () => void;
   readonly nowMs: number;
+  readonly preferredSwarmId?: string | null | undefined;
 }) {
   const { t, locale } = useOverviewText();
   const tn = useSwarmNativeText();
+  const autoRefreshToggleId = useId();
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
   const [preferClassic, setPreferClassic] = useState(false);
   const [nativeFailure, setNativeFailure] = useState<{
@@ -548,7 +551,10 @@ export function SwarmBoardView({
 
   const boards = payload?.boards ?? [];
   const activeBoard =
-    boards.find((board) => board.swarmId === selectedSwarmId) ?? boards[0] ?? null;
+    boards.find((board) => board.swarmId === selectedSwarmId) ??
+    (preferredSwarmId ? boards.find((board) => board.swarmId === preferredSwarmId) : undefined) ??
+    boards[0] ??
+    null;
   const nativeRootKey =
     activeBoard?.nativeAvailable === true && activeBoard.rootKey ? activeBoard.rootKey : null;
   const nativeKey =
@@ -633,13 +639,13 @@ export function SwarmBoardView({
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <label
-              htmlFor="swarm-auto-refresh-toggle"
+              htmlFor={autoRefreshToggleId}
               className="cursor-pointer select-none text-xs whitespace-nowrap text-foreground"
             >
               {t("Auto refresh 8s")}
             </label>
             <Switch
-              id="swarm-auto-refresh-toggle"
+              id={autoRefreshToggleId}
               size="sm"
               checked={autoRefresh}
               onCheckedChange={onAutoRefreshChange}

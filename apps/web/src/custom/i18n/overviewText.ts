@@ -152,6 +152,13 @@ const OVERVIEW_ZH_CN = {
   "{count} messages": "{count} 条消息",
   "{count} active": "{count} 活跃",
   "Network error": "网络请求失败",
+  "Swarm drawer pill": "Swarm 看板",
+  "Swarm drawer pill running {count}": "Swarm · {count} 运行中",
+  "Swarm drawer title": "实时 Swarm 协作看板",
+  "Swarm drawer matched thread": "已关联当前对话",
+  "Swarm drawer active global": "当前活跃协作",
+  "Open thread swarm board": "打开实时 Swarm 看板",
+  "Close thread swarm board": "关闭 Swarm 看板",
 
   // Relative time
   "Just now": "刚刚",
@@ -239,6 +246,13 @@ const OVERVIEW_EN_OVERRIDES: Partial<Record<OverviewCopyKey, string>> = {
   "Phase UNKNOWN": "Unknown",
   "Board truncated hint": "Showing latest {count} messages",
   "Filter messages placeholder": "Filter sender or message text...",
+  "Swarm drawer pill": "Swarm board",
+  "Swarm drawer pill running {count}": "Swarm · {count} running",
+  "Swarm drawer title": "Live Swarm Board",
+  "Swarm drawer matched thread": "Linked to this thread",
+  "Swarm drawer active global": "Active collaboration",
+  "Open thread swarm board": "Open live Swarm board",
+  "Close thread swarm board": "Close Swarm board",
   "Just now": "just now",
 };
 

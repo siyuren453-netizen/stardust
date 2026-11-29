@@ -95,6 +95,9 @@ import {
   AppState,
   Keyboard,
   Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -155,6 +158,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
+  requestThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
 import {
@@ -211,10 +215,20 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { RainyWindowBackground } from "./RainyWindowBackground";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText } from "../../components/ui/AppText";
+import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import {
+  appendQuickPromptToDraft,
+  ContextUsagePill,
+  ConversationOutlineSheet,
+  deriveMobileContextLiquidState,
   deriveMobilePetSessionStatus,
+  extractConversationOutlineItems,
   PixelPetStage,
   PixelPetTogglePill,
+  QuickPromptsSheet,
+  ThreadSwarmPill,
   usePetPreferences,
 } from "../../custom";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
@@ -1478,6 +1492,36 @@ function ThreadDetailBody(
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
+  const isRainyWindow = themeId === "rainy-window";
+  const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
+  const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
+  const outlineItems = props.draftMode ? [] : extractConversationOutlineItems(selectedThreadFeed);
+  const handleSelectQuickPrompt = (promptContent: string) => {
+    const currentDraft =
+      props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
+    const nextDraft = appendQuickPromptToDraft(currentDraft, promptContent);
+    if (nextDraft !== currentDraft) {
+      props.onChangeDraftMessage(nextDraft);
+    }
+    setQuickPromptsOpen(false);
+    requestAnimationFrame(() => {
+      composerEditorRef.current?.focus();
+      composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
+    });
+  };
+  const handleJumpToOutlineMessage = (messageId: MessageId) => {
+    setOutlineOpen(false);
+    requestThreadMessageJump(selectedThreadKey, messageId);
+  };
+  const toolPillStyle = isRainyWindow
+    ? {
+        backgroundColor: isDarkMode ? "#181B33CC" : "#F6F2EACC",
+        borderColor: isDarkMode ? "rgba(165, 178, 225, 0.18)" : "rgba(120, 108, 92, 0.16)",
+        borderWidth: StyleSheet.hairlineWidth,
+      }
+    : { borderWidth: StyleSheet.hairlineWidth };
   const petPreferences = usePetPreferences();
   const petModelSelection = reportedModelSelection ?? props.selectedThread.modelSelection;
   const petProvider =
@@ -1645,6 +1689,8 @@ function ThreadDetailBody(
                   skills={selectedProviderSkills}
                   onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
                   onUseArtifactTemplate={handleUseArtifactTemplate}
+                  isRainyWindow={isRainyWindow}
+                  themeAppearance={themeAppearance}
                 />
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
@@ -1975,13 +2021,13 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (
+                      {!isKeyboardVisible && !composerSlotHidden ? (
                         <View
                           className="w-full self-center px-3"
                           style={{ maxWidth: contentMaxWidth }}
                           pointerEvents="box-none"
                         >
-                          {petPreferences.enabled ? (
+                          {!props.draftMode && petPreferences.enabled ? (
                             <PixelPetStage
                               status={petSessionStatus}
                               provider={petProvider}
@@ -1993,11 +2039,95 @@ function ThreadDetailBody(
                               themeVariables={themeVariables}
                               obscured={!showContent || isKeyboardVisible || composerSlotHidden}
                             />
-                          ) : (
-                            <View className="items-end pb-1" pointerEvents="box-none">
+                          ) : null}
+                          <View
+                            className="flex-row items-center justify-between gap-2 pb-1"
+                            pointerEvents="box-none"
+                          >
+                            <ScrollView
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              keyboardShouldPersistTaps="handled"
+                              contentContainerStyle={{ alignItems: "center", gap: 6 }}
+                              className="min-w-0 flex-1"
+                            >
+                              {!props.draftMode ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    outlineItems.length > 0
+                                      ? gt("打开对话大纲，共 {count} 轮提问", {
+                                          count: outlineItems.length,
+                                        })
+                                      : gt("打开对话大纲")
+                                  }
+                                  onPress={() => {
+                                    void Haptics.selectionAsync();
+                                    Keyboard.dismiss();
+                                    setOutlineOpen(true);
+                                  }}
+                                  hitSlop={4}
+                                  className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                  style={toolPillStyle}
+                                >
+                                  <SymbolView
+                                    name="list.number"
+                                    size={11}
+                                    tintColorClassName="accent-icon-muted"
+                                  />
+                                  <AppText
+                                    textRole="micro"
+                                    className="font-t3-medium tabular-nums text-foreground-muted"
+                                  >
+                                    {outlineItems.length > 0
+                                      ? gt("大纲 · {count}", { count: outlineItems.length })
+                                      : gt("大纲")}
+                                  </AppText>
+                                </Pressable>
+                              ) : null}
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={gt("打开快捷提示词")}
+                                onPress={() => {
+                                  void Haptics.selectionAsync();
+                                  Keyboard.dismiss();
+                                  setQuickPromptsOpen(true);
+                                }}
+                                hitSlop={4}
+                                className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                style={toolPillStyle}
+                              >
+                                <SymbolView
+                                  name="bolt.circle"
+                                  size={11}
+                                  tintColorClassName="accent-icon-muted"
+                                />
+                                <AppText
+                                  textRole="micro"
+                                  className="font-t3-medium text-foreground-muted"
+                                >
+                                  {gt("快捷词")}
+                                </AppText>
+                              </Pressable>
+                              {!props.draftMode ? (
+                                <ContextUsagePill
+                                  state={contextLiquidState}
+                                  appearance={themeAppearance}
+                                />
+                              ) : null}
+                              {!props.draftMode ? (
+                                <ThreadSwarmPill
+                                  environmentId={props.environmentId}
+                                  threadId={props.selectedThread.id}
+                                  appearance={themeAppearance}
+                                  enabled={showContent && !props.draftMode}
+                                />
+                              ) : null}
+                            </ScrollView>
+                            {!props.draftMode && !petPreferences.enabled ? (
                               <PixelPetTogglePill />
-                            </View>
-                          )}
+                            ) : null}
+                          </View>
                         </View>
                       ) : null}
                       <ThreadComposer
@@ -2094,6 +2224,20 @@ function ThreadDetailBody(
             </Animated.View>
           </ComposerPopoverHost>
         </KeyboardStickyView>
+      ) : null}
+
+      {quickPromptsOpen ? (
+        <QuickPromptsSheet
+          onClose={() => setQuickPromptsOpen(false)}
+          onSelectPrompt={handleSelectQuickPrompt}
+        />
+      ) : null}
+      {outlineOpen && !props.draftMode ? (
+        <ConversationOutlineSheet
+          items={outlineItems}
+          onClose={() => setOutlineOpen(false)}
+          onSelectMessage={handleJumpToOutlineMessage}
+        />
       ) : null}
     </View>
   );

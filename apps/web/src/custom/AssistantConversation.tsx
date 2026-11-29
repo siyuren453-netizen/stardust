@@ -27,6 +27,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
+import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { useAssistantText } from "./i18n/assistantText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
@@ -129,6 +130,15 @@ export function AssistantConversation({
         )}
       </div>
       <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:ml-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <ThreadSwarmBoardDrawer
+          environmentId={active.environmentId}
+          candidateIds={[
+            active.id,
+            active.lineage?.rootThreadId,
+            active.lineage?.parentThreadId,
+            active.activeProviderThreadId,
+          ]}
+        />
         <Button size="xs" variant="ghost-muted" onClick={() => setDialog("materials")}>
           <BookOpenIcon />
           {t("Materials and rules")}

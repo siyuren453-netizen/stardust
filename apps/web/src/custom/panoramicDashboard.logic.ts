@@ -68,6 +68,7 @@ export interface PanoramicFlowEdge {
   // Initiator->assistant edges are shared across sessions, so hover follows only
   // the initiator recorded on each assistant->session edge.
   readonly initiatorNodeId?: string | undefined;
+  readonly isRunning?: boolean | undefined;
 }
 
 export interface PanoramicFlowPoint {
@@ -1063,15 +1064,19 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
 
   for (const group of groups) {
     for (const session of group.sessions) {
+      const sessionOwnRunning = session.ownStatus.column === "running";
+      const sessionBranchRunning = sessionOwnRunning || session.subagentSummary.running > 0;
       edges.push({
         id: `${group.nodeId}->${session.nodeId}`,
         fromNodeId: group.nodeId,
         toNodeId: session.nodeId,
         stage: "left-to-mid",
+        isRunning: sessionBranchRunning,
       });
       for (const child of session.subagents) {
+        const childRunning = child.status.column === "running";
         totalSubagents += 1;
-        if (child.status.column === "running") {
+        if (childRunning) {
           runningSubagents += 1;
         }
         edges.push({
@@ -1079,6 +1084,7 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
           fromNodeId: session.nodeId,
           toNodeId: child.nodeId,
           stage: "mid-to-right",
+          isRunning: childRunning,
         });
       }
     }
@@ -1369,6 +1375,13 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
       derivedStatus = topSession.status;
     }
 
+    const runningInitiatorKeys = new Set<string>();
+    for (const session of filteredSessions) {
+      if (session.status.column === "running") {
+        runningInitiatorKeys.add(session.initiatorKey);
+      }
+    }
+
     const rowSessions: PanoramicAssistantSessionItem<T>[] = filteredSessions.map((session) => {
       const initiatorNodeId = `initiator:${session.initiatorKey}`;
       const existingInit = initiatorMutable.get(session.initiatorKey);
@@ -1392,6 +1405,7 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
           fromNodeId: initiatorNodeId,
           toNodeId: assistantNodeId,
           stage: "left-to-mid",
+          isRunning: runningInitiatorKeys.has(session.initiatorKey),
         });
       }
 
@@ -1402,6 +1416,7 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
         toNodeId: sessionNodeId,
         stage: "mid-to-right",
         initiatorNodeId,
+        isRunning: session.status.column === "running",
       });
       visibleSessionCount += 1;
 

@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -69,9 +70,10 @@ export function buildHomeProjectScopes(
     },
     resolve,
   ).map((group) => {
+    const isNoProject = group.representative.isScratch === true || group.label === "No project";
     return {
       key: group.key,
-      title: group.label,
+      title: isNoProject ? resolve(msg("No project")) : group.label,
       representative: group.representative,
       projects: group.members.map((member) => member.project),
       projectRefs: group.memberProjectRefs,
@@ -79,6 +81,20 @@ export function buildHomeProjectScopes(
       archived: group.archived,
     };
   });
+}
+
+export function isAssistantOwnedThread(
+  thread: Pick<EnvironmentThreadShell, "assistantProfile" | "assistantConversationOf">,
+): boolean {
+  return thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined;
+}
+
+export function filterHomeThreadsByAssistantVisibility(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  includeAssistants: boolean,
+): ReadonlyArray<EnvironmentThreadShell> {
+  if (includeAssistants) return threads;
+  return threads.filter((thread) => !isAssistantOwnedThread(thread));
 }
 
 /** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */

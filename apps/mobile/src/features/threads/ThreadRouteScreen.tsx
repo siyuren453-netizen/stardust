@@ -547,8 +547,12 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const selectedProjectTitle =
+    selectedThreadProject?.isScratch || selectedThreadProject?.title === "No project"
+      ? gt("No project")
+      : (selectedThreadProject?.title ?? null);
   const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
+    selectedProjectTitle,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
@@ -633,7 +637,7 @@ function ThreadRouteContent(
           <ThreadFileNavigatorPane
             cwd={selectedThreadCwd}
             environmentId={selectedThread.environmentId}
-            projectName={selectedThreadProject?.title ?? gt("Files")}
+            projectName={selectedProjectTitle ?? gt("Files")}
             selectedPath={null}
             onSelectFile={(path) =>
               closeInspectorSheet
@@ -870,7 +874,7 @@ function ThreadRouteContent(
           draftId: restoredNewTaskDraftKey(creation.messageId),
           environmentId: String(creation.environmentId),
           projectId: String(creation.creation.projectId),
-          ...(selectedThreadProject ? { title: selectedThreadProject.title } : {}),
+          ...(selectedProjectTitle ? { title: selectedProjectTitle } : {}),
         },
       }),
     );

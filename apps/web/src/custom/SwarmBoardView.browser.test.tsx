@@ -170,6 +170,40 @@ describe("SwarmBoardView native board", () => {
     expect(fetchStub.calls).toEqual([]);
   });
 
+  it("locks initial selection onto preferredSwarmId when provided", async () => {
+    using _fetchStub = stubNativeFetch(() => 200);
+    await using screen = await render(
+      <div className="flex h-[640px] flex-col">
+        <SwarmBoardView
+          preferredSwarmId="swarm-target"
+          payload={payloadOf(
+            makeBoard({
+              swarmId: "swarm-first",
+              title: "First swarm",
+              goal: { title: "First goal title", line: "" },
+              nativeAvailable: false,
+            }),
+            makeBoard({
+              swarmId: "swarm-target",
+              title: "Target swarm",
+              goal: { title: "Locked target goal", line: "" },
+              nativeAvailable: false,
+            }),
+          )}
+          loading={false}
+          error={null}
+          autoRefresh={false}
+          onAutoRefreshChange={() => undefined}
+          onRefresh={() => undefined}
+          nowMs={Date.parse("2026-11-28T10:01:00.000Z")}
+        />
+      </div>,
+    );
+
+    await expect.element(screen.getByText("Locked target goal")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("First goal title");
+  });
+
   it("resolves host theme tokens to sRGB for the native board", () => {
     const { theme, cssVariables } = collectSwarmNativeTheme();
     expect(theme).toBe(document.documentElement.classList.contains("dark") ? "dark" : "light");

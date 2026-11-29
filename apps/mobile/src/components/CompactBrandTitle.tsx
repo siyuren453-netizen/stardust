@@ -1,17 +1,27 @@
-import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
-import Constants from "expo-constants";
-import { useGT } from "gt-react-native";
-import { useState } from "react";
 import { Platform, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
+import { withUniwind } from "uniwind";
 
-import { AppText as Text } from "./ui/AppText";
-import { T3Wordmark } from "./T3Wordmark";
+import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
-import { resolveMobileStageLabel } from "../lib/mobileBranding";
+import { AppText as Text } from "./ui/AppText";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-const WORDMARK_SUFFIX = "Code";
+const BRAND_NAME = "微光";
+const ThemedPath = withUniwind(Path);
+
+function GlimmerGlyph(props: { readonly size: number }) {
+  return (
+    <Svg width={props.size} height={props.size} viewBox="0 0 24 24" accessibilityElementsHidden>
+      <ThemedPath
+        d="M10.5 3.5L12.1 8.4L17 10L12.1 11.6L10.5 16.5L8.9 11.6L4 10L8.9 8.4L10.5 3.5ZM18 13.5L18.9 16.1L21.5 17L18.9 17.9L18 20.5L17.1 17.9L14.5 17L17.1 16.1L18 13.5Z"
+        colorClassName="accent-primary"
+        fill="currentColor"
+      />
+    </Svg>
+  );
+}
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;
@@ -22,76 +32,41 @@ export function CompactBrandTitle(
   props: {
     readonly allowFontScaling?: boolean;
     readonly accessibilityLabel?: string;
-    /** Fills the row and hides the stage badge when the full title does not fit. */
     readonly fit?: boolean;
   } = {},
 ) {
-  const gt = useGT();
-  const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
-  const [availableWidth, setAvailableWidth] = useState<number | null>(null);
-  // Measured only while the badge shows, so hiding it does not make it look like it fits.
-  const [fullWidth, setFullWidth] = useState<number | null>(null);
-  const showStage =
-    !props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth;
 
   const title = (
     <View
-      onLayout={
-        props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
-      }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? gt("T3 Code, Threads")}
+      accessibilityLabel={props.accessibilityLabel ?? BRAND_NAME}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
       style={[
         { marginLeft: titleOffset },
-        Platform.OS === "android" && { gap: 5.25 * scale },
+        Platform.OS === "android" && { gap: 5 * scale },
         props.fit && { flexShrink: 0 },
       ]}
     >
-      <T3Wordmark colorClassName="accent-icon" height={Math.round(15 * scale)} />
-      {/* A logo beside a fixed-size wordmark: it may grow with Dynamic Type, not crowd the bar. */}
+      <View
+        className="items-center justify-center rounded-lg bg-subtle"
+        style={{ width: Math.round(24 * scale), height: Math.round(24 * scale) }}
+      >
+        <GlimmerGlyph size={Math.round(15 * scale)} />
+      </View>
       <Text
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-        className="font-t3-medium text-foreground-muted"
-        style={{ fontSize: 21 * scale, letterSpacing: -0.5 * scale }}
+        className="font-t3-bold text-foreground"
+        style={{ fontSize: 19 * scale, letterSpacing: -0.3 * scale }}
       >
-        {WORDMARK_SUFFIX}
+        {BRAND_NAME}
       </Text>
-      {showStage ? (
-        <View
-          className="rounded-full bg-subtle px-1.5 py-0.5"
-          style={
-            Platform.OS === "android"
-              ? { paddingHorizontal: 5.25 * scale, paddingVertical: 1.75 * scale }
-              : undefined
-          }
-        >
-          <Text
-            allowFontScaling={props.allowFontScaling}
-            maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
-            className="font-t3-bold text-foreground-muted uppercase"
-            style={{ fontSize: 9 * scale, letterSpacing: 0.9 * scale }}
-          >
-            {stageLabel}
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 
-  return props.fit ? (
-    <View
-      className="min-w-0 flex-1 flex-row items-center"
-      onLayout={(event) => setAvailableWidth(event.nativeEvent.layout.width)}
-    >
-      {title}
-    </View>
-  ) : (
-    title
-  );
+  return props.fit ? <View className="min-w-0 flex-1 flex-row items-center">{title}</View> : title;
 }
