@@ -1,8 +1,4 @@
-import {
-  buildCustomApiUrl,
-  buildCustomAuthHeaders,
-  type CustomServerConnection,
-} from "./customHttp";
+import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const MOBILE_SWARM_BOARDS_PATH = "/api/custom/swarm-boards";
 
@@ -167,20 +163,18 @@ export async function fetchMobileSwarmBoards(input: {
   }
   const limit = input.limit ?? 10;
   const boardTail = input.boardTail ?? 25;
-  const url = buildCustomApiUrl(
-    input.connection.httpBaseUrl,
-    `${MOBILE_SWARM_BOARDS_PATH}?limit=${limit}&boardTail=${boardTail}`,
-  );
-  if (!url) {
+  const pathname = `${MOBILE_SWARM_BOARDS_PATH}?limit=${limit}&boardTail=${boardTail}`;
+  if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
 
-  const doFetch = input.fetchImpl ?? fetch;
   try {
-    const response = await doFetch(url, {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
       method: "GET",
-      headers: buildCustomAuthHeaders(input.connection),
-      ...(input.signal ? { signal: input.signal } : {}),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
     });
     if (!response.ok) {
       return { ok: false, error: `请求失败 (${response.status})` };

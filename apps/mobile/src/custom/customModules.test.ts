@@ -1,5 +1,11 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
+import { verifyDpopProof } from "@t3tools/shared/dpop";
+import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
 
 import {
   ALL_ASSISTANT_PRESETS,
@@ -22,9 +28,13 @@ import {
 import {
   buildCustomApiUrl,
   buildCustomAuthHeaders,
+  fetchCustomApi,
   resolveCustomServerConnectionFromPrepared,
+  type CustomDpopProofGenerator,
   type CustomServerConnection,
 } from "./customHttp";
+import { fetchSwarmBoardsSnapshot } from "./panoramicBoard";
+import { fetchMobileSwarmBoards } from "./threadSwarm";
 import {
   __resetPetPreferencesForTests,
   CELEBRATE_DURATION_MS,
@@ -93,6 +103,226 @@ describe("customHttp helpers", () => {
       httpBaseUrl: "https://desktop.example.test",
       bearerToken: "paired-tok",
     });
+
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const fromDpopPrepared = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop-gkl51mt.tailf7574f.ts.net/",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "dpop-tok-1",
+        expiresAtEpochMs: fixedEpochMs + 60_000,
+      },
+    });
+    expect(fromDpopPrepared).toEqual({
+      httpBaseUrl: "https://desktop-gkl51mt.tailf7574f.ts.net/",
+      authorizationHeader: "DPoP dpop-tok-1",
+      dpop: {
+        accessToken: "dpop-tok-1",
+        environmentId: ENV_ID,
+      },
+    });
+  });
+
+  it("generates and attaches valid per-request RFC 9449 DPoP proofs across all custom APIs and retries once on 401 refresh", async () => {
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const fixedEpochSeconds = Math.floor(fixedEpochMs / 1_000);
+    const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
+    const publicJwk = publicKey.export({ format: "jwk" }) as {
+      kty: "EC";
+      crv: "P-256";
+      x: string;
+      y: string;
+    };
+    const encodeB64UrlJson = (value: unknown) =>
+      Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+    const createDpopProof: CustomDpopProofGenerator = async ({ method, url, accessToken }) => {
+      const htu = normalizeDpopHtu(url);
+      if (htu === null) {
+        throw new Error("Invalid DPoP URL");
+      }
+      const header = encodeB64UrlJson({
+        typ: "dpop+jwt",
+        alg: "ES256",
+        jwk: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y },
+      });
+      const ath = NodeCrypto.createHash("sha256").update(accessToken, "utf8").digest("base64url");
+      const payload = encodeB64UrlJson({
+        htm: method.toUpperCase(),
+        htu,
+        jti: NodeCrypto.randomUUID(),
+        iat: fixedEpochSeconds,
+        ath,
+      });
+      const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`, "utf8"), {
+        key: privateKey,
+        dsaEncoding: "ieee-p1363",
+      }).toString("base64url");
+      return `${header}.${payload}.${signature}`;
+    };
+
+    const preparedConn = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop.example.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "dpop-access-token-1",
+        expiresAtEpochMs: fixedEpochMs + 60_000,
+      },
+    })!;
+    const dpopConnection: CustomServerConnection = {
+      ...preparedConn,
+      createDpopProof,
+    };
+
+    const verifiedCalls: Array<{
+      readonly method: string;
+      readonly url: string;
+      readonly jti: string;
+    }> = [];
+    const verifyingFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.Authorization).toMatch(/^DPoP /);
+      expect(headers?.DPoP).toBeTruthy();
+
+      const token = headers!.Authorization!.slice("DPoP ".length);
+      const verified = verifyDpopProof({
+        proof: headers!.DPoP!,
+        method,
+        url,
+        nowEpochSeconds: fixedEpochSeconds,
+        expectedAccessToken: token,
+      });
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        verifiedCalls.push({ method, url, jti: verified.jti });
+      }
+
+      if (url.includes(BARK_PUSH_CONFIG_PATH) && method === "GET") {
+        return makeJsonResponse({
+          ok: true,
+          enabled: true,
+          configured: true,
+          serverUrl: "https://api.day.app/DpopTestKey123",
+        });
+      }
+      if (url.includes(BARK_PUSH_CONFIG_PATH) && method === "POST") {
+        return makeJsonResponse({
+          ok: true,
+          enabled: true,
+          serverUrl: "https://api.day.app/DpopTestKey123",
+        });
+      }
+      if (url.includes(BARK_PUSH_TEST_PATH)) {
+        return makeJsonResponse({ ok: true, statusCode: 200 });
+      }
+      if (url.includes(DEFAULT_THOUGHT_TRANSLATE_ENDPOINT)) {
+        return makeJsonResponse({ ok: true, translatedText: "已通过 DPoP 鉴权验证。" });
+      }
+      if (url.includes("/api/custom/swarm-boards")) {
+        return makeJsonResponse({ scannedAt: "2026-11-29T10:00:00.000Z", boards: [] });
+      }
+      return makeJsonResponse({ ok: false }, 404);
+    }) as unknown as typeof fetch;
+
+    const getRes = await fetchBarkPushConfig({
+      connection: dpopConnection,
+      fetchImpl: verifyingFetch,
+    });
+    expect(getRes.ok).toBe(true);
+
+    const saveRes = await saveBarkPushConfig({
+      connection: dpopConnection,
+      enabled: true,
+      serverUrl: "https://api.day.app/DpopTestKey123",
+      fetchImpl: verifyingFetch,
+    });
+    expect(saveRes.ok).toBe(true);
+
+    const testRes = await sendBarkPushTest({
+      connection: dpopConnection,
+      fetchImpl: verifyingFetch,
+    });
+    expect(testRes.ok).toBe(true);
+
+    __resetThoughtTranslatorStateForTests();
+    const translateRes = await requestThoughtTranslation({
+      text: "Verify DPoP proof signing for thought translation.",
+      connection: dpopConnection,
+      fetchImpl: verifyingFetch,
+    });
+    expect(translateRes.ok).toBe(true);
+
+    const swarmRes = await fetchMobileSwarmBoards({
+      connection: dpopConnection,
+      fetchImpl: verifyingFetch,
+    });
+    expect(swarmRes.ok).toBe(true);
+
+    const boardRes = await fetchSwarmBoardsSnapshot({
+      connection: dpopConnection,
+      fetchImpl: verifyingFetch,
+    });
+    expect(boardRes.ok).toBe(true);
+
+    // Every call must use a fresh unique jti.
+    expect(verifiedCalls).toHaveLength(6);
+    expect(new Set(verifiedCalls.map((call) => call.jti)).size).toBe(6);
+
+    // 401 triggers one refresh and re-signs with the renewed access token.
+    let attempt = 0;
+    const refreshFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      attempt += 1;
+      const headers = init?.headers as Record<string, string>;
+      const token = headers.Authorization!.slice("DPoP ".length);
+      const verified = verifyDpopProof({
+        proof: headers.DPoP!,
+        method: "GET",
+        url: String(input),
+        nowEpochSeconds: fixedEpochSeconds,
+        expectedAccessToken: token,
+      });
+      expect(verified.ok).toBe(true);
+      if (attempt === 1) {
+        expect(token).toBe("dpop-access-token-1");
+        return makeJsonResponse({ ok: false, error: "expired" }, 401);
+      }
+      expect(token).toBe("dpop-access-token-2");
+      return makeJsonResponse({ ok: true });
+    }) as unknown as typeof fetch;
+
+    const retryResponse = await fetchCustomApi({
+      connection: {
+        ...dpopConnection,
+        refreshDpopToken: async ({ rejectedAccessToken }) => {
+          expect(rejectedAccessToken).toBe("dpop-access-token-1");
+          return { accessToken: "dpop-access-token-2" };
+        },
+      },
+      pathname: BARK_PUSH_CONFIG_PATH,
+      method: "GET",
+      fetchImpl: refreshFetch,
+    });
+    expect(retryResponse.status).toBe(200);
+    expect(attempt).toBe(2);
+  });
+
+  it("hides the misleading T3 Connect warning in LocalSettingsNotificationsRouteScreen", () => {
+    const notificationsSource = NodeFS.readFileSync(
+      NodePath.resolve(
+        import.meta.dirname,
+        "../features/settings/SettingsNotificationsRouteScreen.tsx",
+      ),
+      "utf8",
+    );
+    expect(notificationsSource).toContain(
+      "<BarkPushSettingsCard environmentId={targetEnvironmentId} />",
+    );
+    expect(notificationsSource).not.toContain("Notifications require {product} in this app build.");
   });
 });
 

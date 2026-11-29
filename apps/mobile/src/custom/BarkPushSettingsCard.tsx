@@ -52,7 +52,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
   }, [preparedOption, props.connection]);
 
   const connectionKey = resolvedConnection
-    ? `${resolvedConnection.baseUrl}\0${resolvedConnection.authorizationHeader ?? resolvedConnection.bearerToken ?? ""}`
+    ? `${resolvedConnection.httpBaseUrl}\0${resolvedConnection.authorizationHeader ?? resolvedConnection.bearerToken ?? ""}`
     : null;
 
   const [enabled, setEnabled] = useState(false);

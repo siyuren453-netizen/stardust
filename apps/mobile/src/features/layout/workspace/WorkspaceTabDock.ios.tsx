@@ -50,6 +50,11 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         : layout.usesSplitView
           ? nativeSidebarColumnWidth(layout)
           : windowWidth;
+  const dockHorizontalInsets = compact
+    ? onCompose
+      ? { left: 8, right: 12 }
+      : { left: 0, right: 0 }
+    : { left: 0, right: 0 };
   // UIKit loses accessible names when updating nil-titled items in place.
   const tabBarKey = tabs.join(":");
   return (
@@ -85,9 +90,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         style={{
           position: "absolute",
           bottom: 0,
-          left: compact ? 8 : 0,
+          left: dockHorizontalInsets.left,
           maxWidth: layout.variant === "medium" ? 280 : undefined,
-          right: compact ? 12 + (onCompose ? 0 : 64) : 0,
+          right: dockHorizontalInsets.right,
           height: 128,
         }}
       />

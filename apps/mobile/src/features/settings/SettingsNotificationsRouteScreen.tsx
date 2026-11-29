@@ -25,7 +25,6 @@ import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m as resolveMessage } from "../../i18n/messages";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import {
   createEnvironmentCommand,
   isAtomCommandInterrupted,
@@ -225,9 +224,6 @@ function LocalSettingsNotificationsRouteScreen() {
         }}
       >
         <BarkPushSettingsCard environmentId={targetEnvironmentId} />
-        <Text className="px-1 text-sm text-foreground-muted">
-          {gt("Notifications require {product} in this app build.", { product: "T3 Connect" })}
-        </Text>
       </ScrollView>
     </SettingsScreen>
   );

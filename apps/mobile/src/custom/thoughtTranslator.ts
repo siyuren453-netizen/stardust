@@ -1,10 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import {
-  buildCustomApiUrl,
-  buildCustomAuthHeaders,
-  type CustomServerConnection,
-} from "./customHttp";
+import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export type ThoughtTranslatorMode = "off" | "machine" | "llm";
 export type ThoughtTranslatorView = "immersive" | "bilingual";
@@ -295,10 +291,8 @@ export async function requestThoughtTranslation(input: {
     }
   }
 
-  const url = input.connection
-    ? buildCustomApiUrl(input.connection.httpBaseUrl, endpointPath)
-    : null;
-  if (!url) {
+  const connection = input.connection;
+  if (!connection || !buildCustomApiUrl(connection.httpBaseUrl, endpointPath)) {
     return {
       ok: false,
       fallbackText: text,
@@ -306,16 +300,17 @@ export async function requestThoughtTranslation(input: {
     };
   }
 
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
-  const headers = buildCustomAuthHeaders(input.connection, { includeJsonContentType: true });
 
   const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
     try {
-      const response = await fetchImpl(url, {
+      const response = await fetchCustomApi({
+        connection,
+        pathname: endpointPath,
         method: "POST",
-        headers,
-        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        includeJsonContentType: true,
+        fetchImpl: input.fetchImpl,
+        signal: input.signal,
         body: JSON.stringify({
           mode: config.mode,
           text,

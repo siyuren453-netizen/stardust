@@ -403,7 +403,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     );
   });
 
-  it("localizes No project in ThreadRouteScreen & ThreadHeader and removes popup Menu in ComposerAttachmentButton", () => {
+  it("localizes No project in ThreadRouteScreen & ThreadHeader and uses single-button tap-photo/long-press-files in ComposerAttachmentButton", () => {
     const headerSource = NodeFS.readFileSync(
       NodePath.join(mobileSrcRoot, "features/threads/ThreadHeader.tsx"),
       "utf8",
@@ -421,9 +421,45 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(routeSource).toContain('selectedThreadProject?.title === "No project"');
     expect(routeSource).toContain('gt("No project")');
     expect(attachmentSource).not.toContain("<Menu");
+    expect(attachmentSource).not.toContain('name="folder"');
     expect(attachmentSource).toContain('name="photo"');
     expect(attachmentSource).toContain("props.onPickMedia()");
-    expect(attachmentSource).toContain('name="folder"');
+    expect(attachmentSource).toContain("onLongPress=");
     expect(attachmentSource).toContain("props.onPickFiles()");
+  });
+
+  it("keeps rainy-window background, single-row draft controls, centered non-compose tab dock, and clean narrow usage segments", () => {
+    const detailSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
+      "utf8",
+    );
+    const draftSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/NewTaskDraftScreen.tsx"),
+      "utf8",
+    );
+    const tabDockSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/layout/workspace/WorkspaceTabDock.ios.tsx"),
+      "utf8",
+    );
+    const usagePooledSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/usage/UsageLimitsPooled.tsx"),
+      "utf8",
+    );
+
+    expect(detailSource).toContain("{props.draftMode || showContent ? (");
+    expect(detailSource).toContain(
+      "{!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (",
+    );
+    expect(draftSource).toContain(
+      'const headingFirstLine = headingBreak < 0 ? "" : headingBefore.slice(0, headingBreak);',
+    );
+    expect(draftSource).toContain(
+      "const headingLead = headingBreak < 0 ? headingBefore : headingBefore.slice(headingBreak + 1);",
+    );
+    expect(draftSource).toContain('icon="bolt.circle"');
+    expect(tabDockSource).not.toContain("12 + (onCompose ? 0 : 64)");
+    expect(tabDockSource).toContain("{ left: 0, right: 0 }");
+    expect(usagePooledSource).toContain("CompactPaceMarker");
+    expect(usagePooledSource).toContain("pool.columns.length > 4");
   });
 });

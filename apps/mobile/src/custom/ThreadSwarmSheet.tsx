@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -29,7 +29,10 @@ export interface ThreadSwarmPillProps {
 
 export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const preparedOption = usePreparedConnection(props.environmentId);
-  const connection = resolveCustomServerConnectionFromPrepared(Option.getOrNull(preparedOption));
+  const connection = useMemo(
+    () => resolveCustomServerConnectionFromPrepared(Option.getOrNull(preparedOption)),
+    [preparedOption],
+  );
   const httpBaseUrl = connection?.httpBaseUrl ?? null;
   const bearerToken = connection?.bearerToken ?? null;
   const authorizationHeader = connection?.authorizationHeader ?? null;
@@ -57,14 +60,9 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's Swarm board endpoint while this thread is active and aborts requests on cleanup
   useEffect(() => {
-    if (!props.enabled || !appActive || httpBaseUrl === null || connectionKey === null) {
+    if (!props.enabled || !appActive || connection === null || connectionKey === null) {
       return;
     }
-    const activeConnection = {
-      httpBaseUrl,
-      ...(bearerToken !== null ? { bearerToken } : {}),
-      ...(authorizationHeader !== null ? { authorizationHeader } : {}),
-    };
     let disposed = false;
     let activeController: AbortController | null = null;
 
@@ -73,7 +71,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       const controller = new AbortController();
       activeController = controller;
       void fetchMobileSwarmBoards({
-        connection: activeConnection,
+        connection,
         limit: 8,
         boardTail: 25,
         signal: controller.signal,
@@ -94,15 +92,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       clearInterval(timer);
       activeController?.abort();
     };
-  }, [
-    appActive,
-    authorizationHeader,
-    bearerToken,
-    connectionKey,
-    httpBaseUrl,
-    props.enabled,
-    sheetOpen,
-  ]);
+  }, [appActive, connection, connectionKey, props.enabled, sheetOpen]);
 
   const boards =
     payload !== null && connectionKey !== null && payload.connectionKey === connectionKey

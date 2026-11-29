@@ -5,11 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
-import {
-  buildCustomApiUrl,
-  buildCustomAuthHeaders,
-  type CustomServerConnection,
-} from "./customHttp";
+import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export type BoardStatus = "running" | "needs_you" | "done" | "error";
 export type BoardRange = "today" | "7d" | "30d" | "all";
@@ -769,22 +765,18 @@ export async function fetchSwarmBoardsSnapshot(input: {
 > {
   const limit = input.limit ?? 10;
   const boardTail = input.boardTail ?? 8;
-  const url = input.connection
-    ? buildCustomApiUrl(
-        input.connection.httpBaseUrl,
-        `${SWARM_BOARDS_API_PATH}?limit=${limit}&boardTail=${boardTail}`,
-      )
-    : null;
-  if (!url) {
+  const pathname = `${SWARM_BOARDS_API_PATH}?limit=${limit}&boardTail=${boardTail}`;
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "当前未连接到主机环境" };
   }
 
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
       method: "GET",
-      headers: buildCustomAuthHeaders(input.connection),
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
     });
     if (!response.ok) {
       return { ok: false, error: `读取协作动态失败（HTTP ${response.status}）` };

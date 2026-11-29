@@ -29,11 +29,14 @@ import { makeBarkPushRoutes } from "./barkPushRoute.ts";
 import {
   BarkPushService,
   BarkPushValidationError,
+  DEFAULT_BARK_ICON_URL,
+  buildGlimmerBarkIconUrlFromOrigin,
   layerMilestoneDispatcher,
   layerWithOptions,
   makeBarkPushServiceForDir,
   mapMilestoneToBarkNotification,
   maskBarkServerUrl,
+  normalizeBarkIconUrl,
   validateBarkServerUrl,
 } from "./barkPushService.ts";
 
@@ -262,7 +265,82 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
           group: "微光",
           url: "glimmer://",
           isArchive: 1,
+          icon: DEFAULT_BARK_ICON_URL,
         });
+      }),
+  );
+
+  it.effect(
+    "attaches Glimmer icon from Tailscale/origin resolver and respects bark-push.json iconUrl override",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          buildGlimmerBarkIconUrlFromOrigin("https://desktop-gkl51mt.tailf7574f.ts.net/foo"),
+        ).toBe("https://desktop-gkl51mt.tailf7574f.ts.net/apple-touch-icon.png");
+        expect(normalizeBarkIconUrl("http://127.0.0.1:3773/apple-touch-icon.png")).toBeUndefined();
+
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const sentBodies: Array<Record<string, unknown>> = [];
+        const fetchMock: typeof fetch = vi.fn(async (_input, init) => {
+          sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+        });
+
+        // 1) Uses dynamically resolved Tailscale HTTPS origin icon when bark-push.json has no iconUrl.
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          yield* service.saveConfig({
+            enabled: true,
+            serverUrl: "https://api.day.app/IconTestKey1",
+          });
+          const res = yield* service.sendTest;
+          expect(res).toEqual({ ok: true, statusCode: 200 });
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({
+              stateDir,
+              fetchImpl: fetchMock,
+              resolveDefaultIconUrl: () =>
+                Effect.succeed("https://desktop-gkl51mt.tailf7574f.ts.net/apple-touch-icon.png"),
+            }),
+          ),
+        );
+        expect(sentBodies[0]?.icon).toBe(
+          "https://desktop-gkl51mt.tailf7574f.ts.net/apple-touch-icon.png",
+        );
+
+        // 2) Explicit iconUrl in bark-push.json takes precedence and is preserved across saveConfig.
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(stateDir, "bark-push.json"),
+            JSON.stringify({
+              enabled: true,
+              serverUrl: "https://api.day.app/IconTestKey1",
+              iconUrl: "https://cdn.example.com/glimmer-icon.png",
+              updatedAt: "2026-11-29T10:00:00.000Z",
+            }),
+            "utf8",
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          yield* service.saveConfig({
+            enabled: true,
+            serverUrl: "https://api.day.app/IconTestKey2",
+          });
+          const res = yield* service.sendTest;
+          expect(res).toEqual({ ok: true, statusCode: 200 });
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({
+              stateDir,
+              fetchImpl: fetchMock,
+              resolveDefaultIconUrl: () =>
+                Effect.succeed("https://desktop-gkl51mt.tailf7574f.ts.net/apple-touch-icon.png"),
+            }),
+          ),
+        );
+        expect(sentBodies[1]?.icon).toBe("https://cdn.example.com/glimmer-icon.png");
       }),
   );
 
@@ -542,6 +620,7 @@ describe("MilestoneHub Bark Push dispatcher", () => {
             group: "微光",
             url: "glimmer://thread/env-live/thread-live",
             isArchive: 1,
+            icon: DEFAULT_BARK_ICON_URL,
           });
           expect(sentPayloads.length).toBe(1);
         }).pipe(Effect.provide(testLayer));

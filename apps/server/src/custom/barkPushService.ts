@@ -4,12 +4,17 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import type { MilestoneEvent } from "@t3tools/contracts";
+import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import {
@@ -28,6 +33,10 @@ const BARK_CONFIG_FILE_NAME = "bark-push.json";
 const DEFAULT_BARK_TIMEOUT_MS = 15_000;
 const BARK_GROUP_NAME = "微光";
 const MAX_BARK_URL_LENGTH = 2048;
+const BARK_ICON_PATH = "/apple-touch-icon.png";
+const BARK_TAILSCALE_PROBE_TIMEOUT = Duration.seconds(2);
+export const DEFAULT_BARK_ICON_URL =
+  "https://raw.githubusercontent.com/siyuren453-netizen/stardust/my-custom/apps/web/public/apple-touch-icon.png";
 
 export class BarkPushValidationError extends Schema.TaggedError<BarkPushValidationError>()(
   "BarkPushValidationError",
@@ -45,6 +54,7 @@ const BarkWirePayloadJson = Schema.fromJsonString(
     group: Schema.String,
     url: Schema.String,
     isArchive: Schema.Number,
+    icon: Schema.optionalKey(Schema.String),
   }),
 );
 const encodeBarkWirePayloadJson = Schema.encodeSync(BarkWirePayloadJson);
@@ -53,6 +63,7 @@ export interface BarkConfig {
   readonly enabled: boolean;
   readonly serverUrl: string;
   readonly updatedAt: string;
+  readonly iconUrl?: string | undefined;
 }
 
 export interface BarkPublicConfig extends BarkConfig {
@@ -76,6 +87,8 @@ export interface BarkPushRuntimeOptions {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly timeoutMs?: number | undefined;
   readonly dnsLookup?: EgressDnsLookup | undefined;
+  readonly iconUrl?: string | null | undefined;
+  readonly resolveDefaultIconUrl?: (() => Effect.Effect<string | null>) | undefined;
 }
 
 export interface BarkPushServiceOptions extends BarkPushRuntimeOptions {
@@ -317,6 +330,51 @@ async function writeJsonAtomically(
   }
 }
 
+export function normalizeBarkIconUrl(input: string | null | undefined): string | undefined {
+  if (typeof input !== "string") {
+    return undefined;
+  }
+  const trimmed = input.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_BARK_URL_LENGTH) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return undefined;
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    return undefined;
+  }
+  const { kind } = classifyEndpointHost(parsed);
+  if (kind !== "dns" && kind !== "public_ip") {
+    return undefined;
+  }
+  return parsed.toString();
+}
+
+export function buildGlimmerBarkIconUrlFromOrigin(
+  originUrl: string | null | undefined,
+): string | undefined {
+  if (typeof originUrl !== "string") {
+    return undefined;
+  }
+  const trimmed = originUrl.trim();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return normalizeBarkIconUrl(`${parsed.origin}${BARK_ICON_PATH}`);
+  } catch {
+    return undefined;
+  }
+}
+
 async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
   try {
     const raw = await NodeFSP.readFile(configPath, "utf8");
@@ -328,6 +386,9 @@ async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
     const serverUrl = typeof record.serverUrl === "string" ? record.serverUrl.trim() : "";
     const validated = serverUrl.length > 0 ? tryValidateBarkServerUrl(serverUrl) : null;
     const normalizedUrl = validated?.ok ? validated.url : "";
+    const iconUrl = normalizeBarkIconUrl(
+      typeof record.iconUrl === "string" ? record.iconUrl : undefined,
+    );
     return {
       enabled: record.enabled === true && normalizedUrl.length > 0,
       serverUrl: normalizedUrl,
@@ -335,6 +396,7 @@ async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
         typeof record.updatedAt === "string" && record.updatedAt.length > 0
           ? record.updatedAt
           : nowIsoString(),
+      ...(iconUrl === undefined ? {} : { iconUrl }),
     };
   } catch {
     return { enabled: false, serverUrl: "", updatedAt: nowIsoString() };
@@ -451,6 +513,35 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
 
   let currentConfig: BarkConfig = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
   let writeQueue: Promise<void> = Promise.resolve();
+  let cachedDefaultIconUrl: string | null | undefined =
+    options.iconUrl !== undefined ? (normalizeBarkIconUrl(options.iconUrl) ?? null) : undefined;
+
+  const resolveNotificationIconUrl = Effect.fn("BarkPushService.resolveNotificationIconUrl")(
+    function* (config: BarkConfig): Effect.fn.Return<string | undefined> {
+      const configuredIcon = normalizeBarkIconUrl(config.iconUrl);
+      if (configuredIcon !== undefined) {
+        return configuredIcon;
+      }
+      if (cachedDefaultIconUrl === undefined) {
+        const envIcon = yield* Config.String("GLIMMER_BARK_ICON_URL").pipe(
+          Config.withDefault(""),
+          Effect.orElseSucceed(() => ""),
+        );
+        const fromEnv = normalizeBarkIconUrl(envIcon);
+        if (fromEnv !== undefined) {
+          cachedDefaultIconUrl = fromEnv;
+        } else if (options.resolveDefaultIconUrl) {
+          const dynamicUrl = yield* options
+            .resolveDefaultIconUrl()
+            .pipe(Effect.orElseSucceed(() => null));
+          cachedDefaultIconUrl = normalizeBarkIconUrl(dynamicUrl) ?? DEFAULT_BARK_ICON_URL;
+        } else {
+          cachedDefaultIconUrl = DEFAULT_BARK_ICON_URL;
+        }
+      }
+      return cachedDefaultIconUrl ?? undefined;
+    },
+  );
 
   const persistConfig = (snapshot: BarkConfig): Promise<void> => {
     writeQueue = writeQueue
@@ -490,6 +581,7 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
       enabled: input.enabled,
       serverUrl: normalizedUrl,
       updatedAt: DateTime.formatIso(yield* DateTime.now),
+      ...(currentConfig.iconUrl === undefined ? {} : { iconUrl: currentConfig.iconUrl }),
     };
     currentConfig = nextConfig;
 
@@ -532,12 +624,14 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
       return { ok: false, statusCode: null, error: dnsCheck.error };
     }
 
+    const icon = yield* resolveNotificationIconUrl(config);
     const serializedBody = encodeBarkWirePayloadJson({
       title: notification.title,
       body: notification.body,
       group: BARK_GROUP_NAME,
       url: notification.url,
       isArchive: 1,
+      ...(icon === undefined ? {} : { icon }),
     });
 
     const outcome = yield* Effect.promise(async (): Promise<BarkDeliveryResult> => {
@@ -652,7 +746,32 @@ const makeBarkPushService = Effect.fn("BarkPushService.make")(function* (
   options: BarkPushRuntimeOptions = {},
 ) {
   const config = yield* ServerConfig.ServerConfig;
-  return yield* makeBarkPushServiceForDir(config.stateDir, options);
+  const spawnerOption = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const resolveDefaultIconUrl =
+    options.resolveDefaultIconUrl ??
+    (Option.isSome(spawnerOption)
+      ? () =>
+          readTailscaleStatus.pipe(
+            Effect.map((status) => {
+              if (status.running === false || !status.magicDnsName) {
+                return null;
+              }
+              const origin = buildTailscaleHttpsBaseUrl({
+                magicDnsName: status.magicDnsName,
+                servePort: config.tailscaleServePort,
+              });
+              return buildGlimmerBarkIconUrlFromOrigin(origin) ?? null;
+            }),
+            Effect.timeoutOption(BARK_TAILSCALE_PROBE_TIMEOUT),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawnerOption.value),
+          )
+      : undefined);
+  return yield* makeBarkPushServiceForDir(config.stateDir, {
+    ...options,
+    ...(resolveDefaultIconUrl === undefined ? {} : { resolveDefaultIconUrl }),
+  });
 });
 
 export const layer = Layer.effect(BarkPushService, makeBarkPushService());

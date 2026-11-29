@@ -253,7 +253,10 @@ export interface ThreadDetailScreenProps {
       bottomInset: number,
       viewportHeight: number,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number) => React.ReactNode;
+    readonly controls: (
+      viewportHeight: number,
+      quickPromptsAction?: { readonly onPress: () => void },
+    ) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -1511,6 +1514,11 @@ function ThreadDetailBody(
       composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
     });
   };
+  const handleOpenQuickPrompts = () => {
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    setQuickPromptsOpen(true);
+  };
   const handleJumpToOutlineMessage = (messageId: MessageId) => {
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
@@ -1596,6 +1604,19 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
+      {props.draftMode || showContent ? (
+        <>
+          <View
+            pointerEvents="none"
+            className={
+              Platform.OS === "android"
+                ? "absolute inset-0 bg-thread-canvas"
+                : "absolute inset-0 bg-screen"
+            }
+          />
+          {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
+        </>
+      ) : null}
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(
@@ -1611,17 +1632,6 @@ function ThreadDetailBody(
           onTouchEnd={handleFeedTouchEnd}
           onTouchCancel={handleFeedTouchCancel}
         >
-          <View
-            pointerEvents="none"
-            className={
-              Platform.OS === "android"
-                ? "absolute inset-0 bg-thread-canvas"
-                : "absolute inset-0 bg-screen"
-            }
-          />
-          {themeId === "rainy-window" ? (
-            <RainyWindowBackground appearance={themeAppearance} />
-          ) : null}
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}
@@ -2021,13 +2031,13 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
-                      {!isKeyboardVisible && !composerSlotHidden ? (
+                      {!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (
                         <View
                           className="w-full self-center px-3"
                           style={{ maxWidth: contentMaxWidth }}
                           pointerEvents="box-none"
                         >
-                          {!props.draftMode && petPreferences.enabled ? (
+                          {petPreferences.enabled ? (
                             <PixelPetStage
                               status={petSessionStatus}
                               provider={petProvider}
@@ -2051,48 +2061,42 @@ function ThreadDetailBody(
                               contentContainerStyle={{ alignItems: "center", gap: 6 }}
                               className="min-w-0 flex-1"
                             >
-                              {!props.draftMode ? (
-                                <Pressable
-                                  accessibilityRole="button"
-                                  accessibilityLabel={
-                                    outlineItems.length > 0
-                                      ? gt("打开对话大纲，共 {count} 轮提问", {
-                                          count: outlineItems.length,
-                                        })
-                                      : gt("打开对话大纲")
-                                  }
-                                  onPress={() => {
-                                    void Haptics.selectionAsync();
-                                    Keyboard.dismiss();
-                                    setOutlineOpen(true);
-                                  }}
-                                  hitSlop={4}
-                                  className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
-                                  style={toolPillStyle}
-                                >
-                                  <SymbolView
-                                    name="list.number"
-                                    size={11}
-                                    tintColorClassName="accent-icon-muted"
-                                  />
-                                  <AppText
-                                    textRole="micro"
-                                    className="font-t3-medium tabular-nums text-foreground-muted"
-                                  >
-                                    {outlineItems.length > 0
-                                      ? gt("大纲 · {count}", { count: outlineItems.length })
-                                      : gt("大纲")}
-                                  </AppText>
-                                </Pressable>
-                              ) : null}
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={gt("打开快捷提示词")}
+                                accessibilityLabel={
+                                  outlineItems.length > 0
+                                    ? gt("打开对话大纲，共 {count} 轮提问", {
+                                        count: outlineItems.length,
+                                      })
+                                    : gt("打开对话大纲")
+                                }
                                 onPress={() => {
                                   void Haptics.selectionAsync();
                                   Keyboard.dismiss();
-                                  setQuickPromptsOpen(true);
+                                  setOutlineOpen(true);
                                 }}
+                                hitSlop={4}
+                                className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                style={toolPillStyle}
+                              >
+                                <SymbolView
+                                  name="list.number"
+                                  size={11}
+                                  tintColorClassName="accent-icon-muted"
+                                />
+                                <AppText
+                                  textRole="micro"
+                                  className="font-t3-medium tabular-nums text-foreground-muted"
+                                >
+                                  {outlineItems.length > 0
+                                    ? gt("大纲 · {count}", { count: outlineItems.length })
+                                    : gt("大纲")}
+                                </AppText>
+                              </Pressable>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={gt("打开快捷提示词")}
+                                onPress={handleOpenQuickPrompts}
                                 hitSlop={4}
                                 className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
                                 style={toolPillStyle}
@@ -2109,24 +2113,18 @@ function ThreadDetailBody(
                                   {gt("快捷词")}
                                 </AppText>
                               </Pressable>
-                              {!props.draftMode ? (
-                                <ContextUsagePill
-                                  state={contextLiquidState}
-                                  appearance={themeAppearance}
-                                />
-                              ) : null}
-                              {!props.draftMode ? (
-                                <ThreadSwarmPill
-                                  environmentId={props.environmentId}
-                                  threadId={props.selectedThread.id}
-                                  appearance={themeAppearance}
-                                  enabled={showContent && !props.draftMode}
-                                />
-                              ) : null}
+                              <ContextUsagePill
+                                state={contextLiquidState}
+                                appearance={themeAppearance}
+                              />
+                              <ThreadSwarmPill
+                                environmentId={props.environmentId}
+                                threadId={props.selectedThread.id}
+                                appearance={themeAppearance}
+                                enabled={showContent}
+                              />
                             </ScrollView>
-                            {!props.draftMode && !petPreferences.enabled ? (
-                              <PixelPetTogglePill />
-                            ) : null}
+                            {!petPreferences.enabled ? <PixelPetTogglePill /> : null}
                           </View>
                         </View>
                       ) : null}
@@ -2143,7 +2141,9 @@ function ThreadDetailBody(
                             : gt("Ask anything")
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        draftControls={props.draftMode?.controls(draftViewportHeight, {
+                          onPress: handleOpenQuickPrompts,
+                        })}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}

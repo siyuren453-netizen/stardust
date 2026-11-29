@@ -2,7 +2,13 @@
 export {
   buildCustomApiUrl,
   buildCustomAuthHeaders,
+  buildCustomRequestHeadersAsync,
+  fetchCustomApi,
   resolveCustomServerConnectionFromPrepared,
+  type CustomDpopAuthorizationContext,
+  type CustomDpopProofGenerator,
+  type CustomDpopTokenRefresher,
+  type CustomHttpMethod,
   type CustomServerConnection,
 } from "./customHttp";
 

@@ -1,8 +1,4 @@
-import {
-  buildCustomApiUrl,
-  buildCustomAuthHeaders,
-  type CustomServerConnection,
-} from "./customHttp";
+import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const BARK_PUSH_CONFIG_PATH = "/api/custom/bark-push/config";
 export const BARK_PUSH_TEST_PATH = "/api/custom/bark-push/test";
@@ -102,19 +98,20 @@ export async function fetchBarkPushConfig(input: {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<BarkPushConfigFetchResult> {
-  const url = input.connection
-    ? buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
-    : null;
-  if (!url) {
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
+  ) {
     return { ok: false, error: "当前未连接到微光服务端。" };
   }
 
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: BARK_PUSH_CONFIG_PATH,
       method: "GET",
-      headers: buildCustomAuthHeaders(input.connection),
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !payload || payload.ok !== true) {
@@ -165,19 +162,21 @@ export async function saveBarkPushConfig(input: {
     return { ok: false, error: "启用 Bark 推送前，请先粘贴有效的 Bark 推送地址。" };
   }
 
-  const url = input.connection
-    ? buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
-    : null;
-  if (!url) {
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_CONFIG_PATH)
+  ) {
     return { ok: false, error: "当前未连接到微光服务端。" };
   }
 
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: BARK_PUSH_CONFIG_PATH,
       method: "POST",
-      headers: buildCustomAuthHeaders(input.connection, { includeJsonContentType: true }),
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      includeJsonContentType: true,
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
       body: JSON.stringify({
         enabled: input.enabled,
         serverUrl: validation.normalizedUrl,
@@ -219,20 +218,19 @@ export async function sendBarkPushTest(input: {
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<BarkPushTestResult> {
-  const url = input.connection
-    ? buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_TEST_PATH)
-    : null;
-  if (!url) {
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, BARK_PUSH_TEST_PATH)) {
     return { ok: false, statusCode: null, error: "当前未连接到微光服务端。" };
   }
 
-  const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: BARK_PUSH_TEST_PATH,
       method: "POST",
-      headers: buildCustomAuthHeaders(input.connection, { includeJsonContentType: true }),
+      includeJsonContentType: true,
       body: "{}",
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!payload) {

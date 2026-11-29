@@ -125,6 +125,30 @@ function PaceGap({
   );
 }
 
+// Compact mobile segments (e.g. 5+ accounts) are too narrow for a split vertical gap behind the
+// centered index label; keep the pill solid and show pace as a small bottom marker instead.
+function CompactPaceMarker({ timeLeft }: { readonly timeLeft: number | null }) {
+  const [width, setWidth] = useState(0);
+  const markerX =
+    timeLeft === null || width < 8
+      ? null
+      : Math.min(Math.max((width * timeLeft) / 100, 4), width - 4);
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute inset-0"
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+    >
+      {markerX !== null ? (
+        <View
+          className="absolute bottom-[2px] h-[2px] w-1.5 rounded-full bg-foreground/80"
+          style={{ left: markerX - 3 }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function AccountSegment({
   remaining,
   color,
@@ -196,6 +220,7 @@ function PoolWindowCard({
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
+  const compactSegments = !wide && (pool.columns.length > 4 || (barWidth > 0 && segmentWidth < 60));
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
@@ -276,16 +301,30 @@ function PoolWindowCard({
             onPress={() => openAccount(account)}
             className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
           >
-            <PaceGap timeLeft={timeLeft}>
-              <View className="absolute inset-0 rounded-md bg-subtle" />
-              <View className="absolute inset-0 overflow-hidden rounded-md">
+            {compactSegments ? (
+              <View
+                pointerEvents="none"
+                className="absolute inset-0 overflow-hidden rounded-md border border-border-subtle/50 bg-subtle"
+              >
                 <AccountSegment
                   remaining={remainingPercent(window)}
                   color={normalizeProviderAccentColor(account.accentColor) ?? color}
                   refillPercent={window.resetsAt ? member.refillPercent : 0}
                 />
+                <CompactPaceMarker timeLeft={timeLeft} />
               </View>
-            </PaceGap>
+            ) : (
+              <PaceGap timeLeft={timeLeft}>
+                <View className="absolute inset-0 rounded-md bg-subtle" />
+                <View className="absolute inset-0 overflow-hidden rounded-md">
+                  <AccountSegment
+                    remaining={remainingPercent(window)}
+                    color={normalizeProviderAccentColor(account.accentColor) ?? color}
+                    refillPercent={window.resetsAt ? member.refillPercent : 0}
+                  />
+                </View>
+              </PaceGap>
+            )}
             {inlineLabels ? (
               <View
                 pointerEvents="none"
