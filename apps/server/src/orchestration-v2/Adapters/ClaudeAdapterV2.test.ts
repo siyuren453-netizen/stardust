@@ -9907,7 +9907,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             [undefined, [["five_hour", 10]]],
           ],
         );
-        assert.equal(updates[0]?.windows[0]?.resetsAt, new Date(1_795_300_000_000).toISOString());
+        assert.equal(
+          updates[0]?.windows[0]?.resetsAt,
+          DateTime.formatIso(DateTime.makeUnsafe(1_795_300_000_000)),
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
