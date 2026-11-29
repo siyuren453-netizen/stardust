@@ -1,17 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  AppState,
-  Pressable,
-  useColorScheme,
-  View,
-  type AppStateStatus,
-  type LayoutChangeEvent,
-} from "react-native";
+import { Pressable, useColorScheme, View, type LayoutChangeEvent } from "react-native";
 import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { AppText } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import {
@@ -130,6 +123,137 @@ const PetSpriteLayer = memo(function PetSpriteLayer({
   );
 });
 
+export interface PixelPetLoopEngineLike {
+  readonly step: (now: number) => void;
+  readonly getSnapshot: (now: number) => PetStageRenderSnapshot;
+  readonly needsAnimation: (now: number) => boolean;
+  readonly nextWakeDelayMs: (now: number) => number | null;
+}
+
+export interface PixelPetLoopControllerDeps {
+  readonly getEngine: () => PixelPetLoopEngineLike | null;
+  readonly onSnapshot: (snapshot: PetStageRenderSnapshot) => void;
+  readonly frameIntervalMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
+}
+
+export interface PixelPetLoopController {
+  readonly setActive: (active: boolean) => void;
+  readonly schedule: () => void;
+  readonly stop: () => void;
+  readonly dispose: () => void;
+  readonly hasActiveTimers: () => boolean;
+}
+
+export function shouldRunPixelPetLoop(input: {
+  readonly active?: boolean | undefined;
+  readonly appActive: boolean;
+  readonly obscured?: boolean | undefined;
+  readonly mode: PetMotionMode;
+}): boolean {
+  if (input.mode === "off" || input.obscured === true || input.active === false) {
+    return false;
+  }
+  return input.appActive;
+}
+
+export function createPixelPetLoopController(
+  deps: PixelPetLoopControllerDeps,
+): PixelPetLoopController {
+  const frameIntervalMs = deps.frameIntervalMs ?? MOBILE_FRAME_INTERVAL_MS;
+  const now = deps.now ?? Date.now;
+  let active = false;
+  let disposed = false;
+  let intervalId: ReturnType<typeof setInterval> | null = null;
+  let wakeTimerId: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimers = () => {
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    if (wakeTimerId !== null) {
+      clearTimeout(wakeTimerId);
+      wakeTimerId = null;
+    }
+  };
+
+  const scheduleWake = (engine: PixelPetLoopEngineLike, atMs: number) => {
+    if (disposed || !active) {
+      return;
+    }
+    const wakeDelay = engine.nextWakeDelayMs(atMs);
+    if (wakeDelay !== null) {
+      wakeTimerId = setTimeout(() => {
+        wakeTimerId = null;
+        if (disposed || !active) {
+          return;
+        }
+        schedule();
+      }, wakeDelay);
+    }
+  };
+
+  const schedule = () => {
+    clearTimers();
+    if (disposed || !active) {
+      return;
+    }
+    const engine = deps.getEngine();
+    if (!engine) {
+      return;
+    }
+
+    const currentNow = now();
+    engine.step(currentNow);
+    deps.onSnapshot(engine.getSnapshot(currentNow));
+
+    if (engine.needsAnimation(currentNow)) {
+      intervalId = setInterval(() => {
+        if (disposed || !active) {
+          clearTimers();
+          return;
+        }
+        const currentEngine = deps.getEngine();
+        if (!currentEngine) {
+          clearTimers();
+          return;
+        }
+        const tickNow = now();
+        currentEngine.step(tickNow);
+        deps.onSnapshot(currentEngine.getSnapshot(tickNow));
+        if (!currentEngine.needsAnimation(tickNow)) {
+          clearTimers();
+          scheduleWake(currentEngine, tickNow);
+        }
+      }, frameIntervalMs);
+      return;
+    }
+
+    scheduleWake(engine, currentNow);
+  };
+
+  return {
+    setActive: (nextActive) => {
+      active = !disposed && nextActive;
+      if (!active) {
+        clearTimers();
+      }
+    },
+    schedule,
+    stop: () => {
+      active = false;
+      clearTimers();
+    },
+    dispose: () => {
+      disposed = true;
+      active = false;
+      clearTimers();
+    },
+    hasActiveTimers: () => intervalId !== null || wakeTimerId !== null,
+  };
+}
+
 export interface PixelPetStageProps {
   /** 当前会话状态：空闲 / 思考 / 运行中 / 等待确认 / 报错 */
   readonly status: MobilePetSessionStatus;
@@ -154,6 +278,8 @@ export interface PixelPetStageProps {
   readonly motionMode?: PetMotionMode | undefined;
   /** 运行模式变化回调 */
   readonly onMotionModeChange?: ((mode: PetMotionMode) => void) | undefined;
+  /** 所在页面处于前台且获得焦点时为 true；失焦或离屏时暂停帧循环与定时器，默认 true */
+  readonly active?: boolean | undefined;
   /** 页面被遮挡或退至后台时暂停渲染 */
   readonly obscured?: boolean | undefined;
   /** 是否在舞台右侧展示轻量设置入口，默认 true */
@@ -165,8 +291,8 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const appearance: MobileThemeAppearance = props.appearance ?? systemScheme;
 
-  const [reducedMotion, setReducedMotion] = useState(false);
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const reducedMotion = useReduceMotionEnabled();
+  const appActive = useAppActive();
   const [stageWidth, setStageWidth] = useState(340);
   const [controlsOpen, setControlsOpen] = useState(false);
 
@@ -181,7 +307,12 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
 
   const isOff = resolvedMode === "off";
   const effectiveMode = resolveEffectiveMotionMode(resolvedMode, reducedMotion);
-  const stageVisible = !isOff && !props.obscured;
+  const isLoopActive = shouldRunPixelPetLoop({
+    active: props.active,
+    appActive,
+    obscured: props.obscured,
+    mode: resolvedMode,
+  });
 
   const factionPetId = resolvePetFaction({
     provider: props.provider,
@@ -191,7 +322,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   const onDutyPetId = resolveOnDutyPetId(factionPetId, preferences.enabledPets);
 
   const engineRef = useRef<PixelPetEngine | null>(null);
-  const activeRef = useRef(false);
+  const loopControllerRef = useRef<PixelPetLoopController | null>(null);
 
   const [snapshot, setSnapshot] = useState<PetStageRenderSnapshot>(() => ({
     stageWidth: 340,
@@ -206,20 +337,6 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
     bubble: null,
   }));
 
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const wakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearTimers = useCallback(() => {
-    if (intervalRef.current !== null) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-    if (wakeTimerRef.current !== null) {
-      clearTimeout(wakeTimerRef.current);
-      wakeTimerRef.current = null;
-    }
-  }, []);
-
   const ensureEngine = useCallback(() => {
     if (engineRef.current === null) {
       engineRef.current = new PixelPetEngine(Date.now());
@@ -227,81 +344,28 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
     return engineRef.current;
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native AccessibilityInfo Reduce Motion setting while mounted
-  useEffect(() => {
-    let mounted = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => {
-        if (mounted) setReducedMotion(value);
-      })
-      .catch(() => undefined);
+  const ensureLoopController = useCallback(() => {
+    if (loopControllerRef.current === null) {
+      loopControllerRef.current = createPixelPetLoopController({
+        getEngine: () => engineRef.current,
+        onSnapshot: setSnapshot,
+      });
+    }
+    return loopControllerRef.current;
+  }, []);
 
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", (value) => {
-      setReducedMotion(value);
-    });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes pet frame and wake timers when the stage unmounts
+  useEffect(() => {
     return () => {
-      mounted = false;
-      subscription.remove();
+      loopControllerRef.current?.dispose();
+      loopControllerRef.current = null;
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to native AppState to pause pet animation loops when backgrounded
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState: AppStateStatus) => {
-      setAppActive(nextState === "active");
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, []);
-
-  const runScheduleLoop = useCallback(() => {
-    const schedule = () => {
-      clearTimers();
-      const engine = engineRef.current;
-      if (!engine || !activeRef.current) {
-        return;
-      }
-
-      const now = Date.now();
-      engine.step(now);
-      setSnapshot(engine.getSnapshot(now));
-
-      if (engine.needsAnimation(now)) {
-        intervalRef.current = setInterval(() => {
-          const tickNow = Date.now();
-          engine.step(tickNow);
-          setSnapshot(engine.getSnapshot(tickNow));
-          if (!engine.needsAnimation(tickNow)) {
-            clearTimers();
-            const wakeDelay = engine.nextWakeDelayMs(tickNow);
-            if (wakeDelay !== null) {
-              wakeTimerRef.current = setTimeout(() => {
-                wakeTimerRef.current = null;
-                schedule();
-              }, wakeDelay);
-            }
-          }
-        }, MOBILE_FRAME_INTERVAL_MS);
-        return;
-      }
-
-      const wakeDelay = engine.nextWakeDelayMs(now);
-      if (wakeDelay !== null) {
-        wakeTimerRef.current = setTimeout(() => {
-          wakeTimerRef.current = null;
-          schedule();
-        }, wakeDelay);
-      }
-    };
-    schedule();
-  }, [clearTimers]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative PixelPetEngine with session state and owns its frame and wake timers
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs imperative PixelPetEngine with session state and owns its active-gated frame and wake timers
   useEffect(() => {
     const engine = ensureEngine();
-    const isActive = stageVisible && appActive;
-    activeRef.current = isActive;
+    const controller = ensureLoopController();
     const now = Date.now();
     engine.sync(
       {
@@ -317,30 +381,28 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       now,
     );
 
-    if (!isActive) {
-      clearTimers();
+    if (!isLoopActive) {
+      controller.stop();
       setSnapshot(engine.getSnapshot(now));
       return;
     }
 
-    runScheduleLoop();
+    controller.setActive(true);
+    controller.schedule();
     return () => {
-      activeRef.current = false;
-      clearTimers();
+      controller.stop();
     };
   }, [
-    appActive,
-    clearTimers,
     ensureEngine,
+    ensureLoopController,
     factionPetId,
+    isLoopActive,
     preferences.enabledPets,
     props.latestRunStatus,
     props.status,
     props.threadKey,
     reducedMotion,
     resolvedMode,
-    runScheduleLoop,
-    stageVisible,
     stageWidth,
   ]);
 
@@ -357,21 +419,36 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
 
   const handlePoke = (petId: PetId) => {
     const engine = ensureEngine();
-    engine.pokePet(petId, Date.now());
-    runScheduleLoop();
+    const now = Date.now();
+    engine.pokePet(petId, now);
+    if (isLoopActive) {
+      ensureLoopController().schedule();
+    } else {
+      setSnapshot(engine.getSnapshot(now));
+    }
   };
 
   const handlePetHead = (petId: PetId) => {
     const engine = ensureEngine();
-    engine.petHead(petId, Date.now());
-    runScheduleLoop();
+    const now = Date.now();
+    engine.petHead(petId, now);
+    if (isLoopActive) {
+      ensureLoopController().schedule();
+    } else {
+      setSnapshot(engine.getSnapshot(now));
+    }
   };
 
   const handleFeed = (treat: PetTreatKind) => {
     const engine = ensureEngine();
-    engine.feedPet(onDutyPetId, treat, Date.now());
+    const now = Date.now();
+    engine.feedPet(onDutyPetId, treat, now);
     setControlsOpen(false);
-    runScheduleLoop();
+    if (isLoopActive) {
+      ensureLoopController().schedule();
+    } else {
+      setSnapshot(engine.getSnapshot(now));
+    }
   };
 
   const handleDismissBubble = () => {

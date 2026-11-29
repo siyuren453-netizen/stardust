@@ -41,6 +41,7 @@ import {
   validateWebPushSubscriptionInput,
   webPushNotificationTag,
   WebPushService,
+  WebPushValidationError,
 } from "./webPushService.ts";
 
 /**
@@ -228,21 +229,49 @@ describe("RFC 8291 aes128gcm encryption & RFC 8292 VAPID ES256 signing", () => {
     expect(verified).toBe(true);
   });
 
-  it("validates HTTPS endpoints and P-256 / auth key material strictly", () => {
+  it("validates HTTPS endpoints, blocks SSRF hosts/IPs, and checks P-256 / auth key material strictly", () => {
     const validSub = makeTestSubscriberKeys();
-    expect(
-      validateWebPushSubscriptionInput({
-        endpoint: "https://web.push.apple.com/abc",
-        keys: validSub.keys,
-      }).ok,
-    ).toBe(true);
+    for (const allowedEndpoint of [
+      "https://web.push.apple.com/abc",
+      "https://fcm.googleapis.com/fcm/send/abc",
+      "https://1.1.1.1/push/abc",
+    ]) {
+      expect(
+        validateWebPushSubscriptionInput({
+          endpoint: allowedEndpoint,
+          keys: validSub.keys,
+        }).ok,
+        `expected valid endpoint: ${allowedEndpoint}`,
+      ).toBe(true);
+    }
 
-    expect(
-      validateWebPushSubscriptionInput({
-        endpoint: "http://web.push.apple.com/abc",
-        keys: validSub.keys,
-      }).ok,
-    ).toBe(false);
+    for (const blockedEndpoint of [
+      "http://web.push.apple.com/abc",
+      "https://user:pass@web.push.apple.com/abc",
+      "https://localhost/abc",
+      "https://127.0.0.1/abc",
+      "https://127.0.0.2/abc",
+      "https://[::1]/abc",
+      "https://10.0.0.5/abc",
+      "https://172.16.0.5/abc",
+      "https://192.168.1.10/abc",
+      "https://169.254.169.254/latest/meta-data",
+      "https://[fe80::1]/abc",
+      "https://[::ffff:127.0.0.1]/abc",
+      "https://198.18.0.1/abc",
+      "https://metadata.google.internal/abc",
+      "https://push.local/abc",
+      "https://push.internal/abc",
+      "https://foo.localhost/abc",
+    ]) {
+      expect(
+        validateWebPushSubscriptionInput({
+          endpoint: blockedEndpoint,
+          keys: validSub.keys,
+        }).ok,
+        `expected blocked endpoint: ${blockedEndpoint}`,
+      ).toBe(false);
+    }
 
     expect(
       validateWebPushSubscriptionInput({
@@ -271,6 +300,7 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
         const sentBodies: Array<{
           readonly url: string;
           readonly headers: Record<string, string>;
+          readonly redirect: RequestInit["redirect"];
           readonly body: Uint8Array;
         }> = [];
 
@@ -279,7 +309,7 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
             typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
           const headers = (init?.headers ?? {}) as Record<string, string>;
           const body = init?.body instanceof Uint8Array ? init.body : new Uint8Array();
-          sentBodies.push({ url, headers, body });
+          sentBodies.push({ url, headers, redirect: init?.redirect, body });
           if (url.includes("gone")) {
             return new Response("Subscription expired", { status: 410 });
           }
@@ -337,6 +367,7 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
         expect(okRequest!.headers.TTL).toBe("300");
         expect(okRequest!.headers.Urgency).toBe("high");
         expect(okRequest!.headers.Authorization?.startsWith("vapid t=")).toBe(true);
+        expect(okRequest!.redirect).toBe("error");
 
         const decryptedJson = JSON.parse(
           decryptWebPushAes128Gcm({
@@ -427,6 +458,23 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
         );
         expect(r403.status).toBe(403);
 
+        const rSsrf = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/web-push/subscribe", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                endpoint: "https://127.0.0.1/ssrf",
+                keys: sub.keys,
+              }),
+            }),
+          ),
+        );
+        expect(rSsrf.status).toBe(400);
+        expect(
+          ((yield* Effect.promise(() => rSsrf.json())) as Record<string, unknown>).errorCode,
+        ).toBe("invalid_subscription");
+
         const rSub = yield* Effect.promise(() =>
           operator.handler(
             new Request("http://127.0.0.1/api/custom/web-push/subscribe", {
@@ -472,6 +520,197 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
           ((yield* Effect.promise(() => rUnsub.json())) as Record<string, unknown>)
             .subscriptionCount,
         ).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "enforces SSRF/DNS validation (allowing public domains and TUN Fake-IP), blocks redirects, and times out stalled pushes",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const sub = makeTestSubscriberKeys();
+
+        // 1) Subscribe rejects domains resolving to loopback, private, or metadata IPs.
+        for (const blockedIp of [
+          "127.0.0.1",
+          "10.0.0.1",
+          "192.168.1.10",
+          "169.254.169.254",
+          "::1",
+          "fd00:ec2::254",
+        ]) {
+          const family = blockedIp.includes(":") ? 6 : 4;
+          const neverFetch = vi.fn(async () => new Response("", { status: 201 }));
+          yield* Effect.gen(function* () {
+            const service = yield* WebPushService;
+            const err = yield* service
+              .subscribe({
+                endpoint: "https://rebind.example.com/push-sub",
+                keys: sub.keys,
+              })
+              .pipe(Effect.flip);
+            expect(err).toBeInstanceOf(WebPushValidationError);
+            expect((yield* service.getConfig).subscriptionCount).toBe(0);
+          }).pipe(
+            Effect.provide(
+              layerWithOptions({
+                stateDir,
+                fetchImpl: neverFetch,
+                dnsLookup: async () => [{ address: blockedIp, family }],
+              }),
+            ),
+          );
+          expect(neverFetch).not.toHaveBeenCalled();
+        }
+
+        // 2) Allows legitimate public domain DNS and Clash/Surge TUN Fake-IP (198.18.0.0/15), and blocks DNS rebinding on send.
+        let resolvedIp = "93.184.216.34";
+        const receivedRedirects: Array<RequestInit["redirect"]> = [];
+        const controlledFetch: typeof fetch = vi.fn(async (_input, init) => {
+          receivedRedirects.push(init?.redirect);
+          return new Response("", { status: 201 });
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* WebPushService;
+
+          yield* service.subscribe({
+            endpoint: "https://web.push.apple.com/public-device",
+            keys: sub.keys,
+          });
+          const publicResult = yield* service.sendTest({
+            endpoint: "https://web.push.apple.com/public-device",
+          });
+          expect(publicResult.ok).toBe(true);
+          expect(publicResult.delivered).toBe(1);
+
+          // Clash/Surge TUN Fake-IP (198.18.x.x) passes both subscribe and send.
+          resolvedIp = "198.18.0.42";
+          yield* service.subscribe({
+            endpoint: "https://fcm.googleapis.com/fcm/send/fake-ip-device",
+            keys: sub.keys,
+          });
+          const fakeIpResult = yield* service.sendTest({
+            endpoint: "https://fcm.googleapis.com/fcm/send/fake-ip-device",
+          });
+          expect(fakeIpResult.ok).toBe(true);
+          expect(fakeIpResult.delivered).toBe(1);
+          expect(receivedRedirects).toEqual(["error", "error"]);
+
+          // DNS rebinding after subscribe is blocked before fetch is called.
+          resolvedIp = "169.254.169.254";
+          const callsBeforeRebind = vi.mocked(controlledFetch).mock.calls.length;
+          const rebindResult = yield* service.sendTest({
+            endpoint: "https://fcm.googleapis.com/fcm/send/fake-ip-device",
+          });
+          expect(rebindResult.ok).toBe(false);
+          expect(rebindResult.delivered).toBe(0);
+          expect(rebindResult.removed).toBe(0);
+          expect(rebindResult.results[0]?.removed).toBe(false);
+          expect(rebindResult.results[0]?.statusCode).toBeNull();
+          expect(rebindResult.results[0]?.error).toContain("blocked for security");
+          expect(vi.mocked(controlledFetch).mock.calls.length).toBe(callsBeforeRebind);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({
+              stateDir,
+              fetchImpl: controlledFetch,
+              dnsLookup: async () => [{ address: resolvedIp, family: 4 }],
+            }),
+          ),
+        );
+
+        // 3) Tampered disk subscriptions with http:// or loopback targets are dropped on load.
+        const tamperedDir = yield* Effect.promise(() => makeTempStateDir());
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(tamperedDir, "web-push-subscriptions.json"),
+            JSON.stringify({
+              version: 1,
+              subscriptions: [
+                { endpoint: "http://web.push.apple.com/insecure", keys: sub.keys },
+                { endpoint: "https://127.0.0.1/loopback", keys: sub.keys },
+                { endpoint: "https://169.254.169.254/meta", keys: sub.keys },
+                { endpoint: "https://web.push.apple.com/safe", keys: sub.keys },
+              ],
+            }),
+            "utf8",
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* WebPushService;
+          const loaded = yield* service.listSubscriptions;
+          expect(loaded.map((entry) => entry.endpoint)).toEqual([
+            "https://web.push.apple.com/safe",
+          ]);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({
+              stateDir: tamperedDir,
+              fetchImpl: vi.fn(async () => new Response("", { status: 201 })),
+            }),
+          ),
+        );
+
+        // 4) Redirect errors and HTTP 302 responses fail immediately without retry or pruning.
+        const redirectThrowFetch = vi.fn(async () => {
+          throw new TypeError("fetch failed", { cause: new TypeError("unexpected redirect") });
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* WebPushService;
+          const res = yield* service.sendTest();
+          expect(res.ok).toBe(false);
+          expect(res.removed).toBe(0);
+          expect(res.results[0]?.removed).toBe(false);
+          expect(res.results[0]?.statusCode).toBeNull();
+          expect(res.results[0]?.error).toContain("redirects are blocked");
+          expect(redirectThrowFetch).toHaveBeenCalledTimes(1);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({ stateDir: tamperedDir, fetchImpl: redirectThrowFetch }),
+          ),
+        );
+
+        const redirectStatusFetch = vi.fn(
+          async () =>
+            new Response(null, { status: 302, headers: { location: "http://127.0.0.1/internal" } }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* WebPushService;
+          const res = yield* service.sendTest();
+          expect(res.ok).toBe(false);
+          expect(res.removed).toBe(0);
+          expect(res.results[0]?.removed).toBe(false);
+          expect(res.results[0]?.statusCode).toBe(302);
+          expect(res.results[0]?.error).toContain("redirects are blocked");
+          expect(redirectStatusFetch).toHaveBeenCalledTimes(1);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({ stateDir: tamperedDir, fetchImpl: redirectStatusFetch }),
+          ),
+        );
+
+        // 5) Hung fetch times out via AbortSignal.timeout(timeoutMs), retries once, and fails cleanly.
+        let timeoutAttempts = 0;
+        const stalledFetch: typeof fetch = vi.fn(async (_input, init) => {
+          timeoutAttempts += 1;
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+            });
+          });
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* WebPushService;
+          const res = yield* service.sendTest();
+          expect(res.ok).toBe(false);
+          expect(res.results[0]?.statusCode).toBeNull();
+          expect(timeoutAttempts).toBe(2);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({ stateDir: tamperedDir, fetchImpl: stalledFetch, timeoutMs: 60 }),
+          ),
+        );
       }),
   );
 });
@@ -624,5 +863,231 @@ describe("MilestoneHub Web Push dispatcher", () => {
         });
       }).pipe(Effect.provide(testLayer));
     }),
+  );
+
+  it.effect(
+    "dispatches milestones concurrently without head-of-line blocking, bounds concurrency, enforces timeout, and survives defects",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const sub = makeTestSubscriberKeys();
+        const envId = EnvironmentId.make("env-conc");
+
+        const slowThread = ThreadId.make("thread-slow");
+        const timeoutThread = ThreadId.make("thread-timeout");
+        const crashThread = ThreadId.make("thread-crash");
+        const fastThreads = [1, 2, 3, 4].map((index) => ThreadId.make(`thread-fast-${index}`));
+        const gateThreads = [1, 2, 3, 4, 5, 6].map((index) =>
+          ThreadId.make(`thread-gate-${index}`),
+        );
+        const afterCrashThread = ThreadId.make("thread-after-crash");
+
+        let resolveSlowStarted: () => void = () => {};
+        const slowStarted = new Promise<void>((resolve) => {
+          resolveSlowStarted = resolve;
+        });
+        let releaseSlow: () => void = () => {};
+        const slowGate = new Promise<void>((resolve) => {
+          releaseSlow = resolve;
+        });
+        let slowFinished = false;
+
+        const fastCompleted = new Set<string>();
+        let resolveAllFastDone: () => void = () => {};
+        const allFastDone = new Promise<void>((resolve) => {
+          resolveAllFastDone = resolve;
+        });
+
+        let timeoutAttempts = 0;
+        let resolveTimeoutExhausted: () => void = () => {};
+        const timeoutExhausted = new Promise<void>((resolve) => {
+          resolveTimeoutExhausted = resolve;
+        });
+
+        let gateInFlight = 0;
+        let maxGateInFlight = 0;
+        let gateStartedCount = 0;
+        let gateCompletedCount = 0;
+        let releaseAllGates = false;
+        const gateReleases: Array<() => void> = [];
+        let resolveFourInFlight: () => void = () => {};
+        const fourInFlight = new Promise<void>((resolve) => {
+          resolveFourInFlight = resolve;
+        });
+        let resolveFiveStarted: () => void = () => {};
+        const fiveStarted = new Promise<void>((resolve) => {
+          resolveFiveStarted = resolve;
+        });
+        let resolveAllGatesDone: () => void = () => {};
+        const allGatesDone = new Promise<void>((resolve) => {
+          resolveAllGatesDone = resolve;
+        });
+
+        let resolveAfterCrash: () => void = () => {};
+        const afterCrashDone = new Promise<void>((resolve) => {
+          resolveAfterCrash = resolve;
+        });
+
+        const fetchMock: typeof fetch = vi.fn(async (_input, init) => {
+          const ciphertextBody = init?.body instanceof Uint8Array ? init.body : new Uint8Array();
+          const parsed = JSON.parse(
+            decryptWebPushAes128Gcm({
+              ciphertextBody,
+              receiverPrivateKeyRaw: sub.privateKeyRaw,
+              receiverPublicKeyRaw: sub.publicKeyRaw,
+              authSecret: sub.authRaw,
+            }),
+          ) as { readonly body?: string };
+          const label = parsed.body ?? "";
+
+          if (label === "slow") {
+            resolveSlowStarted();
+            await slowGate;
+            slowFinished = true;
+            return new Response("", { status: 201 });
+          }
+
+          if (label === "timeout") {
+            timeoutAttempts += 1;
+            return await new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                if (timeoutAttempts >= 2) {
+                  resolveTimeoutExhausted();
+                }
+                reject(
+                  new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+                );
+              });
+            });
+          }
+
+          if (label.startsWith("fast-")) {
+            fastCompleted.add(label);
+            if (fastCompleted.size === fastThreads.length) {
+              resolveAllFastDone();
+            }
+            return new Response("", { status: 201 });
+          }
+
+          if (label.startsWith("gate-")) {
+            gateInFlight += 1;
+            gateStartedCount += 1;
+            maxGateInFlight = Math.max(maxGateInFlight, gateInFlight);
+            if (gateStartedCount === 4) {
+              resolveFourInFlight();
+            }
+            if (gateStartedCount === 5) {
+              resolveFiveStarted();
+            }
+            if (!releaseAllGates) {
+              await new Promise<void>((resolve) => {
+                gateReleases.push(resolve);
+              });
+            }
+            gateInFlight -= 1;
+            gateCompletedCount += 1;
+            if (gateCompletedCount === gateThreads.length) {
+              resolveAllGatesDone();
+            }
+            return new Response("", { status: 201 });
+          }
+
+          if (label === "after-crash") {
+            resolveAfterCrash();
+          }
+          return new Response("", { status: 201 });
+        });
+
+        const titleByThread = new Map<string, string>([
+          [slowThread, "slow"],
+          [timeoutThread, "timeout"],
+          [afterCrashThread, "after-crash"],
+          ...fastThreads.map((id, index) => [id, `fast-${index + 1}`] as const),
+          ...gateThreads.map((id, index) => [id, `gate-${index + 1}`] as const),
+        ]);
+
+        const baseDeps = Layer.mergeAll(
+          MilestoneHub.layer,
+          layerWithOptions({ stateDir, fetchImpl: fetchMock, timeoutMs: 60 }),
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(envId),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: (threadId) => {
+              if (threadId === crashThread) {
+                return Effect.die(new Error("simulated projection defect"));
+              }
+              return Effect.succeed({
+                id: threadId,
+                title: titleByThread.get(threadId) ?? threadId,
+              } as never);
+            },
+          }),
+        );
+        const testLayer = layerMilestoneDispatcher.pipe(Layer.provideMerge(baseDeps));
+
+        const publishCompleted = (
+          hub: MilestoneHub.MilestoneHub["Service"],
+          id: string,
+          threadId: ThreadId,
+        ) =>
+          hub.publish({
+            id: MilestoneId.make(id),
+            occurredAt: "2026-11-30T04:00:00.000Z",
+            projectId: null,
+            threadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            type: "thread.run_settled",
+            runId: RunId.make(`run-${id}`),
+            outcome: "completed",
+          });
+
+        yield* Effect.gen(function* () {
+          const webPush = yield* WebPushService;
+          const hub = yield* MilestoneHub.MilestoneHub;
+          yield* webPush.subscribe({
+            endpoint: "https://web.push.apple.com/concurrent-device",
+            keys: sub.keys,
+          });
+
+          // 1) A stalled push must not block subsequent milestones (even > concurrency slots).
+          yield* publishCompleted(hub, "m-slow", slowThread);
+          yield* Effect.promise(() => slowStarted);
+          for (const [index, threadId] of fastThreads.entries()) {
+            yield* publishCompleted(hub, `m-fast-${index + 1}`, threadId);
+          }
+          yield* Effect.promise(() => allFastDone);
+          expect(slowFinished).toBe(false);
+          releaseSlow();
+
+          // 2) Hung requests time out cleanly via AbortSignal.timeout and free their slots.
+          yield* publishCompleted(hub, "m-timeout", timeoutThread);
+          yield* Effect.promise(() => timeoutExhausted);
+          expect(timeoutAttempts).toBe(2);
+
+          // 3) Bounded concurrency ceiling stays at 4 across 6 simultaneous notifications.
+          for (const [index, threadId] of gateThreads.entries()) {
+            yield* publishCompleted(hub, `m-gate-${index + 1}`, threadId);
+          }
+          yield* Effect.promise(() => fourInFlight);
+          expect(maxGateInFlight).toBe(4);
+          gateReleases.shift()?.();
+          yield* Effect.promise(() => fiveStarted);
+          expect(maxGateInFlight).toBe(4);
+          releaseAllGates = true;
+          while (gateReleases.length > 0) {
+            gateReleases.shift()?.();
+          }
+          yield* Effect.promise(() => allGatesDone);
+          expect(maxGateInFlight).toBe(4);
+
+          // 4) A defect in one event handler is isolated and does not terminate the stream.
+          yield* publishCompleted(hub, "m-crash", crashThread);
+          yield* publishCompleted(hub, "m-after-crash", afterCrashThread);
+          yield* Effect.promise(() => afterCrashDone);
+        }).pipe(Effect.provide(testLayer));
+      }),
   );
 });

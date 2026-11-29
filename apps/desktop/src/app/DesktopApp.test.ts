@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
@@ -14,9 +15,83 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import type * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
-vi.mock("electron", () => ({}));
+const electronMock = vi.hoisted(() => {
+  interface MockTrayInstance {
+    readonly setToolTip: ReturnType<typeof vi.fn>;
+    readonly setContextMenu: ReturnType<typeof vi.fn>;
+    readonly on: ReturnType<typeof vi.fn>;
+    readonly destroy: ReturnType<typeof vi.fn>;
+    readonly isDestroyed: () => boolean;
+    readonly listeners: Map<string, () => void>;
+  }
+  const trays: MockTrayInstance[] = [];
+  const menuTemplates: Electron.MenuItemConstructorOptions[][] = [];
+  const activeBlockers = new Set<number>();
+  let nextBlockerId = 1;
+
+  class MockTray {
+    private destroyed = false;
+    readonly listeners = new Map<string, () => void>();
+    readonly setToolTip = vi.fn();
+    readonly setContextMenu = vi.fn();
+    readonly on = vi.fn((event: string, listener: () => void) => {
+      this.listeners.set(event, listener);
+    });
+    readonly destroy = vi.fn(() => {
+      this.destroyed = true;
+    });
+    readonly isDestroyed = () => this.destroyed;
+
+    constructor(_image: unknown) {
+      trays.push(this);
+    }
+  }
+
+  return {
+    trays,
+    menuTemplates,
+    activeBlockers,
+    MockTray,
+    createFromPath: vi.fn(() => ({ isEmpty: () => false })),
+    buildFromTemplate: vi.fn((template: Electron.MenuItemConstructorOptions[]) => {
+      menuTemplates.push(template);
+      return { template };
+    }),
+    powerSaveStart: vi.fn((_type: string) => {
+      const id = nextBlockerId++;
+      activeBlockers.add(id);
+      return id;
+    }),
+    powerSaveStop: vi.fn((id: number) => {
+      activeBlockers.delete(id);
+    }),
+    powerSaveIsStarted: vi.fn((id: number) => activeBlockers.has(id)),
+    reset() {
+      trays.length = 0;
+      menuTemplates.length = 0;
+      activeBlockers.clear();
+      this.createFromPath.mockClear();
+      this.buildFromTemplate.mockClear();
+      this.powerSaveStart.mockClear();
+      this.powerSaveStop.mockClear();
+      this.powerSaveIsStarted.mockClear();
+    },
+  };
+});
+
+vi.mock("electron", () => ({
+  Tray: electronMock.MockTray,
+  Menu: { buildFromTemplate: electronMock.buildFromTemplate },
+  nativeImage: { createFromPath: electronMock.createFromPath },
+  powerSaveBlocker: {
+    start: electronMock.powerSaveStart,
+    stop: electronMock.powerSaveStop,
+    isStarted: electronMock.powerSaveIsStarted,
+  },
+}));
 vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
 vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
 vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
@@ -31,6 +106,7 @@ vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
 import * as DesktopApp from "./DesktopApp.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
@@ -54,6 +130,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { sharedWindowsPowerSaveBlocker } from "../window/WindowsDesktopPolish.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
@@ -91,12 +168,60 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly iconPaths?: DesktopAssets.DesktopIconPaths;
+  readonly onAppEvent?: ElectronApp.ElectronApp["Service"]["on"];
+  readonly quitApp?: Effect.Effect<void>;
+  readonly lifecycle?: DesktopLifecycle.DesktopLifecycle["Service"];
+  readonly prepareForShutdown?: Effect.Effect<boolean>;
+  readonly revealOrCreateMain?: Effect.Effect<void>;
+}
+
+function createAppEventHub() {
+  const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
+  const on: ElectronApp.ElectronApp["Service"]["on"] = (eventName, listener) => {
+    const fn = listener as unknown as (...args: readonly unknown[]) => void;
+    return Effect.acquireRelease(
+      Effect.sync(() => {
+        let set = listeners.get(eventName);
+        if (!set) {
+          set = new Set();
+          listeners.set(eventName, set);
+        }
+        set.add(fn);
+      }),
+      () =>
+        Effect.sync(() => {
+          const set = listeners.get(eventName);
+          if (!set) return;
+          set.delete(fn);
+          if (set.size === 0) listeners.delete(eventName);
+        }),
+    ).pipe(Effect.asVoid);
+  };
+  const emit = (eventName: string, ...args: readonly unknown[]) => {
+    const registered = listeners.get(eventName);
+    if (!registered) return;
+    for (const listener of Array.from(registered)) {
+      listener(...args);
+    }
+  };
+  const emitCancelable = (eventName: string) => {
+    const event = {
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true;
+      },
+    };
+    emit(eventName, event);
+    return event;
+  };
+  return { listeners, on, emit, emitCancelable };
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
     const quitting = yield* Ref.make(false);
-    const runApp = DesktopApp.program
+    const baseApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
         Effect.provideService(DesktopAppIdentity.DesktopAppIdentity, {
@@ -106,12 +231,16 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,
           whenReady: stub.record("ready"),
+          on: stub.onAppEvent ?? (() => Effect.void),
+          onBeforeQuitForUpdate: () => Effect.void,
+          quit: stub.quitApp ?? Effect.void,
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           platform: "linux",
+          displayName: "Stardust",
           isDevelopment: false,
           isPackaged: true,
           stateDir: "/isolated/userdata",
@@ -137,10 +266,13 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             serverExposureMode: "local-only",
           }),
         } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
-        Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
-          register: Effect.void,
-          relaunch: () => Effect.void,
-        }),
+        Effect.provideService(
+          DesktopLifecycle.DesktopLifecycle,
+          stub.lifecycle ?? {
+            register: Effect.void,
+            relaunch: () => Effect.void,
+          },
+        ),
         Effect.provideService(DesktopClerk.DesktopClerk, {
           configure: Effect.void,
         } as DesktopClerk.DesktopClerk["Service"]),
@@ -180,6 +312,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           createMainIfBackendReady: stub
             .record("window")
             .pipe(Effect.andThen(Deferred.succeed(stub.windowStarted, undefined))),
+          revealOrCreateMain: stub.revealOrCreateMain ?? Effect.void,
+          prepareForShutdown: stub.prepareForShutdown ?? Effect.succeed(true),
+          flushMainWindowBounds: Effect.void,
           showConnectingSplash: Effect.void,
         } as unknown as DesktopWindow.DesktopWindow["Service"]),
         Effect.provideService(DesktopBackendPool.DesktopBackendPool, {
@@ -205,13 +340,22 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           shutdown: stub.flushRendererHistory ?? Effect.void,
         } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
       );
+    const runApp = stub.iconPaths
+      ? baseApp.pipe(
+          Effect.provideService(DesktopAssets.DesktopAssets, {
+            iconPaths: Effect.succeed(stub.iconPaths),
+          } as DesktopAssets.DesktopAssets["Service"]),
+        )
+      : baseApp;
     return yield* runApp.pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(BrowserImport.BrowserImport, {}),
           Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
           Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
-          Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
+          Layer.mock(DesktopCliCommand.DesktopCliCommand, {
+            installOnFirstLaunch: Effect.void,
+          }),
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
@@ -237,8 +381,12 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(ElectronMenu.ElectronMenu, {}),
           Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {}),
           Layer.mock(ElectronShell.ElectronShell, {}),
-          Layer.mock(ElectronTheme.ElectronTheme, {}),
-          Layer.mock(ElectronWindow.ElectronWindow, {}),
+          Layer.mock(ElectronTheme.ElectronTheme, {
+            onUpdated: () => Effect.void,
+          }),
+          Layer.mock(ElectronWindow.ElectronWindow, {
+            destroyAll: Effect.void,
+          }),
           Layer.mock(MacPermissions.MacPermissions, {}),
           Layer.mock(AppleSpeech.AppleSpeech, {}),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
@@ -392,4 +540,181 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect(
+  "keeps Windows tray and powerSaveBlocker alive after a cancelled before-quit and disposes them idempotently on confirmed shutdown",
+  () =>
+    Effect.gen(function* () {
+      electronMock.reset();
+      const disposeBlockerSpy = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(sharedWindowsPowerSaveBlocker, "dispose").mockImplementation(() => undefined),
+        ),
+        (spy) =>
+          Effect.sync(() => {
+            spy.mockRestore();
+          }),
+      );
+      const hub = createAppEventHub();
+      const windowStarted = yield* Deferred.make<void>();
+      const activationStarted = yield* Deferred.make<void>();
+      const cancelLogged = yield* Deferred.make<void>();
+      const finalQuitCalled = yield* Deferred.make<void>();
+      const revealCalled = yield* Deferred.make<void>();
+      let quitAttempts = 0;
+
+      const cancelLogger = Logger.make(({ message }) => {
+        if (
+          message === "quit cancelled because drafts are not saved" ||
+          (Array.isArray(message) &&
+            message.includes("quit cancelled because drafts are not saved"))
+        ) {
+          Deferred.doneUnsafe(cancelLogged, Exit.void);
+        }
+      });
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        environment: { platform: "win32", displayName: "Stardust" },
+        fileSystem: FileSystem.layerNoop({}),
+        record: () => Effect.void,
+        windowStarted,
+        activationStarted,
+        registerLinuxUrlHandler: Effect.void,
+        iconPaths: {
+          ico: Option.some("C:\\app\\icon.ico"),
+          icns: Option.none(),
+          png: Option.none(),
+        },
+        onAppEvent: hub.on,
+        quitApp: Effect.sync(() => {
+          const beforeQuit = hub.emitCancelable("before-quit");
+          if (beforeQuit.defaultPrevented) return;
+          hub.emitCancelable("will-quit");
+        }).pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              quitAttempts >= 2 ? Deferred.succeed(finalQuitCalled, undefined) : Effect.void,
+            ),
+          ),
+          Effect.asVoid,
+        ),
+        lifecycle: DesktopLifecycle.make,
+        prepareForShutdown: Effect.sync(() => {
+          quitAttempts += 1;
+          return quitAttempts >= 2;
+        }),
+        revealOrCreateMain: Deferred.succeed(revealCalled, undefined).pipe(Effect.asVoid),
+      }).pipe(Effect.provide(Logger.layer([cancelLogger], { mergeWithExisting: true })));
+
+      yield* Deferred.await(windowStarted);
+      yield* Deferred.await(activationStarted);
+
+      assert.equal(electronMock.trays.length, 1);
+      const tray = electronMock.trays[0]!;
+      assert.isFalse(tray.isDestroyed());
+      assert.equal(hub.listeners.get("will-quit")?.size, 1);
+
+      // First quit attempt is cancelled via before-quit preventDefault + prepareForShutdown(false).
+      const initialMenu = electronMock.menuTemplates[0]!;
+      initialMenu[3]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      yield* Deferred.await(cancelLogged);
+      // Let DesktopLifecycle's .then() continuation reset quit.phase back to "running".
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            queueMicrotask(() => queueMicrotask(resolve));
+          }),
+      );
+
+      assert.isFalse(tray.isDestroyed());
+      assert.equal(tray.destroy.mock.calls.length, 0);
+      assert.equal(disposeBlockerSpy.mock.calls.length, 0);
+
+      // Tray menu remains functional after the cancelled quit.
+      initialMenu[0]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      yield* Deferred.await(revealCalled);
+
+      // Second quit attempt is confirmed: scope finalizer disposes tray/blocker once, then will-quit fires.
+      initialMenu[3]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      yield* Fiber.join(app);
+      yield* Deferred.await(finalQuitCalled);
+
+      assert.equal(quitAttempts, 2);
+      assert.isTrue(tray.isDestroyed());
+      assert.equal(tray.destroy.mock.calls.length, 1);
+      assert.equal(disposeBlockerSpy.mock.calls.length, 1);
+      assert.isUndefined(hub.listeners.get("will-quit"));
+    }).pipe(Effect.provide(DesktopShutdown.layer)),
+);
+
+it.effect(
+  "disposes Windows tray and powerSaveBlocker idempotently on unprevented will-quit without leaking across scope close",
+  () =>
+    Effect.gen(function* () {
+      electronMock.reset();
+      const hub = createAppEventHub();
+      const windowStarted = yield* Deferred.make<void>();
+      const activationStarted = yield* Deferred.make<void>();
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        environment: { platform: "win32", displayName: "Stardust" },
+        fileSystem: FileSystem.layerNoop({}),
+        record: () => Effect.void,
+        windowStarted,
+        activationStarted,
+        registerLinuxUrlHandler: Effect.void,
+        iconPaths: {
+          ico: Option.some("C:\\app\\icon.ico"),
+          icns: Option.none(),
+          png: Option.none(),
+        },
+        onAppEvent: hub.on,
+      });
+
+      yield* Deferred.await(windowStarted);
+      yield* Deferred.await(activationStarted);
+
+      assert.equal(electronMock.trays.length, 1);
+      const tray = electronMock.trays[0]!;
+      assert.isUndefined(hub.listeners.get("before-quit"));
+      assert.equal(hub.listeners.get("will-quit")?.size, 1);
+
+      assert.isTrue(sharedWindowsPowerSaveBlocker.setActiveTaskCount(2));
+      assert.equal(electronMock.activeBlockers.size, 1);
+
+      // Prevented before-quit / will-quit leaves both tray and powerSaveBlocker active and toggleable.
+      hub.emitCancelable("before-quit");
+      const preventedWillQuit = { defaultPrevented: true, preventDefault() {} };
+      hub.emit("will-quit", preventedWillQuit);
+      assert.isFalse(tray.isDestroyed());
+      assert.equal(electronMock.activeBlockers.size, 1);
+
+      const togglePowerSave = electronMock.menuTemplates[0]![1]!;
+      togglePowerSave.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      assert.equal(electronMock.activeBlockers.size, 0);
+      electronMock.menuTemplates[1]![1]!.click?.(
+        {} as Electron.MenuItem,
+        undefined,
+        {} as Electron.KeyboardEvent,
+      );
+      assert.equal(electronMock.activeBlockers.size, 1);
+
+      // Genuine will-quit disposes tray and powerSaveBlocker once; repeated will-quit and scope close are idempotent.
+      hub.emitCancelable("will-quit");
+      assert.isTrue(tray.isDestroyed());
+      assert.equal(tray.destroy.mock.calls.length, 1);
+      assert.equal(electronMock.activeBlockers.size, 0);
+      assert.isFalse(sharedWindowsPowerSaveBlocker.setActiveTaskCount(3));
+
+      hub.emitCancelable("will-quit");
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      assert.equal(tray.destroy.mock.calls.length, 1);
+      assert.equal(electronMock.activeBlockers.size, 0);
+      assert.isUndefined(hub.listeners.get("will-quit"));
+    }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

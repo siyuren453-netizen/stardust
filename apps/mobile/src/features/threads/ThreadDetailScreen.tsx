@@ -16,7 +16,12 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
+import {
+  StackActions,
+  useFocusEffect,
+  useIsFocused,
+  useNavigation,
+} from "@react-navigation/native";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -60,6 +65,7 @@ import {
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { useAppActive } from "../../lib/appState";
 import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -483,6 +489,9 @@ function ThreadDetailBody(
   const [composerOwnsKeyboard, setComposerOwnsKeyboard] = useState(false);
   if (sidebarSearchActive && composerOwnsKeyboard) setComposerOwnsKeyboard(false);
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
+  const appActive = useAppActive();
+  const isScreenActive = isFocused && appActive;
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
   const { session: voiceInputSession } = useGlobalVoiceInput();
@@ -686,24 +695,25 @@ function ThreadDetailBody(
   const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
   useFocusEffect(
     useCallback(() => {
+      if (!isScreenActive) return;
       setLifecycleNow(new Date().toISOString());
       const timer = setInterval(() => setLifecycleNow(new Date().toISOString()), 60_000);
       return () => clearInterval(timer);
-    }, []),
+    }, [isScreenActive]),
   );
   const configLoaded = props.serverConfig !== null;
   const snoozed = configLoaded && effectiveSnoozed(props.selectedThread, { now: lifecycleNow });
   const snoozedUntil = props.selectedThread.snoozedUntil;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- arms a timer that refreshes the lifecycle clock when the thread's snooze expires
   useEffect(() => {
-    if (!snoozed || snoozedUntil === null) return;
+    if (!isScreenActive || !snoozed || snoozedUntil === null) return;
     const timer = setTimeout(
       () => setLifecycleNow(new Date().toISOString()),
       Math.min(Math.max(0, Date.parse(snoozedUntil) - Date.now()) + 50, 2_147_483_647),
     );
     return () => clearTimeout(timer);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Re-arm if timer clamping fires before the wake time.
-  }, [snoozed, snoozedUntil, lifecycleNow]);
+  }, [isScreenActive, snoozed, snoozedUntil, lifecycleNow]);
   // The usage-limit recovery card shows this snooze and its Wake now.
   const lifecycleSnoozed =
     snoozed &&
@@ -2100,6 +2110,7 @@ function ThreadDetailBody(
                           environmentId={props.environmentId}
                           threadId={props.selectedThread.id}
                           appearance={themeAppearance}
+                          active={isScreenActive}
                         />
                       </>
                     )}
@@ -2342,6 +2353,7 @@ function ThreadDetailBody(
                               latestRunStatus={petLatestRunStatus}
                               appearance={themeAppearance}
                               themeVariables={themeVariables}
+                              active={isScreenActive}
                               obscured={!showContent || isKeyboardVisible || composerSlotHidden}
                             />
                           </View>
@@ -2470,6 +2482,7 @@ function ThreadDetailBody(
                                 threadId={props.selectedThread.id}
                                 appearance={themeAppearance}
                                 enabled={showContent}
+                                active={isScreenActive}
                               />
                             </ScrollView>
                             {!petPreferences.enabled ? <PixelPetTogglePill /> : null}

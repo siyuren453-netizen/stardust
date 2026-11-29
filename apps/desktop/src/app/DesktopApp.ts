@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as Electron from "electron";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -340,11 +341,21 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
         runTrayEffect(electronApp.quit.pipe(Effect.ignoreCause));
       },
     });
+    let disposed = false;
     const disposeTrayAndPowerSave = () => {
-      tray.dispose();
-      sharedWindowsPowerSaveBlocker.dispose();
+      if (disposed) return;
+      disposed = true;
+      try {
+        tray.dispose();
+      } finally {
+        sharedWindowsPowerSaveBlocker.dispose();
+      }
     };
-    yield* electronApp.on("before-quit", disposeTrayAndPowerSave);
+    // Wait for will-quit or scope shutdown; before-quit can be prevented by unsaved-draft prompts.
+    yield* electronApp.on("will-quit", (event?: Electron.Event) => {
+      if (event?.defaultPrevented) return;
+      disposeTrayAndPowerSave();
+    });
     yield* Effect.addFinalizer(() => Effect.sync(disposeTrayAndPowerSave));
   });
   const startAppActivation = appActivation.start.pipe(

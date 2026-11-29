@@ -15,6 +15,8 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
     T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: process.env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID,
     T3CODE_ANDROID_CUSTOM_PACKAGE_ID: process.env.T3CODE_ANDROID_CUSTOM_PACKAGE_ID,
     T3CODE_ANDROID_PACKAGE_ID: process.env.T3CODE_ANDROID_PACKAGE_ID,
+    T3CODE_MOBILE_VERSION: process.env.T3CODE_MOBILE_VERSION,
+    T3CODE_ANDROID_VERSION_CODE: process.env.T3CODE_ANDROID_VERSION_CODE,
   }),
 }));
 
@@ -28,6 +30,8 @@ async function loadConfig(env: {
   readonly T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?: string | undefined;
   readonly T3CODE_ANDROID_CUSTOM_PACKAGE_ID?: string | undefined;
   readonly T3CODE_ANDROID_PACKAGE_ID?: string | undefined;
+  readonly T3CODE_MOBILE_VERSION?: string | undefined;
+  readonly T3CODE_ANDROID_VERSION_CODE?: string | undefined;
 }): Promise<ExpoConfig> {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", env.APP_VARIANT);
@@ -35,6 +39,8 @@ async function loadConfig(env: {
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID);
   vi.stubEnv("T3CODE_ANDROID_CUSTOM_PACKAGE_ID", env.T3CODE_ANDROID_CUSTOM_PACKAGE_ID);
   vi.stubEnv("T3CODE_ANDROID_PACKAGE_ID", env.T3CODE_ANDROID_PACKAGE_ID);
+  vi.stubEnv("T3CODE_MOBILE_VERSION", env.T3CODE_MOBILE_VERSION);
+  vi.stubEnv("T3CODE_ANDROID_VERSION_CODE", env.T3CODE_ANDROID_VERSION_CODE);
   return (await import("./app.config.ts")).default;
 }
 
@@ -311,4 +317,81 @@ it("supports T3CODE_ANDROID_PACKAGE_ID as a fallback and prioritizes T3CODE_ANDR
     T3CODE_ANDROID_CUSTOM_PACKAGE_ID: "com.siyu.glimmer",
   });
   expect(overrideConfig.android?.package).toBe("com.siyu.glimmer");
+});
+
+it("uses Glimmer Chinese permission and widget copy under Glimmer builds while preserving upstream variants", async () => {
+  const glimmerConfig = await loadConfig({ APP_VARIANT: "production" });
+  expect(glimmerConfig.ios?.infoPlist?.NSLocalNetworkUsageDescription).toContain("微光");
+  expect(glimmerConfig.ios?.infoPlist?.NSLocalNetworkUsageDescription).not.toContain("T3 Code");
+  expect(glimmerConfig.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription).toContain("微光");
+  expect(glimmerConfig.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription).not.toContain("T3 Code");
+
+  const glimmerAudio = findPluginEntry(glimmerConfig.plugins, "expo-audio");
+  const glimmerCamera = findPluginEntry(glimmerConfig.plugins, "expo-camera");
+  const glimmerPicker = findPluginEntry(glimmerConfig.plugins, "expo-image-picker");
+  const glimmerWidgets = findPluginEntry(glimmerConfig.plugins, "expo-widgets");
+
+  expect(
+    Array.isArray(glimmerAudio)
+      ? (glimmerAudio[1] as { microphonePermission?: string }).microphonePermission
+      : undefined,
+  ).toContain("微光");
+  expect(
+    Array.isArray(glimmerCamera)
+      ? (glimmerCamera[1] as { cameraPermission?: string }).cameraPermission
+      : undefined,
+  ).toContain("微光");
+  expect(
+    Array.isArray(glimmerPicker)
+      ? (glimmerPicker[1] as { microphonePermission?: string }).microphonePermission
+      : undefined,
+  ).toContain("微光");
+
+  const glimmerWidgetList = Array.isArray(glimmerWidgets)
+    ? ((
+        glimmerWidgets[1] as {
+          widgets?: Array<{ name: string; displayName: string; description: string }>;
+        }
+      ).widgets ?? [])
+    : [];
+  expect(glimmerWidgetList.map((widget) => widget.displayName)).toEqual(["订阅用量", "智能体动态"]);
+  for (const widget of glimmerWidgetList) {
+    expect(widget.description).toContain("微光");
+    expect(widget.description).not.toContain("T3 Code");
+  }
+
+  const devConfig = await loadConfig({ APP_VARIANT: "development" });
+  expect(devConfig.ios?.infoPlist?.NSLocalNetworkUsageDescription).toContain("T3 Code");
+  expect(devConfig.ios?.infoPlist?.NSPhotoLibraryAddUsageDescription).toContain("T3 Code");
+  const devWidgets = findPluginEntry(devConfig.plugins, "expo-widgets");
+  const devWidgetList = Array.isArray(devWidgets)
+    ? ((
+        devWidgets[1] as {
+          widgets?: Array<{ name: string; displayName: string; description: string }>;
+        }
+      ).widgets ?? [])
+    : [];
+  expect(devWidgetList.map((widget) => widget.displayName)).toEqual([
+    "Subscription usage",
+    "Agent Activity",
+  ]);
+  for (const widget of devWidgetList) {
+    expect(widget.description).toContain("T3 Code");
+  }
+});
+
+it("preserves mobile version and Android versionCode overrides", async () => {
+  const versioned = await loadConfig({
+    APP_VARIANT: "production",
+    T3CODE_MOBILE_VERSION: "2.4.12",
+    T3CODE_ANDROID_VERSION_CODE: "20412",
+  });
+  expect(versioned.version).toBe("2.4.12");
+  expect(versioned.android?.versionCode).toBe(20412);
+
+  const ignored = await loadConfig({
+    APP_VARIANT: "production",
+    T3CODE_ANDROID_VERSION_CODE: "0",
+  });
+  expect(ignored.android?.versionCode).toBeUndefined();
 });

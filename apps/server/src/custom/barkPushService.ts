@@ -24,7 +24,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 
 const BARK_CONFIG_FILE_NAME = "bark-push.json";
-const DEFAULT_BARK_TIMEOUT_MS = 15_000;
+const DEFAULT_BARK_TIMEOUT_MS = 10_000;
+const BARK_DISPATCH_CONCURRENCY = 4;
 const BARK_GROUP_NAME = "微光";
 const MAX_BARK_URL_LENGTH = 2048;
 const BARK_ICON_PATH = "/apple-touch-icon.png";
@@ -741,8 +742,11 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
       ...(icon === undefined ? {} : { icon }),
     });
 
-    const outcome = yield* Effect.promise(async (): Promise<BarkDeliveryResult> => {
-      const attemptDelivery = async (): Promise<BarkDeliveryResult> => {
+    const outcome = yield* Effect.promise(async (fiberSignal): Promise<BarkDeliveryResult> => {
+      const attemptDelivery = async (): Promise<{
+        readonly result: BarkDeliveryResult;
+        readonly retryable: boolean;
+      }> => {
         try {
           const response = await fetchImpl(validatedUrl, {
             method: "POST",
@@ -752,13 +756,16 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
             },
             body: serializedBody,
             redirect: "error",
-            signal: AbortSignal.timeout(timeoutMs),
+            signal: AbortSignal.any([fiberSignal, AbortSignal.timeout(timeoutMs)]),
           });
           if (response.status >= 300 && response.status < 400) {
             return {
-              ok: false,
-              statusCode: response.status,
-              error: "出于安全考虑，Bark 推送不支持重定向跳转。",
+              result: {
+                ok: false,
+                statusCode: response.status,
+                error: "出于安全考虑，Bark 推送不支持重定向跳转。",
+              },
+              retryable: false,
             };
           }
           const responseText = await response.text().catch(() => "");
@@ -772,37 +779,49 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
                       ? parsed.message.trim().slice(0, 160)
                       : `状态码 ${parsed.code}`;
                   return {
-                    ok: false,
-                    statusCode: response.status,
-                    error: `Bark 服务拒绝推送：${detail}`,
+                    result: {
+                      ok: false,
+                      statusCode: response.status,
+                      error: `Bark 服务拒绝推送：${detail}`,
+                    },
+                    retryable: false,
                   };
                 }
               } catch {
                 // Plain-text 2xx responses are treated as success.
               }
             }
-            return { ok: true, statusCode: response.status };
+            return { result: { ok: true, statusCode: response.status }, retryable: false };
           }
           return {
-            ok: false,
-            statusCode: response.status,
-            error: parseBarkErrorFromBody(response.status, responseText),
+            result: {
+              ok: false,
+              statusCode: response.status,
+              error: parseBarkErrorFromBody(response.status, responseText),
+            },
+            retryable: false,
           };
         } catch (error) {
+          const isRedirect = collectErrorChainDetails(error).messages.some((msg) =>
+            /redirect/i.test(msg),
+          );
           return {
-            ok: false,
-            statusCode: null,
-            error: formatBarkNetworkError(error, validatedUrl),
+            result: {
+              ok: false,
+              statusCode: null,
+              error: formatBarkNetworkError(error, validatedUrl),
+            },
+            retryable: !isRedirect && !fiberSignal.aborted,
           };
         }
       };
 
       const first = await attemptDelivery();
       // Retry once on transient network errors or request timeout (statusCode === null).
-      if (!first.ok && first.statusCode === null) {
-        return attemptDelivery();
+      if (!first.result.ok && first.result.statusCode === null && first.retryable) {
+        return (await attemptDelivery()).result;
       }
-      return first;
+      return first.result;
     });
 
     if (!outcome.ok) {
@@ -923,17 +942,21 @@ const startBarkMilestoneDispatcher = Effect.fn("BarkPushService.startMilestoneDi
     const events = yield* hub.subscribe();
 
     yield* forkParked(
-      Stream.runForEach(events, (event) =>
-        handleMilestone(event).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to dispatch Bark push notification for milestone.", {
-              milestoneId: event.id,
-              milestoneType: event.type,
-              cause,
-            }),
-          ),
+      events.pipe(
+        Stream.mapEffect(
+          (event) =>
+            handleMilestone(event).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to dispatch Bark push notification for milestone.", {
+                  milestoneId: event.id,
+                  milestoneType: event.type,
+                  cause,
+                }),
+              ),
+            ),
+          { concurrency: BARK_DISPATCH_CONCURRENCY, unordered: true },
         ),
-      ).pipe(
+        Stream.runDrain,
         Effect.catchCause((cause) =>
           Effect.logWarning("Bark push milestone dispatcher stream stopped unexpectedly.", {
             cause,

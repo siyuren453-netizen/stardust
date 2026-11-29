@@ -65,6 +65,7 @@ export interface AgentActivityText {
 
 export interface AgentActivityProps {
   readonly text?: AgentActivityText;
+  readonly urlScheme?: string;
   readonly title: string;
   readonly subtitle: string;
   readonly activeCount: number;
@@ -174,11 +175,13 @@ function AgentActivity(
   const showCompactGlyph = !attentionRow && !failedRow && !allDone && !environment.isStale;
   const summary = attentionSuffix || activeLabel;
 
-  // Widget taps target the containing app, so its production scheme is safe in every build.
+  // Widget taps target the containing app; honor an explicit scheme or default to Glimmer's scheme.
+  const rawScheme = typeof props.urlScheme === "string" ? props.urlScheme.trim() : "";
+  const urlScheme = /^[a-z][a-z0-9+.-]*$/i.test(rawScheme) ? rawScheme.toLowerCase() : "glimmer";
   const deepLinkRow = attentionRow ?? row0;
   const deepLink =
     deepLinkRow && deepLinkRow.deepLink.startsWith("/") && !deepLinkRow.deepLink.startsWith("//")
-      ? `t3code://${deepLinkRow.deepLink.slice(1)}`
+      ? `${urlScheme}://${deepLinkRow.deepLink.slice(1)}`
       : null;
   const linkModifiers = deepLink ? [widgetURL(deepLink)] : [];
 

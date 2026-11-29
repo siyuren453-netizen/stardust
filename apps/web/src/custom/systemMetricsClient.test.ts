@@ -1,8 +1,36 @@
-import { describe, expect, it } from "vite-plus/test";
+import { RelayConnectionTarget, type PreparedConnection } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { readCustomLocale, syncCustomLocale } from "../i18n/customLocale";
+import type { FetchWebCustomApiOptions, WebCustomApiTarget } from "./customHttpClient";
+
+const customApiHarness = vi.hoisted(() => ({
+  overrides: null as Partial<FetchWebCustomApiOptions> | null,
+  calls: [] as Array<{
+    readonly path: string;
+    readonly options: FetchWebCustomApiOptions | undefined;
+  }>,
+}));
+
+vi.mock("./customHttpClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./customHttpClient")>();
+  return {
+    ...actual,
+    fetchWebCustomApi: vi.fn((path: string, options?: FetchWebCustomApiOptions) => {
+      customApiHarness.calls.push({ path, options });
+      return actual.fetchWebCustomApi(path, {
+        ...options,
+        ...customApiHarness.overrides,
+      });
+    }),
+  };
+});
 
 import {
   buildSparklinePaths,
   buildSystemMetricsUrl,
+  fetchSystemMetrics,
   formatHostUptime,
   formatMetricBytes,
   formatNetworkSpeed,
@@ -12,6 +40,9 @@ import {
   parseSystemMetricsPayload,
   resolveDiskSeverity,
   resolveTemperatureSeverity,
+  subscribeSystemMetrics,
+  type SystemMetricsConnectionState,
+  type SystemMetricsPayload,
 } from "./systemMetricsClient";
 
 describe("systemMetricsClient pure helpers", () => {
@@ -229,5 +260,408 @@ describe("systemMetricsClient pure helpers", () => {
     expect(withTemps?.snapshot.gpu?.temperatureC).toBe(54);
     expect(withTemps?.history[0]?.cpuTempC).toBe(63.4);
     expect(withTemps?.history[0]?.gpuTempC).toBe(54);
+  });
+});
+
+const ENV_PRIMARY = EnvironmentId.make("env-metrics-primary");
+const ENV_RELAY = EnvironmentId.make("env-metrics-relay");
+
+function makeRelayConnection(accessToken = "dpop-metrics-token-1"): PreparedConnection {
+  return {
+    environmentId: ENV_RELAY,
+    label: "Remote Metrics Host",
+    httpBaseUrl: "https://env-metrics-relay.connect.t3.codes",
+    socketUrl: "wss://env-metrics-relay.connect.t3.codes/ws",
+    httpAuthorization: {
+      _tag: "Dpop",
+      accessToken,
+      expiresAtEpochMs: Date.parse("2026-12-31T00:00:00.000Z"),
+    },
+    target: new RelayConnectionTarget({
+      environmentId: ENV_RELAY,
+      label: "Remote Metrics Host",
+    }),
+  };
+}
+
+function makeRawMetricsResponsePayload(cpuUsagePercent = 37.5) {
+  return {
+    ok: true,
+    snapshot: {
+      sampledAt: "2026-11-30T00:00:00.000Z",
+      hostname: "relay-host",
+      platform: "linux",
+      uptimeSec: 7200,
+      cpu: {
+        model: "AMD EPYC",
+        logicalCores: 16,
+        physicalCores: 8,
+        usagePercent: cpuUsagePercent,
+      },
+      memory: {
+        totalBytes: 32_000_000_000,
+        usedBytes: 12_000_000_000,
+        freeBytes: 20_000_000_000,
+        usagePercent: 37.5,
+        glimmerBytes: 256_000_000,
+        glimmerProcessCount: 3,
+      },
+      gpu: null,
+      disks: [],
+      network: {
+        rxBytesPerSec: 1024,
+        txBytesPerSec: 512,
+        totalRxBytes: 10_000,
+        totalTxBytes: 5_000,
+      },
+      topProcesses: [],
+    },
+    history: [
+      {
+        ts: Date.parse("2026-11-30T00:00:00.000Z"),
+        cpuPercent: cpuUsagePercent,
+        memoryPercent: 37.5,
+        gpuPercent: null,
+        rxBytesPerSec: 1024,
+        txBytesPerSec: 512,
+      },
+    ],
+  };
+}
+
+function installMockDocument(initialState: DocumentVisibilityState = "visible") {
+  let visibilityState: DocumentVisibilityState = initialState;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("document", {
+    get visibilityState() {
+      return visibilityState;
+    },
+    addEventListener(type: string, listener: () => void) {
+      if (type === "visibilitychange") {
+        listeners.add(listener);
+      }
+    },
+    removeEventListener(type: string, listener: () => void) {
+      if (type === "visibilitychange") {
+        listeners.delete(listener);
+      }
+    },
+  });
+  return {
+    setVisibilityState(next: DocumentVisibilityState) {
+      visibilityState = next;
+    },
+    dispatchVisibilityChange() {
+      for (const listener of Array.from(listeners)) {
+        listener();
+      }
+    },
+  };
+}
+
+function createSseStreamResponse(frames: readonly string[], keepOpen = true) {
+  const encoder = new TextEncoder();
+  let streamController!: ReadableStreamDefaultController<Uint8Array>;
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+      for (const frame of frames) {
+        controller.enqueue(encoder.encode(frame));
+      }
+      if (!keepOpen) {
+        closed = true;
+        controller.close();
+      }
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+  return {
+    response: new Response(stream, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    }),
+    close() {
+      if (!closed) {
+        closed = true;
+        streamController.close();
+      }
+    },
+  };
+}
+
+async function flushMicrotasks(rounds = 40): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("systemMetricsClient DPoP auth via fetchWebCustomApi & 401 storm protection", () => {
+  const unsubscribers: Array<() => void> = [];
+  const openStreams: Array<{ close: () => void }> = [];
+  let initialLocale = "en";
+
+  beforeEach(() => {
+    initialLocale = readCustomLocale();
+    syncCustomLocale("zh-CN");
+    customApiHarness.overrides = null;
+    customApiHarness.calls = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-30T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    for (const unsubscribe of unsubscribers.splice(0)) {
+      unsubscribe();
+    }
+    for (const stream of openStreams.splice(0)) {
+      stream.close();
+    }
+    syncCustomLocale(initialLocale);
+    customApiHarness.overrides = null;
+    customApiHarness.calls = [];
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("routes fetchSystemMetrics through fetchWebCustomApi with DPoP 401 single refresh retry and forwards environmentId & signal", async () => {
+    const seenRequests: Array<{
+      readonly url: string;
+      readonly auth: string | undefined;
+      readonly dpop: string | undefined;
+      readonly signal: AbortSignal | null | undefined;
+    }> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seenRequests.push({
+        url: String(input),
+        auth: headers.Authorization,
+        dpop: headers.DPoP,
+        signal: init?.signal,
+      });
+      if (seenRequests.length === 1) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+      }
+      return new Response(JSON.stringify(makeRawMetricsResponsePayload(55.2)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const refreshSpy = vi.fn(
+      async (target: WebCustomApiTarget, rejected?: string): Promise<WebCustomApiTarget | null> => {
+        expect(rejected).toBe("dpop-metrics-token-1");
+        return {
+          ...target,
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "dpop-metrics-token-2",
+            expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+          },
+        };
+      },
+    );
+
+    customApiHarness.overrides = {
+      fetchImpl: fetchSpy,
+      nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+      readPrimaryEnvId: () => ENV_PRIMARY,
+      readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+      createDpopProof: async ({ method, url, accessToken }) => `${method}:${url}:${accessToken}`,
+      refreshDpopTarget: refreshSpy,
+    };
+
+    const controller = new AbortController();
+    const result = await fetchSystemMetrics({
+      environmentId: ENV_RELAY,
+      forceRefresh: true,
+      signal: controller.signal,
+    });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.snapshot.cpu.usagePercent).toBe(55.2);
+    }
+    expect(customApiHarness.calls).toHaveLength(1);
+    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/system-metrics?refresh=1");
+    expect(customApiHarness.calls[0]?.options?.environmentId).toBe(ENV_RELAY);
+    expect(customApiHarness.calls[0]?.options?.signal).toBe(controller.signal);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(seenRequests).toHaveLength(2);
+    expect(seenRequests[0]).toMatchObject({
+      url: "https://env-metrics-relay.connect.t3.codes/api/custom/system-metrics?refresh=1",
+      auth: "DPoP dpop-metrics-token-1",
+      dpop: "GET:https://env-metrics-relay.connect.t3.codes/api/custom/system-metrics?refresh=1:dpop-metrics-token-1",
+      signal: controller.signal,
+    });
+    expect(seenRequests[1]).toMatchObject({
+      url: "https://env-metrics-relay.connect.t3.codes/api/custom/system-metrics?refresh=1",
+      auth: "DPoP dpop-metrics-token-2",
+      dpop: "GET:https://env-metrics-relay.connect.t3.codes/api/custom/system-metrics?refresh=1:dpop-metrics-token-2",
+      signal: controller.signal,
+    });
+  });
+
+  it("stops the 2s polling storm after DPoP 401 retry stays unauthorized, exposes Chinese auth error, and recovers when visible again", async () => {
+    const doc = installMockDocument("visible");
+    let allowAuthorized = false;
+
+    const fetchSpy = vi.fn<typeof fetch>(async () => {
+      if (!allowAuthorized) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+      }
+      const stream = createSseStreamResponse([
+        `event: snapshot\ndata: ${JSON.stringify(makeRawMetricsResponsePayload(61.5))}\n\n`,
+      ]);
+      openStreams.push(stream);
+      return stream.response;
+    });
+    const refreshSpy = vi.fn(async (target: WebCustomApiTarget) => ({
+      ...target,
+      httpAuthorization: {
+        _tag: "Dpop" as const,
+        accessToken: "dpop-metrics-token-2",
+        expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+      },
+    }));
+
+    customApiHarness.overrides = {
+      fetchImpl: fetchSpy,
+      nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+      readPrimaryEnvId: () => ENV_PRIMARY,
+      readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+      createDpopProof: async ({ accessToken }) => `proof:${accessToken}`,
+      refreshDpopTarget: refreshSpy,
+    };
+
+    const states: SystemMetricsConnectionState[] = [];
+    const errors: string[] = [];
+    const snapshots: SystemMetricsPayload[] = [];
+
+    unsubscribers.push(
+      subscribeSystemMetrics({
+        environmentId: ENV_RELAY,
+        onSnapshot: (payload) => snapshots.push(payload),
+        onStateChange: (state) => states.push(state),
+        onError: (message) => errors.push(message),
+      }),
+    );
+
+    await flushMicrotasks();
+
+    // 1 initial SSE call + 1 DPoP refresh retry inside fetchWebCustomApi -> 2 raw fetches total.
+    expect(customApiHarness.calls).toHaveLength(1);
+    expect(customApiHarness.calls[0]?.path).toBe("/api/custom/system-metrics/events");
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(states).toEqual(["paused"]);
+    expect(states).not.toContain("polling");
+    expect(errors).toEqual(["当前连接鉴权已失效，请重新连接后再试。"]);
+
+    // Advancing 30s must NOT trigger 2s fallback polling or 10s SSE retries.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(customApiHarness.calls).toHaveLength(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Returning to visibility recovers SSE streaming cleanly.
+    allowAuthorized = true;
+    doc.setVisibilityState("hidden");
+    doc.dispatchVisibilityChange();
+    expect(states.at(-1)).toBe("hidden");
+
+    doc.setVisibilityState("visible");
+    doc.dispatchVisibilityChange();
+    await flushMicrotasks();
+
+    expect(customApiHarness.calls).toHaveLength(2);
+    expect(states.at(-1)).toBe("live");
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]?.snapshot.cpu.usagePercent).toBe(61.5);
+  });
+
+  it("halts fallback polling immediately on 403 and resumes when manual refresh succeeds or user resubscribes", async () => {
+    installMockDocument("visible");
+    let sseMode: "503" | "live" = "503";
+    let pollStatus: 403 | 200 = 403;
+
+    const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.includes("/events")) {
+        if (sseMode === "503") {
+          return new Response(JSON.stringify({ error: "service unavailable" }), { status: 503 });
+        }
+        const stream = createSseStreamResponse([
+          `event: snapshot\ndata: ${JSON.stringify(makeRawMetricsResponsePayload(48))}\n\n`,
+        ]);
+        openStreams.push(stream);
+        return stream.response;
+      }
+      if (pollStatus === 403) {
+        return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403 });
+      }
+      return new Response(JSON.stringify(makeRawMetricsResponsePayload(44)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    customApiHarness.overrides = {
+      fetchImpl: fetchSpy,
+      nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+      readPrimaryEnvId: () => ENV_PRIMARY,
+      readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+      createDpopProof: async ({ accessToken }) => `proof:${accessToken}`,
+    };
+
+    const states: SystemMetricsConnectionState[] = [];
+    const errors: string[] = [];
+    const snapshots: SystemMetricsPayload[] = [];
+
+    const unsubscribe = subscribeSystemMetrics({
+      environmentId: ENV_RELAY,
+      onSnapshot: (payload) => snapshots.push(payload),
+      onStateChange: (state) => states.push(state),
+      onError: (message) => errors.push(message),
+    });
+    unsubscribers.push(unsubscribe);
+
+    await flushMicrotasks();
+
+    // SSE 503 falls back to polling; first poll gets 403 and immediately stops polling & retry timers.
+    expect(states).toEqual(["polling", "paused"]);
+    expect(errors).toEqual(["当前连接鉴权已失效，请重新连接后再试。"]);
+    const callsAfter403 = fetchSpy.mock.calls.length;
+    expect(callsAfter403).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(fetchSpy).toHaveBeenCalledTimes(callsAfter403);
+
+    // User triggers manual refresh once reconnected -> succeeds and automatically resumes SSE subscription.
+    sseMode = "live";
+    pollStatus = 200;
+    const refreshResult = await fetchSystemMetrics({
+      environmentId: ENV_RELAY,
+      forceRefresh: true,
+    });
+    expect(refreshResult.ok).toBe(true);
+    await flushMicrotasks();
+
+    expect(states.at(-1)).toBe("live");
+    expect(snapshots.at(-1)?.snapshot.cpu.usagePercent).toBe(48);
+
+    // Unsubscribing and resubscribing also works cleanly after an auth failure.
+    unsubscribe();
+    const resubSnapshots: SystemMetricsPayload[] = [];
+    unsubscribers.push(
+      subscribeSystemMetrics({
+        environmentId: ENV_RELAY,
+        onSnapshot: (payload) => resubSnapshots.push(payload),
+      }),
+    );
+    await flushMicrotasks();
+    expect(resubSnapshots).toHaveLength(1);
+    expect(resubSnapshots[0]?.snapshot.cpu.usagePercent).toBe(48);
   });
 });

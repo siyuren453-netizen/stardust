@@ -16,7 +16,7 @@ const native = vi.hoisted(() => {
     image: { isEmpty: vi.fn(() => false) },
     createFromDataURL: vi.fn(),
     webContents: { send: vi.fn() },
-    listeners: new Map<string, () => void>(),
+    listeners: new Map<string, (...args: readonly unknown[]) => void>(),
     activeBlockers,
     powerSaveStart: vi.fn((_type: string) => {
       const id = nextBlockerId++;
@@ -32,7 +32,8 @@ const native = vi.hoisted(() => {
 vi.mock("electron", () => ({
   app: {
     setBadgeCount: native.setBadgeCount,
-    on: (event: string, listener: () => void) => native.listeners.set(event, listener),
+    on: (event: string, listener: (...args: readonly unknown[]) => void) =>
+      native.listeners.set(event, listener),
     removeListener: (event: string) => native.listeners.delete(event),
   },
   BrowserWindow: {
@@ -95,8 +96,15 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
         expect(native.webContents.send).toHaveBeenCalledTimes(2);
         native.getFocusedWindow.mockReturnValue(null);
         yield* Effect.promise(() => Promise.resolve(handler(event, badge)));
-        native.listeners.get("before-quit")!();
+        expect(native.listeners.has("before-quit")).toBe(false);
+        native.listeners.get("will-quit")!({ defaultPrevented: true });
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(2);
+        const badgeCallsBeforeQuit = native.setBadgeCount.mock.calls.length;
+        native.listeners.get("will-quit")!({ defaultPrevented: false });
         expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+        expect(native.setBadgeCount).toHaveBeenCalledTimes(badgeCallsBeforeQuit + 1);
+        native.listeners.get("will-quit")!({ defaultPrevented: false });
+        expect(native.setBadgeCount).toHaveBeenCalledTimes(badgeCallsBeforeQuit + 1);
       }),
     ).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -118,6 +126,104 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
     expect(native.listeners.size).toBe(0);
     expect(handlers.size).toBe(0);
   }),
+);
+
+it.effect(
+  "keeps Windows badge, taskbar progress, and powerSaveBlocker alive on cancelled quit and clears idempotently on will-quit or scope disposal",
+  () =>
+    Effect.gen(function* () {
+      const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+      const ipcLayer = DesktopIpc.layerTest({
+        handle: (channel, handler) => {
+          handlers.set(channel, handler);
+        },
+        removeHandler: (channel) => {
+          handlers.delete(channel);
+        },
+        on: vi.fn(),
+        removeAllListeners: vi.fn(),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installNotificationBadge();
+          const handler = handlers.get("desktop:set-notification-badge")!;
+          const event = { sender: { id: 1 } };
+
+          expect(native.listeners.has("before-quit")).toBe(false);
+          expect(native.listeners.has("will-quit")).toBe(true);
+
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler(event, { count: 2, image: badge.image, activeTasks: 2, progress: 0.4 }),
+            ),
+          );
+          expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+            native.image,
+            "2 threads with new notifications",
+          );
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(1, { mode: "paused" });
+          expect(native.activeBlockers.size).toBe(1);
+
+          // Prevented quit must not wipe badge, taskbar progress, or powerSaveBlocker.
+          native.listeners.get("will-quit")!({ defaultPrevented: true });
+          expect(native.activeBlockers.size).toBe(1);
+          expect(native.powerSaveStop).not.toHaveBeenCalled();
+          expect(native.webContents.send).not.toHaveBeenCalled();
+
+          // Focusing after a cancelled quit still sees the preserved activeTasks/progress state.
+          native.getFocusedWindow.mockReturnValue({});
+          native.listeners.get("browser-window-focus")!();
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(0.4, { mode: "normal" });
+          expect(native.activeBlockers.size).toBe(1);
+
+          // Genuine will-quit clears taskbar/badge and releases powerSaveBlocker once.
+          native.setOverlayIcon.mockClear();
+          native.setProgressBar.mockClear();
+          native.webContents.send.mockClear();
+          native.listeners.get("will-quit")!({ defaultPrevented: false });
+          expect(native.setOverlayIcon).toHaveBeenLastCalledWith(null, "");
+          expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+          expect(native.activeBlockers.size).toBe(0);
+          expect(native.powerSaveStop).toHaveBeenCalledTimes(1);
+          const overlayCalls = native.setOverlayIcon.mock.calls.length;
+          const progressCalls = native.setProgressBar.mock.calls.length;
+          const sendCalls = native.webContents.send.mock.calls.length;
+
+          // Repeated will-quit and late IPC updates after will-quit are no-ops.
+          native.listeners.get("will-quit")!({ defaultPrevented: false });
+          yield* Effect.promise(() =>
+            Promise.resolve(handler(event, { count: 1, image: badge.image, activeTasks: 1 })),
+          );
+          expect(native.setOverlayIcon).toHaveBeenCalledTimes(overlayCalls);
+          expect(native.setProgressBar).toHaveBeenCalledTimes(progressCalls);
+          expect(native.webContents.send).toHaveBeenCalledTimes(sendCalls);
+          expect(native.activeBlockers.size).toBe(0);
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide([ElectronApp.layer, ipcLayer]),
+      );
+
+      // Scope disposal without will-quit also clears and releases powerSaveBlocker cleanly.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installNotificationBadge();
+          const handler = handlers.get("desktop:set-notification-badge")!;
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              handler({ sender: { id: 1 } }, { count: 0, image: null, activeTasks: 1 }),
+            ),
+          );
+          expect(native.activeBlockers.size).toBe(1);
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide([ElectronApp.layer, ipcLayer]),
+      );
+      expect(native.activeBlockers.size).toBe(0);
+      expect(native.setProgressBar).toHaveBeenLastCalledWith(-1);
+    }),
 );
 
 it.effect(

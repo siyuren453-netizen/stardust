@@ -4,27 +4,163 @@ import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Sheet } from "../components/ui/Sheet";
+import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { usePreparedConnection } from "../state/session";
-import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
+import {
+  resolveCustomServerConnectionFromPrepared,
+  type CustomServerConnection,
+} from "./customHttp";
 import {
   fetchMobileSwarmBoards,
   formatSwarmMemberPhaseLabel,
   isMobileSwarmBoardActive,
   selectRelevantSwarmBoard,
+  type FetchMobileSwarmBoardsResult,
   type MobileSwarmBoardSummary,
 } from "./threadSwarm";
 
-const SWARM_IDLE_POLL_MS = 10_000;
-const SWARM_OPEN_POLL_MS = 4_000;
+export const SWARM_IDLE_POLL_MS = 10_000;
+export const SWARM_OPEN_POLL_MS = 4_000;
 const SWARM_MESSAGE_COLLAPSED_LINES = 4;
 const SWARM_LONG_MESSAGE_CHAR_THRESHOLD = 96;
 const SWARM_COPIED_FEEDBACK_MS = 1_800;
+
+export function shouldPollThreadSwarm(input: {
+  readonly enabled: boolean;
+  readonly active?: boolean | undefined;
+  readonly appActive: boolean;
+  readonly hasConnection: boolean;
+}): boolean {
+  return input.enabled && input.active !== false && input.appActive && input.hasConnection;
+}
+
+export function resolveThreadSwarmPollIntervalMs(sheetOpen: boolean): number {
+  return sheetOpen ? SWARM_OPEN_POLL_MS : SWARM_IDLE_POLL_MS;
+}
+
+export interface ThreadSwarmPollTarget {
+  readonly connection: CustomServerConnection;
+  readonly connectionKey: string;
+  readonly sheetOpen: boolean;
+}
+
+export interface ThreadSwarmPollerDeps {
+  readonly fetchBoards: (input: {
+    readonly connection: CustomServerConnection;
+    readonly limit: number;
+    readonly boardTail: number;
+    readonly activeOnly: boolean;
+    readonly signal: AbortSignal;
+  }) => Promise<FetchMobileSwarmBoardsResult>;
+  readonly onBoards: (payload: {
+    readonly connectionKey: string;
+    readonly boards: ReadonlyArray<MobileSwarmBoardSummary>;
+  }) => void;
+}
+
+export interface ThreadSwarmPoller {
+  readonly start: (target: ThreadSwarmPollTarget) => void;
+  readonly refresh: () => Promise<void>;
+  readonly stop: () => void;
+  readonly dispose: () => void;
+  readonly isRunning: () => boolean;
+}
+
+export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwarmPoller {
+  let disposed = false;
+  let running = false;
+  let requestSeq = 0;
+  let currentTarget: ThreadSwarmPollTarget | null = null;
+  let activeController: AbortController | null = null;
+  let timerId: ReturnType<typeof setInterval> | null = null;
+
+  const clearTimer = () => {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  };
+
+  const abortInFlight = () => {
+    requestSeq += 1;
+    activeController?.abort();
+    activeController = null;
+  };
+
+  const refresh = (): Promise<void> => {
+    if (disposed || !running || currentTarget === null) {
+      return Promise.resolve();
+    }
+    const target = currentTarget;
+    abortInFlight();
+    const seq = requestSeq + 1;
+    requestSeq = seq;
+    const controller = new AbortController();
+    activeController = controller;
+    return deps
+      .fetchBoards({
+        connection: target.connection,
+        limit: target.sheetOpen ? 12 : 8,
+        boardTail: 25,
+        activeOnly: !target.sheetOpen,
+        signal: controller.signal,
+      })
+      .then(
+        (result) => {
+          if (disposed || !running || seq !== requestSeq || controller.signal.aborted) {
+            return;
+          }
+          if (activeController === controller) {
+            activeController = null;
+          }
+          if (result.ok) {
+            deps.onBoards({ connectionKey: target.connectionKey, boards: result.boards });
+          }
+        },
+        () => {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        },
+      );
+  };
+
+  const stop = () => {
+    running = false;
+    currentTarget = null;
+    clearTimer();
+    abortInFlight();
+  };
+
+  return {
+    start: (target) => {
+      if (disposed) {
+        return;
+      }
+      clearTimer();
+      abortInFlight();
+      currentTarget = target;
+      running = true;
+      void refresh();
+      timerId = setInterval(() => {
+        void refresh();
+      }, resolveThreadSwarmPollIntervalMs(target.sheetOpen));
+    },
+    refresh,
+    stop,
+    dispose: () => {
+      disposed = true;
+      stop();
+    },
+    isRunning: () => running && timerId !== null,
+  };
+}
 
 function isLongSwarmMessage(text: string): boolean {
   const trimmed = text.trim();
@@ -44,6 +180,7 @@ export interface ThreadSwarmPillProps {
   readonly threadId: string;
   readonly appearance: MobileThemeAppearance;
   readonly enabled: boolean;
+  readonly active?: boolean | undefined;
 }
 
 export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
@@ -56,8 +193,8 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const bearerToken = connection?.bearerToken ?? null;
   const authorizationHeader = connection?.authorizationHeader ?? null;
   const [sheetOpen, setSheetOpen] = useState(false);
-  const manualRefreshRef = useRef<(() => void) | null>(null);
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const pollerRef = useRef<ThreadSwarmPoller | null>(null);
+  const appActive = useAppActive();
   const [payload, setPayload] = useState<{
     readonly connectionKey: string;
     readonly boards: ReadonlyArray<MobileSwarmBoardSummary>;
@@ -71,13 +208,15 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary copied feedback timer on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary copied feedback timer and disposes the Swarm poller on unmount
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current !== null) {
         clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
       }
+      pollerRef.current?.dispose();
+      pollerRef.current = null;
     };
   }, []);
 
@@ -115,53 +254,31 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
 
   const connectionKey =
     httpBaseUrl !== null ? `${httpBaseUrl}\0${authorizationHeader ?? bearerToken ?? ""}` : null;
+  const shouldPoll = shouldPollThreadSwarm({
+    enabled: props.enabled,
+    active: props.active,
+    appActive,
+    hasConnection: connection !== null && connectionKey !== null,
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState so Swarm polling pauses when the app moves to the background
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's Swarm board endpoint while this thread is active and aborts requests on pause or unmount
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, []);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's Swarm board endpoint while this thread is active and aborts requests on cleanup
-  useEffect(() => {
-    if (!props.enabled || !appActive || connection === null || connectionKey === null) {
+    if (!shouldPoll || connection === null || connectionKey === null) {
+      pollerRef.current?.stop();
       return;
     }
-    let disposed = false;
-    let activeController: AbortController | null = null;
-
-    const loadBoards = () => {
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-      void fetchMobileSwarmBoards({
-        connection,
-        limit: sheetOpen ? 12 : 8,
-        boardTail: 25,
-        activeOnly: !sheetOpen,
-        signal: controller.signal,
-      }).then((result) => {
-        if (disposed || controller.signal.aborted) return;
-        if (result.ok) {
-          setPayload({ connectionKey, boards: result.boards });
-        }
+    if (pollerRef.current === null) {
+      pollerRef.current = createThreadSwarmPoller({
+        fetchBoards: fetchMobileSwarmBoards,
+        onBoards: setPayload,
       });
-    };
-
-    loadBoards();
-    manualRefreshRef.current = loadBoards;
-    const timer = setInterval(loadBoards, sheetOpen ? SWARM_OPEN_POLL_MS : SWARM_IDLE_POLL_MS);
+    }
+    const poller = pollerRef.current;
+    poller.start({ connection, connectionKey, sheetOpen });
     return () => {
-      disposed = true;
-      manualRefreshRef.current = null;
-      clearInterval(timer);
-      activeController?.abort();
+      poller.stop();
     };
-  }, [appActive, connection, connectionKey, props.enabled, sheetOpen]);
+  }, [connection, connectionKey, sheetOpen, shouldPoll]);
 
   const boards =
     payload !== null && connectionKey !== null && payload.connectionKey === connectionKey
@@ -312,7 +429,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
                   accessibilityLabel="刷新 Swarm 看板"
                   onPress={() => {
                     void Haptics.selectionAsync();
-                    manualRefreshRef.current?.();
+                    void pollerRef.current?.refresh();
                   }}
                   hitSlop={6}
                   className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"

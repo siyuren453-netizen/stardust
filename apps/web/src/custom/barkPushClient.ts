@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../state/environments";
 import { fetchWebCustomApi } from "./customHttpClient";
 import { barkPushText } from "./i18n/barkPushText";
 
@@ -29,6 +30,18 @@ export interface BarkPushTestResult {
   readonly message: string;
 }
 
+interface BarkPushEnvSlot {
+  readonly key: string;
+  readonly environmentId: EnvironmentId | null;
+  state: BarkPushStoreState;
+  readonly listeners: Set<() => void>;
+  inFlight: { readonly promise: Promise<BarkPushConfigResult>; readonly revision: number } | null;
+  loadedSuccess: boolean;
+  revision: number;
+}
+
+const DEFAULT_ENVIRONMENT_KEY = "__default__";
+
 const EMPTY_CONFIG: BarkPushConfigSnapshot = Object.freeze({
   enabled: false,
   configured: false,
@@ -37,42 +50,86 @@ const EMPTY_CONFIG: BarkPushConfigSnapshot = Object.freeze({
   updatedAt: "",
 });
 
-let storeState: BarkPushStoreState = Object.freeze({
+const INITIAL_STORE_STATE: BarkPushStoreState = Object.freeze({
   loading: false,
   loaded: false,
   loadError: null,
   config: EMPTY_CONFIG,
 });
-const storeListeners = new Set<() => void>();
-let initialLoadStarted = false;
 
-function updateStoreState(patch: Partial<BarkPushStoreState>): void {
-  storeState = Object.freeze({
-    ...storeState,
-    ...patch,
-  });
-  for (const listener of storeListeners) {
+const envSlots = new Map<string, BarkPushEnvSlot>();
+
+function resolveEnvironmentTarget(environmentId?: EnvironmentId | null): {
+  readonly key: string;
+  readonly environmentId: EnvironmentId | null;
+} {
+  const resolvedId = environmentId ?? readPrimaryEnvironmentId();
+  return {
+    key: resolvedId ?? DEFAULT_ENVIRONMENT_KEY,
+    environmentId: resolvedId,
+  };
+}
+
+function getOrCreateSlot(key: string, environmentId: EnvironmentId | null): BarkPushEnvSlot {
+  const existing = envSlots.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created: BarkPushEnvSlot = {
+    key,
+    environmentId,
+    state: INITIAL_STORE_STATE,
+    listeners: new Set(),
+    inFlight: null,
+    loadedSuccess: false,
+    revision: 0,
+  };
+  envSlots.set(key, created);
+  return created;
+}
+
+function notifySlotListeners(slot: BarkPushEnvSlot): void {
+  for (const listener of slot.listeners) {
     listener();
   }
 }
 
-function getStoreSnapshot(): BarkPushStoreState {
-  return storeState;
+function updateSlotState(slot: BarkPushEnvSlot, patch: Partial<BarkPushStoreState>): void {
+  slot.state = Object.freeze({
+    ...slot.state,
+    ...patch,
+  });
+  notifySlotListeners(slot);
 }
 
-function subscribeStore(listener: () => void): () => void {
-  storeListeners.add(listener);
-  if (!initialLoadStarted) {
-    initialLoadStarted = true;
-    void refreshBarkPushConfig();
+function getStoreSnapshotByKey(key: string): BarkPushStoreState {
+  return envSlots.get(key)?.state ?? INITIAL_STORE_STATE;
+}
+
+function subscribeStoreForTarget(
+  key: string,
+  environmentId: EnvironmentId | null,
+  listener: () => void,
+): () => void {
+  const slot = getOrCreateSlot(key, environmentId);
+  slot.listeners.add(listener);
+  if (!slot.inFlight && !slot.loadedSuccess) {
+    void refreshBarkPushConfig(environmentId);
   }
   return () => {
-    storeListeners.delete(listener);
+    slot.listeners.delete(listener);
   };
 }
 
-export function useBarkPushConfigState(): BarkPushStoreState {
-  return useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSnapshot);
+export function useBarkPushConfigState(environmentId?: EnvironmentId | null): BarkPushStoreState {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const resolvedEnvironmentId = environmentId ?? primaryEnvironmentId;
+  const envKey = resolvedEnvironmentId ?? DEFAULT_ENVIRONMENT_KEY;
+  return useSyncExternalStore(
+    (listener) => subscribeStoreForTarget(envKey, resolvedEnvironmentId, listener),
+    () => getStoreSnapshotByKey(envKey),
+    () => getStoreSnapshotByKey(envKey),
+  );
 }
 
 function readErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
@@ -125,26 +182,53 @@ async function fetchBarkPushConfig(
   }
 }
 
-async function refreshBarkPushConfig(
+export function refreshBarkPushConfig(
   environmentId?: EnvironmentId | null,
 ): Promise<BarkPushConfigResult> {
-  updateStoreState({ loading: true, loadError: null });
-  const result = await fetchBarkPushConfig(environmentId);
-  if (result.ok) {
-    updateStoreState({
-      loading: false,
-      loaded: true,
-      loadError: null,
-      config: result.config,
-    });
-  } else {
-    updateStoreState({
-      loading: false,
-      loaded: true,
-      loadError: result.message,
-    });
+  const target = resolveEnvironmentTarget(environmentId);
+  const slot = getOrCreateSlot(target.key, target.environmentId);
+  if (slot.inFlight) {
+    return slot.inFlight.promise;
   }
-  return result;
+
+  slot.revision += 1;
+  const requestRevision = slot.revision;
+  slot.state = Object.freeze({
+    ...slot.state,
+    loading: true,
+    loadError: null,
+  });
+
+  const promise = (async (): Promise<BarkPushConfigResult> => {
+    const result = await fetchBarkPushConfig(target.environmentId);
+    if (slot.inFlight?.revision === requestRevision) {
+      slot.inFlight = null;
+    }
+    if (slot.revision !== requestRevision) {
+      return result;
+    }
+    if (result.ok) {
+      slot.loadedSuccess = true;
+      updateSlotState(slot, {
+        loading: false,
+        loaded: true,
+        loadError: null,
+        config: result.config,
+      });
+    } else {
+      slot.loadedSuccess = false;
+      updateSlotState(slot, {
+        loading: false,
+        loaded: true,
+        loadError: result.message,
+      });
+    }
+    return result;
+  })();
+
+  slot.inFlight = { promise, revision: requestRevision };
+  notifySlotListeners(slot);
+  return promise;
 }
 
 export async function saveBarkPushConfig(
@@ -154,10 +238,11 @@ export async function saveBarkPushConfig(
   },
   environmentId?: EnvironmentId | null,
 ): Promise<BarkPushConfigResult> {
+  const target = resolveEnvironmentTarget(environmentId);
   try {
     const response = await fetchWebCustomApi("/api/custom/bark-push/config", {
       method: "POST",
-      environmentId,
+      environmentId: target.environmentId,
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -178,7 +263,11 @@ export async function saveBarkPushConfig(
       };
     }
     const config = parseConfigPayload(payload);
-    updateStoreState({
+    const slot = getOrCreateSlot(target.key, target.environmentId);
+    slot.revision += 1;
+    slot.inFlight = null;
+    slot.loadedSuccess = true;
+    updateSlotState(slot, {
       loading: false,
       loaded: true,
       loadError: null,
@@ -238,4 +327,23 @@ export async function sendTestBarkPush(
       message: barkPushText("Failed to send test notification. Check your network connection."),
     };
   }
+}
+
+export function __subscribeBarkPushConfigForTests(
+  environmentId: EnvironmentId | null | undefined,
+  listener: () => void,
+): () => void {
+  const target = resolveEnvironmentTarget(environmentId);
+  return subscribeStoreForTarget(target.key, target.environmentId, listener);
+}
+
+export function __getBarkPushSnapshotForTests(
+  environmentId?: EnvironmentId | null,
+): BarkPushStoreState {
+  const target = resolveEnvironmentTarget(environmentId);
+  return getStoreSnapshotByKey(target.key);
+}
+
+export function __resetBarkPushClientForTests(): void {
+  envSlots.clear();
 }

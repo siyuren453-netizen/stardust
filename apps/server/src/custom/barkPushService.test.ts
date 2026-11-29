@@ -456,6 +456,52 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
             }),
           ),
         );
+
+        // 6) Clash/Surge TUN Fake-IP (198.18.0.0/15) DNS resolution is allowed.
+        const fakeIpFetch = vi.fn(
+          async () =>
+            new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          const result = yield* service.sendTest;
+          expect(result).toEqual({ ok: true, statusCode: 200 });
+          expect(fakeIpFetch).toHaveBeenCalledTimes(1);
+        }).pipe(
+          Effect.provide(
+            layerWithOptions({
+              stateDir,
+              fetchImpl: fakeIpFetch,
+              dnsLookup: async () => [{ address: "198.18.0.42", family: 4 }],
+            }),
+          ),
+        );
+
+        // 7) Redirect errors and 3xx responses fail immediately without retry.
+        const redirectThrowFetch = vi.fn(async () => {
+          throw new TypeError("fetch failed", { cause: new TypeError("unexpected redirect") });
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          const result = yield* service.sendTest;
+          expect(result.ok).toBe(false);
+          expect(result.statusCode).toBeNull();
+          expect(result.error).toContain("重定向");
+          expect(redirectThrowFetch).toHaveBeenCalledTimes(1);
+        }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: redirectThrowFetch })));
+
+        const redirectStatusFetch = vi.fn(
+          async () =>
+            new Response(null, { status: 302, headers: { location: "http://127.0.0.1/secret" } }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          const result = yield* service.sendTest;
+          expect(result.ok).toBe(false);
+          expect(result.statusCode).toBe(302);
+          expect(result.error).toContain("重定向");
+          expect(redirectStatusFetch).toHaveBeenCalledTimes(1);
+        }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: redirectStatusFetch })));
       }),
   );
 
@@ -689,6 +735,223 @@ describe("MilestoneHub Bark Push dispatcher", () => {
             icon: DEFAULT_BARK_ICON_URL,
           });
           expect(sentPayloads.length).toBe(1);
+        }).pipe(Effect.provide(testLayer));
+      }),
+  );
+
+  it.effect(
+    "dispatches milestones concurrently without head-of-line blocking, bounds concurrency, enforces timeout, and survives defects",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const envId = EnvironmentId.make("env-conc");
+
+        const slowThread = ThreadId.make("thread-slow");
+        const timeoutThread = ThreadId.make("thread-timeout");
+        const crashThread = ThreadId.make("thread-crash");
+        const fastThreads = [1, 2, 3, 4].map((index) => ThreadId.make(`thread-fast-${index}`));
+        const gateThreads = [1, 2, 3, 4, 5, 6].map((index) =>
+          ThreadId.make(`thread-gate-${index}`),
+        );
+        const afterCrashThread = ThreadId.make("thread-after-crash");
+
+        let resolveSlowStarted: () => void = () => {};
+        const slowStarted = new Promise<void>((resolve) => {
+          resolveSlowStarted = resolve;
+        });
+        let releaseSlow: () => void = () => {};
+        const slowGate = new Promise<void>((resolve) => {
+          releaseSlow = resolve;
+        });
+        let slowFinished = false;
+
+        const fastCompleted = new Set<string>();
+        let resolveAllFastDone: () => void = () => {};
+        const allFastDone = new Promise<void>((resolve) => {
+          resolveAllFastDone = resolve;
+        });
+
+        let timeoutAttempts = 0;
+        let resolveTimeoutExhausted: () => void = () => {};
+        const timeoutExhausted = new Promise<void>((resolve) => {
+          resolveTimeoutExhausted = resolve;
+        });
+
+        let gateInFlight = 0;
+        let maxGateInFlight = 0;
+        let gateStartedCount = 0;
+        let gateCompletedCount = 0;
+        let releaseAllGates = false;
+        const gateReleases: Array<() => void> = [];
+        let resolveFourInFlight: () => void = () => {};
+        const fourInFlight = new Promise<void>((resolve) => {
+          resolveFourInFlight = resolve;
+        });
+        let resolveFiveStarted: () => void = () => {};
+        const fiveStarted = new Promise<void>((resolve) => {
+          resolveFiveStarted = resolve;
+        });
+        let resolveAllGatesDone: () => void = () => {};
+        const allGatesDone = new Promise<void>((resolve) => {
+          resolveAllGatesDone = resolve;
+        });
+
+        let resolveAfterCrash: () => void = () => {};
+        const afterCrashDone = new Promise<void>((resolve) => {
+          resolveAfterCrash = resolve;
+        });
+
+        const fetchMock: typeof fetch = vi.fn(async (_input, init) => {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { readonly body?: string };
+          const label = parsed.body ?? "";
+
+          if (label === "slow") {
+            resolveSlowStarted();
+            await slowGate;
+            slowFinished = true;
+            return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+          }
+
+          if (label === "timeout") {
+            timeoutAttempts += 1;
+            return await new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => {
+                if (timeoutAttempts >= 2) {
+                  resolveTimeoutExhausted();
+                }
+                reject(
+                  new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+                );
+              });
+            });
+          }
+
+          if (label.startsWith("fast-")) {
+            fastCompleted.add(label);
+            if (fastCompleted.size === fastThreads.length) {
+              resolveAllFastDone();
+            }
+            return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+          }
+
+          if (label.startsWith("gate-")) {
+            gateInFlight += 1;
+            gateStartedCount += 1;
+            maxGateInFlight = Math.max(maxGateInFlight, gateInFlight);
+            if (gateStartedCount === 4) {
+              resolveFourInFlight();
+            }
+            if (gateStartedCount === 5) {
+              resolveFiveStarted();
+            }
+            if (!releaseAllGates) {
+              await new Promise<void>((resolve) => {
+                gateReleases.push(resolve);
+              });
+            }
+            gateInFlight -= 1;
+            gateCompletedCount += 1;
+            if (gateCompletedCount === gateThreads.length) {
+              resolveAllGatesDone();
+            }
+            return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+          }
+
+          if (label === "after-crash") {
+            resolveAfterCrash();
+          }
+          return new Response(JSON.stringify({ code: 200, message: "success" }), { status: 200 });
+        });
+
+        const titleByThread = new Map<string, string>([
+          [slowThread, "slow"],
+          [timeoutThread, "timeout"],
+          [afterCrashThread, "after-crash"],
+          ...fastThreads.map((id, index) => [id, `fast-${index + 1}`] as const),
+          ...gateThreads.map((id, index) => [id, `gate-${index + 1}`] as const),
+        ]);
+
+        const baseDeps = Layer.mergeAll(
+          MilestoneHub.layer,
+          layerWithOptions({ stateDir, fetchImpl: fetchMock, timeoutMs: 60 }),
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(envId),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: (threadId) => {
+              if (threadId === crashThread) {
+                return Effect.die(new Error("simulated projection defect"));
+              }
+              return Effect.succeed({
+                id: threadId,
+                title: titleByThread.get(threadId) ?? threadId,
+              } as never);
+            },
+          }),
+        );
+        const testLayer = layerMilestoneDispatcher.pipe(Layer.provideMerge(baseDeps));
+
+        const publishCompleted = (
+          hub: MilestoneHub.MilestoneHub["Service"],
+          id: string,
+          threadId: ThreadId,
+        ) =>
+          hub.publish({
+            id: MilestoneId.make(id),
+            occurredAt: "2026-11-30T04:00:00.000Z",
+            projectId: null,
+            threadId,
+            parentThreadId: null,
+            actor: { type: "agent" },
+            isSubagentChild: false,
+            type: "thread.run_settled",
+            runId: RunId.make(`run-${id}`),
+            outcome: "completed",
+          });
+
+        yield* Effect.gen(function* () {
+          const bark = yield* BarkPushService;
+          const hub = yield* MilestoneHub.MilestoneHub;
+          yield* bark.saveConfig({
+            enabled: true,
+            serverUrl: "https://api.day.app/ConcurrentKey1",
+          });
+
+          // 1) A stalled request must not block subsequent pushes (even > concurrency slots).
+          yield* publishCompleted(hub, "m-slow", slowThread);
+          yield* Effect.promise(() => slowStarted);
+          for (const [index, threadId] of fastThreads.entries()) {
+            yield* publishCompleted(hub, `m-fast-${index + 1}`, threadId);
+          }
+          yield* Effect.promise(() => allFastDone);
+          expect(slowFinished).toBe(false);
+          releaseSlow();
+
+          // 2) Hung requests time out cleanly via AbortSignal.timeout and free their slots.
+          yield* publishCompleted(hub, "m-timeout", timeoutThread);
+          yield* Effect.promise(() => timeoutExhausted);
+          expect(timeoutAttempts).toBe(2);
+
+          // 3) Bounded concurrency ceiling stays at 4 across 6 simultaneous notifications.
+          for (const [index, threadId] of gateThreads.entries()) {
+            yield* publishCompleted(hub, `m-gate-${index + 1}`, threadId);
+          }
+          yield* Effect.promise(() => fourInFlight);
+          expect(maxGateInFlight).toBe(4);
+          gateReleases.shift()?.();
+          yield* Effect.promise(() => fiveStarted);
+          expect(maxGateInFlight).toBe(4);
+          releaseAllGates = true;
+          while (gateReleases.length > 0) {
+            gateReleases.shift()?.();
+          }
+          yield* Effect.promise(() => allGatesDone);
+          expect(maxGateInFlight).toBe(4);
+
+          // 4) A defect in one event handler is isolated and does not terminate the stream.
+          yield* publishCompleted(hub, "m-crash", crashThread);
+          yield* publishCompleted(hub, "m-after-crash", afterCrashThread);
+          yield* Effect.promise(() => afterCrashDone);
         }).pipe(Effect.provide(testLayer));
       }),
   );

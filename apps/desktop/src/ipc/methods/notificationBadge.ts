@@ -63,9 +63,11 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
     const ipc = yield* DesktopIpc.DesktopIpc;
     const app = yield* ElectronApp.ElectronApp;
     const platform = yield* HostProcess.Platform;
+    const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     const taskbarController = createWindowsTaskbarController();
     let lastActiveTasks = 0;
     let lastProgress: number | null = null;
+    let disposed = false;
     const clear = (clearTasks = false) => {
       if (clearTasks) {
         lastActiveTasks = 0;
@@ -82,12 +84,26 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
         taskbarController,
       );
       if (clearTasks && platform === "win32") {
-        taskbarController.clear(Electron.BrowserWindow.getAllWindows());
-        sharedWindowsPowerSaveBlocker.setActiveTaskCount(0);
+        try {
+          taskbarController.clear(Electron.BrowserWindow.getAllWindows());
+        } catch (error) {
+          runSync(Effect.logWarning("Could not clear Windows taskbar state", error));
+        } finally {
+          sharedWindowsPowerSaveBlocker.setActiveTaskCount(0);
+        }
       }
-      for (const window of Electron.BrowserWindow.getAllWindows()) {
-        if (!window.isDestroyed()) window.webContents.send(SET_NOTIFICATION_BADGE_CHANNEL);
+      try {
+        for (const window of Electron.BrowserWindow.getAllWindows()) {
+          if (!window.isDestroyed()) window.webContents.send(SET_NOTIFICATION_BADGE_CHANNEL);
+        }
+      } catch (error) {
+        runSync(Effect.logWarning("Could not notify windows of cleared badge", error));
       }
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      clear(true);
     };
     yield* ipc.handle(
       DesktopIpc.makeIpcMethod({
@@ -96,6 +112,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
         result: Schema.Void,
         handler: (badge) =>
           Effect.sync(() => {
+            if (disposed) return;
             if (badge === null) {
               clear(true);
               return;
@@ -126,8 +143,15 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
           }),
       }),
     );
-    yield* app.on("browser-window-focus", () => clear(false));
-    yield* app.on("before-quit", () => clear(true));
-    yield* Effect.addFinalizer(() => Effect.sync(() => clear(true)));
+    yield* app.on("browser-window-focus", () => {
+      if (disposed) return;
+      clear(false);
+    });
+    // Wait for will-quit or scope shutdown; before-quit can be prevented by unsaved-draft prompts.
+    yield* app.on("will-quit", (event?: Electron.Event) => {
+      if (event?.defaultPrevented) return;
+      dispose();
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(dispose));
   },
 );

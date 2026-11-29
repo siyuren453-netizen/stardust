@@ -80,4 +80,70 @@ describe("AgentActivity", () => {
     expect(expandedLeading).not.toContain('"children":"2"');
     expect(expandedLeading).toContain('"children":"Out of date"');
   });
+
+  it("defaults deep links to the Glimmer scheme and honors a valid urlScheme override", () => {
+    const baseEnvironment = {
+      colorScheme: "dark",
+      isLuminanceReduced: false,
+      isLiquidGlassAvailable: false,
+      isStale: false,
+      widgetRenderingMode: "fullColor",
+    };
+
+    const defaultLayout = render(
+      {
+        title: "微光",
+        subtitle: "",
+        activeCount: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({})],
+      },
+      baseEnvironment,
+    );
+    const defaultBanner = JSON.stringify(defaultLayout.banner);
+    expect(defaultBanner).toContain("glimmer://threads/env-1/thread-1");
+    expect(defaultBanner).not.toContain("t3code://");
+
+    const customSchemeLayout = render(
+      {
+        urlScheme: " T3Code-Dev ",
+        title: "T3 Code Dev",
+        subtitle: "",
+        activeCount: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({})],
+      },
+      baseEnvironment,
+    );
+    expect(JSON.stringify(customSchemeLayout.banner)).toContain(
+      "t3code-dev://threads/env-1/thread-1",
+    );
+
+    const invalidSchemeLayout = render(
+      {
+        urlScheme: "javascript:alert(1)",
+        title: "微光",
+        subtitle: "",
+        activeCount: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({})],
+      },
+      baseEnvironment,
+    );
+    expect(JSON.stringify(invalidSchemeLayout.banner)).toContain(
+      "glimmer://threads/env-1/thread-1",
+    );
+
+    const unsafePathLayout = render(
+      {
+        title: "微光",
+        subtitle: "",
+        activeCount: 1,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({ deepLink: "//evil.example/phish" })],
+      },
+      baseEnvironment,
+    );
+    expect(JSON.stringify(unsafePathLayout.banner)).not.toContain("evil.example");
+  });
 });

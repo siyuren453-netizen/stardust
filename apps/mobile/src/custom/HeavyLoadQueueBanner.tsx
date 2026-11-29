@@ -2,15 +2,19 @@ import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { useEffect, useState } from "react";
-import { AppState, Pressable, StyleSheet, useColorScheme, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, StyleSheet, useColorScheme, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { useThreadShell } from "../state/entities";
 import { usePreparedConnection } from "../state/session";
-import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
+import {
+  resolveCustomServerConnectionFromPrepared,
+  type CustomServerConnection,
+} from "./customHttp";
 import {
   EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   cancelMobileHeavyLoadQueueEntry,
@@ -19,12 +23,224 @@ import {
   formatMobileQueueElapsed,
   prioritizeMobileHeavyLoadQueueEntry,
   shouldPollMobileHeavyLoadQueue,
+  type FetchMobileHeavyLoadQueueResult,
   type MobileHeavyLoadQueueSnapshot,
 } from "./heavyLoadQueue";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load concurrency banner renders concise Chinese UI copy */
 
-const POLL_INTERVAL_MS = 1_500;
+export const HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS = 1_500;
+export const HEAVY_LOAD_QUEUE_CLOCK_INTERVAL_MS = 1_000;
+
+export function isHeavyLoadQueueBannerActive(input: {
+  readonly active?: boolean | undefined;
+  readonly isFocused: boolean;
+  readonly appActive: boolean;
+}): boolean {
+  return input.active !== false && input.isFocused && input.appActive;
+}
+
+export function shouldPollHeavyLoadQueueBanner(input: {
+  readonly threadStatus?: string | null | undefined;
+  readonly hasQueuedEntries: boolean;
+  readonly active?: boolean | undefined;
+  readonly isFocused: boolean;
+  readonly appActive: boolean;
+  readonly enabled?: boolean | undefined;
+}): boolean {
+  if (input.active === false) {
+    return false;
+  }
+  return shouldPollMobileHeavyLoadQueue({
+    threadStatus: input.threadStatus,
+    hasQueuedEntries: input.hasQueuedEntries,
+    appActive: input.appActive,
+    isFocused: input.isFocused,
+    enabled: input.enabled,
+  });
+}
+
+export function shouldTickHeavyLoadQueueClock(input: {
+  readonly queueEnabled: boolean;
+  readonly hasQueuedEntry: boolean;
+  readonly active?: boolean | undefined;
+  readonly isFocused: boolean;
+  readonly appActive: boolean;
+  readonly enabled?: boolean | undefined;
+}): boolean {
+  if (input.enabled === false || !input.queueEnabled || !input.hasQueuedEntry) {
+    return false;
+  }
+  return isHeavyLoadQueueBannerActive({
+    active: input.active,
+    isFocused: input.isFocused,
+    appActive: input.appActive,
+  });
+}
+
+export interface HeavyLoadQueuePollerDeps {
+  readonly fetchStatus: (input: {
+    readonly connection: CustomServerConnection;
+    readonly signal: AbortSignal;
+  }) => Promise<FetchMobileHeavyLoadQueueResult>;
+  readonly onSnapshot: (payload: {
+    readonly snapshot: MobileHeavyLoadQueueSnapshot;
+    readonly nowMs: number;
+  }) => void;
+  readonly intervalMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
+}
+
+export interface HeavyLoadQueuePoller {
+  readonly start: (connection: CustomServerConnection) => void;
+  readonly stop: () => void;
+  readonly dispose: () => void;
+  readonly isRunning: () => boolean;
+}
+
+export function createHeavyLoadQueuePoller(deps: HeavyLoadQueuePollerDeps): HeavyLoadQueuePoller {
+  const intervalMs = deps.intervalMs ?? HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS;
+  const now = deps.now ?? Date.now;
+  let disposed = false;
+  let running = false;
+  let requestSeq = 0;
+  let activeConnection: CustomServerConnection | null = null;
+  let activeController: AbortController | null = null;
+  let timerId: ReturnType<typeof setInterval> | null = null;
+
+  const clearTimer = () => {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  };
+
+  const abortInFlight = () => {
+    requestSeq += 1;
+    activeController?.abort();
+    activeController = null;
+  };
+
+  const loadStatus = () => {
+    if (disposed || !running || activeConnection === null) {
+      return;
+    }
+    abortInFlight();
+    const seq = requestSeq + 1;
+    requestSeq = seq;
+    const controller = new AbortController();
+    activeController = controller;
+    void deps
+      .fetchStatus({
+        connection: activeConnection,
+        signal: controller.signal,
+      })
+      .then(
+        (result) => {
+          if (disposed || !running || seq !== requestSeq || controller.signal.aborted) {
+            return;
+          }
+          if (activeController === controller) {
+            activeController = null;
+          }
+          if (result.ok) {
+            deps.onSnapshot({ snapshot: result.snapshot, nowMs: now() });
+          }
+        },
+        () => {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        },
+      );
+  };
+
+  const stop = () => {
+    running = false;
+    activeConnection = null;
+    clearTimer();
+    abortInFlight();
+  };
+
+  return {
+    start: (connection) => {
+      if (disposed) {
+        return;
+      }
+      clearTimer();
+      abortInFlight();
+      activeConnection = connection;
+      running = true;
+      loadStatus();
+      timerId = setInterval(loadStatus, intervalMs);
+    },
+    stop,
+    dispose: () => {
+      disposed = true;
+      stop();
+    },
+    isRunning: () => running && timerId !== null,
+  };
+}
+
+export interface HeavyLoadQueueClockControllerDeps {
+  readonly onTick: (nowMs: number) => void;
+  readonly intervalMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
+}
+
+export interface HeavyLoadQueueClockController {
+  readonly start: () => void;
+  readonly stop: () => void;
+  readonly dispose: () => void;
+  readonly isRunning: () => boolean;
+}
+
+export function createHeavyLoadQueueClockController(
+  deps: HeavyLoadQueueClockControllerDeps,
+): HeavyLoadQueueClockController {
+  const intervalMs = deps.intervalMs ?? HEAVY_LOAD_QUEUE_CLOCK_INTERVAL_MS;
+  const now = deps.now ?? Date.now;
+  let disposed = false;
+  let running = false;
+  let timerId: ReturnType<typeof setInterval> | null = null;
+
+  const clearTimer = () => {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  };
+
+  const stop = () => {
+    running = false;
+    clearTimer();
+  };
+
+  return {
+    start: () => {
+      if (disposed) {
+        return;
+      }
+      clearTimer();
+      running = true;
+      deps.onTick(now());
+      timerId = setInterval(() => {
+        if (disposed || !running) {
+          clearTimer();
+          return;
+        }
+        deps.onTick(now());
+      }, intervalMs);
+    },
+    stop,
+    dispose: () => {
+      disposed = true;
+      stop();
+    },
+    isRunning: () => running && timerId !== null,
+  };
+}
 
 export interface HeavyLoadQueueBannerProps {
   readonly environmentId: EnvironmentId;
@@ -32,10 +248,12 @@ export interface HeavyLoadQueueBannerProps {
   readonly threadStatus?: string | null | undefined;
   readonly appearance?: MobileThemeAppearance | undefined;
   readonly enabled?: boolean | undefined;
+  readonly active?: boolean | undefined;
 }
 
 export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
   const isFocused = useIsFocused();
+  const appActive = useAppActive();
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const isDark = (props.appearance ?? systemScheme) === "dark";
   const shell = useThreadShell({
@@ -45,80 +263,89 @@ export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
   const threadStatus =
     props.threadStatus ?? shell?.runtime?.status ?? shell?.latestRun?.status ?? null;
   const preparedOption = usePreparedConnection(props.environmentId);
-  const connection = resolveCustomServerConnectionFromPrepared(Option.getOrNull(preparedOption));
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const connection = useMemo(
+    () => resolveCustomServerConnectionFromPrepared(Option.getOrNull(preparedOption)),
+    [preparedOption],
+  );
   const [snapshot, setSnapshot] = useState<MobileHeavyLoadQueueSnapshot>(
     EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingAction, setPendingAction] = useState<"prioritize" | "cancel" | null>(null);
+  const pollerRef = useRef<HeavyLoadQueuePoller | null>(null);
+  const clockControllerRef = useRef<HeavyLoadQueueClockController | null>(null);
 
   const hasQueuedEntries = snapshot.queued.length > 0;
-  const shouldPoll = shouldPollMobileHeavyLoadQueue({
+  const shouldPoll = shouldPollHeavyLoadQueueBanner({
     threadStatus,
     hasQueuedEntries,
-    appActive,
+    active: props.active,
     isFocused,
+    appActive,
     enabled: props.enabled,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState so queue polling pauses when app moves to background
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes heavy-load queue polling and elapsed clock timers on unmount
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
-    });
     return () => {
-      subscription.remove();
+      pollerRef.current?.dispose();
+      pollerRef.current = null;
+      clockControllerRef.current?.dispose();
+      clockControllerRef.current = null;
     };
   }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server heavy-load queue endpoint only while active thread is starting/pending or queue is non-empty
   useEffect(() => {
     if (!shouldPoll || connection === null) {
+      pollerRef.current?.stop();
       return;
     }
-    let disposed = false;
-    let activeController: AbortController | null = null;
-
-    const loadStatus = () => {
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-      void fetchMobileHeavyLoadQueueStatus({
-        connection,
-        signal: controller.signal,
-      }).then((result) => {
-        if (disposed || controller.signal.aborted) return;
-        if (result.ok) {
-          setNowMs(Date.now());
-          setSnapshot(result.snapshot);
-        }
+    if (pollerRef.current === null) {
+      pollerRef.current = createHeavyLoadQueuePoller({
+        fetchStatus: fetchMobileHeavyLoadQueueStatus,
+        onSnapshot: ({ snapshot: nextSnapshot, nowMs: updatedAtMs }) => {
+          setNowMs(updatedAtMs);
+          setSnapshot(nextSnapshot);
+        },
       });
-    };
-
-    loadStatus();
-    const timer = setInterval(loadStatus, POLL_INTERVAL_MS);
+    }
+    const poller = pollerRef.current;
+    poller.start(connection);
     return () => {
-      disposed = true;
-      clearInterval(timer);
-      activeController?.abort();
+      poller.stop();
     };
   }, [connection, shouldPoll]);
 
   const queuedEntry = snapshot.enabled
     ? findMobileQueuedEntryForThread(snapshot, props.threadId)
     : null;
+  const shouldTickClock = shouldTickHeavyLoadQueueClock({
+    queueEnabled: snapshot.enabled,
+    hasQueuedEntry: queuedEntry !== null,
+    active: props.active,
+    isFocused,
+    appActive,
+    enabled: props.enabled,
+  });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks elapsed wait time once per second only while this thread is queued
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs elapsed wait time immediately on resume and ticks once per second only while active and queued
   useEffect(() => {
-    if (!snapshot.enabled || queuedEntry === null) return;
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1_000);
+    if (!shouldTickClock) {
+      clockControllerRef.current?.stop();
+      return;
+    }
+    if (clockControllerRef.current === null) {
+      clockControllerRef.current = createHeavyLoadQueueClockController({
+        onTick: setNowMs,
+      });
+    }
+    const clockController = clockControllerRef.current;
+    clockController.start();
     return () => {
-      clearInterval(timer);
+      clockController.stop();
     };
-  }, [queuedEntry, snapshot.enabled]);
+  }, [shouldTickClock]);
 
   if (!snapshot.enabled || queuedEntry === null) {
     return null;

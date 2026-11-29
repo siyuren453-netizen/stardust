@@ -3,12 +3,14 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerConfigAtom } from "../state/server";
 import { fetchWebCustomApi } from "./customHttpClient";
 import { webPushText } from "./i18n/webPushText";
 
 const SERVICE_WORKER_URL = "/sw.js";
 const WEB_PUSH_OPT_IN_STORAGE_KEY = "stardust.custom.webPush.enabled.v1";
+const DEFAULT_ENVIRONMENT_KEY = "__default__";
 
 export type WebPushSupportState =
   | "electron"
@@ -59,8 +61,30 @@ export interface WebPushStateSnapshot {
   readonly testing: boolean;
   readonly endpoint: string | null;
   readonly serverSubscriptionCount: number | null;
+  readonly loadError: string | null;
   readonly feedbackMessage: string | null;
   readonly feedbackTone: "neutral" | "success" | "error";
+}
+
+type ServerWebPushConfigResult =
+  | {
+      readonly ok: true;
+      readonly vapidPublicKey: string;
+      readonly subscriptionCount: number;
+    }
+  | {
+      readonly ok: false;
+      readonly message: string;
+    };
+
+interface WebPushEnvSlot {
+  readonly key: string;
+  readonly environmentId: EnvironmentId | null;
+  snapshot: WebPushStateSnapshot;
+  readonly listeners: Set<() => void>;
+  inFlight: { readonly promise: Promise<WebPushStateSnapshot>; readonly revision: number } | null;
+  loadedSuccess: boolean;
+  revision: number;
 }
 
 function detectWebPushEnvironment(): WebPushEnvironmentInfo {
@@ -151,9 +175,16 @@ function writeOptInFlag(enabled: boolean): void {
   }
 }
 
-function createInitialSnapshot(): WebPushStateSnapshot {
-  const env = detectWebPushEnvironment();
-  return Object.freeze({
+const initialSnapshotCache = new Map<string, WebPushStateSnapshot>();
+const envSlots = new Map<string, WebPushEnvSlot>();
+
+function getInitialSnapshotForEnv(env: WebPushEnvironmentInfo): WebPushStateSnapshot {
+  const cacheKey = `${env.supportState}:${env.permission}`;
+  const cached = initialSnapshotCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const created: WebPushStateSnapshot = Object.freeze({
     supportState: env.supportState,
     permission: env.permission,
     subscribed: false,
@@ -162,48 +193,109 @@ function createInitialSnapshot(): WebPushStateSnapshot {
     testing: false,
     endpoint: null,
     serverSubscriptionCount: null,
+    loadError: null,
     feedbackMessage: null,
     feedbackTone: "neutral",
   });
+  initialSnapshotCache.set(cacheKey, created);
+  return created;
 }
 
-let stateSnapshot: WebPushStateSnapshot = createInitialSnapshot();
-const stateListeners = new Set<() => void>();
-let initialRefreshStarted = false;
+function resolveEnvironmentTarget(environmentId?: EnvironmentId | null): {
+  readonly key: string;
+  readonly environmentId: EnvironmentId | null;
+} {
+  const resolvedId = environmentId ?? readPrimaryEnvironmentId();
+  return {
+    key: resolvedId ?? DEFAULT_ENVIRONMENT_KEY,
+    environmentId: resolvedId,
+  };
+}
 
-function updateSnapshot(patch: Partial<WebPushStateSnapshot>): void {
-  const env = detectWebPushEnvironment();
-  stateSnapshot = Object.freeze({
-    ...stateSnapshot,
-    supportState: env.supportState,
-    permission: env.permission,
-    ...patch,
-  });
-  for (const listener of stateListeners) {
+function extractEnvironmentId(
+  input?:
+    | EnvironmentId
+    | null
+    | {
+        readonly environmentId?: EnvironmentId | null | undefined;
+      },
+): EnvironmentId | null | undefined {
+  if (input === null || input === undefined) {
+    return input;
+  }
+  return typeof input === "string" ? input : input.environmentId;
+}
+
+function getOrCreateSlot(key: string, environmentId: EnvironmentId | null): WebPushEnvSlot {
+  const existing = envSlots.get(key);
+  if (existing) {
+    return existing;
+  }
+  const created: WebPushEnvSlot = {
+    key,
+    environmentId,
+    snapshot: getInitialSnapshotForEnv(detectWebPushEnvironment()),
+    listeners: new Set(),
+    inFlight: null,
+    loadedSuccess: false,
+    revision: 0,
+  };
+  envSlots.set(key, created);
+  return created;
+}
+
+function notifySlotListeners(slot: WebPushEnvSlot): void {
+  for (const listener of slot.listeners) {
     listener();
   }
 }
 
-function getWebPushStateSnapshot(): WebPushStateSnapshot {
-  return stateSnapshot;
+function updateSlotSnapshot(slot: WebPushEnvSlot, patch: Partial<WebPushStateSnapshot>): void {
+  const env = detectWebPushEnvironment();
+  slot.snapshot = Object.freeze({
+    ...slot.snapshot,
+    supportState: env.supportState,
+    permission: env.permission,
+    ...patch,
+  });
+  notifySlotListeners(slot);
 }
 
-function subscribeWebPushState(listener: () => void): () => void {
-  stateListeners.add(listener);
-  if (!initialRefreshStarted && detectWebPushEnvironment().supportState === "supported") {
-    initialRefreshStarted = true;
-    void refreshWebPushState();
+function getWebPushSnapshotByKey(key: string): WebPushStateSnapshot {
+  const existing = envSlots.get(key);
+  if (existing) {
+    return existing.snapshot;
+  }
+  return getInitialSnapshotForEnv(detectWebPushEnvironment());
+}
+
+function subscribeWebPushForTarget(
+  key: string,
+  environmentId: EnvironmentId | null,
+  listener: () => void,
+): () => void {
+  const slot = getOrCreateSlot(key, environmentId);
+  slot.listeners.add(listener);
+  if (
+    !slot.inFlight &&
+    !slot.loadedSuccess &&
+    detectWebPushEnvironment().supportState === "supported"
+  ) {
+    void refreshWebPushState(environmentId);
   }
   return () => {
-    stateListeners.delete(listener);
+    slot.listeners.delete(listener);
   };
 }
 
-export function useWebPushState(): WebPushStateSnapshot {
+export function useWebPushState(environmentId?: EnvironmentId | null): WebPushStateSnapshot {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const resolvedEnvironmentId = environmentId ?? primaryEnvironmentId;
+  const envKey = resolvedEnvironmentId ?? DEFAULT_ENVIRONMENT_KEY;
   return useSyncExternalStore(
-    subscribeWebPushState,
-    getWebPushStateSnapshot,
-    createInitialSnapshot,
+    (listener) => subscribeWebPushForTarget(envKey, resolvedEnvironmentId, listener),
+    () => getWebPushSnapshotByKey(envKey),
+    () => getWebPushSnapshotByKey(envKey),
   );
 }
 
@@ -226,6 +318,18 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+function readErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
+  if (payload) {
+    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
+      return payload.error.trim();
+    }
+    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
+      return payload.message.trim();
+    }
+  }
+  return fallback;
+}
+
 async function registerWebPushServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     throw new Error(webPushText("Service Worker registration failed."));
@@ -236,25 +340,37 @@ async function registerWebPushServiceWorker(): Promise<ServiceWorkerRegistration
 
 async function fetchServerWebPushConfig(
   environmentId?: EnvironmentId | null,
-): Promise<{ readonly vapidPublicKey: string; readonly subscriptionCount: number } | null> {
+): Promise<ServerWebPushConfigResult> {
+  const fallbackMessage = webPushText("Unable to load push configuration from server.");
   try {
     const response = await fetchWebCustomApi("/api/custom/web-push/config", {
       method: "GET",
       environmentId,
       headers: { Accept: "application/json" },
     });
-    if (!response.ok) return null;
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!payload || payload.ok !== true || typeof payload.vapidPublicKey !== "string") {
-      return null;
+    if (
+      !response.ok ||
+      !payload ||
+      payload.ok !== true ||
+      typeof payload.vapidPublicKey !== "string"
+    ) {
+      return {
+        ok: false,
+        message: readErrorMessage(payload, fallbackMessage),
+      };
     }
     return {
+      ok: true,
       vapidPublicKey: payload.vapidPublicKey,
       subscriptionCount:
         typeof payload.subscriptionCount === "number" ? payload.subscriptionCount : 0,
     };
   } catch {
-    return null;
+    return {
+      ok: false,
+      message: fallbackMessage,
+    };
   }
 }
 
@@ -273,31 +389,81 @@ async function getCurrentBrowserSubscription(): Promise<PushSubscription | null>
   }
 }
 
-async function refreshWebPushState(): Promise<WebPushStateSnapshot> {
+export function refreshWebPushState(
+  environmentOrOptions?:
+    | EnvironmentId
+    | null
+    | {
+        readonly environmentId?: EnvironmentId | null | undefined;
+      },
+): Promise<WebPushStateSnapshot> {
+  const target = resolveEnvironmentTarget(extractEnvironmentId(environmentOrOptions));
+  const slot = getOrCreateSlot(target.key, target.environmentId);
+  if (slot.inFlight) {
+    return slot.inFlight.promise;
+  }
+
   const env = detectWebPushEnvironment();
   if (env.supportState !== "supported") {
-    updateSnapshot({
+    slot.loadedSuccess = false;
+    updateSlotSnapshot(slot, {
       subscribed: false,
       loading: false,
       endpoint: null,
       serverSubscriptionCount: null,
+      loadError: null,
     });
-    return stateSnapshot;
+    return Promise.resolve(slot.snapshot);
   }
 
-  updateSnapshot({ loading: true });
-  const [browserSub, serverConfig] = await Promise.all([
-    getCurrentBrowserSubscription(),
-    fetchServerWebPushConfig(),
-  ]);
-  updateSnapshot({
-    loading: false,
-    subscribed: browserSub !== null && Notification.permission === "granted",
-    endpoint: browserSub?.endpoint ?? null,
-    serverSubscriptionCount:
-      serverConfig?.subscriptionCount ?? stateSnapshot.serverSubscriptionCount,
+  slot.revision += 1;
+  const requestRevision = slot.revision;
+  slot.snapshot = Object.freeze({
+    ...slot.snapshot,
+    supportState: env.supportState,
+    permission: env.permission,
+    loading: true,
+    loadError: null,
   });
-  return stateSnapshot;
+
+  const promise = (async (): Promise<WebPushStateSnapshot> => {
+    const [browserSub, serverConfig] = await Promise.all([
+      getCurrentBrowserSubscription(),
+      fetchServerWebPushConfig(target.environmentId),
+    ]);
+    if (slot.inFlight?.revision === requestRevision) {
+      slot.inFlight = null;
+    }
+    if (slot.revision !== requestRevision) {
+      return slot.snapshot;
+    }
+
+    const subscribed = browserSub !== null && Notification.permission === "granted";
+    const endpoint = browserSub?.endpoint ?? null;
+    if (serverConfig.ok) {
+      slot.loadedSuccess = true;
+      updateSlotSnapshot(slot, {
+        loading: false,
+        subscribed,
+        endpoint,
+        serverSubscriptionCount: serverConfig.subscriptionCount,
+        loadError: null,
+      });
+    } else {
+      slot.loadedSuccess = false;
+      updateSlotSnapshot(slot, {
+        loading: false,
+        subscribed,
+        endpoint,
+        loadError: serverConfig.message,
+      });
+    }
+    return slot.snapshot;
+  })();
+
+  slot.inFlight = { promise, revision: requestRevision };
+  notifySlotListeners(slot);
+  return promise;
 }
 
 async function uploadSubscriptionToServer(
@@ -352,6 +518,8 @@ export async function subscribeWebPush(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
 }): Promise<WebPushActionResult> {
   const silent = options?.silent === true;
+  const target = resolveEnvironmentTarget(options?.environmentId);
+  const slot = getOrCreateSlot(target.key, target.environmentId);
   const env = detectWebPushEnvironment();
   if (env.supportState !== "supported") {
     const message =
@@ -363,13 +531,13 @@ export async function subscribeWebPush(options?: {
           ? webPushText("Background push requires opening the app over HTTPS.")
           : webPushText("This browser does not support standard Web Push notifications.");
     if (!silent) {
-      updateSnapshot({ feedbackMessage: message, feedbackTone: "error" });
+      updateSlotSnapshot(slot, { feedbackMessage: message, feedbackTone: "error" });
     }
     return { ok: false, message };
   }
 
   if (!silent) {
-    updateSnapshot({ busy: true, feedbackMessage: null, feedbackTone: "neutral" });
+    updateSlotSnapshot(slot, { busy: true, feedbackMessage: null, feedbackTone: "neutral" });
   }
 
   try {
@@ -382,7 +550,7 @@ export async function subscribeWebPush(options?: {
         "Notification permission is blocked. Allow notifications in system or browser settings first.",
       );
       if (!silent) {
-        updateSnapshot({
+        updateSlotSnapshot(slot, {
           busy: false,
           subscribed: false,
           feedbackMessage: message,
@@ -392,13 +560,17 @@ export async function subscribeWebPush(options?: {
       return { ok: false, message };
     }
 
-    const serverConfig = await fetchServerWebPushConfig(options?.environmentId);
-    if (!serverConfig) {
-      const message = webPushText("Unable to load push configuration from server.");
+    const serverConfig = await fetchServerWebPushConfig(target.environmentId);
+    if (!serverConfig.ok) {
       if (!silent) {
-        updateSnapshot({ busy: false, feedbackMessage: message, feedbackTone: "error" });
+        updateSlotSnapshot(slot, {
+          busy: false,
+          loadError: serverConfig.message,
+          feedbackMessage: serverConfig.message,
+          feedbackTone: "error",
+        });
       }
-      return { ok: false, message };
+      return { ok: false, message: serverConfig.message };
     }
 
     const registration = await registerWebPushServiceWorker();
@@ -421,18 +593,27 @@ export async function subscribeWebPush(options?: {
       });
     }
 
-    const uploaded = await uploadSubscriptionToServer(subscription, options?.environmentId);
+    const uploaded = await uploadSubscriptionToServer(subscription, target.environmentId);
     if (!uploaded.ok) {
       if (!silent) {
-        updateSnapshot({ busy: false, feedbackMessage: uploaded.message, feedbackTone: "error" });
+        updateSlotSnapshot(slot, {
+          busy: false,
+          feedbackMessage: uploaded.message,
+          feedbackTone: "error",
+        });
       }
       return { ok: false, message: uploaded.message };
     }
 
     writeOptInFlag(true);
     const successMessage = webPushText("Background push enabled on this device.");
-    updateSnapshot({
+    slot.revision += 1;
+    slot.inFlight = null;
+    slot.loadedSuccess = true;
+    updateSlotSnapshot(slot, {
       busy: false,
+      loading: false,
+      loadError: null,
       subscribed: true,
       endpoint: subscription.endpoint,
       serverSubscriptionCount: uploaded.subscriptionCount,
@@ -450,7 +631,7 @@ export async function subscribeWebPush(options?: {
         ? error.message
         : webPushText("Service Worker registration failed.");
     if (!silent) {
-      updateSnapshot({ busy: false, feedbackMessage: message, feedbackTone: "error" });
+      updateSlotSnapshot(slot, { busy: false, feedbackMessage: message, feedbackTone: "error" });
     }
     return { ok: false, message };
   }
@@ -459,17 +640,19 @@ export async function subscribeWebPush(options?: {
 export async function unsubscribeWebPush(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
 }): Promise<WebPushActionResult> {
-  updateSnapshot({ busy: true, feedbackMessage: null, feedbackTone: "neutral" });
+  const target = resolveEnvironmentTarget(options?.environmentId);
+  const slot = getOrCreateSlot(target.key, target.environmentId);
+  updateSlotSnapshot(slot, { busy: true, feedbackMessage: null, feedbackTone: "neutral" });
   try {
     const subscription = await getCurrentBrowserSubscription();
-    const endpoint = subscription?.endpoint ?? stateSnapshot.endpoint;
-    let nextCount: number | null = stateSnapshot.serverSubscriptionCount;
+    const endpoint = subscription?.endpoint ?? slot.snapshot.endpoint;
+    let nextCount: number | null = slot.snapshot.serverSubscriptionCount;
 
     if (endpoint) {
       try {
         const response = await fetchWebCustomApi("/api/custom/web-push/unsubscribe", {
           method: "POST",
-          environmentId: options?.environmentId,
+          environmentId: target.environmentId,
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
@@ -491,7 +674,7 @@ export async function unsubscribeWebPush(options?: {
 
     writeOptInFlag(false);
     const message = webPushText("Background push disabled on this device.");
-    updateSnapshot({
+    updateSlotSnapshot(slot, {
       busy: false,
       subscribed: false,
       endpoint: null,
@@ -505,7 +688,7 @@ export async function unsubscribeWebPush(options?: {
       error instanceof Error && error.message.trim().length > 0
         ? error.message
         : webPushText("Failed to save push subscription on server.");
-    updateSnapshot({ busy: false, feedbackMessage: message, feedbackTone: "error" });
+    updateSlotSnapshot(slot, { busy: false, feedbackMessage: message, feedbackTone: "error" });
     return { ok: false, message };
   }
 }
@@ -513,14 +696,16 @@ export async function unsubscribeWebPush(options?: {
 export async function sendTestWebPush(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
 }): Promise<WebPushTestResult> {
-  updateSnapshot({ testing: true, feedbackMessage: null, feedbackTone: "neutral" });
+  const target = resolveEnvironmentTarget(options?.environmentId);
+  const slot = getOrCreateSlot(target.key, target.environmentId);
+  updateSlotSnapshot(slot, { testing: true, feedbackMessage: null, feedbackTone: "neutral" });
   try {
     const browserSub = await getCurrentBrowserSubscription();
-    const endpoint = browserSub?.endpoint ?? stateSnapshot.endpoint ?? undefined;
+    const endpoint = browserSub?.endpoint ?? slot.snapshot.endpoint ?? undefined;
 
     const response = await fetchWebCustomApi("/api/custom/web-push/test", {
       method: "POST",
-      environmentId: options?.environmentId,
+      environmentId: target.environmentId,
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -530,7 +715,7 @@ export async function sendTestWebPush(options?: {
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !payload) {
       const message = webPushText("Failed to send test notification.");
-      updateSnapshot({ testing: false, feedbackMessage: message, feedbackTone: "error" });
+      updateSlotSnapshot(slot, { testing: false, feedbackMessage: message, feedbackTone: "error" });
       return { ok: false, attempted: 0, delivered: 0, removed: 0, results: [], message };
     }
 
@@ -559,7 +744,7 @@ export async function sendTestWebPush(options?: {
       if (browserSub) {
         await browserSub.unsubscribe().catch(() => undefined);
       }
-      updateSnapshot({ subscribed: false, endpoint: null });
+      updateSlotSnapshot(slot, { subscribed: false, endpoint: null });
     } else if (firstResult?.statusCode) {
       message = webPushText("Push delivery failed (HTTP {status}).", {
         status: firstResult.statusCode,
@@ -570,7 +755,7 @@ export async function sendTestWebPush(options?: {
       message = webPushText("Failed to send test notification.");
     }
 
-    updateSnapshot({
+    updateSlotSnapshot(slot, {
       testing: false,
       feedbackMessage: message,
       feedbackTone: ok ? "success" : "error",
@@ -578,7 +763,7 @@ export async function sendTestWebPush(options?: {
     return { ok, attempted, delivered, removed, results, message };
   } catch {
     const message = webPushText("Failed to send test notification.");
-    updateSnapshot({ testing: false, feedbackMessage: message, feedbackTone: "error" });
+    updateSlotSnapshot(slot, { testing: false, feedbackMessage: message, feedbackTone: "error" });
     return { ok: false, attempted: 0, delivered: 0, removed: 0, results: [], message };
   }
 }
@@ -635,7 +820,7 @@ export function startWebPushSync(router?: AnyRouter): () => void {
   }
 
   let resyncing = false;
-  let lastSyncedEndpoint: string | null = null;
+  let lastSyncedKey: string | null = null;
 
   const trySilentSync = async () => {
     if (resyncing) return;
@@ -653,13 +838,19 @@ export function startWebPushSync(router?: AnyRouter): () => void {
       if (!existing && !readOptInFlag()) {
         return;
       }
-      if (existing && lastSyncedEndpoint === existing.endpoint && stateSnapshot.subscribed) {
+      const target = resolveEnvironmentTarget();
+      const syncKey = existing ? `${target.key}:${existing.endpoint}` : null;
+      if (syncKey && lastSyncedKey === syncKey && getWebPushSnapshotByKey(target.key).subscribed) {
         return;
       }
 
-      const result = await subscribeWebPush({ requestPermission: false, silent: true });
+      const result = await subscribeWebPush({
+        requestPermission: false,
+        silent: true,
+        environmentId: target.environmentId,
+      });
       if (result.ok && result.endpoint) {
-        lastSyncedEndpoint = result.endpoint;
+        lastSyncedKey = `${target.key}:${result.endpoint}`;
       }
     } finally {
       resyncing = false;
@@ -685,4 +876,24 @@ export function startWebPushSync(router?: AnyRouter): () => void {
       dispose();
     }
   };
+}
+
+export function __subscribeWebPushStateForTests(
+  environmentId: EnvironmentId | null | undefined,
+  listener: () => void,
+): () => void {
+  const target = resolveEnvironmentTarget(environmentId);
+  return subscribeWebPushForTarget(target.key, target.environmentId, listener);
+}
+
+export function __getWebPushSnapshotForTests(
+  environmentId?: EnvironmentId | null,
+): WebPushStateSnapshot {
+  const target = resolveEnvironmentTarget(environmentId);
+  return getWebPushSnapshotByKey(target.key);
+}
+
+export function __resetWebPushClientForTests(): void {
+  envSlots.clear();
+  initialSnapshotCache.clear();
 }

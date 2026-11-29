@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { checkEndpointDns, classifyEndpointHost, type EgressDnsLookup } from "../egress.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -23,7 +24,8 @@ const DEFAULT_VAPID_EXPIRATION_SECONDS = 11 * 60 * 60; // Strictly within 12 hou
 const MAX_VAPID_EXPIRATION_SECONDS = 12 * 60 * 60;
 const DEFAULT_RECORD_SIZE = 4096;
 const MAX_WEB_PUSH_PLAINTEXT_BYTES = 3800;
-const DEFAULT_PUSH_TIMEOUT_MS = 20_000;
+const DEFAULT_PUSH_TIMEOUT_MS = 10_000;
+const WEB_PUSH_DISPATCH_CONCURRENCY = 4;
 const VAPID_FILE_NAME = "web-push-vapid.json";
 const SUBSCRIPTIONS_FILE_NAME = "web-push-subscriptions.json";
 
@@ -110,6 +112,7 @@ export interface WebPushRuntimeOptions {
   readonly subject?: string | undefined;
   readonly timeoutMs?: number | undefined;
   readonly nowSeconds?: (() => number) | undefined;
+  readonly dnsLookup?: EgressDnsLookup | undefined;
 }
 
 export interface WebPushServiceOptions extends WebPushRuntimeOptions {
@@ -340,6 +343,132 @@ export function encryptWebPushPayload(
   return new Uint8Array(Buffer.concat([header, encrypted, authTag]));
 }
 
+function validateWebPushEndpointUrl(
+  endpointRaw: string,
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly message: string } {
+  const trimmed = endpointRaw.trim();
+  if (trimmed.length === 0 || trimmed.length > 2048) {
+    return { ok: false, message: "Subscription endpoint must be a non-empty HTTPS URL." };
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    return { ok: false, message: "Subscription endpoint is not a valid URL." };
+  }
+  if (parsedUrl.protocol !== "https:") {
+    return { ok: false, message: "Subscription endpoint must use HTTPS." };
+  }
+  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
+    return {
+      ok: false,
+      message: "Subscription endpoint has an invalid host or embedded credentials.",
+    };
+  }
+
+  const { kind } = classifyEndpointHost(parsedUrl);
+  if (kind === "missing") {
+    return {
+      ok: false,
+      message: "Subscription endpoint has an invalid host or embedded credentials.",
+    };
+  }
+  if (kind === "loopback") {
+    return {
+      ok: false,
+      message: "Subscription endpoint cannot target a loopback address.",
+    };
+  }
+  if (kind === "blocked_host") {
+    return {
+      ok: false,
+      message: "Subscription endpoint cannot target a private, local, or metadata host.",
+    };
+  }
+  if (kind === "blocked_ip") {
+    return {
+      ok: false,
+      message: "Subscription endpoint cannot target a private, loopback, or reserved IP address.",
+    };
+  }
+
+  return { ok: true, url: parsedUrl.toString() };
+}
+
+async function verifyWebPushEndpointDns(
+  validatedUrl: string,
+  options: {
+    readonly dnsLookup?: EgressDnsLookup | undefined;
+    readonly hasCustomFetch: boolean;
+  },
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  const parsed = new URL(validatedUrl);
+  const { host, kind } = classifyEndpointHost(parsed);
+  if (kind !== "dns") {
+    return { ok: true };
+  }
+
+  // Avoid real system DNS calls when tests inject a mocked fetch implementation without dnsLookup.
+  if (!options.dnsLookup && options.hasCustomFetch) {
+    return { ok: true };
+  }
+
+  const dnsResult = await checkEndpointDns(parsed.hostname, options.dnsLookup, {
+    allowProxyFakeIp: true,
+  });
+  if (dnsResult === "allowed") {
+    return { ok: true };
+  }
+  const messages = {
+    empty: `Unable to resolve Web Push endpoint host (${host}); blocked for security.`,
+    blocked: `Web Push endpoint host (${host}) resolved to a private, loopback, or metadata IP; blocked for security.`,
+    failed: `Unable to verify Web Push endpoint DNS (${host}); blocked for security.`,
+  };
+  return { ok: false, error: messages[dnsResult] };
+}
+
+function isRedirectFetchError(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [error];
+
+  while (queue.length > 0 && seen.size < 12) {
+    const current = queue.shift();
+    if (current === null || current === undefined || seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+
+    if (typeof current === "string") {
+      if (/redirect/i.test(current)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (typeof current === "object") {
+      const record = current as {
+        readonly message?: unknown;
+        readonly cause?: unknown;
+        readonly errors?: unknown;
+      };
+      if (typeof record.message === "string" && /redirect/i.test(record.message)) {
+        return true;
+      }
+      if (record.cause !== undefined) {
+        queue.push(record.cause);
+      }
+      if (Array.isArray(record.errors)) {
+        for (const nested of record.errors) {
+          queue.push(nested);
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
 export function validateWebPushSubscriptionInput(
   raw: unknown,
 ):
@@ -349,29 +478,10 @@ export function validateWebPushSubscriptionInput(
     return { ok: false, message: "Subscription payload must be a JSON object." };
   }
   const record = raw as Record<string, unknown>;
-  const endpointRaw = typeof record.endpoint === "string" ? record.endpoint.trim() : "";
-  if (endpointRaw.length === 0 || endpointRaw.length > 2048) {
-    return { ok: false, message: "Subscription endpoint must be a non-empty HTTPS URL." };
-  }
-
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(endpointRaw);
-  } catch {
-    return { ok: false, message: "Subscription endpoint is not a valid URL." };
-  }
-  if (parsedUrl.protocol !== "https:") {
-    return { ok: false, message: "Subscription endpoint must use HTTPS." };
-  }
-  if (
-    parsedUrl.hostname.length === 0 ||
-    parsedUrl.username.length > 0 ||
-    parsedUrl.password.length > 0
-  ) {
-    return {
-      ok: false,
-      message: "Subscription endpoint has an invalid host or embedded credentials.",
-    };
+  const endpointRaw = typeof record.endpoint === "string" ? record.endpoint : "";
+  const validatedEndpoint = validateWebPushEndpointUrl(endpointRaw);
+  if (!validatedEndpoint.ok) {
+    return validatedEndpoint;
   }
 
   if (typeof record.keys !== "object" || record.keys === null || Array.isArray(record.keys)) {
@@ -411,7 +521,7 @@ export function validateWebPushSubscriptionInput(
   return {
     ok: true,
     subscription: {
-      endpoint: parsedUrl.toString(),
+      endpoint: validatedEndpoint.url,
       keys: { p256dh, auth },
       expirationTime,
       ...(userAgent === undefined ? {} : { userAgent }),
@@ -678,9 +788,10 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
   stateDir: string,
   options: WebPushRuntimeOptions = {},
 ) {
+  const hasCustomFetch = options.fetchImpl !== undefined;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const subject = options.subject ?? DEFAULT_VAPID_SUBJECT;
-  const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS);
+  const timeoutMs = Math.max(50, options.timeoutMs ?? DEFAULT_PUSH_TIMEOUT_MS);
   const customNowSeconds = options.nowSeconds;
 
   const vapidPath = NodePath.join(stateDir, VAPID_FILE_NAME);
@@ -720,6 +831,19 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
       const validated = validateWebPushSubscriptionInput(rawInput);
       if (!validated.ok) {
         return yield* new WebPushValidationError({ message: validated.message });
+      }
+      const dnsCheck = yield* Effect.promise(() =>
+        verifyWebPushEndpointDns(validated.subscription.endpoint, {
+          dnsLookup: options.dnsLookup,
+          hasCustomFetch,
+        }),
+      );
+      if (!dnsCheck.ok) {
+        yield* Effect.logWarning("Blocked Web Push subscription by egress DNS check.", {
+          origin: safeEndpointOrigin(validated.subscription.endpoint),
+          error: dnsCheck.error,
+        });
+        return yield* new WebPushValidationError({ message: dnsCheck.error });
       }
       const now = DateTime.formatIso(yield* DateTime.now);
       const existing = subscriptions.get(validated.subscription.endpoint);
@@ -768,12 +892,47 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     subscription: StoredWebPushSubscription,
     serializedPayload: string,
   ): Effect.fn.Return<WebPushDeliveryResult> {
+    const validatedEndpoint = validateWebPushEndpointUrl(subscription.endpoint);
+    if (!validatedEndpoint.ok) {
+      yield* Effect.logWarning("Blocked Web Push delivery due to invalid endpoint URL.", {
+        origin: safeEndpointOrigin(subscription.endpoint),
+        error: validatedEndpoint.message,
+      });
+      return {
+        endpoint: subscription.endpoint,
+        ok: false,
+        statusCode: null,
+        removed: false,
+        error: validatedEndpoint.message,
+      };
+    }
+
+    const dnsCheck = yield* Effect.promise(() =>
+      verifyWebPushEndpointDns(validatedEndpoint.url, {
+        dnsLookup: options.dnsLookup,
+        hasCustomFetch,
+      }),
+    );
+    if (!dnsCheck.ok) {
+      yield* Effect.logWarning("Blocked Web Push delivery by egress DNS check.", {
+        origin: safeEndpointOrigin(validatedEndpoint.url),
+        error: dnsCheck.error,
+      });
+      return {
+        endpoint: subscription.endpoint,
+        ok: false,
+        statusCode: null,
+        removed: false,
+        error: dnsCheck.error,
+      };
+    }
+
     const currentNowSeconds =
       customNowSeconds !== undefined
         ? customNowSeconds()
         : Math.floor((yield* Clock.currentTimeMillis) / 1000);
     const prepared = prepareEncryptedPushRequest({
-      subscription,
+      subscription: { ...subscription, endpoint: validatedEndpoint.url },
       serializedPayload,
       vapid,
       subject,
@@ -781,7 +940,7 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     });
     if (!prepared.ok) {
       yield* Effect.logWarning("Failed to prepare Web Push payload.", {
-        origin: safeEndpointOrigin(subscription.endpoint),
+        origin: safeEndpointOrigin(validatedEndpoint.url),
         error: prepared.error,
       });
       return {
@@ -795,10 +954,13 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
 
     const requestBody = new Uint8Array(prepared.encryptedBody);
     const authorization = prepared.authorization;
-    const outcome = yield* Effect.promise(async (): Promise<WebPushDeliveryResult> => {
-      const attemptDelivery = async (): Promise<WebPushDeliveryResult> => {
+    const outcome = yield* Effect.promise(async (fiberSignal): Promise<WebPushDeliveryResult> => {
+      const attemptDelivery = async (): Promise<{
+        readonly result: WebPushDeliveryResult;
+        readonly retryable: boolean;
+      }> => {
         try {
-          const response = await fetchImpl(subscription.endpoint, {
+          const response = await fetchImpl(validatedEndpoint.url, {
             method: "POST",
             headers: {
               TTL: "300",
@@ -808,14 +970,30 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
               Authorization: authorization,
             },
             body: requestBody,
-            signal: AbortSignal.timeout(timeoutMs),
+            redirect: "error",
+            signal: AbortSignal.any([fiberSignal, AbortSignal.timeout(timeoutMs)]),
           });
+          if (response.status >= 300 && response.status < 400) {
+            return {
+              result: {
+                endpoint: subscription.endpoint,
+                ok: false,
+                statusCode: response.status,
+                removed: false,
+                error: "Web Push endpoint redirects are blocked for security.",
+              },
+              retryable: false,
+            };
+          }
           if (response.ok) {
             return {
-              endpoint: subscription.endpoint,
-              ok: true,
-              statusCode: response.status,
-              removed: false,
+              result: {
+                endpoint: subscription.endpoint,
+                ok: true,
+                statusCode: response.status,
+                removed: false,
+              },
+              retryable: false,
             };
           }
           const expired = response.status === 404 || response.status === 410;
@@ -824,32 +1002,43 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
             .then((text) => text.trim().slice(0, 200))
             .catch(() => "");
           return {
-            endpoint: subscription.endpoint,
-            ok: false,
-            statusCode: response.status,
-            removed: expired,
-            error:
-              responseText.length > 0
-                ? `Push service returned HTTP ${response.status}: ${responseText}`
-                : `Push service returned HTTP ${response.status}.`,
+            result: {
+              endpoint: subscription.endpoint,
+              ok: false,
+              statusCode: response.status,
+              removed: expired,
+              error:
+                responseText.length > 0
+                  ? `Push service returned HTTP ${response.status}: ${responseText}`
+                  : `Push service returned HTTP ${response.status}.`,
+            },
+            retryable: false,
           };
         } catch (error) {
+          const isRedirect = isRedirectFetchError(error);
           return {
-            endpoint: subscription.endpoint,
-            ok: false,
-            statusCode: null,
-            removed: false,
-            error: error instanceof Error ? error.message : "Web Push delivery failed.",
+            result: {
+              endpoint: subscription.endpoint,
+              ok: false,
+              statusCode: null,
+              removed: false,
+              error: isRedirect
+                ? "Web Push endpoint redirects are blocked for security."
+                : error instanceof Error
+                  ? error.message
+                  : "Web Push delivery failed.",
+            },
+            retryable: !isRedirect && !fiberSignal.aborted,
           };
         }
       };
 
       const first = await attemptDelivery();
       // Retry once on transient transport/timeout errors (statusCode === null).
-      if (!first.ok && first.statusCode === null) {
-        return attemptDelivery();
+      if (!first.result.ok && first.result.statusCode === null && first.retryable) {
+        return (await attemptDelivery()).result;
       }
-      return first;
+      return first.result;
     });
 
     if (outcome.removed) {
@@ -999,17 +1188,21 @@ const startWebPushMilestoneDispatcher = Effect.fn("WebPushService.startMilestone
     const events = yield* hub.subscribe();
 
     yield* forkParked(
-      Stream.runForEach(events, (event) =>
-        handleMilestone(event).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to dispatch Web Push notification for milestone.", {
-              milestoneId: event.id,
-              milestoneType: event.type,
-              cause,
-            }),
-          ),
+      events.pipe(
+        Stream.mapEffect(
+          (event) =>
+            handleMilestone(event).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to dispatch Web Push notification for milestone.", {
+                  milestoneId: event.id,
+                  milestoneType: event.type,
+                  cause,
+                }),
+              ),
+            ),
+          { concurrency: WEB_PUSH_DISPATCH_CONCURRENCY, unordered: true },
         ),
-      ).pipe(
+        Stream.runDrain,
         Effect.catchCause((cause) =>
           Effect.logWarning("Web Push milestone dispatcher stream stopped unexpectedly.", {
             cause,

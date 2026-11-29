@@ -1,12 +1,13 @@
-import { DpopProof } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 
-import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { readUiLocale, type UiLocale } from "../i18n";
+import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
+import { buildWebCustomApiUrl, fetchWebCustomApi } from "./customHttpClient";
 import { parseSseFrames } from "./fileTransferClient";
 import { systemMetricsText } from "./i18n/systemMetricsText";
 
@@ -124,13 +125,15 @@ const SSE_RETRY_FROM_POLLING_MS = 10_000;
 const SSE_INITIAL_RETRY_MS = 1_500;
 const SSE_MAX_RETRY_MS = 20_000;
 
-let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
+interface ActiveMetricsSubscriptionRecovery {
+  readonly environmentId: EnvironmentId | null;
+  readonly recoverIfAuthBlocked: () => void;
+}
 
-function readFallbackOrigin(): string {
-  if (typeof window !== "undefined" && window.location?.href) {
-    return window.location.href;
-  }
-  return "http://127.0.0.1";
+const activeMetricsSubscriptions = new Set<ActiveMetricsSubscriptionRecovery>();
+
+function isAuthFailureStatus(status: number | undefined): boolean {
+  return status === 401 || status === 403;
 }
 
 function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
@@ -157,14 +160,9 @@ function readOptionalTemp(value: unknown): number | null {
 export function buildSystemMetricsUrl(
   pathname: string,
   httpBaseUrl?: string | null,
-  fallbackOrigin: string = readFallbackOrigin(),
+  fallbackOrigin?: string,
 ): string {
-  if (!httpBaseUrl) return pathname;
-  try {
-    return new URL(pathname, new URL(httpBaseUrl, fallbackOrigin)).toString();
-  } catch {
-    return pathname;
-  }
+  return buildWebCustomApiUrl(pathname, httpBaseUrl, fallbackOrigin);
 }
 
 export function parseSystemMetricsPayload(raw: unknown): SystemMetricsPayload | null {
@@ -443,86 +441,130 @@ export function buildSparklinePaths(input: {
   };
 }
 
-interface ResolvedRequestConfig {
-  readonly url: string;
-  readonly headers: Record<string, string>;
-  readonly credentials: RequestCredentials;
-}
-
-async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
-  if (!cachedDpopKeyPromise) {
-    cachedDpopKeyPromise = Effect.runPromise(
-      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
-    ).catch(() => {
-      cachedDpopKeyPromise = null;
-      return null;
-    });
+function resolveEnvironmentMatchKeys(environmentId: EnvironmentId | null): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const primaryEnvId = readPrimaryEnvironmentId();
+  if (environmentId === null) {
+    keys.add("__primary__");
+    if (primaryEnvId !== null) {
+      keys.add(String(primaryEnvId));
+    }
+  } else {
+    keys.add(String(environmentId));
+    if (primaryEnvId !== null && environmentId === primaryEnvId) {
+      keys.add("__primary__");
+    }
   }
-  return cachedDpopKeyPromise;
+  return keys;
 }
 
-async function createRemoteDpopProofHeader(
-  method: string,
-  absoluteUrl: string,
-  accessToken: string,
-): Promise<string | null> {
-  const key = await loadBrowserDpopKey();
-  if (!key) return null;
-  return Effect.runPromise(
-    DpopProof.createProof({
-      method,
-      url: absoluteUrl,
-      accessToken,
-      key,
-    }).pipe(Effect.provide(dpopLayer)),
-  ).catch(() => null);
+function notifyAuthRecoveredSubscriptions(environmentId: EnvironmentId | null): void {
+  if (activeMetricsSubscriptions.size === 0) return;
+  const targetKeys = resolveEnvironmentMatchKeys(environmentId);
+  for (const subscription of Array.from(activeMetricsSubscriptions)) {
+    const subKeys = resolveEnvironmentMatchKeys(subscription.environmentId);
+    for (const key of subKeys) {
+      if (targetKeys.has(key)) {
+        subscription.recoverIfAuthBlocked();
+        break;
+      }
+    }
+  }
 }
 
-async function resolveSystemMetricsRequestConfig(input: {
-  readonly method: string;
-  readonly pathname: string;
-  readonly environmentId?: EnvironmentId | null | undefined;
-  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
-}): Promise<ResolvedRequestConfig> {
-  const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-  const url = buildSystemMetricsUrl(input.pathname, connection?.httpBaseUrl);
-  const headers: Record<string, string> = {
-    ...input.extraHeaders,
+function readPreparedConnectionFingerprint(prepared: PreparedConnection | null): string {
+  if (!prepared) return "none";
+  const auth = prepared.httpAuthorization;
+  if (auth?._tag === "Bearer") {
+    return `${prepared.httpBaseUrl}|bearer:${auth.token}`;
+  }
+  if (auth?._tag === "Dpop") {
+    return `${prepared.httpBaseUrl}|dpop:${auth.accessToken}`;
+  }
+  return `${prepared.httpBaseUrl}|target:${prepared.target._tag}`;
+}
+
+function subscribeEnvironmentAuthRecovery(
+  environmentId: EnvironmentId | null,
+  onAuthReady: () => void,
+): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  let currentEnvId: EnvironmentId | null = environmentId ?? readPrimaryEnvironmentId();
+  let lastFingerprint = readPreparedConnectionFingerprint(
+    currentEnvId ? readPreparedConnection(currentEnvId) : null,
+  );
+  let unsubscribeEnvAtoms: (() => void) | null = null;
+
+  const detachEnvAtoms = () => {
+    unsubscribeEnvAtoms?.();
+    unsubscribeEnvAtoms = null;
   };
 
-  if (connection?.httpAuthorization?._tag === "Bearer") {
-    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
-    return { url, headers, credentials: "omit" };
-  }
+  const attachEnvAtoms = (targetEnvId: EnvironmentId | null) => {
+    detachEnvAtoms();
+    if (!targetEnvId) return;
 
-  if (connection?.httpAuthorization?._tag === "Dpop") {
-    const accessToken = connection.httpAuthorization.accessToken;
-    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
-    const proof = await createRemoteDpopProofHeader(input.method, absoluteUrl, accessToken);
-    headers.Authorization = `DPoP ${accessToken}`;
-    if (proof) {
-      headers.DPoP = proof;
-    }
-    return { url, headers, credentials: "omit" };
-  }
+    const unsubPrepared = subscribeAtomChanges(
+      environmentSession.preparedConnectionValueAtom(targetEnvId),
+      (preparedOption) => {
+        if (Option.isNone(preparedOption)) {
+          lastFingerprint = "none";
+          return;
+        }
+        const nextFingerprint = readPreparedConnectionFingerprint(preparedOption.value);
+        const changed = nextFingerprint !== lastFingerprint;
+        lastFingerprint = nextFingerprint;
+        if (changed) {
+          onAuthReady();
+        }
+      },
+    );
 
-  if (
-    typeof window !== "undefined" &&
-    window.desktopBridge &&
-    (!connection || connection.target._tag === "PrimaryConnectionTarget")
-  ) {
-    const token = await readDesktopPrimaryBearerToken().catch(() => null);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-      return { url, headers, credentials: "omit" };
-    }
-  }
+    const unsubSession = subscribeAtomChanges(
+      environmentSession.sessionStateAtom(targetEnvId),
+      (result) => {
+        if (sessionHasScope(result, AuthOrchestrationReadScope)) {
+          onAuthReady();
+        }
+      },
+    );
 
-  return { url, headers, credentials: "include" };
+    unsubscribeEnvAtoms = () => {
+      unsubPrepared();
+      unsubSession();
+    };
+  };
+
+  attachEnvAtoms(currentEnvId);
+
+  const unsubPrimary =
+    environmentId === null
+      ? subscribeAtomChanges(primaryEnvironmentIdAtom, (nextPrimaryEnvId) => {
+          if (nextPrimaryEnvId === currentEnvId) return;
+          currentEnvId = nextPrimaryEnvId;
+          lastFingerprint = readPreparedConnectionFingerprint(
+            currentEnvId ? readPreparedConnection(currentEnvId) : null,
+          );
+          attachEnvAtoms(currentEnvId);
+          if (currentEnvId !== null) {
+            onAuthReady();
+          }
+        })
+      : () => {};
+
+  return () => {
+    unsubPrimary();
+    detachEnvAtoms();
+  };
 }
 
 function readServerError(payload: Record<string, unknown> | null, status: number): string {
+  if (isAuthFailureStatus(status)) {
+    return systemMetricsText("Auth error");
+  }
   if (payload) {
     if (typeof payload.error === "string" && payload.error.trim().length > 0) {
       return payload.error.trim();
@@ -530,9 +572,6 @@ function readServerError(payload: Record<string, unknown> | null, status: number
     if (typeof payload.message === "string" && payload.message.trim().length > 0) {
       return payload.message.trim();
     }
-  }
-  if (status === 401 || status === 403) {
-    return systemMetricsText("Auth error");
   }
   return systemMetricsText("Load error");
 }
@@ -546,16 +585,10 @@ export async function fetchSystemMetrics(options?: {
     const pathname = options?.forceRefresh
       ? `${SYSTEM_METRICS_API_BASE}?refresh=1`
       : SYSTEM_METRICS_API_BASE;
-    const config = await resolveSystemMetricsRequestConfig({
+    const response = await fetchWebCustomApi(pathname, {
       method: "GET",
-      pathname,
       environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -574,6 +607,7 @@ export async function fetchSystemMetrics(options?: {
         error: systemMetricsText("Load error"),
       };
     }
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return { ok: true, data: parsed };
   } catch (error) {
     if (isAbortLikeError(error, options?.signal)) {
@@ -590,9 +624,10 @@ export function subscribeSystemMetrics(input: {
   readonly onError?: ((message: string) => void) | undefined;
 }): () => void {
   let disposed = false;
+  let authBlocked = false;
   let activeController: AbortController | null = null;
-  let retryTimer: number | null = null;
-  let pollTimer: number | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollController: AbortController | null = null;
   let retryDelayMs = SSE_INITIAL_RETRY_MS;
   let currentState: SystemMetricsConnectionState = "connecting";
@@ -604,13 +639,12 @@ export function subscribeSystemMetrics(input: {
   };
 
   const clearTimers = () => {
-    if (typeof window === "undefined") return;
     if (retryTimer !== null) {
-      window.clearTimeout(retryTimer);
+      clearTimeout(retryTimer);
       retryTimer = null;
     }
     if (pollTimer !== null) {
-      window.clearTimeout(pollTimer);
+      clearTimeout(pollTimer);
       pollTimer = null;
     }
   };
@@ -629,20 +663,28 @@ export function subscribeSystemMetrics(input: {
   const isDocumentHidden = () =>
     typeof document !== "undefined" && document.visibilityState === "hidden";
 
+  const stopForAuthFailure = (message: string) => {
+    authBlocked = true;
+    clearTimers();
+    abortStreams();
+    emitState("paused");
+    input.onError?.(message);
+  };
+
   const startPollingFallback = () => {
-    if (disposed || isDocumentHidden()) return;
+    if (disposed || authBlocked || isDocumentHidden()) return;
     emitState("polling");
 
     const scheduleNextPoll = () => {
-      if (disposed || isDocumentHidden() || typeof window === "undefined") return;
-      pollTimer = window.setTimeout(() => {
+      if (disposed || authBlocked || isDocumentHidden()) return;
+      pollTimer = setTimeout(() => {
         pollTimer = null;
         void runPoll();
       }, FALLBACK_POLL_INTERVAL_MS);
     };
 
     const runPoll = async () => {
-      if (disposed || isDocumentHidden()) return;
+      if (disposed || authBlocked || isDocumentHidden()) return;
       pollController?.abort();
       const controller = new AbortController();
       pollController = controller;
@@ -650,10 +692,20 @@ export function subscribeSystemMetrics(input: {
         environmentId: input.environmentId,
         signal: controller.signal,
       });
-      if (disposed || controller.signal.aborted) return;
+      if (pollController === controller) {
+        pollController = null;
+      }
+      if (disposed || controller.signal.aborted || authBlocked) return;
       if (res.ok) {
         input.onSnapshot(res.data);
-      } else if (!res.aborted) {
+        scheduleNextPoll();
+        return;
+      }
+      if (!res.aborted) {
+        if (isAuthFailureStatus(res.status)) {
+          stopForAuthFailure(res.error);
+          return;
+        }
         input.onError?.(res.error);
       }
       scheduleNextPoll();
@@ -661,12 +713,12 @@ export function subscribeSystemMetrics(input: {
 
     void runPoll();
 
-    if (retryTimer === null && typeof window !== "undefined") {
+    if (!disposed && !authBlocked && retryTimer === null) {
       const delay = Math.max(SSE_RETRY_FROM_POLLING_MS, retryDelayMs);
       retryDelayMs = Math.min(SSE_MAX_RETRY_MS, Math.round(retryDelayMs * 1.5));
-      retryTimer = window.setTimeout(() => {
+      retryTimer = setTimeout(() => {
         retryTimer = null;
-        if (!disposed && !isDocumentHidden()) {
+        if (!disposed && !authBlocked && !isDocumentHidden()) {
           void connectSse();
         }
       }, delay);
@@ -690,21 +742,13 @@ export function subscribeSystemMetrics(input: {
       emitState("connecting");
     }
 
-    const config = await resolveSystemMetricsRequestConfig({
+    const response = await fetchWebCustomApi(`${SYSTEM_METRICS_API_BASE}/events`, {
       method: "GET",
-      pathname: `${SYSTEM_METRICS_API_BASE}/events`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         Accept: "text/event-stream",
         "Cache-Control": "no-cache",
       },
-    });
-    if (disposed || controller.signal.aborted) return;
-
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
       signal: controller.signal,
     }).catch((error: unknown) => {
       if (!disposed && !controller.signal.aborted) {
@@ -715,15 +759,28 @@ export function subscribeSystemMetrics(input: {
       return null;
     });
 
-    if (disposed || controller.signal.aborted) return;
+    if (disposed || controller.signal.aborted) {
+      if (activeController === controller) {
+        activeController = null;
+      }
+      void response?.body?.cancel().catch(() => undefined);
+      return;
+    }
     if (!response || !response.ok || !response.body) {
-      if (response && (response.status === 401 || response.status === 403)) {
-        input.onError?.(systemMetricsText("Auth error"));
+      if (activeController === controller) {
+        activeController = null;
+      }
+      void response?.body?.cancel().catch(() => undefined);
+      // Do not fall back to 2s polling on 401/403 after fetchWebCustomApi has exhausted DPoP retry.
+      if (response && isAuthFailureStatus(response.status)) {
+        stopForAuthFailure(systemMetricsText("Auth error"));
+        return;
       }
       startPollingFallback();
       return;
     }
 
+    authBlocked = false;
     retryDelayMs = SSE_INITIAL_RETRY_MS;
     emitState("live");
 
@@ -759,12 +816,35 @@ export function subscribeSystemMetrics(input: {
     };
 
     const endedUnexpectedly = await readLoop();
+    if (activeController === controller) {
+      activeController = null;
+    }
     void reader.cancel().catch(() => {});
-    if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+    if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
       emitState("reconnecting");
       startPollingFallback();
     }
   };
+
+  const recoverIfAuthBlocked = () => {
+    if (disposed || !authBlocked || isDocumentHidden() || activeController !== null) {
+      return;
+    }
+    authBlocked = false;
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    void connectSse();
+  };
+
+  const recoveryHandle: ActiveMetricsSubscriptionRecovery = {
+    environmentId: input.environmentId ?? null,
+    recoverIfAuthBlocked,
+  };
+  activeMetricsSubscriptions.add(recoveryHandle);
+
+  const unsubscribeEnvRecovery = subscribeEnvironmentAuthRecovery(
+    input.environmentId ?? null,
+    recoverIfAuthBlocked,
+  );
 
   const handleVisibilityChange = () => {
     if (disposed) return;
@@ -774,6 +854,10 @@ export function subscribeSystemMetrics(input: {
       emitState("hidden");
       return;
     }
+    if (activeController !== null && currentState === "live") {
+      return;
+    }
+    authBlocked = false;
     retryDelayMs = SSE_INITIAL_RETRY_MS;
     void connectSse();
   };
@@ -791,6 +875,8 @@ export function subscribeSystemMetrics(input: {
   return () => {
     if (disposed) return;
     disposed = true;
+    activeMetricsSubscriptions.delete(recoveryHandle);
+    unsubscribeEnvRecovery();
     clearTimers();
     abortStreams();
     if (typeof document !== "undefined") {

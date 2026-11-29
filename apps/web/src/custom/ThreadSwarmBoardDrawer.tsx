@@ -1,24 +1,20 @@
-import { DpopProof } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Sheet, SheetDescription, SheetPopup, SheetTitle } from "../components/ui/sheet";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import { readUiLocale, type UiLocale } from "../i18n";
 import { cn } from "../lib/utils";
 import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
 import {
   SwarmBoardView,
   resolveSwarmBoardStatus,
-  type FetchSwarmBoardsResult,
   type SwarmBoardSummaryData,
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
+import { fetchWebCustomApi } from "./customHttpClient";
 import { overviewText, useOverviewText } from "./i18n/overviewText";
 
 const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
@@ -35,14 +31,15 @@ export interface ThreadSwarmMatch {
   readonly matchKind: "thread" | "active";
 }
 
-interface SharedSwarmBoardSnapshot {
+export interface SharedSwarmBoardSnapshot {
   readonly payload: SwarmBoardsPayload | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly authBlocked: boolean;
   readonly nowMs: number;
 }
 
-interface SharedSwarmSubscriberOptions {
+export interface SharedSwarmSubscriberOptions {
   readonly open: boolean;
   readonly autoRefresh: boolean;
 }
@@ -53,7 +50,7 @@ interface SharedSwarmSubscriber {
   readonly onSnapshot: (snapshot: SharedSwarmBoardSnapshot) => void;
 }
 
-interface SharedSwarmBoardSubscriptionHandle {
+export interface SharedSwarmBoardSubscriptionHandle {
   readonly update: (options: SharedSwarmSubscriberOptions) => void;
   readonly refresh: () => void;
   readonly unsubscribe: () => void;
@@ -70,15 +67,33 @@ interface SharedSwarmBoardStoreEntry {
   readonly dispose: () => void;
 }
 
-let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
+type SwarmBoardFetchResult =
+  | { readonly ok: true; readonly data: SwarmBoardsPayload }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly authFailed?: boolean | undefined;
+    };
+
 const sharedSwarmBoardStores = new Map<string, SharedSwarmBoardStoreEntry>();
 
-function readFallbackOrigin(): string {
-  if (typeof window !== "undefined" && window.location?.href) {
-    return window.location.href;
-  }
-  return "http://127.0.0.1";
+function isAuthFailureStatus(status: number): boolean {
+  return status === 401 || status === 403;
 }
+
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps auth-paused Swarm drawer copy self-contained without touching shared i18n catalogs */
+function formatSwarmAuthError(status: number, locale: UiLocale = readUiLocale()): string {
+  if (locale === "zh-CN") {
+    return `远端连接鉴权已失效（HTTP ${status}），已暂停自动刷新，请重新连接后点击刷新重试。`;
+  }
+  return `Authorization expired (HTTP ${status}). Auto-refresh paused; reconnect and click Refresh to retry.`;
+}
+
+function formatSwarmAuthPillLabel(locale: UiLocale): string {
+  return locale === "zh-CN" ? "Swarm 鉴权失效" : "Swarm auth expired";
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
 
 function isDocumentHidden(): boolean {
   if (typeof document === "undefined") return false;
@@ -95,97 +110,13 @@ function resolveSharedSwarmStoreKey(environmentId?: EnvironmentId | null): strin
   return resolvedEnvId ? String(resolvedEnvId) : "__primary__";
 }
 
-async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
-  if (cachedDpopKeyPromise === null) {
-    cachedDpopKeyPromise = Effect.runPromise(
-      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
-    ).catch(() => {
-      cachedDpopKeyPromise = null;
-      return null;
-    });
-  }
-  return cachedDpopKeyPromise;
-}
-
-async function createRemoteDpopProofHeader(
-  method: string,
-  absoluteUrl: string,
-  accessToken: string,
-): Promise<string | null> {
-  const key = await loadBrowserDpopKey();
-  if (!key) return null;
-  return Effect.runPromise(
-    DpopProof.createProof({
-      method,
-      url: absoluteUrl,
-      accessToken,
-      key,
-    }).pipe(Effect.provide(dpopLayer)),
-  ).catch(() => null);
-}
-
-async function resolveSwarmBoardRequestConfig(
-  pathname: string,
-  environmentId?: EnvironmentId | null,
-): Promise<{
-  readonly url: string;
-  readonly headers: Record<string, string>;
-  readonly credentials: RequestCredentials;
-}> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      url = new URL(pathname, new URL(connection.httpBaseUrl, readFallbackOrigin())).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
-
-  if (connection?.httpAuthorization?._tag === "Bearer") {
-    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
-    return { url, headers, credentials: "omit" };
-  }
-
-  if (connection?.httpAuthorization?._tag === "Dpop") {
-    const accessToken = connection.httpAuthorization.accessToken;
-    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
-    const proof = await createRemoteDpopProofHeader("GET", absoluteUrl, accessToken);
-    headers.Authorization = `DPoP ${accessToken}`;
-    if (proof) {
-      headers.DPoP = proof;
-    }
-    return { url, headers, credentials: "omit" };
-  }
-
-  if (
-    typeof window !== "undefined" &&
-    window.desktopBridge &&
-    (!connection || connection.target._tag === "PrimaryConnectionTarget")
-  ) {
-    const token = await readDesktopPrimaryBearerToken().catch(() => null);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-      return { url, headers, credentials: "omit" };
-    }
-  }
-
-  return { url, headers, credentials: "include" };
-}
-
 async function fetchAuthenticatedSwarmBoards(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly limit: number;
   readonly boardTail: number;
   readonly activeOnly: boolean;
   readonly signal: AbortSignal;
-}): Promise<FetchSwarmBoardsResult> {
+}): Promise<SwarmBoardFetchResult> {
   const params = new URLSearchParams();
   params.set("limit", String(input.limit));
   params.set("boardTail", String(input.boardTail));
@@ -195,20 +126,27 @@ async function fetchAuthenticatedSwarmBoards(input: {
   const pathname = `${SWARM_BOARDS_ENDPOINT}?${params.toString()}`;
 
   try {
-    const config = await resolveSwarmBoardRequestConfig(pathname, input.environmentId);
-    const response = await fetch(config.url, {
+    const response = await fetchWebCustomApi(pathname, {
       method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      environmentId: input.environmentId,
+      headers: { Accept: "application/json" },
       signal: input.signal,
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (isAuthFailureStatus(response.status)) {
+      return {
+        ok: false,
+        status: response.status,
+        authFailed: true,
+        error: formatSwarmAuthError(response.status),
+      };
+    }
     if (!response.ok || !raw || !Array.isArray(raw.boards)) {
       const message =
         raw && typeof raw.error === "string" && raw.error.trim().length > 0
           ? raw.error
           : `HTTP ${response.status}`;
-      return { ok: false, error: message };
+      return { ok: false, status: response.status, error: message };
     }
     return {
       ok: true,
@@ -233,9 +171,11 @@ function createSharedSwarmBoardStore(
     payload: null,
     loading: false,
     error: null,
+    authBlocked: false,
     nowMs: Date.now(),
   };
   let disposed = false;
+  let authBlocked = false;
   let inFlightController: AbortController | null = null;
   let inFlightDetail: "summary" | "full" | null = null;
   let lastFetchedAt: number | null = null;
@@ -292,6 +232,7 @@ function createSharedSwarmBoardStore(
     clearTimer();
     if (
       disposed ||
+      authBlocked ||
       subscribers.size === 0 ||
       isDocumentHidden() ||
       !isAutoPollingEnabled() ||
@@ -306,6 +247,7 @@ function createSharedSwarmBoardStore(
       timer = null;
       if (
         disposed ||
+        authBlocked ||
         isDocumentHidden() ||
         !isAutoPollingEnabled() ||
         inFlightController !== null
@@ -367,17 +309,33 @@ function createSharedSwarmBoardStore(
     lastFetchedAt = completedAt;
     lastFetchedDetail = options.detail;
     if (result.ok) {
+      authBlocked = false;
       updateSnapshot({
         payload: result.data,
         loading: false,
         error: null,
+        authBlocked: false,
         nowMs: completedAt,
       });
-    } else if (result.error !== "aborted") {
+    } else if (result.authFailed === true) {
+      // Stop periodic polling after fetchWebCustomApi exhausts DPoP retry on 401/403.
+      authBlocked = true;
+      clearTimer();
       updateSnapshot({
         ...snapshot,
         loading: false,
         error: result.error,
+        authBlocked: true,
+        nowMs: completedAt,
+      });
+      return;
+    } else if (result.error !== "aborted") {
+      authBlocked = false;
+      updateSnapshot({
+        ...snapshot,
+        loading: false,
+        error: result.error,
+        authBlocked: false,
         nowMs: completedAt,
       });
     } else if (options.showLoading && snapshot.loading) {
@@ -392,7 +350,7 @@ function createSharedSwarmBoardStore(
     readonly preferFullUpgrade?: boolean;
   }) => {
     if (disposed || subscribers.size === 0) return;
-    if (isDocumentHidden()) {
+    if (isDocumentHidden() || authBlocked) {
       clearTimer();
       return;
     }
@@ -441,6 +399,15 @@ function createSharedSwarmBoardStore(
     if (inFlightController !== null) {
       return;
     }
+    if (authBlocked) {
+      authBlocked = false;
+      void triggerFetch({
+        detail: needsFullDetail() ? "full" : "summary",
+        showLoading: false,
+        abortExisting: false,
+      });
+      return;
+    }
     if (lastFetchedAt === null || isAutoPollingEnabled()) {
       void triggerFetch({
         detail: needsFullDetail() ? "full" : "summary",
@@ -459,6 +426,7 @@ function createSharedSwarmBoardStore(
     getSnapshot: () => snapshot,
     syncDemand,
     refresh: () => {
+      authBlocked = false;
       void triggerFetch({ detail: "full", showLoading: true, abortExisting: true });
     },
     dispose: () => {
@@ -477,7 +445,7 @@ function createSharedSwarmBoardStore(
   };
 }
 
-function subscribeSharedSwarmBoards(
+export function subscribeSharedSwarmBoards(
   environmentId: EnvironmentId | null | undefined,
   initialOptions: SharedSwarmSubscriberOptions,
   onSnapshot: (snapshot: SharedSwarmBoardSnapshot) => void,
@@ -603,11 +571,12 @@ export function ThreadSwarmBoardDrawer({
   environmentId,
   candidateIds,
 }: ThreadSwarmBoardDrawerProps) {
-  const { t } = useOverviewText();
+  const { t, locale } = useOverviewText();
   const [snapshot, setSnapshot] = useState<SharedSwarmBoardSnapshot>(() => ({
     payload: null,
     loading: false,
     error: null,
+    authBlocked: false,
     nowMs: Date.now(),
   }));
   const [open, setOpen] = useState(false);
@@ -645,11 +614,11 @@ export function ThreadSwarmBoardDrawer({
     subscriptionRef.current?.refresh();
   };
 
-  const { payload, loading, error, nowMs } = snapshot;
+  const { payload, loading, error, authBlocked, nowMs } = snapshot;
   const boards = payload?.boards ?? [];
   const matched = resolveThreadSwarmBoard(boards, candidateIds, nowMs);
 
-  if (matched === null && !open) {
+  if (matched === null && !open && !authBlocked) {
     return null;
   }
 
@@ -672,7 +641,8 @@ export function ThreadSwarmBoardDrawer({
           data-swarm-id={matched.board.swarmId}
           data-swarm-match={matched.matchKind}
           data-swarm-running={runningCount > 0 ? "true" : "false"}
-          aria-label={t("Open thread swarm board")}
+          data-swarm-auth-error={authBlocked ? "true" : undefined}
+          aria-label={authBlocked && error ? error : t("Open thread swarm board")}
           aria-expanded={open}
           onClick={() => {
             setPinnedSwarmId(matched.board.swarmId);
@@ -680,34 +650,58 @@ export function ThreadSwarmBoardDrawer({
           }}
           className={cn(
             "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,transform] duration-150 outline-none [-webkit-app-region:no-drag] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:h-6 max-sm:px-2 max-sm:text-2xs",
-            runningCount > 0
-              ? "border-success/45 bg-success/12 text-success-foreground shadow-2xs hover:border-success/65 hover:bg-success/18 dark:border-success/40 dark:bg-success/15 dark:hover:bg-success/22"
-              : "border-border/75 bg-card/85 text-foreground hover:border-border hover:bg-accent/70",
+            authBlocked
+              ? "border-destructive/45 bg-destructive/10 text-destructive hover:border-destructive/65 hover:bg-destructive/15"
+              : runningCount > 0
+                ? "border-success/45 bg-success/12 text-success-foreground shadow-2xs hover:border-success/65 hover:bg-success/18 dark:border-success/40 dark:bg-success/15 dark:hover:bg-success/22"
+                : "border-border/75 bg-card/85 text-foreground hover:border-border hover:bg-accent/70",
           )}
         >
           <span
             aria-hidden
             className="relative inline-flex size-2 shrink-0 items-center justify-center"
           >
-            {runningCount > 0 ? (
+            {!authBlocked && runningCount > 0 ? (
               <span className="panoramic-dot-ping absolute inline-flex size-full rounded-full bg-success/75" />
             ) : null}
             <span
               className={cn(
                 "relative inline-flex size-2 rounded-full",
-                runningCount > 0
-                  ? "bg-success"
-                  : matched.board.counts.activeMembers > 0
-                    ? "bg-success/80"
-                    : "bg-muted-foreground/55",
+                authBlocked
+                  ? "bg-destructive"
+                  : runningCount > 0
+                    ? "bg-success"
+                    : matched.board.counts.activeMembers > 0
+                      ? "bg-success/80"
+                      : "bg-muted-foreground/55",
               )}
             />
           </span>
           <span className="tabular-nums">
-            {runningCount > 0
-              ? t("Swarm drawer pill running {count}", { count: runningCount })
-              : t("Swarm drawer pill")}
+            {authBlocked
+              ? formatSwarmAuthPillLabel(locale)
+              : runningCount > 0
+                ? t("Swarm drawer pill running {count}", { count: runningCount })
+                : t("Swarm drawer pill")}
           </span>
+        </button>
+      ) : authBlocked ? (
+        <button
+          type="button"
+          data-slot="thread-swarm-trigger"
+          data-swarm-auth-error="true"
+          aria-label={error ?? t("Open thread swarm board")}
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(true);
+          }}
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-destructive/45 bg-destructive/10 px-2.5 text-xs font-medium whitespace-nowrap text-destructive transition-[background-color,border-color,color,box-shadow,transform] duration-150 outline-none [-webkit-app-region:no-drag] hover:border-destructive/65 hover:bg-destructive/15 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:h-6 max-sm:px-2 max-sm:text-2xs"
+        >
+          <span
+            aria-hidden
+            className="relative inline-flex size-2 shrink-0 rounded-full bg-destructive"
+          />
+          <span>{formatSwarmAuthPillLabel(locale)}</span>
         </button>
       ) : null}
 
@@ -734,17 +728,19 @@ export function ThreadSwarmBoardDrawer({
                   aria-hidden
                   className="relative inline-flex size-2.5 shrink-0 items-center justify-center"
                 >
-                  {drawerRunningCount > 0 ? (
+                  {!authBlocked && drawerRunningCount > 0 ? (
                     <span className="panoramic-dot-ping absolute inline-flex size-full rounded-full bg-success/75" />
                   ) : null}
                   <span
                     className={cn(
                       "relative inline-flex size-2.5 rounded-full",
-                      drawerRunningCount > 0
-                        ? "bg-success"
-                        : (drawerBoard?.counts.activeMembers ?? 0) > 0
-                          ? "bg-info"
-                          : "bg-muted-foreground/55",
+                      authBlocked
+                        ? "bg-destructive"
+                        : drawerRunningCount > 0
+                          ? "bg-success"
+                          : (drawerBoard?.counts.activeMembers ?? 0) > 0
+                            ? "bg-info"
+                            : "bg-muted-foreground/55",
                     )}
                   />
                 </span>
@@ -753,17 +749,21 @@ export function ThreadSwarmBoardDrawer({
                     {drawerBoard?.title || t("Swarm drawer title")}
                   </SheetTitle>
                   <SheetDescription className="sr-only">
-                    {matchKind === "thread"
-                      ? t("Swarm drawer matched thread")
-                      : t("Swarm drawer active global")}
+                    {authBlocked && error
+                      ? error
+                      : matchKind === "thread"
+                        ? t("Swarm drawer matched thread")
+                        : t("Swarm drawer active global")}
                   </SheetDescription>
                   <h2 aria-hidden className="truncate text-sm font-semibold text-foreground">
                     {drawerBoard?.title || t("Swarm drawer title")}
                   </h2>
                   <p aria-hidden className="truncate text-xs text-muted-foreground">
-                    {matchKind === "thread"
-                      ? t("Swarm drawer matched thread")
-                      : t("Swarm drawer active global")}
+                    {authBlocked && error
+                      ? error
+                      : matchKind === "thread"
+                        ? t("Swarm drawer matched thread")
+                        : t("Swarm drawer active global")}
                   </p>
                 </div>
                 {drawerRunningCount > 0 ? (
@@ -790,6 +790,7 @@ export function ThreadSwarmBoardDrawer({
               {open ? (
                 <SwarmBoardView
                   key={drawerPreferredSwarmId ?? "default"}
+                  environmentId={environmentId}
                   preferredSwarmId={drawerPreferredSwarmId}
                   payload={payload}
                   loading={loading}
