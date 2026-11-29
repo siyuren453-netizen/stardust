@@ -30,6 +30,7 @@ jobs:
       T3CODE_IOS_PERSONAL_TEAM: "1"
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ inputs.bundle_id || 'com.siyu.glimmer' }}
       EXPO_NO_GIT_STATUS: "1"
+      COPYFILE_DISABLE: "1"
       NODE_OPTIONS: --max-old-space-size=6144
 
     steps:
@@ -63,7 +64,10 @@ jobs:
       - name: Generate the iOS project
         working-directory: apps/mobile
         shell: bash
-        run: vp pm exec expo prebuild --clean --platform ios --no-install
+        run: |
+          set -euo pipefail
+          vp exec expo prebuild --clean --platform ios --no-install
+          printf 'export NODE_BINARY=%q\n' "$(command -v node)" > ios/.xcode.env.local
 
       - name: Cache CocoaPods
         uses: actions/cache@v4
@@ -107,7 +111,10 @@ jobs:
             -scheme "$scheme" \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath "$GITHUB_WORKSPACE/.build/ios" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
