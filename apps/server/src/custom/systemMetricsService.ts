@@ -64,11 +64,25 @@ export interface CpuTimesSample {
   readonly irq: number;
 }
 
+export type SystemCpuTemperatureSource = "cpu_sensor" | "thermal_zone";
+
+export interface LinuxTemperatureReading {
+  readonly raw: string;
+  readonly source?: SystemCpuTemperatureSource | undefined;
+}
+
+export interface ParsedCpuTemperature {
+  readonly temperatureC: number;
+  readonly source: SystemCpuTemperatureSource;
+}
+
 export interface SystemCpuMetrics {
   readonly model: string;
   readonly logicalCores: number;
   readonly physicalCores: number | null;
   readonly usagePercent: number;
+  readonly temperatureC: number | null;
+  readonly temperatureSource: SystemCpuTemperatureSource | null;
 }
 
 export interface SystemMemoryMetrics {
@@ -133,6 +147,8 @@ export interface SystemMetricsHistoryPoint {
   readonly gpuPercent: number | null;
   readonly rxBytesPerSec: number;
   readonly txBytesPerSec: number;
+  readonly cpuTempC: number | null;
+  readonly gpuTempC: number | null;
 }
 
 export interface SystemMetricsPayload {
@@ -167,6 +183,8 @@ export interface OsProbeSampleResult {
   readonly processes: ReadonlyArray<OsProcessSampleRaw>;
   readonly physicalCores?: number | null | undefined;
   readonly driveLabels?: Readonly<Record<string, string>> | undefined;
+  readonly cpuTemperatureC?: number | null | undefined;
+  readonly cpuTemperatureSource?: SystemCpuTemperatureSource | null | undefined;
 }
 
 export interface GpuProbeResult {
@@ -362,6 +380,51 @@ export function parseLinuxProcNetDev(raw: string): {
   };
 }
 
+const LINUX_CPU_HWMON_CHIP_PATTERN = /(?:coretemp|k10temp|zenpower|cpu[_-]?thermal|x86_pkg_temp)/iu;
+const LINUX_THERMAL_HWMON_CHIP_PATTERN = /acpitz/iu;
+
+export function classifyLinuxHwmonChip(chipName: string): SystemCpuTemperatureSource | null {
+  const trimmed = chipName.trim();
+  if (trimmed.length === 0) return null;
+  if (LINUX_CPU_HWMON_CHIP_PATTERN.test(trimmed)) return "cpu_sensor";
+  if (LINUX_THERMAL_HWMON_CHIP_PATTERN.test(trimmed)) return "thermal_zone";
+  return null;
+}
+
+export function parseLinuxTemperatureReadings(
+  readings: ReadonlyArray<LinuxTemperatureReading>,
+): ParsedCpuTemperature | null {
+  let maxCpuSensor: number | null = null;
+  let maxThermalZone: number | null = null;
+
+  for (const reading of readings) {
+    const parsed = Number.parseFloat(reading.raw.trim()) / 1000;
+    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 125) continue;
+    const source = reading.source ?? "thermal_zone";
+    if (source === "cpu_sensor") {
+      if (maxCpuSensor === null || parsed > maxCpuSensor) {
+        maxCpuSensor = parsed;
+      }
+    } else if (maxThermalZone === null || parsed > maxThermalZone) {
+      maxThermalZone = parsed;
+    }
+  }
+
+  if (maxCpuSensor !== null) {
+    return {
+      temperatureC: Math.round(maxCpuSensor * 10) / 10,
+      source: "cpu_sensor",
+    };
+  }
+  if (maxThermalZone !== null) {
+    return {
+      temperatureC: Math.round(maxThermalZone * 10) / 10,
+      source: "thermal_zone",
+    };
+  }
+  return null;
+}
+
 export function parsePosixPsOutput(
   raw: string,
   serverPid: number,
@@ -431,6 +494,17 @@ export function parseWindowsProbeOutput(
   const totalTxBytes = nonNegativeInt(typeof root.tx === "number" ? root.tx : 0);
   const glimmerBytes = nonNegativeInt(typeof root.gMem === "number" ? root.gMem : 0);
   const glimmerProcessCount = nonNegativeInt(typeof root.gCnt === "number" ? root.gCnt : 0);
+  const cpuTemperatureC =
+    typeof root.cTemp === "number" &&
+    Number.isFinite(root.cTemp) &&
+    root.cTemp >= 15 &&
+    root.cTemp <= 125
+      ? Math.round(root.cTemp * 10) / 10
+      : null;
+  const cpuTemperatureSource: SystemCpuTemperatureSource | null =
+    cpuTemperatureC !== null && (root.cTempSrc === "cpu_sensor" || root.cTempSrc === "thermal_zone")
+      ? root.cTempSrc
+      : null;
 
   const rawProcs = Array.isArray(root.procs)
     ? root.procs
@@ -491,6 +565,8 @@ export function parseWindowsProbeOutput(
     processes,
     ...(physicalCores !== undefined ? { physicalCores } : {}),
     ...(driveLabels !== undefined ? { driveLabels } : {}),
+    cpuTemperatureC,
+    cpuTemperatureSource,
   };
 }
 
@@ -594,7 +670,70 @@ $top = $rows | Sort-Object m -Descending | Select-Object -First 16 | ForEach-Obj
   try { $cpu = [double]$_.ref.TotalProcessorTime.TotalSeconds } catch {}
   [pscustomobject]@{ p=$_.p; n=$_.n; m=$_.m; c=[math]::Round($cpu,3); g=$_.g }
 }
-$result = [ordered]@{ rx=$rx; tx=$tx; gMem=$gMem; gCnt=$gCnt; procs=@($top) }${metadataBlock}
+$cTemp = $null; $cTempSrc = $null
+$sensorPriority = @('CPU Package', 'Core Max', 'Core Average', 'Tctl', 'Tdie', 'CPU')
+foreach ($ns in @('root\\LibreHardwareMonitor', 'root\\OpenHardwareMonitor')) {
+  try {
+    $searcher = New-Object System.Management.ManagementObjectSearcher($ns, "SELECT Name, Identifier, Value FROM Sensor WHERE SensorType = 'Temperature'")
+    $valid = New-Object System.Collections.Generic.List[object]
+    foreach ($obj in $searcher.Get()) {
+      $val = $obj['Value']
+      if ($null -ne $val) {
+        $v = [double]$val
+        if ($v -ge 15 -and $v -le 125) {
+          $valid.Add([pscustomobject]@{ Name=[string]$obj['Name']; Id=[string]$obj['Identifier']; Val=$v })
+        }
+      }
+    }
+    if ($valid.Count -gt 0) {
+      foreach ($pat in $sensorPriority) {
+        $hit = $valid | Where-Object { $_.Name -match [regex]::Escape($pat) } | Select-Object -First 1
+        if ($hit) {
+          $cTemp = [math]::Round($hit.Val, 1)
+          $cTempSrc = 'cpu_sensor'
+          break
+        }
+      }
+      if ($null -eq $cTemp) {
+        $cpuVals = @($valid | Where-Object { $_.Id -match 'cpu' } | ForEach-Object { $_.Val })
+        if ($cpuVals.Count -gt 0) {
+          $cTemp = [math]::Round(($cpuVals | Measure-Object -Maximum).Maximum, 1)
+          $cTempSrc = 'cpu_sensor'
+        }
+      }
+      if ($null -ne $cTemp) { break }
+    }
+  } catch {}
+}
+if ($null -eq $cTemp) {
+  try {
+    $searcher = New-Object System.Management.ManagementObjectSearcher('root\\wmi', 'SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature')
+    $max = $null
+    foreach ($obj in $searcher.Get()) {
+      $raw = $obj['CurrentTemperature']
+      if ($null -ne $raw) {
+        $v = ([double]$raw / 10.0) - 273.15
+        if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+      }
+    }
+    if ($null -ne $max) { $cTemp = [math]::Round($max, 1); $cTempSrc = 'thermal_zone' }
+  } catch {}
+}
+if ($null -eq $cTemp) {
+  try {
+    $searcher = New-Object System.Management.ManagementObjectSearcher('root\\cimv2', 'SELECT HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation')
+    $max = $null
+    foreach ($obj in $searcher.Get()) {
+      $hpRaw = $obj['HighPrecisionTemperature']
+      $hp = if ($null -ne $hpRaw) { [double]$hpRaw } else { 0.0 }
+      $tRaw = $obj['Temperature']
+      $v = if ($hp -gt 0) { ($hp / 10.0) - 273.15 } elseif ($null -ne $tRaw) { [double]$tRaw - 273.15 } else { 0.0 }
+      if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+    }
+    if ($null -ne $max) { $cTemp = [math]::Round($max, 1); $cTempSrc = 'thermal_zone' }
+  } catch {}
+}
+$result = [ordered]@{ rx=$rx; tx=$tx; gMem=$gMem; gCnt=$gCnt; procs=@($top); cTemp=$cTemp; cTempSrc=$cTempSrc }${metadataBlock}
 $result | ConvertTo-Json -Compress -Depth 4
 `.trim();
 }
@@ -660,6 +799,66 @@ async function detectPosixPhysicalCores(
   return null;
 }
 
+async function probeLinuxCpuTemperature(): Promise<ParsedCpuTemperature | null> {
+  const hwmonReadings: LinuxTemperatureReading[] = [];
+  try {
+    const hwmonRoot = "/sys/class/hwmon";
+    const entries = await NodeFSP.readdir(hwmonRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.name.startsWith("hwmon")) continue;
+      let chip = "";
+      try {
+        chip = await NodeFSP.readFile(`${hwmonRoot}/${entry.name}/name`, "utf8");
+      } catch {
+        continue;
+      }
+      const source = classifyLinuxHwmonChip(chip);
+      if (source === null) continue;
+      let files: string[];
+      try {
+        files = await NodeFSP.readdir(`${hwmonRoot}/${entry.name}`);
+      } catch {
+        continue;
+      }
+      for (const file of files) {
+        if (!/^temp\d+_input$/u.test(file)) continue;
+        try {
+          const raw = await NodeFSP.readFile(`${hwmonRoot}/${entry.name}/${file}`, "utf8");
+          hwmonReadings.push({ raw, source });
+        } catch {
+          // Ignore unreadable sensor files.
+        }
+      }
+    }
+  } catch {
+    // Ignore when /sys/class/hwmon is absent.
+  }
+
+  const hwmonParsed = parseLinuxTemperatureReadings(hwmonReadings);
+  if (hwmonParsed !== null) {
+    return hwmonParsed;
+  }
+
+  const thermalReadings: LinuxTemperatureReading[] = [];
+  try {
+    const thermalRoot = "/sys/class/thermal";
+    const entries = await NodeFSP.readdir(thermalRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.name.startsWith("thermal_zone")) continue;
+      try {
+        const raw = await NodeFSP.readFile(`${thermalRoot}/${entry.name}/temp`, "utf8");
+        thermalReadings.push({ raw, source: "thermal_zone" });
+      } catch {
+        // Ignore unreadable thermal zones.
+      }
+    }
+  } catch {
+    // Ignore when /sys/class/thermal is absent.
+  }
+
+  return parseLinuxTemperatureReadings(thermalReadings);
+}
+
 async function probePosixOsMetrics(
   platform: string,
   serverPid: number,
@@ -680,9 +879,10 @@ async function probePosixOsMetrics(
     }
   }
 
-  const [psExec, physicalCores] = await Promise.all([
+  const [psExec, physicalCores, cpuTemp] = await Promise.all([
     execFileBounded("ps", ["-axo", "pid=,pcpu=,rss=,comm="], timeoutMs),
     includeMetadata ? detectPosixPhysicalCores(platform, timeoutMs) : Promise.resolve(undefined),
+    platform === "linux" ? probeLinuxCpuTemperature() : Promise.resolve(null),
   ]);
 
   const psParsed = psExec.ok
@@ -696,6 +896,8 @@ async function probePosixOsMetrics(
     glimmerProcessCount: psParsed.glimmerProcessCount,
     processes: psParsed.processes,
     ...(physicalCores !== undefined ? { physicalCores } : {}),
+    cpuTemperatureC: cpuTemp?.temperatureC ?? null,
+    cpuTemperatureSource: cpuTemp?.source ?? null,
   };
 }
 
@@ -1088,6 +1290,9 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       const topProcesses = computedProcesses.slice(0, SYSTEM_METRICS_TOP_PROCESS_LIMIT);
 
       const gpu = gpuResult?.status === "ok" ? gpuResult.gpu : null;
+      const cpuTemperatureC = osProbe?.cpuTemperatureC ?? null;
+      const cpuTemperatureSource =
+        cpuTemperatureC !== null ? (osProbe?.cpuTemperatureSource ?? null) : null;
 
       const snapshot: SystemMetricsSnapshot = {
         sampledAt: DateTime.formatIso(DateTime.makeUnsafe(endNowMs)),
@@ -1099,6 +1304,8 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
           logicalCores,
           physicalCores: cachedPhysicalCores,
           usagePercent: cpuUsagePercent,
+          temperatureC: cpuTemperatureC,
+          temperatureSource: cpuTemperatureSource,
         },
         memory: {
           totalBytes: totalMemBytes,
@@ -1121,6 +1328,8 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
         gpuPercent: gpu ? gpu.utilizationPercent : null,
         rxBytesPerSec: network.rxBytesPerSec,
         txBytesPerSec: network.txBytesPerSec,
+        cpuTempC: snapshot.cpu.temperatureC,
+        gpuTempC: gpu?.temperatureC ?? null,
       };
 
       const minHistoryTs = endNowMs - HISTORY_STALE_WINDOW_MS;

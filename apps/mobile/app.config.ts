@@ -246,6 +246,18 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+const rawAndroidVersionCode = repoEnv.T3CODE_ANDROID_VERSION_CODE?.trim();
+const parsedAndroidVersionCode =
+  rawAndroidVersionCode && /^\d+$/.test(rawAndroidVersionCode)
+    ? Number.parseInt(rawAndroidVersionCode, 10)
+    : undefined;
+const androidVersionCode =
+  parsedAndroidVersionCode !== undefined &&
+  Number.isSafeInteger(parsedAndroidVersionCode) &&
+  parsedAndroidVersionCode > 0
+    ? parsedAndroidVersionCode
+    : undefined;
+
 const config: ExpoConfig = {
   name: isGlimmerBrand ? "Glimmer" : variant.appName,
   slug: "t3-code",
@@ -308,6 +320,7 @@ const config: ExpoConfig = {
   android: {
     icon: assets.appIcon,
     package: androidPackage,
+    ...(androidVersionCode !== undefined ? { versionCode: androidVersionCode } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),

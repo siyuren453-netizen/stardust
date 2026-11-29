@@ -131,6 +131,17 @@ const CODEX_POOL_ZH_CN = {
   Remove: "移除",
   "Could not save settings": "无法保存设置",
   Environment: "环境",
+  All: "全部",
+  Favorites: "收藏",
+  "Pinned favorites": "常用收藏",
+  "Current model": "当前模型",
+  "Tap a model to switch right away": "点按模型即刻切换",
+  "Refresh limits": "刷新额度",
+  "Refreshing…": "刷新中…",
+  "Updated just now": "刚刚更新",
+  "Updated at {time}": "更新于 {time}",
+  "Pull or tap to refresh live limits": "下拉或点右侧按钮刷新实时额度",
+  "Refresh failed": "刷新失败，显示上次数据",
 } as const satisfies Record<string, string>;
 
 export type CodexQuotaPoolCopyKey = keyof typeof CODEX_POOL_ZH_CN;
@@ -1731,10 +1742,37 @@ export function buildLimitPoolUnifiedQuotaCard(input: {
 }): UnifiedQuotaCardModel {
   const t = input.t ?? codexQuotaPoolText;
   const { pool, now } = input;
-  const orderedWindows = orderProviderLimitWindows(pool.driver, displayLimitWindows(pool));
+  const rawOrdered = orderProviderLimitWindows(pool.driver, displayLimitWindows(pool));
+  const antigravity3pWeeklyExhausted =
+    pool.driver === "antigravity" &&
+    rawOrdered.some(
+      (window) =>
+        window.kind === "weekly" &&
+        window.remainingPercent <= 0 &&
+        (window.id.startsWith("3p-") || /claude\s*[&/]\s*gpt/i.test(window.label)),
+    );
+  const antigravityGeminiWeeklyExhausted =
+    pool.driver === "antigravity" &&
+    rawOrdered.some(
+      (window) =>
+        window.kind === "weekly" &&
+        window.remainingPercent <= 0 &&
+        (window.id.startsWith("gemini-") || /^gemini\b/i.test(window.label)),
+    );
+  const orderedWindows = rawOrdered.map((window) => {
+    if (pool.driver !== "antigravity" || window.kind !== "session") return window;
+    const is3p = window.id.startsWith("3p-") || /claude\s*[&/]\s*gpt/i.test(window.label);
+    const isGemini = window.id.startsWith("gemini-") || /^gemini\b/i.test(window.label);
+    if ((is3p && antigravity3pWeeklyExhausted) || (isGemini && antigravityGeminiWeeklyExhausted)) {
+      return { ...window, remainingPercent: 0, usedPercent: 100 };
+    }
+    return window;
+  });
   const antigravityGeminiWindows =
     pool.driver === "antigravity"
-      ? orderedWindows.filter((window) => window.id.startsWith("gemini-"))
+      ? orderedWindows.filter(
+          (window) => window.id.startsWith("gemini-") || /^gemini\b/i.test(window.label),
+        )
       : [];
   const primaryPoolWindows =
     antigravityGeminiWindows.length > 0 ? antigravityGeminiWindows : orderedWindows;

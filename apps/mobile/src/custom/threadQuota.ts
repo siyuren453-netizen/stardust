@@ -1,0 +1,507 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  isProviderAvailable,
+  type ModelSelection,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+  type ServerSettings,
+  type UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
+import {
+  CODEX_QUOTA_POOL_GROUP_KEY,
+  buildCodexQuotaPoolSummary,
+  codexAccountAuthIssue,
+  codexAccountBlockReason,
+  codexQuotaPoolText,
+  formatCodexResetDuration,
+  formatUnifiedQuotaWindowLabel,
+  orderProviderLimitWindows,
+  quotaRemainingTone,
+  readCodexQuotaWindow,
+  unifiedQuotaProviderTitle,
+  type CodexQuotaPoolSummary,
+  type CodexQuotaPoolTranslator,
+  type CodexQuotaWindowReading,
+  type QuotaRemainingTone,
+  type UnifiedQuotaWindowItem,
+} from "./codexQuotaPool";
+
+export interface ThreadQuotaProviderCard {
+  readonly id: string;
+  readonly providerKey: string;
+  readonly driver: string | null;
+  readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+  readonly title: string;
+  readonly shortLabel: string;
+  readonly accountCount: number;
+  readonly usableCount: number;
+  readonly isPooled: boolean;
+  readonly isActive: boolean;
+  readonly headlinePercent: number | null;
+  readonly tone: QuotaRemainingTone;
+  readonly soonestResetMs: number | null;
+  readonly statusText: string | null;
+  readonly primaryWindows: ReadonlyArray<UnifiedQuotaWindowItem>;
+  readonly secondaryWindows: ReadonlyArray<UnifiedQuotaWindowItem>;
+  readonly codexPoolSummary?: CodexQuotaPoolSummary | undefined;
+}
+
+export interface ThreadQuotaOverview {
+  readonly activeCard: ThreadQuotaProviderCard | null;
+  readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
+  readonly byProviderKey: ReadonlyMap<string, ThreadQuotaProviderCard>;
+  readonly pillLabel: string;
+  readonly pillPercent: number | null;
+  readonly pillTone: QuotaRemainingTone;
+  readonly hasAnyQuotaData: boolean;
+}
+
+const PROVIDER_DISPLAY_ORDER = ["codex", "claudeAgent", "antigravity", "cursor", "grok"] as const;
+
+function providerOrderRank(driver: string | null): number {
+  if (!driver) return PROVIDER_DISPLAY_ORDER.length + 1;
+  const index = PROVIDER_DISPLAY_ORDER.indexOf(driver as (typeof PROVIDER_DISPLAY_ORDER)[number]);
+  return index < 0 ? PROVIDER_DISPLAY_ORDER.length : index;
+}
+
+function isAntigravity3pWindow(window: Pick<ServerProviderUsageWindow, "id" | "label">): boolean {
+  return window.id.startsWith("3p-") || /claude\s*[&/]\s*gpt/i.test(window.label);
+}
+
+function isAntigravityGeminiWindow(
+  window: Pick<ServerProviderUsageWindow, "id" | "label">,
+): boolean {
+  return window.id.startsWith("gemini-") || /^gemini\b/i.test(window.label);
+}
+
+function modelUsesAntigravity3pBucket(modelSlug: string | null | undefined): boolean {
+  if (!modelSlug) return false;
+  const normalized = modelSlug.trim().toLowerCase();
+  return normalized.startsWith("claude-") || normalized.startsWith("gpt-");
+}
+
+/**
+ * Suppresses 5-hour session windows whose owning weekly bucket is already 100% used,
+ * so UI never shows a misleading "100%" session bar when the weekly cap is exhausted.
+ */
+export function normalizeEffectiveQuotaWindows(
+  driver: string,
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+  now: number,
+): ReadonlyArray<CodexQuotaWindowReading> {
+  const readings = windows.map((window) => readCodexQuotaWindow(window, now));
+  const findExhaustedWeekly = (
+    predicate: (reading: CodexQuotaWindowReading) => boolean,
+  ): CodexQuotaWindowReading | undefined =>
+    readings.find(
+      (reading) => reading.kind === "weekly" && reading.exhausted && predicate(reading),
+    );
+
+  return readings.map((reading) => {
+    if (reading.kind !== "session" || reading.exhausted) return reading;
+    let blockingWeekly: CodexQuotaWindowReading | undefined;
+    if (driver === "claudeAgent") {
+      blockingWeekly = findExhaustedWeekly(
+        (candidate) => candidate.id === "seven_day" || candidate.kind === "weekly",
+      );
+    } else if (driver === "codex") {
+      blockingWeekly = findExhaustedWeekly(() => true);
+    } else if (driver === "antigravity") {
+      if (isAntigravity3pWindow(reading)) {
+        blockingWeekly = findExhaustedWeekly((candidate) => isAntigravity3pWindow(candidate));
+      } else if (isAntigravityGeminiWindow(reading)) {
+        blockingWeekly = findExhaustedWeekly((candidate) => isAntigravityGeminiWindow(candidate));
+      }
+    }
+    if (!blockingWeekly) return reading;
+    return {
+      ...reading,
+      remainingPercent: 0,
+      usedPercent: 100,
+      exhausted: true,
+      resetsInMs: blockingWeekly.resetsInMs ?? reading.resetsInMs,
+      resetsAt: blockingWeekly.resetsAt ?? reading.resetsAt,
+    };
+  });
+}
+
+function shortProviderLabel(driver: string, fallbackTitle: string): string {
+  if (driver === "codex") return "Codex";
+  if (driver === "claudeAgent") return "Claude";
+  if (driver === "antigravity") return "Antigravity";
+  if (driver === "cursor") return "Cursor";
+  return fallbackTitle || driver;
+}
+
+function computeHeadlineAndReset(windows: ReadonlyArray<UnifiedQuotaWindowItem>): {
+  readonly headlinePercent: number | null;
+  readonly soonestResetMs: number | null;
+} {
+  let headlinePercent: number | null = null;
+  let soonestResetMs: number | null = null;
+  for (const window of windows) {
+    if (window.percent !== null) {
+      headlinePercent =
+        headlinePercent === null ? window.percent : Math.min(headlinePercent, window.percent);
+    }
+    if (
+      window.resetsInMs !== null &&
+      (soonestResetMs === null || window.resetsInMs < soonestResetMs)
+    ) {
+      soonestResetMs = window.resetsInMs;
+    }
+  }
+  return { headlinePercent, soonestResetMs };
+}
+
+function filterCursorDisplayWindows(
+  windows: ReadonlyArray<CodexQuotaWindowReading>,
+): ReadonlyArray<CodexQuotaWindowReading> {
+  const hasAuto = windows.some((window) => window.id === "autoPercentUsed");
+  const hasApi = windows.some((window) => window.id === "apiPercentUsed");
+  if (!hasAuto || !hasApi) return windows;
+  return windows.filter((window) => window.id !== "totalPercentUsed");
+}
+
+function buildSingleProviderCard(input: {
+  readonly provider: ServerProvider;
+  readonly isActive: boolean;
+  readonly activeModelSlug?: string | null | undefined;
+  readonly now: number;
+  readonly t: CodexQuotaPoolTranslator;
+}): ThreadQuotaProviderCard | null {
+  const { provider, isActive, activeModelSlug, now, t } = input;
+  if (!provider.enabled || !provider.installed) return null;
+  const limits = provider.usageLimits;
+  const authIssue = codexAccountAuthIssue(provider);
+  const blocked = authIssue ? undefined : codexAccountBlockReason(limits);
+  const unsupported = limits?.unavailable?.reason === "unsupported";
+  if (unsupported && !authIssue && !blocked) return null;
+
+  const rawWindows = limits?.windows ?? [];
+  if (rawWindows.length === 0 && !authIssue && !blocked) return null;
+
+  const effective = normalizeEffectiveQuotaWindows(provider.driver, rawWindows, now);
+  const filtered = provider.driver === "cursor" ? filterCursorDisplayWindows(effective) : effective;
+  const ordered = orderProviderLimitWindows(provider.driver, filtered);
+
+  let primaryReadings: ReadonlyArray<CodexQuotaWindowReading> = ordered;
+  let secondaryReadings: ReadonlyArray<CodexQuotaWindowReading> = [];
+
+  if (provider.driver === "antigravity") {
+    const use3pPrimary = isActive && modelUsesAntigravity3pBucket(activeModelSlug);
+    const geminiReadings = ordered.filter((window) => isAntigravityGeminiWindow(window));
+    const thirdPartyReadings = ordered.filter((window) => isAntigravity3pWindow(window));
+    if (use3pPrimary && thirdPartyReadings.length > 0) {
+      primaryReadings = thirdPartyReadings;
+      secondaryReadings = geminiReadings;
+    } else if (geminiReadings.length > 0) {
+      primaryReadings = geminiReadings;
+      secondaryReadings = thirdPartyReadings;
+    }
+  }
+
+  const toWindowItem = (reading: CodexQuotaWindowReading): UnifiedQuotaWindowItem => ({
+    key: `${reading.kind}:${reading.id}`,
+    label: formatUnifiedQuotaWindowLabel(reading, provider.driver, t),
+    percent: reading.remainingPercent,
+    resetsInMs: reading.resetsInMs,
+  });
+
+  const primaryWindows = primaryReadings.map(toWindowItem);
+  const secondaryWindows = secondaryReadings.map(toWindowItem);
+  const { headlinePercent: rawHeadline, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
+  const available = isProviderAvailable(provider) && !authIssue && !blocked;
+  const headlinePercent = authIssue || blocked ? 0 : rawHeadline;
+  const exhausted = headlinePercent !== null && headlinePercent <= 0;
+  const statusText = authIssue
+    ? t(authIssue)
+    : blocked
+      ? t(blocked)
+      : !available
+        ? t("Unavailable")
+        : exhausted
+          ? t("Exhausted")
+          : null;
+  const tone: QuotaRemainingTone =
+    authIssue || blocked || !available ? "critical" : quotaRemainingTone(headlinePercent);
+
+  const fallbackTitle = provider.displayName?.trim() || provider.instanceId;
+  const title = unifiedQuotaProviderTitle(provider.driver, fallbackTitle, { t });
+
+  return {
+    id: `provider:${provider.instanceId}`,
+    providerKey: provider.instanceId,
+    driver: provider.driver,
+    instanceIds: [provider.instanceId],
+    title,
+    shortLabel: shortProviderLabel(provider.driver, fallbackTitle),
+    accountCount: 1,
+    usableCount: available && !exhausted ? 1 : 0,
+    isPooled: false,
+    isActive,
+    headlinePercent,
+    tone,
+    soonestResetMs,
+    statusText,
+    primaryWindows,
+    secondaryWindows,
+  };
+}
+
+export function formatCompactProviderQuotaDetail(
+  card: ThreadQuotaProviderCard,
+  t: CodexQuotaPoolTranslator = codexQuotaPoolText,
+): string | null {
+  const parts: string[] = [];
+  for (const window of card.primaryWindows.slice(0, 2)) {
+    if (window.percent === null) continue;
+    parts.push(`${window.label} ${window.percent}%`);
+  }
+  if (card.isPooled && card.accountCount >= 2) {
+    parts.push(
+      t("{usable}/{total} ready", {
+        usable: card.usableCount,
+        total: card.accountCount,
+      }),
+    );
+  } else if (card.soonestResetMs !== null && parts.length > 0) {
+    parts.push(
+      t("Resets in {duration}", {
+        duration: formatCodexResetDuration(card.soonestResetMs, t),
+      }),
+    );
+  }
+  if (parts.length > 0) return parts.join(" · ");
+  return card.statusText;
+}
+
+export function buildThreadQuotaOverview(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings?:
+    | Pick<ServerSettings, "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold">
+    | null
+    | undefined;
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+  readonly activeSelection?: Pick<ModelSelection, "instanceId" | "model"> | null | undefined;
+  readonly now: number;
+  readonly connected?: boolean | undefined;
+  readonly t?: CodexQuotaPoolTranslator | undefined;
+}): ThreadQuotaOverview {
+  const t = input.t ?? codexQuotaPoolText;
+  const cards: ThreadQuotaProviderCard[] = [];
+  const byProviderKey = new Map<string, ThreadQuotaProviderCard>();
+  const activeInstanceId = input.activeSelection?.instanceId ?? null;
+  const activeModelSlug = input.activeSelection?.model ?? null;
+
+  const codexSummary = buildCodexQuotaPoolSummary({
+    providers: input.providers,
+    settings: input.settings,
+    activeInstanceId,
+    now: input.now,
+    connected: input.connected ?? true,
+  });
+
+  const handledCodexIds = new Set<ProviderInstanceId>();
+  if (codexSummary && codexSummary.totalCount >= 1) {
+    const codexInstanceIds = codexSummary.accounts.map((account) => account.instanceId);
+    for (const instanceId of codexInstanceIds) {
+      handledCodexIds.add(instanceId);
+    }
+    const isActive = activeInstanceId !== null && codexInstanceIds.includes(activeInstanceId);
+    const primaryWindows: UnifiedQuotaWindowItem[] = [];
+    if (codexSummary.sessionRemainingPercent !== null) {
+      primaryWindows.push({
+        key: "session",
+        label: t("5h"),
+        percent: codexSummary.sessionRemainingPercent,
+        resetsInMs: codexSummary.sessionResetsInMs,
+      });
+    }
+    if (codexSummary.weeklyRemainingPercent !== null) {
+      primaryWindows.push({
+        key: "weekly",
+        label: t("Weekly"),
+        percent: codexSummary.weeklyRemainingPercent,
+        resetsInMs: codexSummary.weeklyResetsInMs,
+      });
+    }
+    if (primaryWindows.length === 0 && codexSummary.accounts.length === 1) {
+      for (const reading of codexSummary.accounts[0]?.windows ?? []) {
+        primaryWindows.push({
+          key: `${reading.kind}:${reading.id}`,
+          label: formatUnifiedQuotaWindowLabel(reading, "codex", t),
+          percent: reading.remainingPercent,
+          resetsInMs: reading.resetsInMs,
+        });
+      }
+    }
+
+    const { headlinePercent: computedHeadline, soonestResetMs } =
+      computeHeadlineAndReset(primaryWindows);
+    const headlinePercent = codexSummary.poolAuthIssue
+      ? 0
+      : (codexSummary.bottleneckRemainingPercent ?? computedHeadline);
+    const statusText = codexSummary.poolAuthIssue
+      ? t(codexSummary.poolAuthIssue)
+      : codexSummary.usableCount === 0
+        ? t("Exhausted")
+        : null;
+    const tone: QuotaRemainingTone = codexSummary.poolAuthIssue
+      ? "critical"
+      : codexSummary.usableCount === 0
+        ? "critical"
+        : quotaRemainingTone(headlinePercent);
+    const providerKey = codexSummary.isPooled
+      ? CODEX_QUOTA_POOL_GROUP_KEY
+      : (codexInstanceIds[0] ?? CODEX_QUOTA_POOL_GROUP_KEY);
+
+    const codexCard: ThreadQuotaProviderCard = {
+      id: "codex-pool",
+      providerKey,
+      driver: "codex",
+      instanceIds: codexInstanceIds,
+      title: unifiedQuotaProviderTitle("codex", "Codex", {
+        isCodexPooled: codexSummary.isPooled,
+        t,
+      }),
+      shortLabel: "Codex",
+      accountCount: codexSummary.totalCount,
+      usableCount: codexSummary.usableCount,
+      isPooled: codexSummary.isPooled,
+      isActive,
+      headlinePercent,
+      tone,
+      soonestResetMs,
+      statusText,
+      primaryWindows,
+      secondaryWindows: [],
+      codexPoolSummary: codexSummary,
+    };
+    cards.push(codexCard);
+    byProviderKey.set(providerKey, codexCard);
+    for (const instanceId of codexInstanceIds) {
+      byProviderKey.set(instanceId, codexCard);
+    }
+  }
+
+  for (const provider of input.providers) {
+    if (provider.driver === "codex" && handledCodexIds.has(provider.instanceId)) continue;
+    const card = buildSingleProviderCard({
+      provider,
+      isActive: activeInstanceId === provider.instanceId,
+      activeModelSlug,
+      now: input.now,
+      t,
+    });
+    if (!card) continue;
+    cards.push(card);
+    byProviderKey.set(card.providerKey, card);
+  }
+
+  for (const source of input.usageLimitSources ?? []) {
+    const accounts = source.quotaAccounts ?? [];
+    if (accounts.length === 0) continue;
+    const grouped = new Map<
+      string,
+      { label: string; percents: number[]; soonestResetMs: number | null }
+    >();
+    for (const account of accounts) {
+      for (const window of account.windows) {
+        const reading = readCodexQuotaWindow(window, input.now);
+        const key = `${reading.kind}:${reading.id}`;
+        const existing = grouped.get(key);
+        if (existing) {
+          existing.percents.push(reading.remainingPercent);
+          if (
+            reading.resetsInMs !== null &&
+            (existing.soonestResetMs === null || reading.resetsInMs < existing.soonestResetMs)
+          ) {
+            existing.soonestResetMs = reading.resetsInMs;
+          }
+        } else {
+          grouped.set(key, {
+            label: formatUnifiedQuotaWindowLabel(reading, "http", t),
+            percents: [reading.remainingPercent],
+            soonestResetMs: reading.resetsInMs,
+          });
+        }
+      }
+    }
+    const primaryWindows: UnifiedQuotaWindowItem[] = [...grouped.entries()].map(([key, group]) => ({
+      key,
+      label: group.label,
+      percent: Math.round(
+        group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
+      ),
+      resetsInMs: group.soonestResetMs,
+    }));
+    const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
+    const httpCard: ThreadQuotaProviderCard = {
+      id: `http:${source.id}`,
+      providerKey: `http:${source.id}`,
+      driver: null,
+      instanceIds: [],
+      title: source.label,
+      shortLabel: source.label,
+      accountCount: accounts.length,
+      usableCount: accounts.length,
+      isPooled: accounts.length >= 2,
+      isActive: false,
+      headlinePercent,
+      tone: quotaRemainingTone(headlinePercent),
+      soonestResetMs,
+      statusText: headlinePercent !== null && headlinePercent <= 0 ? t("Exhausted") : null,
+      primaryWindows,
+      secondaryWindows: [],
+    };
+    cards.push(httpCard);
+    byProviderKey.set(httpCard.providerKey, httpCard);
+  }
+
+  // Hermes lacks Array#toSorted; copy before sorting.
+  const orderedCards = [...cards].sort((left, right) => {
+    const rankDiff = providerOrderRank(left.driver) - providerOrderRank(right.driver);
+    if (rankDiff !== 0) return rankDiff;
+    return left.title.localeCompare(right.title);
+  });
+
+  const activeCard = orderedCards.find((card) => card.isActive) ?? null;
+  const hasAnyQuotaData = orderedCards.some(
+    (card) => card.headlinePercent !== null || card.statusText !== null,
+  );
+
+  const fallbackCard =
+    activeCard ??
+    orderedCards.find((card) => card.headlinePercent !== null) ??
+    orderedCards[0] ??
+    null;
+
+  const pillPercent = activeCard ? activeCard.headlinePercent : null;
+  const pillTone: QuotaRemainingTone = activeCard
+    ? activeCard.tone
+    : fallbackCard
+      ? fallbackCard.tone
+      : "unavailable";
+  const pillLabel =
+    activeCard && activeCard.headlinePercent !== null
+      ? `额度 ${activeCard.headlinePercent}%`
+      : activeCard?.statusText
+        ? `额度 · ${activeCard.statusText}`
+        : fallbackCard && fallbackCard.headlinePercent !== null
+          ? `额度 ${fallbackCard.shortLabel} ${fallbackCard.headlinePercent}%`
+          : "额度";
+
+  return {
+    activeCard,
+    cards: orderedCards,
+    byProviderKey,
+    pillLabel,
+    pillPercent,
+    pillTone,
+    hasAnyQuotaData,
+  };
+}
+
+export const DEFAULT_CODEX_THRESHOLD = DEFAULT_SERVER_SETTINGS.codexQuotaPoolThreshold;

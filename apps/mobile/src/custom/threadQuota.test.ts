@@ -1,0 +1,239 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+
+import { CODEX_QUOTA_POOL_GROUP_KEY } from "./codexQuotaPool";
+import {
+  buildThreadQuotaOverview,
+  formatCompactProviderQuotaDetail,
+  normalizeEffectiveQuotaWindows,
+} from "./threadQuota";
+
+const NOW = Date.parse("2026-11-29T18:00:00.000Z");
+const FUTURE_5H = "2026-11-29T21:00:00.000Z";
+const FUTURE_WEEK = "2026-12-03T18:00:00.000Z";
+
+function makeProvider(
+  overrides: Omit<Partial<ServerProvider>, "instanceId" | "driver"> & {
+    readonly instanceId: string;
+    readonly driver: string;
+  },
+): ServerProvider {
+  const { instanceId, driver, ...rest } = overrides;
+  return {
+    displayName: overrides.displayName ?? driver,
+    enabled: overrides.enabled ?? true,
+    installed: overrides.installed ?? true,
+    availability: overrides.availability ?? "available",
+    auth: overrides.auth ?? { status: "authenticated" },
+    models: overrides.models ?? [],
+    slashCommands: [],
+    skills: [],
+    ...rest,
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: driver as ServerProvider["driver"],
+  } as ServerProvider;
+}
+
+describe("threadQuota", () => {
+  it("suppresses Antigravity 3p-5h 100% when 3p-weekly is exhausted and reports Gemini bottleneck on Gemini models", () => {
+    const windows: ServerProviderUsageWindow[] = [
+      { id: "3p-5h", kind: "session", label: "Claude & GPT (shared) · 5-hour", usedPercent: 0 },
+      {
+        id: "gemini-5h",
+        kind: "session",
+        label: "Gemini · 5-hour",
+        usedPercent: 2.16,
+        resetsAt: FUTURE_5H,
+      },
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude & GPT (shared) · Weekly",
+        usedPercent: 100,
+        resetsAt: FUTURE_WEEK,
+      },
+      {
+        id: "gemini-weekly",
+        kind: "weekly",
+        label: "Gemini · Weekly",
+        usedPercent: 41.54,
+        resetsAt: FUTURE_WEEK,
+      },
+    ];
+
+    const normalized = normalizeEffectiveQuotaWindows("antigravity", windows, NOW);
+    const byId = new Map(normalized.map((item) => [item.id, item]));
+    expect(byId.get("3p-5h")?.remainingPercent).toBe(0);
+    expect(byId.get("3p-5h")?.exhausted).toBe(true);
+    expect(byId.get("gemini-5h")?.remainingPercent).toBe(98);
+    expect(byId.get("gemini-weekly")?.remainingPercent).toBe(58);
+
+    const agyProvider = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      displayName: "Antigravity",
+      usageLimits: { checkedAt: new Date(NOW).toISOString(), windows },
+    });
+
+    const geminiOverview = buildThreadQuotaOverview({
+      providers: [agyProvider],
+      activeSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-4-neon",
+      },
+      now: NOW,
+    });
+
+    expect(geminiOverview.activeCard?.headlinePercent).toBe(58);
+    expect(geminiOverview.pillLabel).toBe("额度 58%");
+    expect(geminiOverview.activeCard?.primaryWindows.map((w) => w.percent)).toEqual([98, 58]);
+    expect(geminiOverview.activeCard?.secondaryWindows.map((w) => w.percent)).toEqual([0, 0]);
+
+    const claudeOnAgyOverview = buildThreadQuotaOverview({
+      providers: [agyProvider],
+      activeSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "claude-opus-5-5",
+      },
+      now: NOW,
+    });
+    expect(claudeOnAgyOverview.activeCard?.headlinePercent).toBe(0);
+    expect(claudeOnAgyOverview.pillLabel).toBe("额度 0%");
+    expect(claudeOnAgyOverview.pillTone).toBe("critical");
+  });
+
+  it("pools multi-account Codex and exposes lookup by both pool key and individual instance ids", () => {
+    const codexA = makeProvider({
+      instanceId: "codex-a",
+      driver: "codex",
+      displayName: "Codex · A",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 10,
+            resetsAt: FUTURE_5H,
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 30,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+    const codexB = makeProvider({
+      instanceId: "codex-b",
+      driver: "codex",
+      displayName: "Codex · B",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 30,
+            resetsAt: FUTURE_5H,
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 50,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+    const claude = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      displayName: "Claude",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 0 },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 79,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+
+    const overview = buildThreadQuotaOverview({
+      providers: [claude, codexA, codexB],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeSelection: {
+        instanceId: ProviderInstanceId.make("codex-a"),
+        model: "gpt-6.2-sol",
+      },
+      now: NOW,
+    });
+
+    expect(overview.cards.map((card) => card.driver)).toEqual(["codex", "claudeAgent"]);
+    expect(overview.activeCard?.isPooled).toBe(true);
+    expect(overview.activeCard?.headlinePercent).toBe(60);
+    expect(overview.pillLabel).toBe("额度 60%");
+    expect(overview.byProviderKey.get(CODEX_QUOTA_POOL_GROUP_KEY)?.headlinePercent).toBe(60);
+    expect(overview.byProviderKey.get("codex-b")?.headlinePercent).toBe(60);
+    expect(overview.byProviderKey.get("claudeAgent")?.headlinePercent).toBe(21);
+    expect(formatCompactProviderQuotaDetail(overview.activeCard!)).toContain("2/2 可用");
+  });
+
+  it("falls back gracefully when active provider has no subscription quota", () => {
+    const custom = makeProvider({
+      instanceId: "custom-api",
+      driver: "codex",
+      displayName: "Custom",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const claude = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      displayName: "Claude",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 40,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+
+    const overview = buildThreadQuotaOverview({
+      providers: [custom, claude],
+      activeSelection: {
+        instanceId: ProviderInstanceId.make("other-provider"),
+        model: "custom-model",
+      },
+      now: NOW,
+    });
+
+    expect(overview.activeCard).toBeNull();
+    expect(overview.hasAnyQuotaData).toBe(true);
+    expect(overview.pillLabel).toBe("额度 Claude 60%");
+  });
+});

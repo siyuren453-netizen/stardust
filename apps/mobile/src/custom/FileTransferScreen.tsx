@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   AppState,
   Keyboard,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -31,6 +32,19 @@ import { beginForegroundHandoff } from "../lib/foreground-handoff";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
 import type { CustomServerConnection } from "./customHttp";
+import {
+  DOWNLOADED_FILE_CATEGORY_OPTIONS,
+  clearAllDownloadedMobileFiles,
+  computeDownloadedFilesTotalBytes,
+  countDownloadedFilesByCategory,
+  deleteDownloadedMobileFile,
+  filterDownloadedMobileFiles,
+  formatDownloadedFileSourceLabel,
+  inferDownloadedFileMimeType,
+  listDownloadedMobileFiles,
+  type DownloadedFileCategory,
+  type DownloadedMobileFile,
+} from "./downloadedFiles";
 import {
   MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS,
   MOBILE_FILE_TRANSFER_MAX_BYTES,
@@ -66,7 +80,7 @@ import {
 
 const HOST_SEARCH_DEBOUNCE_MS = 220;
 
-type ActiveTab = "host-fs" | "dropbox";
+type ActiveTab = "host-fs" | "dropbox" | "downloads";
 
 export interface FileTransferEnvironmentOption {
   readonly environmentId: EnvironmentId;
@@ -208,36 +222,17 @@ function hostEntryIconName(entry: HostFsEntry): AppSymbolName {
   return "doc";
 }
 
-function inferShareMimeType(fileName: string): string {
-  const ext = fileName.toLowerCase().split(".").pop() ?? "";
-  switch (ext) {
-    case "png":
-      return "image/png";
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "webp":
-      return "image/webp";
-    case "gif":
-      return "image/gif";
-    case "pdf":
-      return "application/pdf";
-    case "txt":
-    case "md":
-    case "log":
-      return "text/plain";
-    case "zip":
-      return "application/zip";
-    case "mp4":
-    case "m4v":
-      return "video/mp4";
-    case "mov":
-      return "video/quicktime";
-    case "mp3":
-      return "audio/mpeg";
-    default:
-      return "application/octet-stream";
-  }
+function downloadedFileIconName(file: DownloadedMobileFile): AppSymbolName {
+  if (file.isImage) return "photo";
+  if (file.category === "installer") return "cube";
+  const lower = file.fileName.toLowerCase();
+  if (/\.(zip|tar|gz|tgz|rar|7z|bz2|xz)$/i.test(lower)) return "archivebox";
+  if (file.category === "document") return "doc.text";
+  return "doc";
+}
+
+function isAndroidApkFile(fileName: string): boolean {
+  return Platform.OS === "android" && fileName.toLowerCase().endsWith(".apk");
 }
 
 function inferImagePickerFileName(uri: string, fallbackExt: string, index: number): string {
@@ -396,6 +391,52 @@ async function shareTransferLocalFileAsync(input: {
   }
   endHandoff();
   return error;
+}
+
+async function openOrShareTransferLocalFileAsync(input: {
+  readonly localUri: string;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly dialogTitle: string;
+}): Promise<string | null> {
+  const resolvedMimeType =
+    input.mimeType.trim().length > 0
+      ? input.mimeType.trim()
+      : inferDownloadedFileMimeType(input.fileName);
+
+  if (isAndroidApkFile(input.fileName)) {
+    const endHandoff = beginForegroundHandoff();
+    let previewSucceeded = false;
+    let missingFile = false;
+    try {
+      const { File } = await import("expo-file-system");
+      const localFile = new File(input.localUri);
+      if (!localFile.exists) {
+        missingFile = true;
+      } else {
+        await localFile.preview({
+          mimeType: "application/vnd.android.package-archive",
+          title: input.dialogTitle,
+        });
+        previewSucceeded = true;
+      }
+    } catch {
+      previewSucceeded = false;
+    }
+    endHandoff();
+    if (missingFile) {
+      return "本地文件已不存在，请刷新列表。";
+    }
+    if (previewSucceeded) {
+      return null;
+    }
+  }
+
+  return shareTransferLocalFileAsync({
+    localUri: input.localUri,
+    mimeType: resolvedMimeType,
+    dialogTitle: input.dialogTitle,
+  });
 }
 
 async function readClipboardTextSafely(): Promise<
@@ -771,6 +812,274 @@ function HostFsEntryRow(props: {
   );
 }
 
+function LocalImageThumbnail(props: {
+  readonly file: DownloadedMobileFile;
+  readonly onPreviewImage: (file: DownloadedMobileFile) => void;
+}) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const failed = failedUri === props.file.localUri;
+
+  return (
+    <Pressable
+      accessibilityRole="imagebutton"
+      accessibilityLabel={`预览图片 ${props.file.name}`}
+      onPress={() => props.onPreviewImage(props.file)}
+      className="h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-subtle active:opacity-80"
+    >
+      {failed ? (
+        <SymbolView name="photo" size={22} tintColorClassName="accent-primary" />
+      ) : (
+        <Image
+          source={{ uri: props.file.localUri }}
+          contentFit="cover"
+          transition={150}
+          style={{ width: 52, height: 52 }}
+          onError={() => setFailedUri(props.file.localUri)}
+        />
+      )}
+    </Pressable>
+  );
+}
+
+function DownloadedFileCard(props: {
+  readonly file: DownloadedMobileFile;
+  readonly opening: boolean;
+  readonly deleting: boolean;
+  readonly busy: boolean;
+  readonly nowMs: number;
+  readonly isRainyWindow: boolean;
+  readonly surface: SurfacePalette;
+  readonly onPreviewImage: (file: DownloadedMobileFile) => void;
+  readonly onOpenOrShare: (file: DownloadedMobileFile) => void;
+  readonly onDelete: (file: DownloadedMobileFile) => void;
+}) {
+  const { file } = props;
+  const timeText =
+    file.downloadedAtMs > 0 ? formatHostFsModifiedTime(file.downloadedAtMs, props.nowMs) : "";
+  const sourceLabel = formatDownloadedFileSourceLabel(file.source);
+  const sizeText = formatFileTransferSize(file.sizeBytes);
+  const apkInstallable = isAndroidApkFile(file.fileName);
+  const iconName = downloadedFileIconName(file);
+
+  return (
+    <View
+      className={cn(
+        "gap-3 rounded-2xl border border-border-subtle p-3.5",
+        !props.isRainyWindow && "bg-card",
+      )}
+      style={[{ borderWidth: StyleSheet.hairlineWidth }, props.surface.cardStyle]}
+    >
+      <View className="flex-row items-start gap-3">
+        {file.isImage ? (
+          <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
+        ) : (
+          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
+            <SymbolView
+              name={iconName}
+              size={20}
+              tintColorClassName={
+                file.category === "installer" ? "accent-primary" : "accent-icon-muted"
+              }
+            />
+          </View>
+        )}
+
+        <View className="min-w-0 flex-1 gap-1.5">
+          <AppText
+            textRole="body"
+            numberOfLines={2}
+            className="font-t3-semibold text-sm text-foreground"
+          >
+            {file.name}
+          </AppText>
+
+          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+            <View className="flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5">
+              <SymbolView
+                name={file.source === "host-fs" ? "desktopcomputer" : "arrow.left.arrow.right"}
+                size={10}
+                tintColorClassName="accent-primary"
+              />
+              <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                {sourceLabel}
+              </AppText>
+            </View>
+
+            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+              {sizeText}
+            </AppText>
+
+            {timeText.length > 0 ? (
+              <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+                {timeText}
+              </AppText>
+            ) : null}
+
+            {file.storageLocation === "legacy-cache" ? (
+              <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                <AppText textRole="micro" className="text-foreground-tertiary">
+                  旧缓存
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+
+          {file.originPath ? (
+            <AppText
+              textRole="micro"
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              className="text-foreground-tertiary"
+            >
+              {file.originPath}
+            </AppText>
+          ) : null}
+        </View>
+      </View>
+
+      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            apkInstallable ? `安装或分享 ${file.name}` : `打开或分享 ${file.name}`
+          }
+          disabled={props.busy || props.deleting}
+          onPress={() => props.onOpenOrShare(file)}
+          hitSlop={4}
+          className={cn(
+            "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-75",
+            props.busy && !props.opening ? "bg-subtle-strong opacity-60" : "bg-primary",
+          )}
+        >
+          {props.opening ? (
+            <AppActivityIndicator size="small" colorClassName="accent-primary-foreground" />
+          ) : (
+            <SymbolView
+              name={apkInstallable ? "cube" : "square.and.arrow.up"}
+              size={13}
+              tintColorClassName="accent-primary-foreground"
+            />
+          )}
+          <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
+            {props.opening ? "打开中…" : apkInstallable ? "安装 / 分享" : "打开 / 分享"}
+          </AppText>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`删除本地文件 ${file.name}`}
+          disabled={props.busy || props.deleting}
+          onPress={() => props.onDelete(file)}
+          hitSlop={6}
+          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
+          style={{ borderWidth: StyleSheet.hairlineWidth }}
+        >
+          {props.deleting ? (
+            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+          ) : (
+            <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
+          )}
+          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+            删除
+          </AppText>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function DownloadedImagePreviewModal(props: {
+  readonly file: DownloadedMobileFile | null;
+  readonly opening: boolean;
+  readonly onClose: () => void;
+  readonly onOpenOrShare: (file: DownloadedMobileFile) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const file = props.file;
+
+  return (
+    <Modal
+      visible={file !== null}
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={props.onClose}
+    >
+      <View
+        className="flex-1 bg-black"
+        style={{
+          paddingTop: Math.max(insets.top, 16),
+          paddingBottom: Math.max(insets.bottom, 16),
+        }}
+      >
+        <View className="flex-row items-center justify-between gap-3 px-4 py-2.5">
+          <View className="min-w-0 flex-1 gap-0.5">
+            <AppText textRole="footnote" numberOfLines={1} className="font-t3-semibold text-white">
+              {file?.name ?? ""}
+            </AppText>
+            {file ? (
+              <AppText textRole="micro" className="tabular-nums text-white/70">
+                {formatFileTransferSize(file.sizeBytes)} ·{" "}
+                {formatDownloadedFileSourceLabel(file.source)}
+              </AppText>
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭图片预览"
+            onPress={props.onClose}
+            hitSlop={10}
+            className="h-9 w-9 items-center justify-center rounded-full bg-white/15 active:opacity-70"
+          >
+            <SymbolView name="xmark" size={16} tintColor="#ffffff" />
+          </Pressable>
+        </View>
+
+        <View className="flex-1 items-center justify-center px-2">
+          {file ? (
+            <Image
+              source={{ uri: file.localUri }}
+              contentFit="contain"
+              transition={150}
+              style={{ width: "100%", height: "100%" }}
+            />
+          ) : null}
+        </View>
+
+        {file ? (
+          <View className="flex-row items-center justify-center gap-3 px-4 pt-3">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`打开或分享 ${file.name}`}
+              disabled={props.opening}
+              onPress={() => props.onOpenOrShare(file)}
+              className="flex-row items-center gap-2 rounded-full bg-white px-5 py-2.5 active:opacity-80"
+            >
+              {props.opening ? (
+                <AppActivityIndicator size="small" color="#111111" />
+              ) : (
+                <SymbolView name="square.and.arrow.up" size={15} tintColor="#111111" />
+              )}
+              <AppText textRole="footnote" className="font-t3-semibold text-black">
+                {props.opening ? "打开中…" : "打开 / 分享"}
+              </AppText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭预览"
+              onPress={props.onClose}
+              className="rounded-full bg-white/15 px-5 py-2.5 active:opacity-75"
+            >
+              <AppText textRole="footnote" className="font-t3-medium text-white">
+                关闭
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    </Modal>
+  );
+}
+
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
@@ -800,6 +1109,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const [feedback, setFeedback] = useState<StatusBanner | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const [downloadedFiles, setDownloadedFiles] = useState<ReadonlyArray<DownloadedMobileFile>>([]);
+  const [downloadedTotalBytes, setDownloadedTotalBytes] = useState(0);
+  const [downloadsLoaded, setDownloadsLoaded] = useState(false);
+  const [downloadsLoading, setDownloadsLoading] = useState(false);
+  const [downloadSearchDraft, setDownloadSearchDraft] = useState("");
+  const [downloadCategory, setDownloadCategory] = useState<DownloadedFileCategory>("all");
+  const [openingDownloadId, setOpeningDownloadId] = useState<string | null>(null);
+  const [deletingDownloadId, setDeletingDownloadId] = useState<string | null>(null);
+  const [clearingDownloads, setClearingDownloads] = useState(false);
+  const [previewImage, setPreviewImage] = useState<DownloadedMobileFile | null>(null);
+
   const activeTransferControllerRef = useRef<AbortController | null>(null);
   const hostListControllerRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -808,6 +1128,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const hostPathRef = useRef("");
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostQueryRef = useRef("");
+  const downloadsSeqRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks AppState so /wait long-polling pauses in background and immediately syncs on foreground resume
   useEffect(() => {
@@ -1089,6 +1410,29 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     };
   }, [activeTab, appActive, connection, connectionKey, isFocused]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads locally persisted downloaded files on focus and foreground resume so offline management and badge count stay accurate
+  useEffect(() => {
+    if (!isFocused || !appActive) {
+      return;
+    }
+    let cancelled = false;
+    const seq = downloadsSeqRef.current + 1;
+    downloadsSeqRef.current = seq;
+
+    void listDownloadedMobileFiles().then((snapshot) => {
+      if (cancelled || downloadsSeqRef.current !== seq) return;
+      setNowMs(Date.now());
+      setDownloadedFiles(snapshot.files);
+      setDownloadedTotalBytes(snapshot.totalBytes);
+      setDownloadsLoaded(true);
+      setDownloadsLoading(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [appActive, isFocused]);
+
   const currentSync =
     syncState !== null && connectionKey !== null && syncState.connectionKey === connectionKey
       ? syncState
@@ -1219,7 +1563,26 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     }
   };
 
+  const refreshDownloadedFilesNow = async () => {
+    const seq = downloadsSeqRef.current + 1;
+    downloadsSeqRef.current = seq;
+    setDownloadsLoading(true);
+    const snapshot = await listDownloadedMobileFiles();
+    if (downloadsSeqRef.current !== seq) return;
+    setNowMs(Date.now());
+    setDownloadedFiles(snapshot.files);
+    setDownloadedTotalBytes(snapshot.totalBytes);
+    setDownloadsLoaded(true);
+    setDownloadsLoading(false);
+  };
+
   const refreshNow = async () => {
+    if (activeTab === "downloads") {
+      setManualRefreshing(true);
+      await refreshDownloadedFilesNow();
+      setManualRefreshing(false);
+      return;
+    }
     if (!connection || !connectionKey) return;
     setManualRefreshing(true);
     if (activeTab === "host-fs") {
@@ -1415,10 +1778,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       },
     });
 
+    const resolvedMimeType = inferDownloadedFileMimeType(entry.name);
     const result = await downloadMobileHostFsFile({
       connection,
       filePath: entry.path,
       fileName: entry.name,
+      mimeType: resolvedMimeType,
       signal: controller.signal,
       onProgress: (progress) => {
         setActiveTransfer((current) =>
@@ -1442,14 +1807,26 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return;
     }
 
-    const shareError = await shareTransferLocalFileAsync({
+    void refreshDownloadedFilesNow();
+
+    const shareError = await openOrShareTransferLocalFileAsync({
       localUri: result.localUri,
-      mimeType: inferShareMimeType(entry.name),
+      fileName: result.fileName,
+      mimeType: resolvedMimeType,
       dialogTitle: entry.name,
     });
     if (shareError) {
-      setFeedback({ tone: "danger", message: shareError });
+      setFeedback({
+        tone: "danger",
+        message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
+      });
+      return;
     }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setFeedback({
+      tone: "default",
+      message: `已保存「${entry.name}」到「已下载」列表，随时可重新打开或删除。`,
+    });
   };
 
   const uploadBatch = async (entries: ReadonlyArray<PickedUploadEntry>) => {
@@ -1686,14 +2063,26 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return;
     }
 
-    const shareError = await shareTransferLocalFileAsync({
+    void refreshDownloadedFilesNow();
+
+    const shareError = await openOrShareTransferLocalFileAsync({
       localUri: result.localUri,
-      mimeType: item.mimeType,
+      fileName: result.fileName,
+      mimeType: item.mimeType || inferDownloadedFileMimeType(result.fileName),
       dialogTitle: item.name,
     });
     if (shareError) {
-      setFeedback({ tone: "danger", message: shareError });
+      setFeedback({
+        tone: "danger",
+        message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
+      });
+      return;
     }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setFeedback({
+      tone: "default",
+      message: `已保存「${item.name}」到「已下载」列表，随时可重新打开或删除。`,
+    });
   };
 
   const handleCancelActiveTransfer = () => {
@@ -1773,6 +2162,94 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void executeClear();
   };
 
+  const handleOpenDownloadedFile = async (file: DownloadedMobileFile) => {
+    if (openingDownloadId !== null || clearingDownloads) return;
+    void Haptics.selectionAsync();
+    setFeedback(null);
+    setOpeningDownloadId(file.id);
+    const openError = await openOrShareTransferLocalFileAsync({
+      localUri: file.localUri,
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      dialogTitle: file.name,
+    });
+    setOpeningDownloadId(null);
+    if (openError) {
+      setFeedback({ tone: "danger", message: openError });
+      if (openError.includes("不存在")) {
+        void refreshDownloadedFilesNow();
+      }
+    }
+  };
+
+  const handleDeleteDownloadedFile = (file: DownloadedMobileFile) => {
+    if (deletingDownloadId !== null || clearingDownloads) return;
+    void Haptics.selectionAsync();
+    const executeDelete = async () => {
+      setDeletingDownloadId(file.id);
+      const result = await deleteDownloadedMobileFile(file);
+      setDeletingDownloadId(null);
+      setPreviewImage((current) => (current?.id === file.id ? null : current));
+      if (!result.deleted) {
+        await refreshDownloadedFilesNow();
+        setFeedback({ tone: "default", message: `「${file.name}」已不在本地，已刷新列表。` });
+        return;
+      }
+      setDownloadedFiles((prev) => {
+        const next = prev.filter((item) => item.id !== file.id);
+        setDownloadedTotalBytes(computeDownloadedFilesTotalBytes(next));
+        return next;
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setFeedback({
+        tone: "default",
+        message: `已删除「${file.name}」，释放 ${formatFileTransferSize(result.freedBytes)}。`,
+      });
+    };
+    void executeDelete();
+  };
+
+  const handleClearAllDownloads = () => {
+    if (clearingDownloads || deletingDownloadId !== null || downloadedFiles.length === 0) return;
+    void Haptics.selectionAsync();
+    const fileCount = downloadedFiles.length;
+    const totalSizeLabel = formatFileTransferSize(downloadedTotalBytes);
+
+    const executeClearAll = async () => {
+      setClearingDownloads(true);
+      const result = await clearAllDownloadedMobileFiles();
+      setClearingDownloads(false);
+      setPreviewImage(null);
+      setDownloadSearchDraft("");
+      setDownloadCategory("all");
+      await refreshDownloadedFilesNow();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setFeedback({
+        tone: "default",
+        message:
+          result.deletedCount > 0
+            ? `已清空 ${result.deletedCount} 个文件，释放 ${formatFileTransferSize(result.freedBytes)}。`
+            : "本地已下载目录已清理干净。",
+      });
+    };
+
+    Dialog.alert(
+      "清空全部已下载文件",
+      `确定要删除本机保存的全部 ${fileCount} 个文件吗？将释放 ${totalSizeLabel} 空间，此操作不可撤销。`,
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: "清空全部",
+          style: "destructive",
+          onPress: () => {
+            void executeClearAll();
+          },
+        },
+      ],
+      { cancelable: true },
+    );
+  };
+
   const progressPercent =
     activeTransfer?.progress.fraction !== null && activeTransfer?.progress.fraction !== undefined
       ? Math.round(activeTransfer.progress.fraction * 100)
@@ -1789,6 +2266,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const hostListLoading = currentHost?.listLoading === true;
   const normalizedHostPath = hostCurrentPath ? normalizePathForCompare(hostCurrentPath) : "";
 
+  const downloadCategoryCounts = countDownloadedFilesByCategory(downloadedFiles);
+  const filteredDownloadedFiles = filterDownloadedMobileFiles(downloadedFiles, {
+    query: downloadSearchDraft,
+    category: downloadCategory,
+  });
+  const downloadsFilterActive = downloadSearchDraft.trim().length > 0 || downloadCategory !== "all";
+  const downloadsActionBusy =
+    openingDownloadId !== null || deletingDownloadId !== null || clearingDownloads;
+  const canRefreshCurrentTab = isConnected || activeTab === "downloads";
+
   return (
     <View
       collapsable={false}
@@ -1802,10 +2289,15 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         onBack={props.onBack}
         hideBottomBorder
         refresh={
-          isConnected
+          canRefreshCurrentTab
             ? {
-                accessibilityLabel: activeTab === "host-fs" ? "刷新当前目录" : "刷新互传列表",
-                disabled: manualRefreshing,
+                accessibilityLabel:
+                  activeTab === "downloads"
+                    ? "刷新已下载列表"
+                    : activeTab === "host-fs"
+                      ? "刷新当前目录"
+                      : "刷新互传列表",
+                disabled: manualRefreshing || (activeTab === "downloads" && downloadsLoading),
                 onPress: () => void refreshNow(),
               }
             : undefined
@@ -1849,7 +2341,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           <RefreshControl
             refreshing={manualRefreshing}
             onRefresh={() => void refreshNow()}
-            enabled={isConnected}
+            enabled={canRefreshCurrentTab}
           />
         }
         contentContainerStyle={{
@@ -1876,10 +2368,466 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           </ScrollView>
         ) : null}
 
-        {!isConnected ? (
+        {/* Segmented three-tab switcher: 电脑文件 | 中转箱 | 已下载 (always available offline) */}
+        <View
+          className={cn(
+            "flex-row rounded-2xl border border-border-subtle p-1",
+            !isRainyWindow && "bg-subtle",
+          )}
+          style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+        >
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === "host-fs" }}
+            onPress={() => {
+              if (activeTab !== "host-fs") {
+                void Haptics.selectionAsync();
+                setActiveTab("host-fs");
+                setFeedback(null);
+              }
+            }}
+            className={cn(
+              "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
+              activeTab === "host-fs" && "bg-primary",
+            )}
+          >
+            <SymbolView
+              name="internaldrive"
+              size={13}
+              tintColorClassName={
+                activeTab === "host-fs" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+            <AppText
+              textRole="footnote"
+              numberOfLines={1}
+              className={cn(
+                "font-t3-semibold",
+                activeTab === "host-fs" ? "text-primary-foreground" : "text-foreground-muted",
+              )}
+            >
+              电脑文件
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === "dropbox" }}
+            onPress={() => {
+              if (activeTab !== "dropbox") {
+                void Haptics.selectionAsync();
+                setActiveTab("dropbox");
+                setFeedback(null);
+              }
+            }}
+            className={cn(
+              "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
+              activeTab === "dropbox" && "bg-primary",
+            )}
+          >
+            <SymbolView
+              name="arrow.left.arrow.right"
+              size={13}
+              tintColorClassName={
+                activeTab === "dropbox" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+            <AppText
+              textRole="footnote"
+              numberOfLines={1}
+              className={cn(
+                "font-t3-semibold",
+                activeTab === "dropbox" ? "text-primary-foreground" : "text-foreground-muted",
+              )}
+            >
+              中转箱
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityLabel={
+              downloadedFiles.length > 0 ? `已下载 ${downloadedFiles.length}` : "已下载"
+            }
+            accessibilityState={{ selected: activeTab === "downloads" }}
+            onPress={() => {
+              if (activeTab !== "downloads") {
+                void Haptics.selectionAsync();
+                setActiveTab("downloads");
+                setFeedback(null);
+                void refreshDownloadedFilesNow();
+              }
+            }}
+            className={cn(
+              "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
+              activeTab === "downloads" && "bg-primary",
+            )}
+          >
+            <SymbolView
+              name="tray.and.arrow.down"
+              size={13}
+              tintColorClassName={
+                activeTab === "downloads" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+            <AppText
+              textRole="footnote"
+              numberOfLines={1}
+              className={cn(
+                "font-t3-semibold tabular-nums",
+                activeTab === "downloads" ? "text-primary-foreground" : "text-foreground-muted",
+              )}
+            >
+              {downloadedFiles.length > 0 ? `已下载 ${downloadedFiles.length}` : "已下载"}
+            </AppText>
+          </Pressable>
+        </View>
+
+        {/* Shared active transfer progress bar */}
+        {activeTransfer ? (
           <View
             className={cn(
-              "items-center gap-2.5 rounded-2xl border border-border-subtle px-5 py-8",
+              "gap-2.5 rounded-2xl border border-primary bg-card p-3.5",
+              isRainyWindow && "bg-transparent",
+            )}
+            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+          >
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <SymbolView
+                  name={
+                    activeTransfer.mode === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
+                  }
+                  size={15}
+                  tintColorClassName="accent-primary"
+                />
+                <AppText
+                  textRole="footnote"
+                  numberOfLines={1}
+                  className="min-w-0 flex-1 font-t3-semibold text-foreground"
+                >
+                  {activeTransfer.mode === "upload" ? "正在上传" : "正在下载"}
+                  {activeTransfer.batchIndex !== undefined &&
+                  activeTransfer.batchTotal !== undefined
+                    ? ` (${activeTransfer.batchIndex}/${activeTransfer.batchTotal})`
+                    : ""}
+                  {" · "}
+                  {activeTransfer.fileName}
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="取消当前传输"
+                onPress={handleCancelActiveTransfer}
+                hitSlop={8}
+                className="rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+              >
+                <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+                  取消
+                </AppText>
+              </Pressable>
+            </View>
+
+            <View className="h-2 overflow-hidden rounded-full bg-subtle">
+              <View
+                className="h-full rounded-full bg-primary"
+                style={{
+                  width: `${progressPercent !== null ? Math.max(4, progressPercent) : 35}%`,
+                }}
+              />
+            </View>
+
+            <View className="flex-row items-center justify-between">
+              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                {formatFileTransferSize(activeTransfer.progress.bytesTransferred)}
+                {activeTransfer.progress.totalBytes > 0
+                  ? ` / ${formatFileTransferSize(activeTransfer.progress.totalBytes)}`
+                  : ""}
+              </AppText>
+              <AppText textRole="micro" className="font-t3-semibold tabular-nums text-primary-text">
+                {progressPercent !== null ? `${progressPercent}%` : "传输中…"}
+              </AppText>
+            </View>
+          </View>
+        ) : null}
+
+        {feedback ? (
+          <Notice
+            message={feedback.message}
+            tone={feedback.tone}
+            icon={feedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
+            onDismiss={() => setFeedback(null)}
+          />
+        ) : null}
+
+        {activeTab === "downloads" ? (
+          <>
+            {/* Overview card: total count, storage usage, refresh & clear all */}
+            <View
+              className={cn(
+                "gap-3 rounded-2xl border border-border-subtle p-4",
+                !isRainyWindow && "bg-card",
+              )}
+              style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+            >
+              <View className="flex-row items-start justify-between gap-3">
+                <View className="min-w-0 flex-1 gap-1">
+                  <View className="flex-row items-center gap-1.5">
+                    <SymbolView
+                      name="tray.and.arrow.down"
+                      size={15}
+                      tintColorClassName="accent-primary"
+                    />
+                    <AppText
+                      textRole="body"
+                      className="font-t3-semibold tabular-nums text-foreground"
+                    >
+                      {downloadedFiles.length > 0
+                        ? `${downloadedFiles.length} 个文件 · 共 ${formatFileTransferSize(downloadedTotalBytes)}`
+                        : "暂无已下载文件 · 共 0 B"}
+                    </AppText>
+                  </View>
+                  <AppText textRole="micro" className="text-foreground-muted">
+                    持久化保存在本机，未连接电脑时也能预览、安装、分享或清理。
+                  </AppText>
+                </View>
+                {downloadsLoading ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                ) : null}
+              </View>
+
+              <View className="flex-row items-center justify-end gap-2">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="刷新已下载列表"
+                  disabled={downloadsLoading || clearingDownloads}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    void refreshDownloadedFilesNow();
+                  }}
+                  className={cn(
+                    "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
+                    !isRainyWindow && "bg-subtle",
+                    (downloadsLoading || clearingDownloads) && "opacity-50",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                >
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={13}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                  <AppText textRole="micro" className="font-t3-medium text-foreground">
+                    刷新
+                  </AppText>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="清空全部已下载文件"
+                  disabled={
+                    downloadedFiles.length === 0 || clearingDownloads || deletingDownloadId !== null
+                  }
+                  onPress={handleClearAllDownloads}
+                  className={cn(
+                    "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
+                    !isRainyWindow && "bg-subtle",
+                    (downloadedFiles.length === 0 ||
+                      clearingDownloads ||
+                      deletingDownloadId !== null) &&
+                      "opacity-45",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                >
+                  {clearingDownloads ? (
+                    <AppActivityIndicator size="small" colorClassName="accent-danger-foreground" />
+                  ) : (
+                    <SymbolView
+                      name="trash"
+                      size={13}
+                      tintColorClassName="accent-danger-foreground"
+                    />
+                  )}
+                  <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+                    {clearingDownloads ? "清空中…" : "清空全部"}
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
+
+            {/* Search bar & category filter chips when local files exist */}
+            {downloadedFiles.length > 0 ? (
+              <View className="gap-2.5">
+                <View className="relative justify-center">
+                  <View
+                    pointerEvents="none"
+                    className="absolute left-2.5 z-10 items-center justify-center"
+                  >
+                    <SymbolView
+                      name="magnifyingglass"
+                      size={14}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </View>
+                  <AppTextInput
+                    accessibilityLabel="搜索已下载文件"
+                    value={downloadSearchDraft}
+                    onChangeText={setDownloadSearchDraft}
+                    placeholder="搜索已下载文件名…"
+                    returnKeyType="search"
+                    style={[
+                      {
+                        height: 38,
+                        paddingLeft: 32,
+                        paddingRight: downloadSearchDraft.length > 0 ? 30 : 12,
+                        paddingVertical: 0,
+                      },
+                      surface.inputStyle,
+                    ]}
+                  />
+                  {downloadSearchDraft.length > 0 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="清空已下载搜索"
+                      onPress={() => setDownloadSearchDraft("")}
+                      hitSlop={8}
+                      className="absolute right-2 z-10 p-1"
+                    >
+                      <SymbolView
+                        name="xmark.circle.fill"
+                        size={15}
+                        tintColorClassName="accent-icon-muted"
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerClassName="flex-row items-center gap-2 py-0.5"
+                >
+                  {DOWNLOADED_FILE_CATEGORY_OPTIONS.map((option) => {
+                    const count = downloadCategoryCounts[option.id];
+                    const label =
+                      option.id === "all" || count === 0
+                        ? option.label
+                        : `${option.label} ${count}`;
+                    return (
+                      <Chip
+                        key={option.id}
+                        label={label}
+                        selected={downloadCategory === option.id}
+                        onPress={() => {
+                          if (downloadCategory !== option.id) {
+                            void Haptics.selectionAsync();
+                            setDownloadCategory(option.id);
+                          }
+                        }}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            {/* Downloaded files list / loading / empty states */}
+            {!downloadsLoaded ? (
+              <View className="items-center justify-center py-10">
+                <AppActivityIndicator colorClassName="accent-primary" />
+              </View>
+            ) : downloadedFiles.length === 0 ? (
+              <View
+                className={cn(
+                  "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
+                  !isRainyWindow && "bg-card",
+                )}
+                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+              >
+                <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+                  <SymbolView
+                    name="tray.and.arrow.down"
+                    size={20}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </View>
+                <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+                  还没有已下载的文件
+                </AppText>
+                <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
+                  从「电脑文件」或「中转箱」下载的文件会持久保存在这里，离线也能随时打开、安装或清理。
+                </AppText>
+              </View>
+            ) : filteredDownloadedFiles.length === 0 ? (
+              <View
+                className={cn(
+                  "items-center gap-2.5 rounded-2xl border border-border-subtle px-5 py-9",
+                  !isRainyWindow && "bg-card",
+                )}
+                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+              >
+                <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+                  <SymbolView
+                    name="magnifyingglass"
+                    size={20}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </View>
+                <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+                  没有匹配的已下载文件
+                </AppText>
+                {downloadsFilterActive ? (
+                  <Button
+                    label="重置筛选"
+                    tone="secondary"
+                    size="compact"
+                    onPress={() => {
+                      setDownloadSearchDraft("");
+                      setDownloadCategory("all");
+                    }}
+                  />
+                ) : null}
+              </View>
+            ) : (
+              <View className="gap-2.5">
+                {downloadsFilterActive ? (
+                  <AppText
+                    textRole="caption"
+                    className="px-1 font-t3-medium tabular-nums text-foreground-muted"
+                  >
+                    筛选出 {filteredDownloadedFiles.length} / {downloadedFiles.length} 个文件（共{" "}
+                    {formatFileTransferSize(
+                      computeDownloadedFilesTotalBytes(filteredDownloadedFiles),
+                    )}
+                    ）
+                  </AppText>
+                ) : null}
+
+                {filteredDownloadedFiles.map((file) => (
+                  <DownloadedFileCard
+                    key={file.id}
+                    file={file}
+                    opening={openingDownloadId === file.id}
+                    deleting={deletingDownloadId === file.id}
+                    busy={downloadsActionBusy}
+                    nowMs={nowMs}
+                    isRainyWindow={isRainyWindow}
+                    surface={surface}
+                    onPreviewImage={(target) => {
+                      void Haptics.selectionAsync();
+                      setPreviewImage(target);
+                    }}
+                    onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+                    onDelete={handleDeleteDownloadedFile}
+                  />
+                ))}
+              </View>
+            )}
+          </>
+        ) : !isConnected ? (
+          <View
+            className={cn(
+              "items-center gap-3 rounded-2xl border border-border-subtle px-5 py-8",
               !isRainyWindow && "bg-card",
             )}
             style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
@@ -1891,726 +2839,323 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               未连接到微光主机
             </AppText>
             <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
-              请先连接电脑端微光服务，连接后即可直接浏览下载电脑文件或使用中转箱。
+              请先连接电脑端微光服务，连接后即可浏览下载电脑文件或使用中转箱；本地已下载的文件仍可在「已下载」中离线查看。
             </AppText>
+            <Button
+              label={
+                downloadedFiles.length > 0
+                  ? `查看已下载文件（${downloadedFiles.length}）`
+                  : "前往「已下载」"
+              }
+              icon="tray.and.arrow.down"
+              tone="secondary"
+              size="compact"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setActiveTab("downloads");
+                setFeedback(null);
+                void refreshDownloadedFilesNow();
+              }}
+            />
           </View>
-        ) : (
+        ) : activeTab === "host-fs" ? (
           <>
-            {/* Segmented two-tab switcher: 电脑文件 (default) | 中转箱 */}
-            <View
-              className={cn(
-                "flex-row rounded-2xl border border-border-subtle p-1",
-                !isRainyWindow && "bg-subtle",
-              )}
-              style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-            >
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityState={{ selected: activeTab === "host-fs" }}
-                onPress={() => {
-                  if (activeTab !== "host-fs") {
-                    void Haptics.selectionAsync();
-                    setActiveTab("host-fs");
-                    setFeedback(null);
-                  }
-                }}
-                className={cn(
-                  "flex-1 flex-row items-center justify-center gap-1.5 rounded-xl py-2 active:opacity-80",
-                  activeTab === "host-fs" && "bg-primary",
-                )}
-              >
-                <SymbolView
-                  name="internaldrive"
-                  size={14}
-                  tintColorClassName={
-                    activeTab === "host-fs" ? "accent-primary-foreground" : "accent-icon-muted"
-                  }
-                />
-                <AppText
-                  textRole="footnote"
-                  className={cn(
-                    "font-t3-semibold",
-                    activeTab === "host-fs" ? "text-primary-foreground" : "text-foreground-muted",
-                  )}
-                >
-                  电脑文件
-                </AppText>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="tab"
-                accessibilityState={{ selected: activeTab === "dropbox" }}
-                onPress={() => {
-                  if (activeTab !== "dropbox") {
-                    void Haptics.selectionAsync();
-                    setActiveTab("dropbox");
-                    setFeedback(null);
-                  }
-                }}
-                className={cn(
-                  "flex-1 flex-row items-center justify-center gap-1.5 rounded-xl py-2 active:opacity-80",
-                  activeTab === "dropbox" && "bg-primary",
-                )}
-              >
-                <SymbolView
-                  name="arrow.left.arrow.right"
-                  size={14}
-                  tintColorClassName={
-                    activeTab === "dropbox" ? "accent-primary-foreground" : "accent-icon-muted"
-                  }
-                />
-                <AppText
-                  textRole="footnote"
-                  className={cn(
-                    "font-t3-semibold",
-                    activeTab === "dropbox" ? "text-primary-foreground" : "text-foreground-muted",
-                  )}
-                >
-                  中转箱
-                </AppText>
-              </Pressable>
-            </View>
-
-            {/* Shared active transfer progress bar */}
-            {activeTransfer ? (
-              <View
-                className={cn(
-                  "gap-2.5 rounded-2xl border border-primary bg-card p-3.5",
-                  isRainyWindow && "bg-transparent",
-                )}
-                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
-              >
-                <View className="flex-row items-center justify-between gap-2">
-                  <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                    <SymbolView
-                      name={
-                        activeTransfer.mode === "upload"
-                          ? "tray.and.arrow.up"
-                          : "tray.and.arrow.down"
-                      }
-                      size={15}
-                      tintColorClassName="accent-primary"
-                    />
-                    <AppText
-                      textRole="footnote"
-                      numberOfLines={1}
-                      className="min-w-0 flex-1 font-t3-semibold text-foreground"
-                    >
-                      {activeTransfer.mode === "upload" ? "正在上传" : "正在下载"}
-                      {activeTransfer.batchIndex !== undefined &&
-                      activeTransfer.batchTotal !== undefined
-                        ? ` (${activeTransfer.batchIndex}/${activeTransfer.batchTotal})`
-                        : ""}
-                      {" · "}
-                      {activeTransfer.fileName}
-                    </AppText>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="取消当前传输"
-                    onPress={handleCancelActiveTransfer}
-                    hitSlop={8}
-                    className="rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
-                  >
-                    <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
-                      取消
-                    </AppText>
-                  </Pressable>
-                </View>
-
-                <View className="h-2 overflow-hidden rounded-full bg-subtle">
-                  <View
-                    className="h-full rounded-full bg-primary"
-                    style={{
-                      width: `${progressPercent !== null ? Math.max(4, progressPercent) : 35}%`,
-                    }}
-                  />
-                </View>
-
-                <View className="flex-row items-center justify-between">
-                  <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                    {formatFileTransferSize(activeTransfer.progress.bytesTransferred)}
-                    {activeTransfer.progress.totalBytes > 0
-                      ? ` / ${formatFileTransferSize(activeTransfer.progress.totalBytes)}`
-                      : ""}
-                  </AppText>
-                  <AppText
-                    textRole="micro"
-                    className="font-t3-semibold tabular-nums text-primary-text"
-                  >
-                    {progressPercent !== null ? `${progressPercent}%` : "传输中…"}
-                  </AppText>
-                </View>
+            {/* Shortcut & drive chips */}
+            {hostRootsLoading ? (
+              <View className="items-center justify-center py-8">
+                <AppActivityIndicator colorClassName="accent-primary" />
               </View>
-            ) : null}
-
-            {feedback ? (
+            ) : currentHost?.rootsError ? (
               <Notice
-                message={feedback.message}
-                tone={feedback.tone}
-                icon={feedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
-                onDismiss={() => setFeedback(null)}
+                message={currentHost.rootsError}
+                tone="danger"
+                icon="exclamationmark.triangle"
               />
-            ) : null}
-
-            {activeTab === "host-fs" ? (
-              <>
-                {/* Shortcut & drive chips */}
-                {hostRootsLoading ? (
-                  <View className="items-center justify-center py-8">
-                    <AppActivityIndicator colorClassName="accent-primary" />
-                  </View>
-                ) : currentHost?.rootsError ? (
-                  <Notice
-                    message={currentHost.rootsError}
-                    tone="danger"
-                    icon="exclamationmark.triangle"
-                  />
-                ) : (
-                  <>
-                    {hostRoots.length > 0 ? (
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerClassName="flex-row items-center gap-2 py-0.5"
-                      >
-                        {hostRoots.map((root) => (
-                          <Chip
-                            key={root.id}
-                            label={root.label}
-                            icon={hostRootIconName(root)}
-                            selected={
-                              normalizedHostPath.length > 0 &&
-                              normalizedHostPath === normalizePathForCompare(root.path)
-                            }
-                            onPress={() => navigateHostDirectory(root.path)}
-                          />
-                        ))}
-                      </ScrollView>
-                    ) : null}
-
-                    {/* Breadcrumb, parent folder & upload to current dir */}
-                    <View
-                      className={cn(
-                        "gap-2.5 rounded-2xl border border-border-subtle p-3",
-                        !isRainyWindow && "bg-card",
-                      )}
-                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
-                    >
-                      {hostBreadcrumbs.length > 0 ? (
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerClassName="flex-row items-center gap-1"
-                        >
-                          {hostBreadcrumbs.map((crumb, index) => {
-                            const isLast = index === hostBreadcrumbs.length - 1;
-                            return (
-                              <View key={crumb.path} className="flex-row items-center gap-1">
-                                {index > 0 ? (
-                                  <SymbolView
-                                    name="chevron.right"
-                                    size={11}
-                                    tintColorClassName="accent-icon-muted"
-                                  />
-                                ) : null}
-                                <Pressable
-                                  accessibilityRole="button"
-                                  disabled={isLast}
-                                  onPress={() => navigateHostDirectory(crumb.path)}
-                                  hitSlop={4}
-                                  className="rounded-lg px-1.5 py-0.5 active:opacity-65"
-                                >
-                                  <AppText
-                                    textRole="caption"
-                                    className={cn(
-                                      isLast
-                                        ? "font-t3-semibold text-foreground"
-                                        : "text-foreground-muted",
-                                    )}
-                                  >
-                                    {crumb.name}
-                                  </AppText>
-                                </Pressable>
-                              </View>
-                            );
-                          })}
-                        </ScrollView>
-                      ) : null}
-
-                      <View className="flex-row flex-wrap items-center justify-between gap-2">
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="返回上级目录"
-                          disabled={hostParentPath === null || hostListLoading}
-                          onPress={() => {
-                            if (hostParentPath !== null) {
-                              navigateHostDirectory(hostParentPath);
-                            }
-                          }}
-                          className={cn(
-                            "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
-                            !isRainyWindow && "bg-subtle",
-                            (hostParentPath === null || hostListLoading) && "opacity-45",
-                          )}
-                          style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-                        >
-                          <SymbolView
-                            name="arrow.turn.left.up"
-                            size={13}
-                            tintColorClassName="accent-icon-muted"
-                          />
-                          <AppText textRole="micro" className="font-t3-medium text-foreground">
-                            返回上级
-                          </AppText>
-                        </Pressable>
-
-                        <View className="flex-row items-center gap-1.5">
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="上传文件到此目录"
-                            disabled={transferBusy || !hostCurrentPath}
-                            onPress={() => void handleHostUploadDocuments()}
-                            className={cn(
-                              "flex-row items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 active:opacity-75",
-                              (transferBusy || !hostCurrentPath) && "opacity-50",
-                            )}
-                          >
-                            <SymbolView
-                              name="tray.and.arrow.up"
-                              size={13}
-                              tintColorClassName="accent-primary-foreground"
-                            />
-                            <AppText
-                              textRole="micro"
-                              className="font-t3-semibold text-primary-foreground"
-                            >
-                              上传文件
-                            </AppText>
-                          </Pressable>
-
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="上传照片或视频到此目录"
-                            disabled={transferBusy || !hostCurrentPath}
-                            onPress={() => void handleHostUploadMedia()}
-                            className={cn(
-                              "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-2.5 py-1.5 active:opacity-70",
-                              !isRainyWindow && "bg-subtle",
-                              (transferBusy || !hostCurrentPath) && "opacity-50",
-                            )}
-                            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-                          >
-                            <SymbolView
-                              name="photo"
-                              size={13}
-                              tintColorClassName="accent-primary"
-                            />
-                            <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                              传相册
-                            </AppText>
-                          </Pressable>
-                        </View>
-                      </View>
-
-                      {/* Search & sort */}
-                      <View className="flex-row items-center gap-2">
-                        <View className="relative min-w-0 flex-1 justify-center">
-                          <View
-                            pointerEvents="none"
-                            className="absolute left-2.5 z-10 items-center justify-center"
-                          >
-                            <SymbolView
-                              name="magnifyingglass"
-                              size={14}
-                              tintColorClassName="accent-icon-muted"
-                            />
-                          </View>
-                          <AppTextInput
-                            accessibilityLabel="搜索当前目录"
-                            value={hostSearchDraft}
-                            onChangeText={setHostSearchDraft}
-                            placeholder="搜索当前目录…"
-                            returnKeyType="search"
-                            style={[
-                              {
-                                height: 36,
-                                paddingLeft: 32,
-                                paddingRight: hostSearchDraft.length > 0 ? 30 : 10,
-                                paddingVertical: 0,
-                              },
-                              surface.inputStyle,
-                            ]}
-                          />
-                          {hostSearchDraft.length > 0 ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel="清空搜索"
-                              onPress={() => {
-                                setHostSearchDraft("");
-                                hostQueryRef.current = "";
-                                setHostSearchQuery("");
-                                if (hostPathRef.current) {
-                                  void loadHostDirectoryNow(
-                                    hostPathRef.current,
-                                    "",
-                                    hostSortRef.current,
-                                  );
-                                }
-                              }}
-                              hitSlop={8}
-                              className="absolute right-2 z-10 p-1"
-                            >
-                              <SymbolView
-                                name="xmark.circle.fill"
-                                size={15}
-                                tintColorClassName="accent-icon-muted"
-                              />
-                            </Pressable>
-                          ) : null}
-                        </View>
-
-                        <View
-                          className={cn(
-                            "flex-row rounded-xl border border-border-subtle p-0.5",
-                            !isRainyWindow && "bg-subtle",
-                          )}
-                          style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-                        >
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: hostSort === "mtime" }}
-                            onPress={() => handleHostSortChange("mtime")}
-                            className={cn(
-                              "rounded-lg px-2.5 py-1.5",
-                              hostSort === "mtime" && "bg-primary",
-                            )}
-                          >
-                            <AppText
-                              textRole="micro"
-                              className={cn(
-                                "font-t3-medium",
-                                hostSort === "mtime"
-                                  ? "text-primary-foreground"
-                                  : "text-foreground-muted",
-                              )}
-                            >
-                              最新优先
-                            </AppText>
-                          </Pressable>
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: hostSort === "name" }}
-                            onPress={() => handleHostSortChange("name")}
-                            className={cn(
-                              "rounded-lg px-2.5 py-1.5",
-                              hostSort === "name" && "bg-primary",
-                            )}
-                          >
-                            <AppText
-                              textRole="micro"
-                              className={cn(
-                                "font-t3-medium",
-                                hostSort === "name"
-                                  ? "text-primary-foreground"
-                                  : "text-foreground-muted",
-                              )}
-                            >
-                              按名称
-                            </AppText>
-                          </Pressable>
-                        </View>
-                      </View>
-                    </View>
-
-                    {currentHost?.listError ? (
-                      <Notice
-                        message={currentHost.listError}
-                        tone="danger"
-                        icon="exclamationmark.triangle"
-                      />
-                    ) : null}
-
-                    {/* Entries list */}
-                    <View className="gap-2">
-                      {hostCurrentPath && !currentHost?.listError ? (
-                        <View className="flex-row items-center justify-between px-1">
-                          <AppText
-                            textRole="caption"
-                            className="tabular-nums font-t3-medium text-foreground-muted"
-                          >
-                            共 {hostTotalCount} 项
-                            {hostSkippedCount > 0 ? `（跳过 ${hostSkippedCount} 个无权限项）` : ""}
-                          </AppText>
-                          {hostListLoading ? (
-                            <AppActivityIndicator size="small" colorClassName="accent-primary" />
-                          ) : null}
-                        </View>
-                      ) : null}
-
-                      {hostListLoading && hostEntries.length === 0 ? (
-                        <View className="items-center justify-center py-10">
-                          <AppActivityIndicator colorClassName="accent-primary" />
-                        </View>
-                      ) : !currentHost?.listError &&
-                        hostEntries.length === 0 &&
-                        hostCurrentPath.length > 0 ? (
-                        <View
-                          className={cn(
-                            "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
-                            !isRainyWindow && "bg-card",
-                          )}
-                          style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
-                        >
-                          <SymbolView
-                            name="folder"
-                            size={24}
-                            tintColorClassName="accent-icon-muted"
-                          />
-                          <AppText textRole="footnote" className="font-t3-semibold text-foreground">
-                            {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
-                          </AppText>
-                        </View>
-                      ) : hostEntries.length > 0 ? (
-                        <View
-                          className={cn(
-                            "overflow-hidden rounded-2xl border border-border-subtle",
-                            !isRainyWindow && "bg-card",
-                          )}
-                          style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
-                        >
-                          {hostEntries.map((entry, index) => (
-                            <HostFsEntryRow
-                              key={entry.path}
-                              entry={entry}
-                              isLast={index === hostEntries.length - 1}
-                              downloading={
-                                activeTransfer?.mode === "download" &&
-                                activeTransfer.hostPath === entry.path
-                              }
-                              transferBusy={transferBusy}
-                              nowMs={nowMs}
-                              onOpenFolder={(target) => navigateHostDirectory(target.path)}
-                              onDownloadFile={(target) =>
-                                void handleDownloadHostFileAndShare(target)
-                              }
-                            />
-                          ))}
-                        </View>
-                      ) : null}
-                    </View>
-                  </>
-                )}
-              </>
             ) : (
               <>
-                {/* Existing v1 Dropbox ("中转箱") */}
+                {hostRoots.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerClassName="flex-row items-center gap-2 py-0.5"
+                  >
+                    {hostRoots.map((root) => (
+                      <Chip
+                        key={root.id}
+                        label={root.label}
+                        icon={hostRootIconName(root)}
+                        selected={
+                          normalizedHostPath.length > 0 &&
+                          normalizedHostPath === normalizePathForCompare(root.path)
+                        }
+                        onPress={() => navigateHostDirectory(root.path)}
+                      />
+                    ))}
+                  </ScrollView>
+                ) : null}
+
+                {/* Breadcrumb, parent folder & upload to current dir */}
                 <View
                   className={cn(
-                    "gap-3.5 rounded-2xl border border-border-subtle p-4",
+                    "gap-2.5 rounded-2xl border border-border-subtle p-3",
                     !isRainyWindow && "bg-card",
                   )}
                   style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
                 >
-                  <View className="flex-row items-center justify-between gap-2">
-                    <View className="flex-row items-center gap-1.5">
-                      <SymbolView
-                        name="tray.and.arrow.up"
-                        size={14}
-                        tintColorClassName="accent-primary"
-                      />
-                      <AppText textRole="caption" className="font-t3-semibold text-foreground">
-                        发送到电脑 / 其他设备
-                      </AppText>
-                    </View>
-                    <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-                      上限 {formatFileTransferSize(maxFileBytes)} · 保留 {retentionDays} 天
-                    </AppText>
-                  </View>
-
-                  <View className="flex-row gap-2">
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="直接拍照上传"
-                      disabled={transferBusy}
-                      onPress={() => void handleTakePhoto()}
-                      className={cn(
-                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-                        !isRainyWindow && "bg-subtle",
-                        transferBusy && "opacity-55",
-                      )}
-                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                  {hostBreadcrumbs.length > 0 ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerClassName="flex-row items-center gap-1"
                     >
-                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-                        <SymbolView
-                          name="camera"
-                          size={16}
-                          tintColorClassName="accent-primary-foreground"
-                        />
-                      </View>
-                      <AppText
-                        textRole="footnote"
-                        numberOfLines={1}
-                        className="font-t3-semibold text-foreground"
-                      >
-                        直接拍照
-                      </AppText>
-                    </Pressable>
-
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="从相册选择照片或视频上传"
-                      disabled={transferBusy}
-                      onPress={() => void handlePickMedia()}
-                      className={cn(
-                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-                        !isRainyWindow && "bg-subtle",
-                        transferBusy && "opacity-55",
-                      )}
-                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-                    >
-                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-                        <SymbolView
-                          name="photo"
-                          size={16}
-                          tintColorClassName="accent-primary-foreground"
-                        />
-                      </View>
-                      <AppText
-                        textRole="footnote"
-                        numberOfLines={1}
-                        className="font-t3-semibold text-foreground"
-                      >
-                        选相册
-                      </AppText>
-                    </Pressable>
-
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="选择任意文件上传"
-                      disabled={transferBusy}
-                      onPress={() => void handlePickDocuments()}
-                      className={cn(
-                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-                        !isRainyWindow && "bg-subtle",
-                        transferBusy && "opacity-55",
-                      )}
-                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
-                    >
-                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-                        <SymbolView
-                          name="folder"
-                          size={16}
-                          tintColorClassName="accent-primary-foreground"
-                        />
-                      </View>
-                      <AppText
-                        textRole="footnote"
-                        numberOfLines={1}
-                        className="font-t3-semibold text-foreground"
-                      >
-                        选文件
-                      </AppText>
-                    </Pressable>
-                  </View>
-
-                  <View className="gap-2.5 border-t border-border-subtle pt-3">
-                    <View className="flex-row items-center justify-between gap-2">
-                      <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-                        发文字 / 链接
-                      </AppText>
-                      <View className="flex-row items-center gap-2">
-                        {textDraft.length > 0 ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel="清空文字输入"
-                            disabled={sendingText}
-                            onPress={() => setTextDraft("")}
-                            hitSlop={8}
-                            className="rounded-lg px-2 py-1 active:opacity-65"
-                          >
-                            <AppText
-                              textRole="micro"
-                              className="font-t3-medium text-foreground-muted"
+                      {hostBreadcrumbs.map((crumb, index) => {
+                        const isLast = index === hostBreadcrumbs.length - 1;
+                        return (
+                          <View key={crumb.path} className="flex-row items-center gap-1">
+                            {index > 0 ? (
+                              <SymbolView
+                                name="chevron.right"
+                                size={11}
+                                tintColorClassName="accent-icon-muted"
+                              />
+                            ) : null}
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={isLast}
+                              onPress={() => navigateHostDirectory(crumb.path)}
+                              hitSlop={4}
+                              className="rounded-lg px-1.5 py-0.5 active:opacity-65"
                             >
-                              清空
-                            </AppText>
-                          </Pressable>
-                        ) : null}
+                              <AppText
+                                textRole="caption"
+                                className={cn(
+                                  isLast
+                                    ? "font-t3-semibold text-foreground"
+                                    : "text-foreground-muted",
+                                )}
+                              >
+                                {crumb.name}
+                              </AppText>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
+
+                  <View className="flex-row flex-wrap items-center justify-between gap-2">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="返回上级目录"
+                      disabled={hostParentPath === null || hostListLoading}
+                      onPress={() => {
+                        if (hostParentPath !== null) {
+                          navigateHostDirectory(hostParentPath);
+                        }
+                      }}
+                      className={cn(
+                        "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
+                        !isRainyWindow && "bg-subtle",
+                        (hostParentPath === null || hostListLoading) && "opacity-45",
+                      )}
+                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                    >
+                      <SymbolView
+                        name="arrow.turn.left.up"
+                        size={13}
+                        tintColorClassName="accent-icon-muted"
+                      />
+                      <AppText textRole="micro" className="font-t3-medium text-foreground">
+                        返回上级
+                      </AppText>
+                    </Pressable>
+
+                    <View className="flex-row items-center gap-1.5">
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="上传文件到此目录"
+                        disabled={transferBusy || !hostCurrentPath}
+                        onPress={() => void handleHostUploadDocuments()}
+                        className={cn(
+                          "flex-row items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 active:opacity-75",
+                          (transferBusy || !hostCurrentPath) && "opacity-50",
+                        )}
+                      >
+                        <SymbolView
+                          name="tray.and.arrow.up"
+                          size={13}
+                          tintColorClassName="accent-primary-foreground"
+                        />
+                        <AppText
+                          textRole="micro"
+                          className="font-t3-semibold text-primary-foreground"
+                        >
+                          上传文件
+                        </AppText>
+                      </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="上传照片或视频到此目录"
+                        disabled={transferBusy || !hostCurrentPath}
+                        onPress={() => void handleHostUploadMedia()}
+                        className={cn(
+                          "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-2.5 py-1.5 active:opacity-70",
+                          !isRainyWindow && "bg-subtle",
+                          (transferBusy || !hostCurrentPath) && "opacity-50",
+                        )}
+                        style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                      >
+                        <SymbolView name="photo" size={13} tintColorClassName="accent-primary" />
+                        <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                          传相册
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  </View>
+
+                  {/* Search & sort */}
+                  <View className="flex-row items-center gap-2">
+                    <View className="relative min-w-0 flex-1 justify-center">
+                      <View
+                        pointerEvents="none"
+                        className="absolute left-2.5 z-10 items-center justify-center"
+                      >
+                        <SymbolView
+                          name="magnifyingglass"
+                          size={14}
+                          tintColorClassName="accent-icon-muted"
+                        />
+                      </View>
+                      <AppTextInput
+                        accessibilityLabel="搜索当前目录"
+                        value={hostSearchDraft}
+                        onChangeText={setHostSearchDraft}
+                        placeholder="搜索当前目录…"
+                        returnKeyType="search"
+                        style={[
+                          {
+                            height: 36,
+                            paddingLeft: 32,
+                            paddingRight: hostSearchDraft.length > 0 ? 30 : 10,
+                            paddingVertical: 0,
+                          },
+                          surface.inputStyle,
+                        ]}
+                      />
+                      {hostSearchDraft.length > 0 ? (
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel="从剪贴板粘贴文字"
-                          disabled={sendingText}
-                          onPress={() => void handlePasteText()}
+                          accessibilityLabel="清空搜索"
+                          onPress={() => {
+                            setHostSearchDraft("");
+                            hostQueryRef.current = "";
+                            setHostSearchQuery("");
+                            if (hostPathRef.current) {
+                              void loadHostDirectoryNow(
+                                hostPathRef.current,
+                                "",
+                                hostSortRef.current,
+                              );
+                            }
+                          }}
                           hitSlop={8}
-                          className="flex-row items-center gap-1 rounded-lg bg-subtle px-2.5 py-1 active:opacity-70"
+                          className="absolute right-2 z-10 p-1"
                         >
                           <SymbolView
-                            name="doc.on.doc"
-                            size={12}
-                            tintColorClassName="accent-primary"
+                            name="xmark.circle.fill"
+                            size={15}
+                            tintColorClassName="accent-icon-muted"
                           />
-                          <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                            粘贴
-                          </AppText>
                         </Pressable>
-                      </View>
+                      ) : null}
                     </View>
 
-                    <AppTextInput
-                      accessibilityLabel="文件互传文字输入框"
-                      value={textDraft}
-                      onChangeText={setTextDraft}
-                      placeholder="输入或粘贴文字、网址、验证码，跨端立即可见…"
-                      multiline
-                      textAlignVertical="top"
-                      editable={!sendingText}
-                      style={[
-                        { minHeight: 74, maxHeight: 160, paddingTop: 10 },
-                        surface.inputStyle,
-                      ]}
-                    />
-
-                    <View className="flex-row items-center justify-end">
-                      <Button
-                        label="发送文字"
-                        icon="arrow.up.circle"
-                        tone="primary"
-                        size="compact"
-                        loading={sendingText}
-                        disabled={sendingText || textDraft.trim().length === 0}
-                        onPress={() => void handleSendText()}
-                      />
+                    <View
+                      className={cn(
+                        "flex-row rounded-xl border border-border-subtle p-0.5",
+                        !isRainyWindow && "bg-subtle",
+                      )}
+                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: hostSort === "mtime" }}
+                        onPress={() => handleHostSortChange("mtime")}
+                        className={cn(
+                          "rounded-lg px-2.5 py-1.5",
+                          hostSort === "mtime" && "bg-primary",
+                        )}
+                      >
+                        <AppText
+                          textRole="micro"
+                          className={cn(
+                            "font-t3-medium",
+                            hostSort === "mtime"
+                              ? "text-primary-foreground"
+                              : "text-foreground-muted",
+                          )}
+                        >
+                          最新优先
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: hostSort === "name" }}
+                        onPress={() => handleHostSortChange("name")}
+                        className={cn(
+                          "rounded-lg px-2.5 py-1.5",
+                          hostSort === "name" && "bg-primary",
+                        )}
+                      >
+                        <AppText
+                          textRole="micro"
+                          className={cn(
+                            "font-t3-medium",
+                            hostSort === "name"
+                              ? "text-primary-foreground"
+                              : "text-foreground-muted",
+                          )}
+                        >
+                          按名称
+                        </AppText>
+                      </Pressable>
                     </View>
                   </View>
                 </View>
 
-                {currentSync?.error ? (
+                {currentHost?.listError ? (
                   <Notice
-                    message={currentSync.error}
+                    message={currentHost.listError}
                     tone="danger"
                     icon="exclamationmark.triangle"
                   />
                 ) : null}
 
-                <View className="gap-2.5">
-                  <View className="flex-row items-center justify-between px-1">
-                    <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-                      最近互传（{items.length}）
-                    </AppText>
-                    <View className="flex-row items-center gap-1.5">
-                      <View className="h-1.5 w-1.5 rounded-full bg-primary" />
-                      <AppText textRole="micro" className="text-foreground-tertiary">
-                        实时同步中
+                {/* Entries list */}
+                <View className="gap-2">
+                  {hostCurrentPath && !currentHost?.listError ? (
+                    <View className="flex-row items-center justify-between px-1">
+                      <AppText
+                        textRole="caption"
+                        className="tabular-nums font-t3-medium text-foreground-muted"
+                      >
+                        共 {hostTotalCount} 项
+                        {hostSkippedCount > 0 ? `（跳过 ${hostSkippedCount} 个无权限项）` : ""}
                       </AppText>
+                      {hostListLoading ? (
+                        <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                      ) : null}
                     </View>
-                  </View>
+                  ) : null}
 
-                  {initialLoading ? (
+                  {hostListLoading && hostEntries.length === 0 ? (
                     <View className="items-center justify-center py-10">
                       <AppActivityIndicator colorClassName="accent-primary" />
                     </View>
-                  ) : items.length === 0 ? (
+                  ) : !currentHost?.listError &&
+                    hostEntries.length === 0 &&
+                    hostCurrentPath.length > 0 ? (
                     <View
                       className={cn(
                         "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
@@ -2618,53 +3163,294 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                       )}
                       style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
                     >
-                      <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
-                        <SymbolView
-                          name="arrow.left.arrow.right"
-                          size={20}
-                          tintColorClassName="accent-icon-muted"
-                        />
-                      </View>
+                      <SymbolView name="folder" size={24} tintColorClassName="accent-icon-muted" />
                       <AppText textRole="footnote" className="font-t3-semibold text-foreground">
-                        还没有互传记录
-                      </AppText>
-                      <AppText
-                        textRole="caption"
-                        className="text-center leading-5 text-foreground-muted"
-                      >
-                        在上方选择文件、照片或发送文字，电脑和手机两端会实时同步显示。
+                        {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
                       </AppText>
                     </View>
-                  ) : (
-                    <View className="gap-2.5">
-                      {items.map((item) => (
-                        <TransferItemCard
-                          key={item.id}
-                          item={item}
-                          connection={connection}
-                          connectionKey={connectionKey}
-                          copied={copiedId === item.id}
+                  ) : hostEntries.length > 0 ? (
+                    <View
+                      className={cn(
+                        "overflow-hidden rounded-2xl border border-border-subtle",
+                        !isRainyWindow && "bg-card",
+                      )}
+                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                    >
+                      {hostEntries.map((entry, index) => (
+                        <HostFsEntryRow
+                          key={entry.path}
+                          entry={entry}
+                          isLast={index === hostEntries.length - 1}
                           downloading={
-                            activeTransfer?.mode === "download" && activeTransfer.itemId === item.id
+                            activeTransfer?.mode === "download" &&
+                            activeTransfer.hostPath === entry.path
                           }
-                          deleting={deletingId === item.id}
                           transferBusy={transferBusy}
                           nowMs={nowMs}
-                          isRainyWindow={isRainyWindow}
-                          surface={surface}
-                          onCopyText={(entry) => void handleCopyText(entry)}
-                          onDownloadFile={(entry) => void handleDownloadAndShare(entry)}
-                          onDelete={handleDeleteItem}
+                          onOpenFolder={(target) => navigateHostDirectory(target.path)}
+                          onDownloadFile={(target) => void handleDownloadHostFileAndShare(target)}
                         />
                       ))}
                     </View>
-                  )}
+                  ) : null}
                 </View>
               </>
             )}
           </>
+        ) : (
+          <>
+            {/* Existing v1 Dropbox ("中转箱") */}
+            <View
+              className={cn(
+                "gap-3.5 rounded-2xl border border-border-subtle p-4",
+                !isRainyWindow && "bg-card",
+              )}
+              style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+            >
+              <View className="flex-row items-center justify-between gap-2">
+                <View className="flex-row items-center gap-1.5">
+                  <SymbolView
+                    name="tray.and.arrow.up"
+                    size={14}
+                    tintColorClassName="accent-primary"
+                  />
+                  <AppText textRole="caption" className="font-t3-semibold text-foreground">
+                    发送到电脑 / 其他设备
+                  </AppText>
+                </View>
+                <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+                  上限 {formatFileTransferSize(maxFileBytes)} · 保留 {retentionDays} 天
+                </AppText>
+              </View>
+
+              <View className="flex-row gap-2">
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="直接拍照上传"
+                  disabled={transferBusy}
+                  onPress={() => void handleTakePhoto()}
+                  className={cn(
+                    "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
+                    !isRainyWindow && "bg-subtle",
+                    transferBusy && "opacity-55",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                >
+                  <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
+                    <SymbolView
+                      name="camera"
+                      size={16}
+                      tintColorClassName="accent-primary-foreground"
+                    />
+                  </View>
+                  <AppText
+                    textRole="footnote"
+                    numberOfLines={1}
+                    className="font-t3-semibold text-foreground"
+                  >
+                    直接拍照
+                  </AppText>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="从相册选择照片或视频上传"
+                  disabled={transferBusy}
+                  onPress={() => void handlePickMedia()}
+                  className={cn(
+                    "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
+                    !isRainyWindow && "bg-subtle",
+                    transferBusy && "opacity-55",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                >
+                  <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
+                    <SymbolView
+                      name="photo"
+                      size={16}
+                      tintColorClassName="accent-primary-foreground"
+                    />
+                  </View>
+                  <AppText
+                    textRole="footnote"
+                    numberOfLines={1}
+                    className="font-t3-semibold text-foreground"
+                  >
+                    选相册
+                  </AppText>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="选择任意文件上传"
+                  disabled={transferBusy}
+                  onPress={() => void handlePickDocuments()}
+                  className={cn(
+                    "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
+                    !isRainyWindow && "bg-subtle",
+                    transferBusy && "opacity-55",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                >
+                  <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
+                    <SymbolView
+                      name="folder"
+                      size={16}
+                      tintColorClassName="accent-primary-foreground"
+                    />
+                  </View>
+                  <AppText
+                    textRole="footnote"
+                    numberOfLines={1}
+                    className="font-t3-semibold text-foreground"
+                  >
+                    选文件
+                  </AppText>
+                </Pressable>
+              </View>
+
+              <View className="gap-2.5 border-t border-border-subtle pt-3">
+                <View className="flex-row items-center justify-between gap-2">
+                  <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
+                    发文字 / 链接
+                  </AppText>
+                  <View className="flex-row items-center gap-2">
+                    {textDraft.length > 0 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="清空文字输入"
+                        disabled={sendingText}
+                        onPress={() => setTextDraft("")}
+                        hitSlop={8}
+                        className="rounded-lg px-2 py-1 active:opacity-65"
+                      >
+                        <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                          清空
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="从剪贴板粘贴文字"
+                      disabled={sendingText}
+                      onPress={() => void handlePasteText()}
+                      hitSlop={8}
+                      className="flex-row items-center gap-1 rounded-lg bg-subtle px-2.5 py-1 active:opacity-70"
+                    >
+                      <SymbolView name="doc.on.doc" size={12} tintColorClassName="accent-primary" />
+                      <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                        粘贴
+                      </AppText>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <AppTextInput
+                  accessibilityLabel="文件互传文字输入框"
+                  value={textDraft}
+                  onChangeText={setTextDraft}
+                  placeholder="输入或粘贴文字、网址、验证码，跨端立即可见…"
+                  multiline
+                  textAlignVertical="top"
+                  editable={!sendingText}
+                  style={[{ minHeight: 74, maxHeight: 160, paddingTop: 10 }, surface.inputStyle]}
+                />
+
+                <View className="flex-row items-center justify-end">
+                  <Button
+                    label="发送文字"
+                    icon="arrow.up.circle"
+                    tone="primary"
+                    size="compact"
+                    loading={sendingText}
+                    disabled={sendingText || textDraft.trim().length === 0}
+                    onPress={() => void handleSendText()}
+                  />
+                </View>
+              </View>
+            </View>
+
+            {currentSync?.error ? (
+              <Notice message={currentSync.error} tone="danger" icon="exclamationmark.triangle" />
+            ) : null}
+
+            <View className="gap-2.5">
+              <View className="flex-row items-center justify-between px-1">
+                <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
+                  最近互传（{items.length}）
+                </AppText>
+                <View className="flex-row items-center gap-1.5">
+                  <View className="h-1.5 w-1.5 rounded-full bg-primary" />
+                  <AppText textRole="micro" className="text-foreground-tertiary">
+                    实时同步中
+                  </AppText>
+                </View>
+              </View>
+
+              {initialLoading ? (
+                <View className="items-center justify-center py-10">
+                  <AppActivityIndicator colorClassName="accent-primary" />
+                </View>
+              ) : items.length === 0 ? (
+                <View
+                  className={cn(
+                    "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
+                    !isRainyWindow && "bg-card",
+                  )}
+                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                >
+                  <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+                    <SymbolView
+                      name="arrow.left.arrow.right"
+                      size={20}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </View>
+                  <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+                    还没有互传记录
+                  </AppText>
+                  <AppText
+                    textRole="caption"
+                    className="text-center leading-5 text-foreground-muted"
+                  >
+                    在上方选择文件、照片或发送文字，电脑和手机两端会实时同步显示。
+                  </AppText>
+                </View>
+              ) : (
+                <View className="gap-2.5">
+                  {items.map((item) => (
+                    <TransferItemCard
+                      key={item.id}
+                      item={item}
+                      connection={connection}
+                      connectionKey={connectionKey}
+                      copied={copiedId === item.id}
+                      downloading={
+                        activeTransfer?.mode === "download" && activeTransfer.itemId === item.id
+                      }
+                      deleting={deletingId === item.id}
+                      transferBusy={transferBusy}
+                      nowMs={nowMs}
+                      isRainyWindow={isRainyWindow}
+                      surface={surface}
+                      onCopyText={(entry) => void handleCopyText(entry)}
+                      onDownloadFile={(entry) => void handleDownloadAndShare(entry)}
+                      onDelete={handleDeleteItem}
+                    />
+                  ))}
+                </View>
+              )}
+            </View>
+          </>
         )}
       </ScreenScrollView>
+
+      <DownloadedImagePreviewModal
+        file={previewImage}
+        opening={previewImage !== null && openingDownloadId === previewImage.id}
+        onClose={() => setPreviewImage(null)}
+        onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+      />
     </View>
   );
 }

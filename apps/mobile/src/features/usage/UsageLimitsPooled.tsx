@@ -21,8 +21,10 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import {
@@ -35,20 +37,39 @@ import {
   formatUnifiedQuotaWindowLabel,
   orderProviderLimitWindows,
   quotaRemainingTone,
-  readCodexQuotaWindow,
   useCodexQuotaPoolText,
   type CodexQuotaPoolSummary,
+  type CodexQuotaPoolTranslator,
   type QuotaRemainingTone,
   type UnifiedQuotaBadge,
   type UnifiedQuotaCardModel,
   type UnifiedQuotaDetailTarget,
 } from "../../custom/codexQuotaPool";
-import { useNowMinuteMs } from "../../lib/clock";
+import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
-import { ResetCredits } from "./UsageLimitsSection";
+import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
+
+function formatQuotaRefreshStatus(
+  refreshing: boolean,
+  lastRefreshedAt: number | null,
+  now: number,
+  t: CodexQuotaPoolTranslator,
+): string {
+  if (refreshing) return t("Refreshing…");
+  if (lastRefreshedAt !== null) {
+    if (now - lastRefreshedAt < 60_000) return t("Updated just now");
+    return t("Updated at {time}", {
+      time: new Date(lastRefreshedAt).toLocaleTimeString(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    });
+  }
+  return t("Pull or tap to refresh live limits");
+}
 
 const QUOTA_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
   healthy: "bg-emerald-500",
@@ -180,6 +201,19 @@ function UnifiedQuotaCard(props: {
   };
 
   const singleTarget = !collapsible ? card.singleAccountDetailTarget : undefined;
+  const finitePercents = card.windows
+    .map((window) => window.percent)
+    .filter((value): value is number => value !== null);
+  const headlinePercent = finitePercents.length > 0 ? Math.min(...finitePercents) : null;
+  const headlineTone = quotaRemainingTone(headlinePercent);
+  const headlineToneClass =
+    headlineTone === "critical"
+      ? "text-danger-foreground"
+      : headlineTone === "warning"
+        ? "text-amber-500"
+        : headlineTone === "healthy"
+          ? "text-emerald-500"
+          : "text-foreground-muted";
   const headerContent = (
     <View className="min-w-0 flex-1 gap-1.5">
       <View className="flex-row items-center justify-between gap-2">
@@ -203,14 +237,21 @@ function UnifiedQuotaCard(props: {
             </Text>
           ) : null}
         </View>
-        {singleTarget ? (
-          <SymbolView
-            name="chevron.right"
-            size={11}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        ) : null}
+        <View className="shrink-0 flex-row items-center gap-1.5">
+          {headlinePercent !== null && !card.authIssue ? (
+            <Text className={cn("text-lg font-t3-bold tabular-nums", headlineToneClass)}>
+              {headlinePercent}%
+            </Text>
+          ) : null}
+          {singleTarget ? (
+            <SymbolView
+              name="chevron.right"
+              size={11}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          ) : null}
+        </View>
       </View>
       <View className="flex-row flex-wrap items-center gap-1.5">
         {card.badges.map((badge) => (
@@ -418,11 +459,17 @@ export function UsageLimitsSection({
   failedLabels,
   selectedEnvironmentIds,
   wide = false,
+  refreshing = false,
+  lastRefreshedAt = null,
+  onRefresh,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly wide?: boolean;
+  readonly refreshing?: boolean;
+  readonly lastRefreshedAt?: number | null;
+  readonly onRefresh?: (() => void) | undefined;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected =
@@ -519,6 +566,41 @@ export function UsageLimitsSection({
 
   return (
     <View className="gap-3.5">
+      {onRefresh ? (
+        <View className="flex-row items-center justify-between gap-2 px-1">
+          <Text
+            numberOfLines={1}
+            className="min-w-0 flex-1 text-xs tabular-nums text-foreground-muted"
+          >
+            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t)}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("Refresh limits")}
+            disabled={refreshing}
+            onPress={onRefresh}
+            hitSlop={6}
+            className={cn(
+              "min-h-[32px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-grouped-card px-3 py-1 active:opacity-70",
+              refreshing && "opacity-60",
+            )}
+          >
+            {refreshing ? (
+              <AppActivityIndicator size="small" colorClassName="accent-primary" />
+            ) : (
+              <SymbolView
+                name="arrow.clockwise"
+                size={12}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            )}
+            <Text className="text-xs font-t3-medium text-foreground">
+              {refreshing ? t("Refreshing…") : t("Refresh limits")}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
       {orderedCards.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
@@ -602,10 +684,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
-  const now = useNowMinuteMs();
   const t = useCodexQuotaPoolText();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));
+  const limits = useRefreshLimits(selectedIds, false);
+  const now = limits.now;
   const selected =
     selectedIds === null
       ? presentations
@@ -626,17 +709,37 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   const orderedWindows = account
-    ? orderProviderLimitWindows(account.driver, account.limits.windows).map((item) =>
-        readCodexQuotaWindow(item, now),
+    ? orderProviderLimitWindows(
+        account.driver,
+        normalizeEffectiveQuotaWindows(account.driver, account.limits.windows, now),
       )
     : [];
+  const headerActions = limits.hasConnectedEnvironments
+    ? [
+        {
+          accessibilityLabel: t("Refresh limits"),
+          icon: "arrow.clockwise" as const,
+          loading: limits.refreshing,
+          disabled: limits.refreshing,
+          onPress: () => void limits.refresh(),
+        },
+      ]
+    : undefined;
 
   return (
-    <SettingsScreen title={gt("Account", { $context: "screen title" })}>
+    <SettingsScreen title={gt("Account", { $context: "screen title" })} actions={headerActions}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        refreshControl={
+          limits.hasConnectedEnvironments ? (
+            <RefreshControl
+              refreshing={limits.refreshing}
+              onRefresh={() => void limits.refresh()}
+            />
+          ) : undefined
+        }
       >
         {!account || !window ? (
           <Text className="text-base text-foreground-muted">

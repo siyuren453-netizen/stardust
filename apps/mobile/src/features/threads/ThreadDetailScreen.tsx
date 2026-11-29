@@ -230,6 +230,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { RainyWindowBackground } from "./RainyWindowBackground";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
@@ -248,6 +249,7 @@ import {
   PixelPetStage,
   PixelPetTogglePill,
   QuickPromptsSheet,
+  ThreadQuotaPill,
   ThreadSwarmPill,
   usePetPreferences,
 } from "../../custom";
@@ -1755,6 +1757,37 @@ function ThreadDetailBody(
     : { borderWidth: StyleSheet.hairlineWidth };
   const petPreferences = usePetPreferences();
   const petModelSelection = reportedModelSelection ?? props.selectedThread.modelSelection;
+  const activeThreadProvider =
+    props.serverConfig?.providers.find(
+      (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+    ) ?? null;
+  const activeThreadCatalogModel =
+    activeThreadProvider?.models.find(
+      (candidate) => candidate.slug === props.selectedThread.modelSelection.model,
+    ) ?? null;
+  const activeThreadModelLabel =
+    activeThreadCatalogModel?.name ??
+    formatModelSlugName(props.selectedThread.modelSelection.model);
+  const activeThreadEffortLabel = formatModelSelectionEffort(
+    props.selectedThread.modelSelection,
+    activeThreadProvider?.models,
+    reportedModelSelection,
+  );
+  const activeModelCompactPillLabel = activeThreadEffortLabel
+    ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
+    : activeThreadModelLabel;
+  const handleOpenQuickModelPicker = () => {
+    if (!props.canOperateThread) return;
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("ThreadSettingsSheet", {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: props.composerDraftKey ?? selectedThreadKey,
+      } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
   const petProvider =
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === petModelSelection.instanceId,
@@ -2345,6 +2378,46 @@ function ThreadDetailBody(
                               contentContainerStyle={{ alignItems: "center", gap: 6 }}
                               className="min-w-0 flex-1"
                             >
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={gt("快速切换模型：{model}", {
+                                  model: activeModelCompactPillLabel,
+                                })}
+                                disabled={!props.canOperateThread}
+                                onPress={handleOpenQuickModelPicker}
+                                hitSlop={4}
+                                className="h-[26px] max-w-[196px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                style={toolPillStyle}
+                              >
+                                <ProviderIcon
+                                  iconUrl={activeThreadProvider?.iconUrl}
+                                  provider={activeThreadProvider?.driver}
+                                  size={12}
+                                />
+                                <AppText
+                                  textRole="micro"
+                                  numberOfLines={1}
+                                  className="shrink font-t3-semibold text-foreground"
+                                >
+                                  {activeModelCompactPillLabel}
+                                </AppText>
+                                <SymbolView
+                                  name="chevron.down"
+                                  size={9}
+                                  tintColorClassName="accent-icon-muted"
+                                />
+                              </Pressable>
+                              <ThreadQuotaPill
+                                environmentId={props.environmentId}
+                                serverConfig={props.serverConfig}
+                                activeSelection={props.selectedThread.modelSelection}
+                                activeModelLabel={activeModelCompactPillLabel}
+                                connected={props.connectionStateLabel === "connected"}
+                                appearance={themeAppearance}
+                                onOpenModelPicker={
+                                  props.canOperateThread ? handleOpenQuickModelPicker : undefined
+                                }
+                              />
                               <Pressable
                                 accessibilityRole="button"
                                 accessibilityLabel={

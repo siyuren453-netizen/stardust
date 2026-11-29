@@ -8,6 +8,16 @@ import {
   type CustomDpopAuthorizationContext,
   type CustomServerConnection,
 } from "./customHttp";
+import {
+  MOBILE_DOWNLOADED_FILES_DIR_NAME,
+  MOBILE_DOWNLOADED_FILE_META_NAME,
+  MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+  inferDownloadedFileMimeType,
+  inferDownloadedFileSourceFromBucket,
+  serializeDownloadedFileMetadata,
+  type DownloadedFileMetadata,
+  type DownloadedFileSource,
+} from "./downloadedFiles";
 
 export const MOBILE_FILE_TRANSFER_BASE_PATH = "/api/custom/file-transfer";
 export const MOBILE_FILE_TRANSFER_ITEMS_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/items`;
@@ -205,6 +215,11 @@ export interface MobileFileTransferDownloadTransportInput {
   readonly headers: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  readonly source?: DownloadedFileSource | undefined;
+  readonly originPath?: string | undefined;
+  readonly originalName?: string | undefined;
+  readonly sourceLabel?: string | undefined;
+  readonly mimeType?: string | undefined;
 }
 
 export interface MobileFileTransferDownloadTransportOutput {
@@ -887,12 +902,72 @@ async function readNativeFileSizeBytes(fileUri: string): Promise<number | null> 
   }
 }
 
-async function runNativeFileDownload(
+export interface PersistentDownloadDirectoryLike {
+  readonly uri: string;
+  readonly exists: boolean;
+  create: (options?: { idempotent?: boolean; intermediates?: boolean }) => void;
+  delete: () => void;
+}
+
+export interface PersistentDownloadFileLike {
+  readonly uri: string;
+  readonly exists: boolean;
+  readonly size: number | bigint;
+  create: (options?: { intermediates?: boolean; overwrite?: boolean }) => void;
+  write: (content: string) => Promise<void> | void;
+  delete: () => void;
+}
+
+export interface PersistentDownloadTaskLike {
+  downloadAsync: () => Promise<PersistentDownloadFileLike | null>;
+  release: () => void;
+}
+
+export interface PersistentDownloadFsModuleLike {
+  readonly Paths: {
+    readonly document: PersistentDownloadDirectoryLike;
+    readonly cache: PersistentDownloadDirectoryLike;
+  };
+  readonly Directory: new (
+    ...uris: ReadonlyArray<string | PersistentDownloadDirectoryLike>
+  ) => PersistentDownloadDirectoryLike;
+  readonly File: {
+    new (
+      ...uris: ReadonlyArray<string | PersistentDownloadDirectoryLike | PersistentDownloadFileLike>
+    ): PersistentDownloadFileLike;
+    createDownloadTask: (
+      url: string,
+      destination: PersistentDownloadFileLike,
+      options: {
+        headers: Record<string, string>;
+        sessionType: "foreground";
+        signal?: AbortSignal | undefined;
+        onProgress?:
+          | ((progress: { bytesWritten: number | bigint; totalBytes: number | bigint }) => void)
+          | undefined;
+      },
+    ) => PersistentDownloadTaskLike;
+  };
+}
+
+export function buildPersistentDownloadBucketPath(itemId: string): {
+  readonly rootDirName: string;
+  readonly bucketId: string;
+} {
+  return {
+    rootDirName: MOBILE_DOWNLOADED_FILES_DIR_NAME,
+    bucketId: sanitizeFileTransferLocalName(itemId, "item"),
+  };
+}
+
+export async function runFileDownloadWithExpoFs(
+  expoFs: PersistentDownloadFsModuleLike,
   input: MobileFileTransferDownloadTransportInput,
+  nowMs: number = Date.now(),
 ): Promise<MobileFileTransferDownloadTransportOutput> {
-  const { Directory, File, Paths } = await import("expo-file-system");
-  const safeId = sanitizeFileTransferLocalName(input.itemId, "item");
-  const targetDir = new Directory(Paths.cache, "file-transfer", safeId);
+  const { Directory, File, Paths } = expoFs;
+  const { rootDirName, bucketId } = buildPersistentDownloadBucketPath(input.itemId);
+  const targetDir = new Directory(Paths.document, rootDirName, bucketId);
   targetDir.create({ idempotent: true, intermediates: true });
   const destination = new File(targetDir, input.fileName);
   if (destination.exists) {
@@ -910,12 +985,83 @@ async function runNativeFileDownload(
         }
       : {}),
   });
-  const downloaded = await task.downloadAsync();
+
+  let downloaded: PersistentDownloadFileLike | null = null;
+  let downloadError: unknown = null;
+  try {
+    downloaded = await task.downloadAsync();
+  } catch (error) {
+    downloadError = error;
+  }
   task.release();
-  if (!downloaded) {
+
+  if (downloadError !== null || !downloaded) {
+    try {
+      if (destination.exists) {
+        destination.delete();
+      }
+    } catch {
+      // Ignore cleanup errors for partial destination files.
+    }
+    if (downloadError !== null) {
+      throw downloadError;
+    }
     throw new Error("下载已暂停或未完成。");
   }
+
+  const sizeBytes = Math.max(0, readFiniteNumber(downloaded.size, 0));
+  const resolvedMimeType =
+    input.mimeType && input.mimeType.trim().length > 0
+      ? input.mimeType.trim()
+      : inferDownloadedFileMimeType(input.fileName);
+  const metadata: DownloadedFileMetadata = {
+    version: 1,
+    bucketId,
+    fileName: input.fileName,
+    ...(input.originalName && input.originalName.trim().length > 0
+      ? { originalName: input.originalName.trim() }
+      : {}),
+    source: input.source ?? inferDownloadedFileSourceFromBucket(bucketId),
+    ...(input.originPath && input.originPath.trim().length > 0
+      ? { originPath: input.originPath.trim() }
+      : {}),
+    ...(input.sourceLabel && input.sourceLabel.trim().length > 0
+      ? { sourceLabel: input.sourceLabel.trim() }
+      : {}),
+    mimeType: resolvedMimeType,
+    ...(sizeBytes > 0 ? { sizeBytes } : {}),
+    downloadedAtMs: nowMs,
+  };
+
+  try {
+    const metaFile = new File(targetDir, MOBILE_DOWNLOADED_FILE_META_NAME);
+    metaFile.create({ intermediates: true, overwrite: true });
+    await metaFile.write(serializeDownloadedFileMetadata(metadata));
+  } catch {
+    // Metadata persistence is best-effort; keep the downloaded file usable.
+  }
+
+  try {
+    const legacyBucketDir = new Directory(
+      Paths.cache,
+      MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+      bucketId,
+    );
+    if (legacyBucketDir.exists) {
+      legacyBucketDir.delete();
+    }
+  } catch {
+    // Ignore legacy cache cleanup errors.
+  }
+
   return { localUri: downloaded.uri };
+}
+
+async function runNativeFileDownload(
+  input: MobileFileTransferDownloadTransportInput,
+): Promise<MobileFileTransferDownloadTransportOutput> {
+  const expoFs = await import("expo-file-system");
+  return runFileDownloadWithExpoFs(expoFs as unknown as PersistentDownloadFsModuleLike, input);
 }
 
 function parseJsonRecord(text: string): Record<string, unknown> | null {
@@ -1051,7 +1197,8 @@ export async function uploadMobileFileTransferItem(input: {
 
 export async function downloadMobileFileTransferItem(input: {
   readonly connection: CustomServerConnection | null | undefined;
-  readonly item: Pick<FileTransferItem, "id" | "name">;
+  readonly item: Pick<FileTransferItem, "id" | "name"> &
+    Partial<Pick<FileTransferItem, "mimeType" | "sourceClient" | "sourceLabel">>;
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
@@ -1065,6 +1212,17 @@ export async function downloadMobileFileTransferItem(input: {
   }
 
   const fileName = sanitizeFileTransferLocalName(input.item.name, `file-${input.item.id}`);
+  const resolvedSourceLabel =
+    input.item.sourceClient !== undefined || input.item.sourceLabel !== undefined
+      ? formatFileTransferSourceLabel({
+          sourceClient: input.item.sourceClient ?? "unknown",
+          sourceLabel: input.item.sourceLabel ?? "",
+        })
+      : undefined;
+  const resolvedMimeType =
+    input.item.mimeType && input.item.mimeType.trim().length > 0
+      ? input.item.mimeType.trim()
+      : inferDownloadedFileMimeType(fileName);
   const runTransport = input.transport ?? runNativeFileDownload;
 
   const executeAttempt = async (
@@ -1084,6 +1242,10 @@ export async function downloadMobileFileTransferItem(input: {
       headers,
       signal: input.signal,
       onProgress: input.onProgress,
+      source: "dropbox",
+      originalName: input.item.name,
+      ...(resolvedSourceLabel !== undefined ? { sourceLabel: resolvedSourceLabel } : {}),
+      mimeType: resolvedMimeType,
     });
   };
 
@@ -1348,6 +1510,7 @@ export async function downloadMobileHostFsFile(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly filePath: string;
   readonly fileName: string;
+  readonly mimeType?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
@@ -1362,6 +1525,10 @@ export async function downloadMobileHostFsFile(input: {
 
   const safeFileName = sanitizeFileTransferLocalName(input.fileName, "file");
   const cacheBucketId = `host-${hashHostFsCacheKey(input.filePath)}`;
+  const resolvedMimeType =
+    input.mimeType && input.mimeType.trim().length > 0
+      ? input.mimeType.trim()
+      : inferDownloadedFileMimeType(safeFileName);
   const runTransport = input.transport ?? runNativeFileDownload;
 
   const executeAttempt = async (
@@ -1381,6 +1548,10 @@ export async function downloadMobileHostFsFile(input: {
       headers,
       signal: input.signal,
       onProgress: input.onProgress,
+      source: "host-fs",
+      originPath: input.filePath,
+      originalName: input.fileName,
+      mimeType: resolvedMimeType,
     });
   };
 

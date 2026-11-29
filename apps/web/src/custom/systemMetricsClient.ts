@@ -10,11 +10,15 @@ import { readPreparedConnection } from "../state/session";
 import { parseSseFrames } from "./fileTransferClient";
 import { systemMetricsText } from "./i18n/systemMetricsText";
 
+export type SystemCpuTemperatureSource = "cpu_sensor" | "thermal_zone";
+
 export interface SystemCpuMetrics {
   readonly model: string;
   readonly logicalCores: number;
   readonly physicalCores: number | null;
   readonly usagePercent: number;
+  readonly temperatureC: number | null;
+  readonly temperatureSource: SystemCpuTemperatureSource | null;
 }
 
 export interface SystemMemoryMetrics {
@@ -79,6 +83,8 @@ export interface SystemMetricsHistoryPoint {
   readonly gpuPercent: number | null;
   readonly rxBytesPerSec: number;
   readonly txBytesPerSec: number;
+  readonly cpuTempC: number | null;
+  readonly gpuTempC: number | null;
 }
 
 export interface SystemMetricsPayload {
@@ -104,6 +110,7 @@ export type SystemMetricsConnectionState =
   | "hidden";
 
 export type DiskSeverity = "normal" | "warning" | "critical";
+export type TemperatureSeverity = "normal" | "warning" | "critical";
 
 export interface SparklineGeometry {
   readonly linePath: string;
@@ -143,6 +150,10 @@ function readStr(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+function readOptionalTemp(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function buildSystemMetricsUrl(
   pathname: string,
   httpBaseUrl?: string | null,
@@ -172,10 +183,7 @@ export function parseSystemMetricsPayload(raw: unknown): SystemMetricsPayload | 
         memoryUsedBytes: Math.max(0, readNum(gpuRaw.memoryUsedBytes)),
         memoryTotalBytes: Math.max(0, readNum(gpuRaw.memoryTotalBytes)),
         memoryUsagePercent: Math.max(0, Math.min(100, readNum(gpuRaw.memoryUsagePercent))),
-        temperatureC:
-          typeof gpuRaw.temperatureC === "number" && Number.isFinite(gpuRaw.temperatureC)
-            ? gpuRaw.temperatureC
-            : null,
+        temperatureC: readOptionalTemp(gpuRaw.temperatureC),
       }
     : null;
 
@@ -226,9 +234,18 @@ export function parseSystemMetricsPayload(raw: unknown): SystemMetricsPayload | 
             : null,
         rxBytesPerSec: Math.max(0, readNum(item.rxBytesPerSec)),
         txBytesPerSec: Math.max(0, readNum(item.txBytesPerSec)),
+        cpuTempC: readOptionalTemp(item.cpuTempC),
+        gpuTempC: readOptionalTemp(item.gpuTempC),
       });
     }
   }
+
+  const cpuTemperatureC = readOptionalTemp(cpuRaw.temperatureC);
+  const cpuTemperatureSource: SystemCpuTemperatureSource | null =
+    cpuTemperatureC !== null &&
+    (cpuRaw.temperatureSource === "cpu_sensor" || cpuRaw.temperatureSource === "thermal_zone")
+      ? cpuRaw.temperatureSource
+      : null;
 
   return {
     snapshot: {
@@ -246,6 +263,8 @@ export function parseSystemMetricsPayload(raw: unknown): SystemMetricsPayload | 
             ? Math.trunc(cpuRaw.physicalCores)
             : null,
         usagePercent: Math.max(0, Math.min(100, readNum(cpuRaw.usagePercent))),
+        temperatureC: cpuTemperatureC,
+        temperatureSource: cpuTemperatureSource,
       },
       memory: {
         totalBytes: Math.max(0, readNum(memRaw.totalBytes)),
@@ -340,6 +359,27 @@ export function formatSampleClockTime(iso: string): string {
 export function resolveDiskSeverity(usagePercent: number): DiskSeverity {
   if (usagePercent > 92) return "critical";
   if (usagePercent > 85) return "warning";
+  return "normal";
+}
+
+export function formatTemperature(tempC: number | null): string {
+  if (tempC === null || !Number.isFinite(tempC)) return "--";
+  const rounded = Math.round(tempC);
+  return `${rounded === 0 ? 0 : rounded}°C`;
+}
+
+export function resolveTemperatureSeverity(
+  tempC: number | null,
+  kind: "cpu" | "gpu",
+): TemperatureSeverity {
+  if (tempC === null || !Number.isFinite(tempC)) return "normal";
+  if (kind === "gpu") {
+    if (tempC >= 82) return "critical";
+    if (tempC >= 70) return "warning";
+    return "normal";
+  }
+  if (tempC >= 85) return "critical";
+  if (tempC >= 70) return "warning";
   return "normal";
 }
 

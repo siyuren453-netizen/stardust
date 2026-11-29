@@ -13,26 +13,48 @@ const limitsRefreshFailedAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(false).pipe(Atom.withLabel(`mobile:limits-refresh-failed:${environmentId}`)),
 );
 
+const limitsRefreshingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(Atom.withLabel(`mobile:limits-refreshing:${environmentId}`)),
+);
+
+const limitsLastRefreshedAtAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make<number | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel(`mobile:limits-last-refreshed-at:${environmentId}`),
+  ),
+);
+
 export async function refreshEnvironmentLimits(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   options: { readonly automatic?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   // One refresh runs per environment at a time, so results land in the order
   // they were started and the newest outcome always wins.
-  const result = await refreshUsageLimits(
-    environmentId,
-    () =>
-      runAtomCommand(
-        registry,
-        serverEnvironment.refreshProviders,
-        { environmentId, input: {} },
-        { reportFailure: false },
-      ),
-    options.automatic,
-  );
-  if (result === undefined) return;
-  registry.set(limitsRefreshFailedAtom(environmentId), result._tag === "Failure");
+  registry.set(limitsRefreshingAtom(environmentId), true);
+  try {
+    const result = await refreshUsageLimits(
+      environmentId,
+      () =>
+        runAtomCommand(
+          registry,
+          serverEnvironment.refreshProviders,
+          { environmentId, input: {} },
+          { reportFailure: false },
+        ),
+      options.automatic,
+    );
+    if (result === undefined) return true;
+    const failed = result._tag === "Failure";
+    registry.set(limitsRefreshFailedAtom(environmentId), failed);
+    if (!failed) {
+      // @effect-diagnostics-next-line globalDate:off
+      registry.set(limitsLastRefreshedAtAtom(environmentId), Date.now());
+    }
+    return !failed;
+  } finally {
+    registry.set(limitsRefreshingAtom(environmentId), false);
+  }
 }
 
 // Mounting starts an automatic refresh, which refreshUsageLimits throttles to
@@ -66,4 +88,25 @@ export const limitsRefreshFailuresAtom = Atom.family((environmentIds: string) =>
       get(limitsRefreshFailedAtom(environmentId)),
     ),
   ),
+);
+
+export const limitsRefreshingAnyAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) =>
+    splitEnvironmentIds(environmentIds).some((environmentId) =>
+      get(limitsRefreshingAtom(environmentId)),
+    ),
+  ),
+);
+
+export const limitsLatestRefreshedAtAtom = Atom.family((environmentIds: string) =>
+  Atom.make((get) => {
+    let latest: number | null = null;
+    for (const environmentId of splitEnvironmentIds(environmentIds)) {
+      const value = get(limitsLastRefreshedAtAtom(environmentId));
+      if (value !== null && (latest === null || value > latest)) {
+        latest = value;
+      }
+    }
+    return latest;
+  }),
 );

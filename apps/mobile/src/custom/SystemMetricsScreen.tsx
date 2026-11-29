@@ -29,12 +29,15 @@ import {
   formatPercent,
   formatPlatformLabel,
   formatSampleClockTime,
+  formatTemperature,
   resolveDiskSeverity,
+  resolveTemperatureSeverity,
   type MobileSystemMetricsPoller,
   type SystemDiskMetrics,
   type SystemMetricsHistoryPoint,
   type SystemMetricsPayload,
   type SystemProcessMetrics,
+  type TemperatureSeverity,
 } from "./systemMetrics";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile host metrics screen intentionally renders concise Chinese UI copy */
@@ -87,6 +90,32 @@ interface MetricsSyncState {
 const CHART_WIDTH = 320;
 const CHART_HEIGHT = 112;
 const CHART_PADDING = 6;
+
+function resolveTemperatureColor(severity: TemperatureSeverity, colors: ChartColors): string {
+  if (severity === "critical") return colors.crit;
+  if (severity === "warning") return colors.warn;
+  return colors.netRx;
+}
+
+function ThermometerSvgIcon({
+  color,
+  size = 14,
+}: {
+  readonly color: string;
+  readonly size?: number;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 function resolveSurfacePalette(
   isRainyWindow: boolean,
@@ -438,6 +467,155 @@ function NetworkTrendCard({
   );
 }
 
+function TemperatureTrendCard({
+  history,
+  hasCpuTemp,
+  hasGpuTemp,
+  colors,
+  isRainyWindow,
+  cardStyle,
+}: {
+  readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
+  readonly hasCpuTemp: boolean;
+  readonly hasGpuTemp: boolean;
+  readonly colors: ChartColors;
+  readonly isRainyWindow: boolean;
+  readonly cardStyle: ViewStyle | undefined;
+}) {
+  let peakTemp = 100;
+  for (const point of history) {
+    if (point.cpuTempC !== null && point.cpuTempC > peakTemp) peakTemp = point.cpuTempC;
+    if (point.gpuTempC !== null && point.gpuTempC > peakTemp) peakTemp = point.gpuTempC;
+  }
+  const scaleMax = peakTemp > 100 ? Math.ceil(peakTemp / 10) * 10 : 100;
+
+  const cpuSeries = hasCpuTemp
+    ? buildSparklinePaths({
+        values: history.map((point) => point.cpuTempC),
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        padding: CHART_PADDING,
+        maxValue: scaleMax,
+      })
+    : null;
+  const gpuSeries = hasGpuTemp
+    ? buildSparklinePaths({
+        values: history.map((point) => point.gpuTempC),
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        padding: CHART_PADDING,
+        maxValue: scaleMax,
+      })
+    : null;
+  const latest = history[history.length - 1];
+
+  return (
+    <View
+      className={cn(
+        "gap-3 rounded-2xl border border-border-subtle p-4",
+        !isRainyWindow && "bg-card",
+      )}
+      style={[{ borderWidth: StyleSheet.hairlineWidth }, cardStyle]}
+    >
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
+        <View className="flex-row items-center gap-1.5">
+          <ThermometerSvgIcon color={colors.warn} size={14} />
+          <AppText textRole="caption" className="font-t3-semibold text-foreground">
+            60 秒温度趋势
+          </AppText>
+        </View>
+        <View className="flex-row flex-wrap items-center gap-2.5">
+          {hasCpuTemp ? (
+            <View className="flex-row items-center gap-1">
+              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.cpu }} />
+              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                CPU {formatTemperature(latest?.cpuTempC ?? null)}
+              </AppText>
+            </View>
+          ) : null}
+          {hasGpuTemp ? (
+            <View className="flex-row items-center gap-1">
+              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.gpu }} />
+              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                GPU {formatTemperature(latest?.gpuTempC ?? null)}
+              </AppText>
+            </View>
+          ) : null}
+          <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+            0–{scaleMax}°C
+          </AppText>
+        </View>
+      </View>
+
+      {history.length === 0 ? (
+        <View className="h-24 items-center justify-center rounded-xl bg-subtle">
+          <AppText textRole="micro" className="text-foreground-muted">
+            正在收集实时曲线...
+          </AppText>
+        </View>
+      ) : (
+        <View className="h-24 w-full overflow-hidden rounded-xl">
+          <Svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+            preserveAspectRatio="none"
+          >
+            <Line
+              x1={CHART_PADDING}
+              y1={CHART_PADDING}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={CHART_PADDING}
+              stroke={colors.grid}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <Line
+              x1={CHART_PADDING}
+              y1={CHART_HEIGHT / 2}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={CHART_HEIGHT / 2}
+              stroke={colors.grid}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <Line
+              x1={CHART_PADDING}
+              y1={CHART_HEIGHT - CHART_PADDING}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={CHART_HEIGHT - CHART_PADDING}
+              stroke={colors.grid}
+              strokeWidth={1}
+            />
+            {gpuSeries?.areaPath ? <Path d={gpuSeries.areaPath} fill={colors.gpuFill} /> : null}
+            {cpuSeries?.areaPath ? <Path d={cpuSeries.areaPath} fill={colors.cpuFill} /> : null}
+            {gpuSeries?.linePath ? (
+              <Path
+                d={gpuSeries.linePath}
+                fill="none"
+                stroke={colors.gpu}
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
+            {cpuSeries?.linePath ? (
+              <Path
+                d={cpuSeries.linePath}
+                fill="none"
+                stroke={colors.cpu}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
+          </Svg>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function DiskItemRow({
   disk,
   colors,
@@ -649,8 +827,24 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const gpuBarColor =
     snapshot?.gpu && snapshot.gpu.utilizationPercent > 90 ? colors.crit : colors.gpu;
 
+  const cpuTempColor = resolveTemperatureColor(
+    resolveTemperatureSeverity(snapshot?.cpu.temperatureC ?? null, "cpu"),
+    colors,
+  );
+  const gpuTempColor = resolveTemperatureColor(
+    resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu"),
+    colors,
+  );
+
   const hasGpuHistory =
     snapshot?.gpu !== null || history.some((point) => point.gpuPercent !== null);
+  const hasCpuTemp =
+    (snapshot !== null && snapshot.cpu.temperatureC !== null) ||
+    history.some((point) => point.cpuTempC !== null);
+  const hasGpuTemp =
+    (snapshot?.gpu !== null && snapshot?.gpu !== undefined && snapshot.gpu.temperatureC !== null) ||
+    history.some((point) => point.gpuTempC !== null);
+  const hasTemperatureData = hasCpuTemp || hasGpuTemp;
 
   return (
     <View
@@ -862,11 +1056,24 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
                         处理器 (CPU)
                       </AppText>
-                      <SymbolView
-                        name="bolt.circle"
-                        size={14}
-                        tintColorClassName="accent-primary"
-                      />
+                      {snapshot.cpu.temperatureC !== null ? (
+                        <AppText
+                          textRole="micro"
+                          numberOfLines={1}
+                          className="font-t3-semibold tabular-nums"
+                          style={{ color: cpuTempColor }}
+                        >
+                          {snapshot.cpu.temperatureSource === "thermal_zone"
+                            ? `温区 ${formatTemperature(snapshot.cpu.temperatureC)}`
+                            : formatTemperature(snapshot.cpu.temperatureC)}
+                        </AppText>
+                      ) : (
+                        <SymbolView
+                          name="bolt.circle"
+                          size={14}
+                          tintColorClassName="accent-primary"
+                        />
+                      )}
                     </View>
                     <AppText
                       textRole="body"
@@ -954,15 +1161,13 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
                         显卡 (GPU)
                       </AppText>
-                      {snapshot.gpu?.temperatureC !== null && snapshot.gpu !== null ? (
+                      {snapshot.gpu !== null && snapshot.gpu.temperatureC !== null ? (
                         <AppText
                           textRole="micro"
                           className="font-t3-semibold tabular-nums"
-                          style={{
-                            color: snapshot.gpu.temperatureC >= 82 ? colors.crit : colors.warn,
-                          }}
+                          style={{ color: gpuTempColor }}
                         >
-                          {snapshot.gpu.temperatureC}°C
+                          {formatTemperature(snapshot.gpu.temperatureC)}
                         </AppText>
                       ) : null}
                     </View>
@@ -1082,6 +1287,16 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   isRainyWindow={isRainyWindow}
                   cardStyle={surface.cardStyle}
                 />
+                {hasTemperatureData ? (
+                  <TemperatureTrendCard
+                    history={history}
+                    hasCpuTemp={hasCpuTemp}
+                    hasGpuTemp={hasGpuTemp}
+                    colors={colors}
+                    isRainyWindow={isRainyWindow}
+                    cardStyle={surface.cardStyle}
+                  />
+                ) : null}
 
                 {/* Local Disks */}
                 <View

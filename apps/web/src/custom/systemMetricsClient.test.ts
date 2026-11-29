@@ -8,8 +8,10 @@ import {
   formatNetworkSpeed,
   formatPercent,
   formatPlatformLabel,
+  formatTemperature,
   parseSystemMetricsPayload,
   resolveDiskSeverity,
+  resolveTemperatureSeverity,
 } from "./systemMetricsClient";
 
 describe("systemMetricsClient pure helpers", () => {
@@ -47,6 +49,28 @@ describe("systemMetricsClient pure helpers", () => {
     expect(resolveDiskSeverity(85.1)).toBe("warning");
     expect(resolveDiskSeverity(92)).toBe("warning");
     expect(resolveDiskSeverity(92.1)).toBe("critical");
+  });
+
+  it("formats temperatures and classifies CPU/GPU thermal severities accurately", () => {
+    expect(formatTemperature(null)).toBe("--");
+    expect(formatTemperature(Number.NaN)).toBe("--");
+    expect(formatTemperature(Number.POSITIVE_INFINITY)).toBe("--");
+    expect(formatTemperature(62)).toBe("62°C");
+    expect(formatTemperature(62.4)).toBe("62°C");
+    expect(formatTemperature(62.6)).toBe("63°C");
+    expect(formatTemperature(-0.2)).toBe("0°C");
+
+    expect(resolveTemperatureSeverity(null, "cpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(69.9, "cpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(70, "cpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(84.9, "cpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(85, "cpu")).toBe("critical");
+
+    expect(resolveTemperatureSeverity(null, "gpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(69.9, "gpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(70, "gpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(81.9, "gpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(82, "gpu")).toBe("critical");
   });
 
   it("builds valid SVG sparkline line and area paths", () => {
@@ -144,9 +168,66 @@ describe("systemMetricsClient pure helpers", () => {
 
     expect(parsed).not.toBeNull();
     expect(parsed?.snapshot.cpu.physicalCores).toBe(24);
+    expect(parsed?.snapshot.cpu.temperatureC).toBeNull();
+    expect(parsed?.snapshot.cpu.temperatureSource).toBeNull();
     expect(parsed?.snapshot.gpu).toBeNull();
     expect(parsed?.snapshot.disks[0]?.mount).toBe("C:");
     expect(parsed?.snapshot.topProcesses[0]?.isGlimmer).toBe(true);
     expect(parsed?.history).toHaveLength(1);
+    expect(parsed?.history[0]?.cpuTempC).toBeNull();
+    expect(parsed?.history[0]?.gpuTempC).toBeNull();
+
+    const withTemps = parseSystemMetricsPayload({
+      snapshot: {
+        sampledAt: "2026-11-29T12:00:02.000Z",
+        hostname: "dev-box",
+        platform: "win32",
+        uptimeSec: 3602,
+        cpu: {
+          model: "Intel i9",
+          logicalCores: 32,
+          physicalCores: 24,
+          usagePercent: 45,
+          temperatureC: 63.4,
+          temperatureSource: "thermal_zone",
+        },
+        memory: {
+          totalBytes: 16_000_000_000,
+          usedBytes: 8_000_000_000,
+          freeBytes: 8_000_000_000,
+          usagePercent: 50,
+          glimmerBytes: 512_000_000,
+          glimmerProcessCount: 4,
+        },
+        gpu: {
+          name: "RTX 4060",
+          utilizationPercent: 30,
+          memoryUsedBytes: 2_000_000_000,
+          memoryTotalBytes: 8_000_000_000,
+          memoryUsagePercent: 25,
+          temperatureC: 54,
+        },
+        disks: [],
+        network: { rxBytesPerSec: 0, txBytesPerSec: 0, totalRxBytes: 0, totalTxBytes: 0 },
+        topProcesses: [],
+      },
+      history: [
+        {
+          ts: 1_760_000_002_000,
+          cpuPercent: 45,
+          memoryPercent: 50,
+          gpuPercent: 30,
+          rxBytesPerSec: 0,
+          txBytesPerSec: 0,
+          cpuTempC: 63.4,
+          gpuTempC: 54,
+        },
+      ],
+    });
+    expect(withTemps?.snapshot.cpu.temperatureC).toBe(63.4);
+    expect(withTemps?.snapshot.cpu.temperatureSource).toBe("thermal_zone");
+    expect(withTemps?.snapshot.gpu?.temperatureC).toBe(54);
+    expect(withTemps?.history[0]?.cpuTempC).toBe(63.4);
+    expect(withTemps?.history[0]?.gpuTempC).toBe(54);
   });
 });

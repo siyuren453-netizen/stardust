@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import * as Haptics from "expo-haptics";
 import { type ReactNode, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
@@ -36,9 +37,17 @@ import { useNowMinuteMs } from "../../lib/clock";
 import {
   environmentIdsKey,
   limitsAutoRefreshSetAtom,
+  limitsLatestRefreshedAtAtom,
   limitsRefreshFailuresAtom,
+  limitsRefreshingAnyAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
+import {
+  formatUnifiedQuotaWindowLabel,
+  orderProviderLimitWindows,
+  useCodexQuotaPoolText,
+} from "../../custom/codexQuotaPool";
+import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
 const PACE_LABEL = {
@@ -187,9 +196,20 @@ export function AccountLimits(props: {
   const providerColor = useBarColor(props.driver);
   const color = normalizeProviderAccentColor(props.accentColor) ?? providerColor;
   const m = useMessages();
+  const tPool = useCodexQuotaPoolText();
   if (!limits) return null;
   const notice = limitsNotice(limits, m);
   const externalUsage = limits.externalUsage;
+  const normalizedWindows = orderProviderLimitWindows(
+    props.driver,
+    normalizeEffectiveQuotaWindows(props.driver, limits.windows, now),
+  ).map((reading): ServerProviderUsageWindow => ({
+    id: reading.id,
+    kind: reading.kind,
+    label: formatUnifiedQuotaWindowLabel(reading, props.driver, tPool),
+    usedPercent: reading.usedPercent,
+    ...(reading.resetsAt !== undefined ? { resetsAt: reading.resetsAt } : {}),
+  }));
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
     <View
@@ -216,8 +236,13 @@ export function AccountLimits(props: {
         <Text className="text-sm text-foreground-muted">{notice}</Text>
       ) : (
         <View className="gap-3">
-          {limits.windows.map((window) => (
-            <WindowRow key={window.id} window={window} color={color} now={now} />
+          {normalizedWindows.map((window) => (
+            <WindowRow
+              key={`${window.kind}:${window.id}`}
+              window={window}
+              color={color}
+              now={now}
+            />
           ))}
         </View>
       )}
@@ -348,10 +373,11 @@ export function useRefreshLimits(
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
+  const selectedKey = environmentIdsKey(selected.map(([id]) => id));
   useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
-  const failedIds = new Set(
-    useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
-  );
+  const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(connectedKey));
+  const lastRefreshedAt = useAtomValue(limitsLatestRefreshedAtAtom(selectedKey));
+  const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(selectedKey)));
   const failedLabels = selected
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
@@ -365,15 +391,24 @@ export function useRefreshLimits(
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await refresh().finally(() => {
+    void Haptics.selectionAsync();
+    const outcomes = await refresh().finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
+    if (connectedIds.length > 0) {
+      const allOk = outcomes.every(Boolean);
+      void Haptics.notificationAsync(
+        allOk ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning,
+      );
+    }
   };
   return {
     now,
-    refreshing,
+    refreshing: refreshing || sharedRefreshing,
     failedLabels,
+    lastRefreshedAt,
+    hasConnectedEnvironments: connectedIds.length > 0,
     refresh: refreshManually,
   };
 }

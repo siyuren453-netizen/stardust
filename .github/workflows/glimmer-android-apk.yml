@@ -84,15 +84,21 @@ jobs:
               exit 1
               ;;
           esac
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            resolved_mobile_version="$REQUESTED_VERSION"
+          else
+            resolved_mobile_version="2.4.${GITHUB_RUN_NUMBER}"
+          fi
+          resolved_version_code=$((20400 + GITHUB_RUN_NUMBER))
           {
             echo "SELECTED_ABI=$REQUESTED_ABI"
             echo "ANDROID_ABIS=$android_abis"
             echo "ORG_GRADLE_PROJECT_reactNativeArchitectures=$android_abis"
+            echo "T3CODE_MOBILE_VERSION=$resolved_mobile_version"
+            echo "T3CODE_ANDROID_VERSION_CODE=$resolved_version_code"
           } >> "$GITHUB_ENV"
-          if [[ -n "$REQUESTED_VERSION" ]]; then
-            echo "T3CODE_MOBILE_VERSION=$REQUESTED_VERSION" >> "$GITHUB_ENV"
-          fi
           echo "Target package: $T3CODE_ANDROID_CUSTOM_PACKAGE_ID"
+          echo "Target version: $resolved_mobile_version (versionCode=$resolved_version_code)"
           echo "Target ABIs: $android_abis ($REQUESTED_ABI)"
           node -v
           java -version
@@ -390,11 +396,13 @@ jobs:
           fi
 
           app_version_resolved="${T3CODE_MOBILE_VERSION:-default}"
+          app_version_code_resolved="${T3CODE_ANDROID_VERSION_CODE:-1}"
           app_label="微光"
           if [[ -x "$aapt2_bin" ]]; then
             badging="$("$aapt2_bin" dump badging "$output_apk")"
             actual_pkg="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
             parsed_ver="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+            parsed_code="$(printf '%s\n' "$badging" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
             parsed_label="$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\([^']*\)'.*/\1/p" | head -n 1)"
             if [[ -n "$actual_pkg" && "$actual_pkg" != "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" ]]; then
               echo "::error::APK package name mismatch: found '$actual_pkg', expected '$T3CODE_ANDROID_CUSTOM_PACKAGE_ID'"
@@ -402,6 +410,9 @@ jobs:
             fi
             if [[ -n "$parsed_ver" ]]; then
               app_version_resolved="$parsed_ver"
+            fi
+            if [[ -n "$parsed_code" ]]; then
+              app_version_code_resolved="$parsed_code"
             fi
             if [[ -n "$parsed_label" ]]; then
               app_label="$parsed_label"
@@ -422,7 +433,7 @@ jobs:
           - 产物文件：\`Glimmer-Android.apk\`（${apk_size_mb}）
           - 应用名称：\`${app_label}\`
           - 安卓包名：\`${T3CODE_ANDROID_CUSTOM_PACKAGE_ID}\`
-          - 版本号：\`${app_version_resolved}\`
+          - 版本号：\`${app_version_resolved}\`（versionCode: \`${app_version_code_resolved}\`）
           - 目标架构：\`${actual_abis}\`（模式：\`${SELECTED_ABI}\`）
           - 签名状态：已通过 \`apksigner verify\`（v1 / v2 / v3），证书 SHA-256：\`${cert_sha256}\`
           - 说明：${signing_note}

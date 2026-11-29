@@ -9,8 +9,10 @@ import {
   formatNetworkSpeed,
   formatPercent,
   formatPlatformLabel,
+  formatTemperature,
   parseMobileSystemMetricsPayload,
   resolveDiskSeverity,
+  resolveTemperatureSeverity,
 } from "./systemMetrics";
 
 const SAMPLE_RESPONSE = {
@@ -99,6 +101,23 @@ describe("mobile systemMetrics formatters and geometry", () => {
     expect(resolveDiskSeverity(70)).toBe("normal");
     expect(resolveDiskSeverity(88)).toBe("warning");
     expect(resolveDiskSeverity(95)).toBe("critical");
+
+    expect(formatTemperature(null)).toBe("--");
+    expect(formatTemperature(Number.NaN)).toBe("--");
+    expect(formatTemperature(58.4)).toBe("58°C");
+    expect(formatTemperature(58.6)).toBe("59°C");
+
+    expect(resolveTemperatureSeverity(null, "cpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(69.9, "cpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(70, "cpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(84.9, "cpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(85, "cpu")).toBe("critical");
+
+    expect(resolveTemperatureSeverity(null, "gpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(69.9, "gpu")).toBe("normal");
+    expect(resolveTemperatureSeverity(70, "gpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(81.9, "gpu")).toBe("warning");
+    expect(resolveTemperatureSeverity(82, "gpu")).toBe("critical");
   });
 
   it("computes sparkline SVG paths accurately", () => {
@@ -127,8 +146,35 @@ describe("mobile systemMetrics formatters and geometry", () => {
     expect(parseMobileSystemMetricsPayload(null)).toBeNull();
     const parsed = parseMobileSystemMetricsPayload(SAMPLE_RESPONSE);
     expect(parsed?.snapshot.hostname).toBe("home-pc");
+    expect(parsed?.snapshot.cpu.temperatureC).toBeNull();
+    expect(parsed?.snapshot.cpu.temperatureSource).toBeNull();
     expect(parsed?.snapshot.gpu?.temperatureC).toBe(49);
     expect(parsed?.history).toHaveLength(1);
+    expect(parsed?.history[0]?.cpuTempC).toBeNull();
+    expect(parsed?.history[0]?.gpuTempC).toBeNull();
+
+    const withTemps = parseMobileSystemMetricsPayload({
+      ...SAMPLE_RESPONSE,
+      snapshot: {
+        ...SAMPLE_RESPONSE.snapshot,
+        cpu: {
+          ...SAMPLE_RESPONSE.snapshot.cpu,
+          temperatureC: 61.8,
+          temperatureSource: "cpu_sensor",
+        },
+      },
+      history: [
+        {
+          ...SAMPLE_RESPONSE.history[0],
+          cpuTempC: 61.8,
+          gpuTempC: 49,
+        },
+      ],
+    });
+    expect(withTemps?.snapshot.cpu.temperatureC).toBe(61.8);
+    expect(withTemps?.snapshot.cpu.temperatureSource).toBe("cpu_sensor");
+    expect(withTemps?.history[0]?.cpuTempC).toBe(61.8);
+    expect(withTemps?.history[0]?.gpuTempC).toBe(49);
   });
 });
 

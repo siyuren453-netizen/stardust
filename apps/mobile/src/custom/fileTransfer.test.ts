@@ -11,6 +11,12 @@ import {
   type CustomServerConnection,
 } from "./customHttp";
 import {
+  MOBILE_DOWNLOADED_FILES_DIR_NAME,
+  MOBILE_DOWNLOADED_FILE_META_NAME,
+  MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+  parseDownloadedFileMetadata,
+} from "./downloadedFiles";
+import {
   MOBILE_FILE_TRANSFER_MAX_BYTES,
   MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
   buildFileTransferDownloadPath,
@@ -20,6 +26,7 @@ import {
   buildHostFsDownloadPath,
   buildHostFsListPath,
   buildHostFsUploadPath,
+  buildPersistentDownloadBucketPath,
   clearMobileFileTransferItems,
   deleteMobileFileTransferItem,
   downloadMobileFileTransferItem,
@@ -35,12 +42,16 @@ import {
   parseFileTransferItem,
   resolveMobileFileTransferConnection,
   resolveMobileSourceClient,
+  runFileDownloadWithExpoFs,
   sanitizeFileTransferLocalName,
   sendMobileFileTransferText,
   uploadMobileFileTransferItem,
   uploadMobileHostFsFile,
   waitForMobileFileTransferChange,
   type MobileFileTransferProgress,
+  type PersistentDownloadDirectoryLike,
+  type PersistentDownloadFileLike,
+  type PersistentDownloadFsModuleLike,
 } from "./fileTransfer";
 
 const ENV_ID = EnvironmentId.make("env-file-transfer-test");
@@ -729,5 +740,234 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
     if (!capRes.ok) {
       expect(capRes.statusCode).toBe(413);
     }
+  });
+
+  it("saves downloads under persistent Paths.document/glimmer-downloads with metadata, isolates same-named files, and cleans up legacy cache or partial failures", async () => {
+    const dirs = new Set<string>(["file:///doc", "file:///cache"]);
+    const files = new Map<string, { size: number; content: string }>();
+
+    const joinParts = (
+      parts: ReadonlyArray<string | PersistentDownloadDirectoryLike | PersistentDownloadFileLike>,
+    ): string =>
+      parts
+        .map((part) => (typeof part === "string" ? part : part.uri))
+        .map((segment, index) =>
+          index === 0 ? segment.replace(/\/+$/u, "") : segment.replace(/^\/+|\/+$/gu, ""),
+        )
+        .filter((segment) => segment.length > 0)
+        .join("/");
+
+    class FakeDirectory implements PersistentDownloadDirectoryLike {
+      readonly uri: string;
+      constructor(...uris: ReadonlyArray<string | PersistentDownloadDirectoryLike>) {
+        this.uri = joinParts(uris);
+      }
+      get exists(): boolean {
+        return dirs.has(this.uri);
+      }
+      create(): void {
+        dirs.add(this.uri);
+      }
+      delete(): void {
+        const prefix = `${this.uri}/`;
+        for (const key of dirs) {
+          if (key === this.uri || key.startsWith(prefix)) dirs.delete(key);
+        }
+        for (const key of files.keys()) {
+          if (key.startsWith(prefix)) files.delete(key);
+        }
+      }
+    }
+
+    let nextDownloadBehavior: "ok" | "fail" = "ok";
+
+    class FakeFile implements PersistentDownloadFileLike {
+      readonly uri: string;
+      constructor(
+        ...uris: ReadonlyArray<
+          string | PersistentDownloadDirectoryLike | PersistentDownloadFileLike
+        >
+      ) {
+        this.uri = joinParts(uris);
+      }
+      get exists(): boolean {
+        return files.has(this.uri);
+      }
+      get size(): number {
+        return files.get(this.uri)?.size ?? 0;
+      }
+      create(): void {
+        if (!files.has(this.uri)) {
+          files.set(this.uri, { size: 0, content: "" });
+        }
+      }
+      write(content: string): void {
+        files.set(this.uri, { size: Buffer.byteLength(content, "utf8"), content });
+      }
+      delete(): void {
+        files.delete(this.uri);
+      }
+      static createDownloadTask(
+        _url: string,
+        destination: PersistentDownloadFileLike,
+        options: {
+          onProgress?:
+            | ((progress: { bytesWritten: number | bigint; totalBytes: number | bigint }) => void)
+            | undefined;
+        },
+      ) {
+        return {
+          downloadAsync: async () => {
+            if (nextDownloadBehavior === "fail") {
+              files.set(destination.uri, { size: 128, content: "partial" });
+              throw new Error("network reset");
+            }
+            files.set(destination.uri, { size: 4096, content: "binary-payload" });
+            options.onProgress?.({ bytesWritten: 4096n, totalBytes: 4096n });
+            return destination;
+          },
+          release: () => undefined,
+        };
+      }
+    }
+
+    const fakeExpoFs: PersistentDownloadFsModuleLike = {
+      Paths: {
+        document: new FakeDirectory("file:///doc"),
+        cache: new FakeDirectory("file:///cache"),
+      },
+      Directory: FakeDirectory,
+      File: FakeFile,
+    };
+
+    // Seed a legacy cache bucket to confirm re-downloading migrates cleanly.
+    const legacyBucket = `file:///cache/${MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME}/item-1`;
+    dirs.add(legacyBucket);
+    files.set(`${legacyBucket}/report.pdf`, { size: 1024, content: "old" });
+
+    expect(buildPersistentDownloadBucketPath("item-1")).toEqual({
+      rootDirName: MOBILE_DOWNLOADED_FILES_DIR_NAME,
+      bucketId: "item-1",
+    });
+
+    const first = await runFileDownloadWithExpoFs(
+      fakeExpoFs,
+      {
+        url: "https://host.local/download/1",
+        itemId: "item-1",
+        fileName: "report.pdf",
+        headers: {},
+        source: "dropbox",
+        originalName: "项目报告.pdf",
+        sourceLabel: "Windows 桌面端",
+        mimeType: "application/pdf",
+      },
+      1_760_000_111_000,
+    );
+    expect(first.localUri).toBe(
+      `file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/item-1/report.pdf`,
+    );
+    expect(dirs.has(legacyBucket)).toBe(false);
+
+    const firstMeta = parseDownloadedFileMetadata(
+      files.get(
+        `file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/item-1/${MOBILE_DOWNLOADED_FILE_META_NAME}`,
+      )?.content ?? null,
+    );
+    expect(firstMeta).toEqual({
+      version: 1,
+      bucketId: "item-1",
+      fileName: "report.pdf",
+      originalName: "项目报告.pdf",
+      source: "dropbox",
+      sourceLabel: "Windows 桌面端",
+      mimeType: "application/pdf",
+      sizeBytes: 4096,
+      downloadedAtMs: 1_760_000_111_000,
+    });
+
+    // Downloading a second file with the exact same fileName into a different bucket does not overwrite the first.
+    const second = await runFileDownloadWithExpoFs(
+      fakeExpoFs,
+      {
+        url: "https://host.local/download/2",
+        itemId: "host-abcd1234",
+        fileName: "report.pdf",
+        headers: {},
+        source: "host-fs",
+        originPath: "D:\\Docs\\report.pdf",
+        originalName: "report.pdf",
+      },
+      1_760_000_222_000,
+    );
+    expect(second.localUri).toBe(
+      `file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/host-abcd1234/report.pdf`,
+    );
+    expect(files.has(first.localUri)).toBe(true);
+    expect(files.has(second.localUri)).toBe(true);
+
+    // Partial file is cleaned up when native download throws.
+    nextDownloadBehavior = "fail";
+    await expect(
+      runFileDownloadWithExpoFs(fakeExpoFs, {
+        url: "https://host.local/download/3",
+        itemId: "item-fail",
+        fileName: "broken.apk",
+        headers: {},
+      }),
+    ).rejects.toThrow("network reset");
+    expect(files.has(`file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/item-fail/broken.apk`)).toBe(
+      false,
+    );
+
+    // Host-fs downloads of same-named APKs from distinct paths receive distinct bucket ids and APK mime type.
+    const capturedBuckets: Array<{
+      itemId: string;
+      fileName: string;
+      mimeType?: string | undefined;
+      originPath?: string | undefined;
+      source?: string | undefined;
+    }> = [];
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.5:3773",
+      bearerToken: "tok",
+    };
+    await downloadMobileHostFsFile({
+      connection,
+      filePath: "C:\\Builds\\v1\\Glimmer.apk",
+      fileName: "Glimmer.apk",
+      transport: async (input) => {
+        capturedBuckets.push({
+          itemId: input.itemId,
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          originPath: input.originPath,
+          source: input.source,
+        });
+        return { localUri: `file:///doc/glimmer-downloads/${input.itemId}/${input.fileName}` };
+      },
+    });
+    await downloadMobileHostFsFile({
+      connection,
+      filePath: "D:\\Builds\\v2\\Glimmer.apk",
+      fileName: "Glimmer.apk",
+      transport: async (input) => {
+        capturedBuckets.push({
+          itemId: input.itemId,
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          originPath: input.originPath,
+          source: input.source,
+        });
+        return { localUri: `file:///doc/glimmer-downloads/${input.itemId}/${input.fileName}` };
+      },
+    });
+    expect(capturedBuckets).toHaveLength(2);
+    expect(capturedBuckets[0]?.itemId).not.toBe(capturedBuckets[1]?.itemId);
+    expect(capturedBuckets[0]?.fileName).toBe("Glimmer.apk");
+    expect(capturedBuckets[0]?.mimeType).toBe("application/vnd.android.package-archive");
+    expect(capturedBuckets[0]?.source).toBe("host-fs");
+    expect(capturedBuckets[0]?.originPath).toBe("C:\\Builds\\v1\\Glimmer.apk");
+    expect(capturedBuckets[1]?.originPath).toBe("D:\\Builds\\v2\\Glimmer.apk");
   });
 });

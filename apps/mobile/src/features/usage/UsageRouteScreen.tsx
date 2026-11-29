@@ -243,9 +243,26 @@ function UsageScreen(props: {
     ],
   };
 
+  const canRefreshCurrentView = showingLimits
+    ? limits.hasConnectedEnvironments
+    : canReadDiagnostics;
+  const isRefreshingCurrentView = showingLimits ? limits.refreshing : refreshingUsage;
+  const headerActions = canRefreshCurrentView
+    ? [
+        {
+          accessibilityLabel: showingLimits ? gt("Refresh limits") : gt("Refresh usage"),
+          icon: "arrow.clockwise" as const,
+          loading: isRefreshingCurrentView,
+          disabled: isRefreshingCurrentView,
+          onPress: showingLimits ? () => void limits.refresh() : refreshWindow,
+        },
+      ]
+    : undefined;
+
   return (
     <SettingsScreen
       title={gt("Usage", { $context: "screen title" })}
+      actions={headerActions}
       menus={showEnvironmentFilter ? [environmentMenu] : undefined}
       workspaceRoot={props.workspace}
     >
@@ -308,6 +325,11 @@ function UsageScreen(props: {
                   failedLabels={limits.failedLabels}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
+                  refreshing={limits.refreshing}
+                  lastRefreshedAt={limits.lastRefreshedAt}
+                  onRefresh={
+                    limits.hasConnectedEnvironments ? () => void limits.refresh() : undefined
+                  }
                 />
               ) : (
                 <>

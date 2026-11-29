@@ -20,11 +20,13 @@ import {
   SYSTEM_METRICS_POLL_LEASE_MS,
   SYSTEM_METRICS_SAMPLE_INTERVAL_MS,
   SystemMetricsService,
+  classifyLinuxHwmonChip,
   computeCpuUsagePercent,
   computeNetworkSpeed,
   isGlimmerProcess,
   makeSystemMetricsService,
   parseLinuxProcNetDev,
+  parseLinuxTemperatureReadings,
   parseNvidiaSmiOutput,
   parsePosixPsOutput,
   parseWindowsProbeOutput,
@@ -198,6 +200,113 @@ describe("SystemMetrics pure parsers and calculators", () => {
     expect(ps.glimmerBytes).toBe(204800 * 1024);
     expect(ps.processes[0]?.name).toBe("node");
   });
+
+  it("parses Windows CPU temperatures and guards invalid ranges or sources", () => {
+    const sensor = parseWindowsProbeOutput(
+      JSON.stringify({
+        rx: 100,
+        tx: 50,
+        gMem: 0,
+        gCnt: 0,
+        procs: [],
+        cTemp: 64.46,
+        cTempSrc: "cpu_sensor",
+      }),
+      4000,
+      3000,
+    );
+    expect(sensor?.cpuTemperatureC).toBe(64.5);
+    expect(sensor?.cpuTemperatureSource).toBe("cpu_sensor");
+
+    const thermal = parseWindowsProbeOutput(
+      JSON.stringify({
+        rx: 100,
+        tx: 50,
+        gMem: 0,
+        gCnt: 0,
+        procs: [],
+        cTemp: 52.3,
+        cTempSrc: "thermal_zone",
+      }),
+      4000,
+      3000,
+    );
+    expect(thermal?.cpuTemperatureC).toBe(52.3);
+    expect(thermal?.cpuTemperatureSource).toBe("thermal_zone");
+
+    const outOfRange = parseWindowsProbeOutput(
+      JSON.stringify({
+        rx: 100,
+        tx: 50,
+        gMem: 0,
+        gCnt: 0,
+        procs: [],
+        cTemp: 140,
+        cTempSrc: "cpu_sensor",
+      }),
+      4000,
+      3000,
+    );
+    expect(outOfRange?.cpuTemperatureC).toBeNull();
+    expect(outOfRange?.cpuTemperatureSource).toBeNull();
+
+    const tooLow = parseWindowsProbeOutput(
+      JSON.stringify({
+        rx: 100,
+        tx: 50,
+        gMem: 0,
+        gCnt: 0,
+        procs: [],
+        cTemp: 10,
+        cTempSrc: "thermal_zone",
+      }),
+      4000,
+      3000,
+    );
+    expect(tooLow?.cpuTemperatureC).toBeNull();
+    expect(tooLow?.cpuTemperatureSource).toBeNull();
+
+    const legacy = parseWindowsProbeOutput(
+      JSON.stringify({ rx: 100, tx: 50, gMem: 0, gCnt: 0, procs: [] }),
+      4000,
+      3000,
+    );
+    expect(legacy?.cpuTemperatureC).toBeNull();
+    expect(legacy?.cpuTemperatureSource).toBeNull();
+  });
+
+  it("classifies Linux hwmon chips and parses Linux millidegree readings accurately", () => {
+    expect(classifyLinuxHwmonChip("coretemp")).toBe("cpu_sensor");
+    expect(classifyLinuxHwmonChip("k10temp")).toBe("cpu_sensor");
+    expect(classifyLinuxHwmonChip("zenpower")).toBe("cpu_sensor");
+    expect(classifyLinuxHwmonChip("cpu_thermal")).toBe("cpu_sensor");
+    expect(classifyLinuxHwmonChip("x86_pkg_temp")).toBe("cpu_sensor");
+    expect(classifyLinuxHwmonChip("acpitz")).toBe("thermal_zone");
+    expect(classifyLinuxHwmonChip("nvme")).toBeNull();
+    expect(classifyLinuxHwmonChip("")).toBeNull();
+
+    expect(
+      parseLinuxTemperatureReadings([
+        { raw: "48500\n", source: "cpu_sensor" },
+        { raw: "63260\n", source: "cpu_sensor" },
+        { raw: "71000\n", source: "thermal_zone" },
+        { raw: "200000\n", source: "cpu_sensor" },
+        { raw: "5000\n", source: "cpu_sensor" },
+        { raw: "invalid", source: "cpu_sensor" },
+      ]),
+    ).toEqual({ temperatureC: 63.3, source: "cpu_sensor" });
+
+    expect(
+      parseLinuxTemperatureReadings([
+        { raw: "0\n", source: "cpu_sensor" },
+        { raw: "54200\n", source: "thermal_zone" },
+        { raw: "58840\n", source: "thermal_zone" },
+      ]),
+    ).toEqual({ temperatureC: 58.8, source: "thermal_zone" });
+
+    expect(parseLinuxTemperatureReadings([{ raw: "5000" }, { raw: "130000" }])).toBeNull();
+    expect(parseLinuxTemperatureReadings([])).toBeNull();
+  });
 });
 
 describe("SystemMetricsService strict on-demand lifecycle", () => {
@@ -235,6 +344,8 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
               ...(includeMetadata
                 ? { physicalCores: 24, driveLabels: { "C:": "System", "D:": "Data" } }
                 : {}),
+              cpuTemperatureC: 61.5,
+              cpuTemperatureSource: "cpu_sensor",
             };
           },
           probeGpuMetrics: async (): Promise<GpuProbeResult> => {
@@ -286,8 +397,12 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
         yield* TestClock.adjust(Duration.millis(0));
         expect(received.length).toBe(1);
         expect(received[0]?.snapshot.cpu.physicalCores).toBe(24);
+        expect(received[0]?.snapshot.cpu.temperatureC).toBe(61.5);
+        expect(received[0]?.snapshot.cpu.temperatureSource).toBe("cpu_sensor");
         expect(received[0]?.snapshot.disks[0]?.label).toBe("System");
         expect(received[0]?.snapshot.gpu?.temperatureC).toBe(48);
+        expect(received[0]?.history[0]?.cpuTempC).toBe(61.5);
+        expect(received[0]?.history[0]?.gpuTempC).toBe(48);
 
         const activeState = yield* service.getRuntimeState;
         expect(activeState.samplingActive).toBe(true);
@@ -339,7 +454,11 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
 
       const first = yield* service.getMetrics();
       expect(first.snapshot.gpu).toBeNull();
+      expect(first.snapshot.cpu.temperatureC).toBeNull();
+      expect(first.snapshot.cpu.temperatureSource).toBeNull();
       expect(first.history).toHaveLength(1);
+      expect(first.history[0]?.cpuTempC).toBeNull();
+      expect(first.history[0]?.gpuTempC).toBeNull();
 
       const duringLease = yield* service.getRuntimeState;
       expect(duringLease.samplingActive).toBe(true);

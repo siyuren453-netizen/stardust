@@ -2,7 +2,7 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import { T, useGT, useLocale, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -57,11 +57,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { limitsRefreshingAnyAtom, refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
@@ -152,6 +154,11 @@ import {
   type CodexQuotaPoolSummary,
   type QuotaRemainingTone,
 } from "../../custom/codexQuotaPool";
+import {
+  buildThreadQuotaOverview,
+  formatCompactProviderQuotaDetail,
+  type ThreadQuotaOverview,
+} from "../../custom/threadQuota";
 import { useNowMinuteMs } from "../../lib/clock";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
@@ -169,9 +176,6 @@ const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
 const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180);
 const THREAD_SETTINGS_CATALOG_ENTER_TRANSITION = FadeIn.duration(140);
 const THREAD_SETTINGS_CATALOG_EXIT_TRANSITION = FadeOut.duration(120);
-const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
-const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
-const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -346,6 +350,7 @@ type ThreadSettingsSessionValue = {
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly codexPoolSummary: CodexQuotaPoolSummary | null;
+  readonly quotaOverview: ThreadQuotaOverview;
   readonly codexPoolAccountsExpanded: boolean;
   readonly toggleCodexPoolAccountsExpanded: () => void;
   readonly preferredCodexInstanceId: ProviderInstanceId | null;
@@ -362,6 +367,7 @@ type ThreadSettingsSessionValue = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
+  readonly displayedModel: ModelOption | null;
   readonly displayedModelSelection: ModelSelection | null;
   readonly reportedModelSelection: ModelSelection | null;
   readonly providerExpansionOverrides: ReadonlySet<string>;
@@ -373,6 +379,7 @@ type ThreadSettingsSessionValue = {
   readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
   readonly commitPendingModel: () => boolean;
+  readonly selectModelImmediately: (option: ModelOption) => boolean;
   readonly isApplied: (option: ModelOption) => boolean;
   readonly isDisplayed: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
@@ -467,6 +474,15 @@ function ThreadSettingsSessionProvider(
     activeInstanceId: preferredCodexInstanceId ?? activeSelection?.instanceId,
     now: nowMs,
     connected: connection?.phase === "connected",
+  });
+  const quotaOverview = buildThreadQuotaOverview({
+    providers: config?.providers ?? [],
+    settings,
+    usageLimitSources: config?.usageLimitSources,
+    activeSelection,
+    now: nowMs,
+    connected: connection?.phase === "connected",
+    t: tPool,
   });
   const collapsedCodex = manageHidden
     ? {
@@ -723,6 +739,33 @@ function ThreadSettingsSessionProvider(
     );
   };
 
+  const selectModelImmediately = (option: ModelOption): boolean => {
+    if (manageHidden) {
+      pressModel(option);
+      return false;
+    }
+    if (!canCommitPendingModel(option, props.providerGroups)) {
+      Dialog.alert(
+        gt("Model unavailable"),
+        gt("Set up this provider on web or desktop, or select another model."),
+      );
+      return false;
+    }
+    void Haptics.selectionAsync();
+    if (isApplied(option)) {
+      setPendingModel(null);
+      setPendingPrompt(null);
+      return true;
+    }
+    const restoredOption = props.restoreSelection
+      ? { ...option, selection: props.restoreSelection(option.selection) }
+      : option;
+    setPendingModel(null);
+    setPendingPrompt(null);
+    props.onSelectModel(restoredOption);
+    return true;
+  };
+
   const toggleCodexPoolAccountsExpanded = () => {
     void Haptics.selectionAsync();
     setCodexPoolAccountsExpanded((expanded) => !expanded);
@@ -745,7 +788,15 @@ function ThreadSettingsSessionProvider(
       candidates.find((model) => model.isDefault) ??
       candidates[0];
     if (targetOption) {
-      pressModel(targetOption);
+      if (manageHidden) {
+        pressModel(targetOption);
+      } else if (canCommitPendingModel(targetOption, props.providerGroups)) {
+        void Haptics.selectionAsync();
+        const restoredOption = props.restoreSelection
+          ? { ...targetOption, selection: props.restoreSelection(targetOption.selection) }
+          : targetOption;
+        props.onSelectModel(restoredOption);
+      }
     }
   };
 
@@ -765,6 +816,7 @@ function ThreadSettingsSessionProvider(
     providerInstanceId: props.providerInstanceId,
     providerGroups,
     codexPoolSummary,
+    quotaOverview,
     codexPoolAccountsExpanded,
     toggleCodexPoolAccountsExpanded,
     preferredCodexInstanceId,
@@ -778,6 +830,7 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
+    displayedModel,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
     reportedModelSelection: pendingModel ? null : (props.reportedModelSelection ?? null),
     favoriteKeys,
@@ -791,6 +844,7 @@ function ThreadSettingsSessionProvider(
     showLegacy: showLegacyToggle,
     applyOptionChange,
     commitPendingModel,
+    selectModelImmediately,
     isApplied,
     isDisplayed,
     pressModel,
@@ -856,6 +910,19 @@ type ThreadSettingsProviderCatalog = {
 };
 
 type ThreadSettingsCatalogItem =
+  | {
+      readonly kind: "quickControls";
+      readonly key: "quick-controls";
+    }
+  | {
+      readonly kind: "filterBar";
+      readonly key: "filter-bar";
+    }
+  | {
+      readonly kind: "favoritesHeader";
+      readonly key: "favorites-header";
+      readonly count: number;
+    }
   | {
       readonly kind: "provider";
       readonly key: string;
@@ -1068,13 +1135,406 @@ function ThreadSettingsCodexPoolInspector() {
   );
 }
 
+function ThreadSettingsQuickControlsCard(props: {
+  readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const tPool = useCodexQuotaPoolText();
+  const registry = use(RegistryContext);
+  const session = useThreadSettingsSession();
+  const refreshingQuota = useAtomValue(limitsRefreshingAnyAtom(session.environmentId ?? ""));
+  const [localRefreshingQuota, setLocalRefreshingQuota] = useState(false);
+  const isRefreshingQuota = refreshingQuota || localRefreshingQuota;
+  const activeCard = session.quotaOverview.activeCard;
+  const activeDotTone = activeCard?.tone ?? "unavailable";
+  const currentModelLabel =
+    session.displayedModel?.label ?? session.displayedModelSelection?.model ?? null;
+  const currentDriver = session.displayedModel?.providerDriver;
+  const currentIconUrl = session.displayedModel?.providerIconUrl;
+  const selectDescriptors = session.displayedDescriptors.filter(
+    (descriptor) => descriptor.type === "select",
+  );
+  const booleanDescriptors = session.displayedDescriptors.filter(
+    (descriptor) => descriptor.type === "boolean",
+  );
+  const inlineRuntimeChoices = session.runtimeModeChoices.length <= 4;
+
+  const handleRefreshQuota = () => {
+    const environmentId = session.environmentId;
+    if (!environmentId || isRefreshingQuota) return;
+    void Haptics.selectionAsync();
+    setLocalRefreshingQuota(true);
+    void refreshEnvironmentLimits(registry, environmentId, { automatic: false }).then((ok) => {
+      setLocalRefreshingQuota(false);
+      void Haptics.notificationAsync(
+        ok ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning,
+      );
+    });
+  };
+
+  return (
+    <View className="mx-4 mb-2 mt-1 gap-3 rounded-2xl bg-grouped-card px-3.5 py-3">
+      {currentModelLabel ? (
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-center gap-2">
+            <ProviderIcon iconUrl={currentIconUrl} provider={currentDriver} size={15} />
+            <Text numberOfLines={1} className="shrink text-sm font-t3-semibold text-foreground">
+              {currentModelLabel}
+            </Text>
+          </View>
+          <View className="shrink-0 flex-row items-center gap-1.5">
+            {activeCard && activeCard.headlinePercent !== null ? (
+              <View className="flex-row items-center gap-1.5 rounded-full bg-subtle px-2 py-0.5">
+                <View
+                  className={cn("size-1.5 rounded-full", CODEX_POOL_TONE_DOT_CLASS[activeDotTone])}
+                />
+                <Text className="text-2xs font-t3-semibold tabular-nums text-foreground">
+                  {activeCard.headlinePercent}%
+                </Text>
+              </View>
+            ) : null}
+            {session.environmentId ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tPool("Refresh limits")}
+                disabled={isRefreshingQuota}
+                onPress={handleRefreshQuota}
+                hitSlop={6}
+                className={cn(
+                  "h-[24px] flex-row items-center gap-1 rounded-full bg-subtle px-2 active:opacity-70",
+                  isRefreshingQuota && "opacity-60",
+                )}
+              >
+                {isRefreshingQuota ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                ) : (
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={11}
+                    tintColorClassName="accent-icon-muted"
+                    type="monochrome"
+                  />
+                )}
+                <Text className="text-3xs font-t3-medium text-foreground-muted">
+                  {isRefreshingQuota ? tPool("Refreshing…") : tPool("Refresh limits")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {selectDescriptors.map((descriptor) => {
+        const choices = selectableChoices(descriptor);
+        const currentValue =
+          session.promptTraits.ultrathinkPromptControlled &&
+          descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+            ? "ultrathink"
+            : getProviderOptionCurrentValue(
+                descriptor,
+                session.displayedModelSelection,
+                session.reportedModelSelection,
+              );
+        if (choices.length > 6) {
+          return (
+            <View
+              key={descriptor.id}
+              className="-mx-3.5 overflow-hidden border-t border-border-subtle"
+            >
+              <DisclosureRow
+                isLast
+                label={descriptor.label}
+                value={
+                  session.promptTraits.ultrathinkPromptControlled &&
+                  descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                    ? "Ultrathink"
+                    : getProviderOptionCurrentLabel(
+                        descriptor,
+                        session.displayedModelSelection,
+                        session.reportedModelSelection,
+                      )
+                }
+                onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
+              />
+            </View>
+          );
+        }
+        return (
+          <View key={descriptor.id} className="gap-1.5">
+            <Text className="text-2xs font-t3-medium text-foreground-muted">
+              {descriptor.label}
+            </Text>
+            <View className="flex-row flex-wrap gap-1.5">
+              {choices.map((choice) => {
+                const selected = choice.id === currentValue;
+                return (
+                  <Pressable
+                    key={choice.id}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      if (
+                        session.promptTraits.ultrathinkInBodyText &&
+                        descriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                      ) {
+                        Dialog.alert(
+                          gt("Reasoning controlled by prompt"),
+                          gt(
+                            'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
+                          ),
+                        );
+                        return;
+                      }
+                      session.applyOptionChange(descriptor.id, choice.id);
+                    }}
+                    className={cn(
+                      "min-h-[32px] items-center justify-center rounded-full px-3 py-1 active:opacity-75",
+                      selected ? "bg-primary" : "bg-subtle",
+                    )}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      className={cn(
+                        "text-xs font-t3-medium",
+                        selected ? "text-primary-foreground" : "text-foreground",
+                      )}
+                    >
+                      {choice.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        );
+      })}
+
+      {booleanDescriptors.map((descriptor) => (
+        <View
+          key={descriptor.id}
+          className="flex-row items-center justify-between border-t border-border-subtle pt-2"
+        >
+          <Text className="text-xs font-t3-medium text-foreground">{descriptor.label}</Text>
+          <ThemedSwitch
+            accessibilityLabel={descriptor.label}
+            value={descriptor.currentValue ?? false}
+            onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
+          />
+        </View>
+      ))}
+
+      {inlineRuntimeChoices ? (
+        <View className="gap-1.5 border-t border-border-subtle pt-2.5">
+          <Text className="text-2xs font-t3-medium text-foreground-muted">
+            {gt("Runtime", { $context: "agent permission mode setting" })}
+          </Text>
+          <View className="flex-row flex-wrap gap-1.5">
+            {session.runtimeModeChoices.map((choice) => {
+              const selected = choice.mode === session.runtimeMode;
+              const disabled = choice.disabledReason !== undefined;
+              return (
+                <Pressable
+                  key={choice.mode}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled }}
+                  disabled={disabled}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    session.onUpdateRuntimeMode(choice.mode);
+                  }}
+                  className={cn(
+                    "min-h-[32px] items-center justify-center rounded-full px-3 py-1 active:opacity-75",
+                    selected ? "bg-primary" : "bg-subtle",
+                    disabled && "opacity-40",
+                  )}
+                >
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-xs font-t3-medium",
+                      selected ? "text-primary-foreground" : "text-foreground",
+                    )}
+                  >
+                    {m(choice.label)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : (
+        <View className="-mx-3.5 overflow-hidden border-t border-border-subtle">
+          <DisclosureRow
+            isLast
+            label={gt("Runtime", { $context: "agent permission mode setting" })}
+            value={(() => {
+              const label = session.runtimeModeChoices.find(
+                (choice) => choice.mode === session.runtimeMode,
+              )?.label;
+              return label === undefined ? undefined : m(label);
+            })()}
+            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
+          />
+        </View>
+      )}
+
+      <Text className="text-3xs text-foreground-muted">
+        {tPool("Tap a model to switch right away")}
+      </Text>
+    </View>
+  );
+}
+
+function ThreadSettingsProviderFilterBar() {
+  const tPool = useCodexQuotaPoolText();
+  const session = useThreadSettingsSession();
+  const favoriteCount = session.providerGroups.reduce(
+    (sum, group) =>
+      sum +
+      group.models.filter(
+        (model) => session.favoriteKeys.has(model.key) && !model.isUnavailable && !model.isHidden,
+      ).length,
+    0,
+  );
+  const allSelected = !session.favoritesOnly && session.providerFilter === null;
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 6, gap: 6 }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: allSelected }}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          session.setFavoritesOnly(false);
+          session.setProviderFilter(null);
+        }}
+        className={cn(
+          "h-[32px] shrink-0 flex-row items-center gap-1 rounded-full px-3 active:opacity-75",
+          allSelected ? "bg-primary" : "bg-grouped-card",
+        )}
+      >
+        <Text
+          className={cn(
+            "text-xs font-t3-medium",
+            allSelected ? "text-primary-foreground" : "text-foreground",
+          )}
+        >
+          {tPool("All")}
+        </Text>
+      </Pressable>
+
+      {favoriteCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: session.favoritesOnly }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            const next = !session.favoritesOnly;
+            session.setFavoritesOnly(next);
+            if (next) session.setProviderFilter(null);
+          }}
+          className={cn(
+            "h-[32px] shrink-0 flex-row items-center gap-1 rounded-full px-3 active:opacity-75",
+            session.favoritesOnly ? "bg-primary" : "bg-grouped-card",
+          )}
+        >
+          <SymbolView
+            name="star.fill"
+            size={11}
+            tintColorClassName={session.favoritesOnly ? "accent-primary-foreground" : "accent-icon"}
+            type="monochrome"
+          />
+          <Text
+            className={cn(
+              "text-xs font-t3-medium tabular-nums",
+              session.favoritesOnly ? "text-primary-foreground" : "text-foreground",
+            )}
+          >
+            {tPool("Favorites")} {favoriteCount}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {session.providerGroups.map((group) => {
+        const selected = !session.favoritesOnly && session.providerFilter === group.providerKey;
+        const driver = group.models[0]?.providerDriver ?? group.providerKey;
+        const iconUrl = group.models[0]?.providerIconUrl;
+        const quotaCard = session.quotaOverview.byProviderKey.get(group.providerKey);
+        const shortName =
+          group.providerKey === CODEX_QUOTA_POOL_GROUP_KEY
+            ? "Codex"
+            : (quotaCard?.shortLabel ?? group.providerLabel);
+        return (
+          <Pressable
+            key={group.providerKey}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              session.setFavoritesOnly(false);
+              session.setProviderFilter(selected ? null : group.providerKey);
+            }}
+            className={cn(
+              "h-[32px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75",
+              selected ? "bg-primary" : "bg-grouped-card",
+            )}
+          >
+            <ProviderIcon iconUrl={iconUrl} provider={driver} size={13} />
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "text-xs font-t3-medium",
+                selected ? "text-primary-foreground" : "text-foreground",
+              )}
+            >
+              {shortName}
+            </Text>
+            {quotaCard && quotaCard.headlinePercent !== null ? (
+              <View className="flex-row items-center gap-1">
+                <View
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    selected
+                      ? "bg-primary-foreground/85"
+                      : CODEX_POOL_TONE_DOT_CLASS[quotaCard.tone],
+                  )}
+                />
+                <Text
+                  className={cn(
+                    "text-2xs font-t3-semibold tabular-nums",
+                    selected ? "text-primary-foreground" : "text-foreground-muted",
+                  )}
+                >
+                  {quotaCard.headlinePercent}%
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
 function ThreadSettingsModelListRow(props: {
   readonly option: ModelOption;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  readonly onSelectedAndClose: () => void;
 }) {
   const session = useThreadSettingsSession();
-  const onPress = () => session.pressModel(props.option);
+  const onPress = () => {
+    if (session.selectModelImmediately(props.option)) {
+      props.onSelectedAndClose();
+    }
+  };
 
   return (
     <ModelRow
@@ -1260,12 +1720,19 @@ function buildThreadSettingsCatalogItems(
         }),
       );
     }
+    const providerQuotaCard = session.quotaOverview.byProviderKey.get(group.providerKey);
+    const providerDetail =
+      poolSummaryParts.length > 0
+        ? poolSummaryParts.join(" · ")
+        : providerQuotaCard
+          ? formatCompactProviderQuotaDetail(providerQuotaCard, tPool)
+          : null;
     const provider: ThreadSettingsProviderCatalog = {
       key: group.providerKey,
       driver,
       iconUrl: group.models[0]?.providerIconUrl,
       label: group.providerLabel,
-      ...(poolSummaryParts.length > 0 ? { detail: poolSummaryParts.join(" · ") } : {}),
+      ...(providerDetail ? { detail: providerDetail } : {}),
       collapsible,
       collapsed,
       modelCount: visibleModels.length,
@@ -1305,14 +1772,9 @@ function buildThreadSettingsCatalogItems(
   });
 }
 
-function ThreadSettingsOptionsItem(props: {
-  readonly animationsReady: boolean;
-  readonly bottomInset: number;
-  readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
-}) {
+function ThreadSettingsOptionsItem(props: { readonly bottomInset: number }) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
-  const m = useMessages();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
@@ -1324,72 +1786,7 @@ function ThreadSettingsOptionsItem(props: {
   return (
     <View style={{ paddingBottom: insets.bottom + props.bottomInset + 12 }}>
       <ChatGptSharingStatus provider={selectedProvider} />
-      <Text className="px-5 pb-2 pt-2 text-sm font-t3-medium text-foreground-muted">
-        <T>Options</T>
-      </Text>
-      <Animated.View
-        className="mx-4 overflow-hidden rounded-2xl bg-grouped-card"
-        layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-      >
-        {session.displayedDescriptors.map((descriptor) => {
-          if (descriptor.type === "select") {
-            return (
-              <Animated.View
-                key={descriptor.id}
-                entering={
-                  props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
-                }
-                exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-                layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-              >
-                <DisclosureRow
-                  label={descriptor.label}
-                  value={
-                    session.promptTraits.ultrathinkPromptControlled &&
-                    descriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                      ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
-                  }
-                  onPress={() => props.onOpenSubmenu({ kind: "descriptor", id: descriptor.id })}
-                />
-              </Animated.View>
-            );
-          }
-          return (
-            <Animated.View
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
-        })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <DisclosureRow
-            isLast
-            label={gt("Runtime", { $context: "agent permission mode setting" })}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
-          />
-        </Animated.View>
-      </Animated.View>
-
-      <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
+      <Text className="px-5 pb-2 pt-5 text-sm font-t3-medium text-foreground-muted">
         {gt("Catalog", { $context: "section heading for the model catalog" })}
       </Text>
       <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
@@ -1407,6 +1804,7 @@ function ThreadSettingsOptionsItem(props: {
 function ThreadSettingsMainContent(props: {
   readonly bottomInset: number;
   readonly onOpenSubmenu: (submenu: ThreadSettingsSubmenuPage) => void;
+  readonly onSelectedAndClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1464,7 +1862,38 @@ function ThreadSettingsMainContent(props: {
     session.favoritesOnly ||
     session.providerFilter !== null ||
     session.searchQuery.trim().length > 0;
+  const showQuickControls = session.searchQuery.trim().length === 0 && !session.manageHidden;
+  const showFilterBar = !session.manageHidden && session.providerGroups.length > 0;
+  const pinnedFavoriteModels =
+    !hasActiveCatalogFilter && !session.manageHidden
+      ? session.providerGroups.flatMap((group) =>
+          group.models.filter(
+            (model) =>
+              session.favoriteKeys.has(model.key) && !model.isUnavailable && !model.isHidden,
+          ),
+        )
+      : [];
+  const pinnedFavoriteItems: ReadonlyArray<ThreadSettingsCatalogItem> =
+    pinnedFavoriteModels.length > 0
+      ? [
+          {
+            kind: "favoritesHeader" as const,
+            key: "favorites-header" as const,
+            count: pinnedFavoriteModels.length,
+          },
+          ...pinnedFavoriteModels.map((option, index) => ({
+            kind: "model" as const,
+            key: `fav-model:${option.key}`,
+            option,
+            isFirst: index === 0,
+            isLast: index === pinnedFavoriteModels.length - 1,
+          })),
+        ]
+      : [];
   const listItems = [
+    ...(showQuickControls ? ([{ kind: "quickControls", key: "quick-controls" }] as const) : []),
+    ...(showFilterBar ? ([{ kind: "filterBar", key: "filter-bar" }] as const) : []),
+    ...pinnedFavoriteItems,
     ...(catalogItems.length === 0 ? ([{ kind: "empty", key: "empty" }] as const) : catalogItems),
     { kind: "options", key: "options" },
   ] satisfies ReadonlyArray<ThreadSettingsCatalogItem>;
@@ -1472,7 +1901,26 @@ function ThreadSettingsMainContent(props: {
     const item = itemProps.item;
     let content: ReactNode;
 
-    if (item.kind === "provider") {
+    if (item.kind === "quickControls") {
+      content = <ThreadSettingsQuickControlsCard onOpenSubmenu={props.onOpenSubmenu} />;
+    } else if (item.kind === "filterBar") {
+      content = <ThreadSettingsProviderFilterBar />;
+    } else if (item.kind === "favoritesHeader") {
+      content = (
+        <View className="mx-4 min-h-9 flex-row items-center gap-1.5 px-1 pt-1">
+          <SymbolView
+            name="star.fill"
+            size={13}
+            tintColorClassName="accent-icon"
+            type="monochrome"
+          />
+          <Text className="text-sm font-t3-medium text-foreground-muted">
+            {tPool("Pinned favorites")}
+          </Text>
+          <Text className="text-2xs tabular-nums text-foreground-muted">{item.count}</Text>
+        </View>
+      );
+    } else if (item.kind === "provider") {
       content = <ThreadSettingsProviderListHeader provider={item.provider} />;
     } else if (item.kind === "subProvider") {
       content = <ThreadSettingsSubProviderListHeader item={item} />;
@@ -1482,6 +1930,7 @@ function ThreadSettingsMainContent(props: {
           isFirst={item.isFirst}
           isLast={item.isLast}
           option={item.option}
+          onSelectedAndClose={props.onSelectedAndClose}
         />
       );
     } else if (item.kind === "codexPoolAccounts") {
@@ -1503,13 +1952,7 @@ function ThreadSettingsMainContent(props: {
         </View>
       );
     } else {
-      content = (
-        <ThreadSettingsOptionsItem
-          animationsReady={animationsReady}
-          bottomInset={props.bottomInset}
-          onOpenSubmenu={props.onOpenSubmenu}
-        />
-      );
+      content = <ThreadSettingsOptionsItem bottomInset={props.bottomInset} />;
     }
 
     return (
@@ -1771,6 +2214,7 @@ function ThreadSettingsModelsScreen() {
       <ScreenContent>
         <ThreadSettingsMainContent
           bottomInset={searchToolbarInset}
+          onSelectedAndClose={presentation.onClose}
           onOpenSubmenu={(submenu) => {
             const title =
               submenu.kind === "runtime"

@@ -30,7 +30,9 @@ vi.mock("../../state/server", async () => {
 
 import {
   environmentIdsKey,
+  limitsLatestRefreshedAtAtom,
   limitsRefreshFailuresAtom,
+  limitsRefreshingAnyAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
 
@@ -104,4 +106,26 @@ it("skips an automatic refresh inside the throttle window without touching the o
   expect(failures([a])).toEqual([a]);
   await refreshEnvironmentLimits(registry, a);
   expect(failures([a])).toEqual([]);
+});
+
+it("tracks live refreshing state and records lastRefreshedAt on success", async () => {
+  const a = EnvironmentId.make("mobile-limits-status-a");
+  const pending = Promise.withResolvers<RefreshResult>();
+  const { registry } = setup(() => pending.promise);
+  const refreshingAtom = limitsRefreshingAnyAtom(environmentIdsKey([a]));
+  const updatedAtAtom = limitsLatestRefreshedAtAtom(environmentIdsKey([a]));
+  registry.mount(refreshingAtom);
+  registry.mount(updatedAtAtom);
+
+  expect(registry.get(refreshingAtom)).toBe(false);
+  expect(registry.get(updatedAtAtom)).toBeNull();
+
+  const run = refreshEnvironmentLimits(registry, a);
+  expect(registry.get(refreshingAtom)).toBe(true);
+
+  pending.resolve(success);
+  const ok = await run;
+  expect(ok).toBe(true);
+  expect(registry.get(refreshingAtom)).toBe(false);
+  expect(typeof registry.get(updatedAtAtom)).toBe("number");
 });

@@ -106,6 +106,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { ThreadQuotaPill } from "../../custom";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
@@ -170,6 +172,7 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -1021,6 +1024,23 @@ export function NewTaskDraftScreen(props: {
           )}
         </>
       ) : null}
+      {selectedProject && flow.selectedModel ? (
+        <View className="shrink-0 py-1">
+          <ThreadQuotaPill
+            environmentId={selectedProject.environmentId}
+            serverConfig={selectedEnvironmentServerConfig}
+            activeSelection={flow.selectedModel}
+            activeModelLabel={flow.selectedModelOption?.label ?? flow.selectedModel.model}
+            connected={environmentConnected}
+            appearance={themeAppearance}
+            onOpenModelPicker={
+              isComposerInteractionLocked
+                ? undefined
+                : () => navigation.dispatch(StackActions.push("NewTaskThreadSettings"))
+            }
+          />
+        </View>
+      ) : null}
       {quickPromptsAction ? (
         <View className={flow.canChooseWorkspace ? "ml-auto shrink-0" : "shrink-0"}>
           <ComposerInlineControl
@@ -1066,7 +1086,7 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace || quickPromptsAction
+      {flow.canChooseWorkspace || quickPromptsAction || (selectedProject && flow.selectedModel)
         ? renderWorkspaceControls(quickPromptsAction)
         : null}
     </View>

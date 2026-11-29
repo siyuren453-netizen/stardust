@@ -11,6 +11,7 @@ import {
   PauseIcon,
   PlayIcon,
   RefreshCwIcon,
+  ThermometerIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -35,18 +36,29 @@ import {
   formatPercent,
   formatPlatformLabel,
   formatSampleClockTime,
+  formatTemperature,
   resolveDiskSeverity,
+  resolveTemperatureSeverity,
   subscribeSystemMetrics,
   type SystemDiskMetrics,
   type SystemMetricsConnectionState,
   type SystemMetricsHistoryPoint,
   type SystemMetricsPayload,
   type SystemProcessMetrics,
+  type TemperatureSeverity,
 } from "./systemMetricsClient";
 
 const CHART_WIDTH = 360;
 const CHART_HEIGHT = 128;
 const CHART_PADDING = 6;
+
+function resolveTemperatureBadgeVariant(
+  severity: TemperatureSeverity,
+): "success" | "warning" | "error" {
+  if (severity === "critical") return "error";
+  if (severity === "warning") return "warning";
+  return "success";
+}
 
 function ProgressMeter({
   percent,
@@ -380,6 +392,165 @@ function NetworkHistoryChart({
   );
 }
 
+function TemperatureHistoryChart({
+  history,
+  hasCpuTemp,
+  hasGpuTemp,
+  title,
+  waitingLabel,
+  cpuLabel,
+  gpuLabel,
+}: {
+  readonly history: readonly SystemMetricsHistoryPoint[];
+  readonly hasCpuTemp: boolean;
+  readonly hasGpuTemp: boolean;
+  readonly title: string;
+  readonly waitingLabel: string;
+  readonly cpuLabel: string;
+  readonly gpuLabel: string;
+}) {
+  let peakTemp = 100;
+  for (const point of history) {
+    if (point.cpuTempC !== null && point.cpuTempC > peakTemp) peakTemp = point.cpuTempC;
+    if (point.gpuTempC !== null && point.gpuTempC > peakTemp) peakTemp = point.gpuTempC;
+  }
+  const scaleMax = peakTemp > 100 ? Math.ceil(peakTemp / 10) * 10 : 100;
+  const scaleMid = Math.round(scaleMax / 2);
+
+  const cpuSeries = hasCpuTemp
+    ? buildSparklinePaths({
+        values: history.map((point) => point.cpuTempC),
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        padding: CHART_PADDING,
+        maxValue: scaleMax,
+      })
+    : null;
+  const gpuSeries = hasGpuTemp
+    ? buildSparklinePaths({
+        values: history.map((point) => point.gpuTempC),
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        padding: CHART_PADDING,
+        maxValue: scaleMax,
+      })
+    : null;
+
+  const latest = history[history.length - 1];
+  const midY = CHART_HEIGHT / 2;
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ThermometerIcon aria-hidden className="size-4 shrink-0 text-warning" />
+          <h2 className="text-xs font-semibold text-foreground sm:text-sm">{title}</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-2xs text-muted-foreground tabular-nums">
+          {hasCpuTemp ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="size-2 rounded-full bg-primary" />
+              <span>
+                {cpuLabel} {formatTemperature(latest?.cpuTempC ?? null)}
+              </span>
+            </span>
+          ) : null}
+          {hasGpuTemp ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden className="size-2 rounded-full bg-warning" />
+              <span>
+                {gpuLabel} {formatTemperature(latest?.gpuTempC ?? null)}
+              </span>
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {history.length === 0 ? (
+        <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-border/60 bg-background/40 text-xs text-muted-foreground">
+          {waitingLabel}
+        </div>
+      ) : (
+        <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/50 bg-background/55">
+          <svg
+            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+            preserveAspectRatio="none"
+            className="size-full"
+            role="img"
+            aria-label={title}
+          >
+            <line
+              x1={CHART_PADDING}
+              y1={CHART_PADDING}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={CHART_PADDING}
+              className="stroke-border/55"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={CHART_PADDING}
+              y1={midY}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={midY}
+              className="stroke-border/55"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={CHART_PADDING}
+              y1={CHART_HEIGHT - CHART_PADDING}
+              x2={CHART_WIDTH - CHART_PADDING}
+              y2={CHART_HEIGHT - CHART_PADDING}
+              className="stroke-border/65"
+              strokeWidth="1"
+              vectorEffect="non-scaling-stroke"
+            />
+
+            {gpuSeries?.areaPath ? (
+              <path d={gpuSeries.areaPath} className="fill-warning/12" />
+            ) : null}
+            {cpuSeries?.areaPath ? (
+              <path d={cpuSeries.areaPath} className="fill-primary/14" />
+            ) : null}
+
+            {gpuSeries?.linePath ? (
+              <path
+                d={gpuSeries.linePath}
+                fill="none"
+                className="stroke-warning"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {cpuSeries?.linePath ? (
+              <path
+                d={cpuSeries.linePath}
+                fill="none"
+                className="stroke-primary"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+          </svg>
+          <div className="pointer-events-none absolute top-1.5 right-2 text-3xs text-muted-foreground/75 tabular-nums">
+            {scaleMax}°C
+          </div>
+          <div className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-3xs text-muted-foreground/65 tabular-nums">
+            {scaleMid}°C
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function DiskRow({
   disk,
   freeLabel,
@@ -572,15 +743,18 @@ export function SystemMetricsPage() {
         ? "warning"
         : "warning";
 
-  const gpuTempTone =
-    snapshot?.gpu && snapshot.gpu.temperatureC !== null && snapshot.gpu.temperatureC >= 82
-      ? "error"
-      : snapshot?.gpu && snapshot.gpu.temperatureC !== null && snapshot.gpu.temperatureC >= 70
-        ? "warning"
-        : "secondary";
+  const cpuTempSeverity = resolveTemperatureSeverity(snapshot?.cpu.temperatureC ?? null, "cpu");
+  const gpuTempSeverity = resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu");
 
   const hasGpuHistory =
     snapshot?.gpu !== null || history.some((point) => point.gpuPercent !== null);
+  const hasCpuTemp =
+    (snapshot !== null && snapshot.cpu.temperatureC !== null) ||
+    history.some((point) => point.cpuTempC !== null);
+  const hasGpuTemp =
+    (snapshot?.gpu !== null && snapshot?.gpu !== undefined && snapshot.gpu.temperatureC !== null) ||
+    history.some((point) => point.gpuTempC !== null);
+  const hasTemperatureData = hasCpuTemp || hasGpuTemp;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -692,7 +866,25 @@ export function SystemMetricsPage() {
                       <span className="truncate text-xs font-medium text-muted-foreground">
                         {t("CPU title")}
                       </span>
-                      <CpuIcon aria-hidden className="size-4 shrink-0 text-primary" />
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {snapshot.cpu.temperatureC !== null ? (
+                          <Badge
+                            variant={resolveTemperatureBadgeVariant(cpuTempSeverity)}
+                            size="sm"
+                            className="shrink-0"
+                          >
+                            <ThermometerIcon aria-hidden />
+                            <span className="tabular-nums">
+                              {snapshot.cpu.temperatureSource === "thermal_zone"
+                                ? t("Thermal zone temp", {
+                                    temp: formatTemperature(snapshot.cpu.temperatureC),
+                                  })
+                                : formatTemperature(snapshot.cpu.temperatureC)}
+                            </span>
+                          </Badge>
+                        ) : null}
+                        <CpuIcon aria-hidden className="size-4 shrink-0 text-primary" />
+                      </div>
                     </div>
                     <div className="space-y-2">
                       <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
@@ -757,10 +949,15 @@ export function SystemMetricsPage() {
                       <span className="truncate text-xs font-medium text-muted-foreground">
                         {t("GPU title")}
                       </span>
-                      {snapshot.gpu?.temperatureC !== null && snapshot.gpu !== null ? (
-                        <Badge variant={gpuTempTone} size="sm" className="shrink-0">
+                      {snapshot.gpu !== null && snapshot.gpu.temperatureC !== null ? (
+                        <Badge
+                          variant={resolveTemperatureBadgeVariant(gpuTempSeverity)}
+                          size="sm"
+                          className="shrink-0"
+                        >
+                          <ThermometerIcon aria-hidden />
                           <span className="tabular-nums">
-                            {t("GPU temp", { temp: snapshot.gpu.temperatureC })}
+                            {formatTemperature(snapshot.gpu.temperatureC)}
                           </span>
                         </Badge>
                       ) : (
@@ -857,6 +1054,18 @@ export function SystemMetricsPage() {
                     peakLabel={(value) => t("Chart peak", { value })}
                   />
                 </div>
+
+                {hasTemperatureData ? (
+                  <TemperatureHistoryChart
+                    history={history}
+                    hasCpuTemp={hasCpuTemp}
+                    hasGpuTemp={hasGpuTemp}
+                    title={t("Temperature chart title")}
+                    waitingLabel={t("Chart waiting")}
+                    cpuLabel={t("Chart legend CPU")}
+                    gpuLabel={t("Chart legend GPU")}
+                  />
+                ) : null}
 
                 {/* Local Disks */}
                 <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">

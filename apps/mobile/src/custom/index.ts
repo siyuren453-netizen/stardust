@@ -368,3 +368,50 @@ export {
   type FileTransferEnvironmentOption,
   type FileTransferScreenProps,
 } from "./FileTransferScreen";
+
+export {
+  DOWNLOADED_FILE_CATEGORY_OPTIONS,
+  MOBILE_DOWNLOADED_FILES_DIR_NAME,
+  MOBILE_DOWNLOADED_FILE_META_NAME,
+  MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+  classifyDownloadedFileCategory,
+  clearAllDownloadedMobileFiles,
+  computeDownloadedFilesTotalBytes,
+  configureDownloadedFilesStorage,
+  countDownloadedFilesByCategory,
+  createExpoDownloadedFilesStorageAdapter,
+  deleteDownloadedMobileFile,
+  filterDownloadedMobileFiles,
+  formatDownloadedFileSourceLabel,
+  inferDownloadedFileMimeType,
+  inferDownloadedFileSourceFromBucket,
+  isDownloadedImageFile,
+  listDownloadedMobileFiles,
+  parseDownloadedFileMetadata,
+  serializeDownloadedFileMetadata,
+  type ClearDownloadedMobileFilesResult,
+  type DeleteDownloadedMobileFileResult,
+  type DownloadedFileCategory,
+  type DownloadedFileCategoryOption,
+  type DownloadedFileConcreteCategory,
+  type DownloadedFileMetadata,
+  type DownloadedFileSource,
+  type DownloadedFileStorageLocation,
+  type DownloadedFilesStorageAdapter,
+  type DownloadedMobileFile,
+  type DownloadedMobileFilesSnapshot,
+  type StorageDirectoryEntry,
+  type StorageEntry,
+  type StorageFileEntry,
+} from "./downloadedFiles";
+
+// 9. 手机端会话内剩余额度胶囊与汇总逻辑
+export {
+  buildThreadQuotaOverview,
+  formatCompactProviderQuotaDetail,
+  normalizeEffectiveQuotaWindows,
+  type ThreadQuotaOverview,
+  type ThreadQuotaProviderCard,
+} from "./threadQuota";
+
+export { ThreadQuotaPill, type ThreadQuotaPillProps } from "./ThreadQuotaPill";
