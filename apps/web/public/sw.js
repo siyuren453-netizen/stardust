@@ -1,9 +1,72 @@
+const ASSET_CACHE_NAME = "glimmer-immutable-assets-v1";
+const ASSET_CACHE_PREFIX = "glimmer-immutable-assets-";
+const MAX_CACHED_ASSETS = 260;
+const IMMUTABLE_ASSET_PATH_RE = /^\/assets\/.+-[\w-]{8}\.(?:js|css|woff2|woff|svg|png|webp|wasm)$/;
+
+function isImmutableHashedAsset(url) {
+  return url.origin === self.location.origin && IMMUTABLE_ASSET_PATH_RE.test(url.pathname);
+}
+
+async function pruneAssetCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_CACHED_ASSETS) return;
+    const excess = keys.length - MAX_CACHED_ASSETS;
+    await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+  } catch {
+    // Best-effort cache housekeeping.
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      try {
+        const names = await caches.keys();
+        await Promise.all(
+          names
+            .filter((name) => name.startsWith(ASSET_CACHE_PREFIX) && name !== ASSET_CACHE_NAME)
+            .map((name) => caches.delete(name)),
+        );
+      } catch {
+        // Ignore Cache Storage errors in restricted contexts.
+      }
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+  if (!isImmutableHashedAsset(url)) return;
+
+  event.respondWith(
+    (async () => {
+      try {
+        const cache = await caches.open(ASSET_CACHE_NAME);
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response && response.ok && response.type === "basic") {
+          void cache.put(request, response.clone()).then(() => pruneAssetCache(cache));
+        }
+        return response;
+      } catch {
+        return fetch(request);
+      }
+    })(),
+  );
 });
 
 function sanitizeNotificationUrl(rawUrl) {

@@ -3034,8 +3034,12 @@ html:not([data-theme-id])
     --workspace-titlebar-scroll-fade-height: 0px;
   }
   @media (display-mode: standalone) {
-    /* Solid full-width fixed element at y=0 grounds iOS 26/27 WebKit's status-bar
-       sampler and prevents the system progressive blur from washing out the header. */
+    /* Keep the solid y=0 status-bar shield strictly flush with #root's top inset and
+       below header z-index so it grounds iOS 26/27 WebKit's top-edge sampler without
+       ever clipping QuotaTopbar or top-right header controls when safe-area-inset-top is 0. */
+    :root {
+      --ios-standalone-top-offset: calc(max(env(safe-area-inset-top), 0px) + 8px);
+    }
     #ios-pwa-statusbar-shield {
       display: block;
       position: fixed;
@@ -3043,22 +3047,23 @@ html:not([data-theme-id])
       left: 0;
       right: 0;
       width: 100%;
-      height: calc(max(env(safe-area-inset-top), 20px) + 14px);
+      height: var(--ios-standalone-top-offset);
       background-color: var(--toolbar-background, var(--background));
-      z-index: 45;
+      z-index: 25;
       pointer-events: none;
     }
     #root {
-      padding-top: calc(max(env(safe-area-inset-top), 0px) + 14px);
+      padding-top: var(--ios-standalone-top-offset);
     }
     :root:not(.wco) {
-      --workspace-controls-top: calc(max(env(safe-area-inset-top), 0px) + 14px);
+      --workspace-controls-top: var(--ios-standalone-top-offset);
     }
     [data-chat-header],
     [data-liquid-workspace-header] {
       position: sticky;
       top: 0;
       z-index: 30;
+      background-color: var(--toolbar-background, var(--background));
     }
   }
   [data-chat-header],

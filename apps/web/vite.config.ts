@@ -269,6 +269,71 @@ function bootstrapTitlePlugin(): Plugin {
   };
 }
 
+// bootstrap.ts dynamically imports ./main so boot errors stay catchable; preload
+// main's static JS/CSS graph in index.html so WAN/Funnel clients fetch them in
+// parallel with bootstrap instead of waiting a full extra round trip.
+function bootModulePreloadPlugin(): Plugin {
+  return {
+    name: "stardust:boot-modulepreload",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        const mainChunk = Object.values(bundle).find(
+          (item) =>
+            item.type === "chunk" &&
+            typeof item.facadeModuleId === "string" &&
+            /[\\/]src[\\/]main\.tsx$/.test(item.facadeModuleId),
+        );
+        if (!mainChunk || mainChunk.type !== "chunk") return html;
+
+        const jsFiles = new Set<string>();
+        const cssFiles = new Set<string>();
+        const walk = (fileName: string) => {
+          if (jsFiles.has(fileName)) return;
+          const item = bundle[fileName];
+          if (!item || item.type !== "chunk") return;
+          jsFiles.add(fileName);
+          const importedCss = (item as { viteMetadata?: { importedCss?: Set<string> } })
+            .viteMetadata?.importedCss;
+          if (importedCss) {
+            for (const css of importedCss) cssFiles.add(css);
+          }
+          for (const imp of item.imports) walk(imp);
+        };
+        walk(mainChunk.fileName);
+
+        const tags: Array<{
+          tag: string;
+          attrs: Record<string, string | boolean>;
+          injectTo: "head";
+        }> = [];
+        for (const css of cssFiles) {
+          const href = `/${css}`;
+          if (html.includes(`href="${href}"`)) continue;
+          tags.push({
+            tag: "link",
+            attrs: { rel: "preload", as: "style", crossorigin: true, href },
+            injectTo: "head",
+          });
+        }
+        for (const js of jsFiles) {
+          const href = `/${js}`;
+          if (html.includes(`href="${href}"`) || html.includes(`src="${href}"`)) continue;
+          tags.push({
+            tag: "link",
+            attrs: { rel: "modulepreload", crossorigin: true, href },
+            injectTo: "head",
+          });
+        }
+        return { html, tags };
+      },
+    },
+  };
+}
+
 // Allow Tailnet hosts for sharing; Tailscale-controlled DNS prevents attacker rebinding.
 const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .split(",")
@@ -297,6 +362,7 @@ export default defineConfig(({ command }) => {
     assetsInclude: ["**/*.wasm"],
     plugins: [
       bootstrapTitlePlugin(),
+      bootModulePreloadPlugin(),
       { name: "stardust:theme-boot", transformIndexHtml: (html) => injectThemeBootData(html) },
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
@@ -395,6 +461,42 @@ export default defineConfig(({ command }) => {
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         output: {
+          // Consolidate tiny shared boot chunks so remote/mobile clients do not fan out into
+          // 200+ micro-requests over high-RTT tunnels, while keeping heavy lazy routes split.
+          ...(bundledDev
+            ? {}
+            : {
+                codeSplitting: {
+                  groups: [
+                    {
+                      name: "vendor-react",
+                      test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/,
+                      priority: 40,
+                    },
+                    {
+                      name: "vendor-effect",
+                      test: /[/\\]node_modules[/\\](effect|@effect)[/\\]/,
+                      priority: 35,
+                    },
+                    {
+                      name: "vendor-router",
+                      test: /[/\\]node_modules[/\\]@tanstack[/\\]/,
+                      priority: 30,
+                    },
+                    {
+                      name: "vendor-ui",
+                      test: /[/\\]node_modules[/\\](@base-ui|lucide-react|@floating-ui|clsx|tailwind-merge|class-variance-authority|gt-react|zustand)[/\\]/,
+                      priority: 25,
+                    },
+                    {
+                      name: "app-core",
+                      test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\]|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]))/,
+                      minShareCount: 2,
+                      priority: 15,
+                    },
+                  ],
+                },
+              }),
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))
