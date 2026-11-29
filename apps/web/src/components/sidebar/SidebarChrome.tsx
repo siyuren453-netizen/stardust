@@ -76,6 +76,7 @@ import {
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarQuotaPopoverTrigger } from "../usage/QuotaTopbar";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
@@ -419,11 +420,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleOverviewClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
+          <SidebarMenuItem className="shrink-0">
+            <SidebarQuotaPopoverTrigger
+              side="top"
+              align="start"
+              onOpenUsage={handleUsageClick}
+              trigger={
+                <SidebarMenuButton aria-label={gt("Usage")} title={gt("Usage")} size="icon">
+                  <ChartNoAxesColumnIcon />
+                </SidebarMenuButton>
+              }
+            />
+          </SidebarMenuItem>
           <SidebarMenuItem className="shrink-0">
             <QuickPromptsPopover
               side="top"

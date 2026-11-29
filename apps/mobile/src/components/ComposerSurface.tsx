@@ -267,7 +267,9 @@ export function useComposerBottomInset() {
     bottomBarInset ??
     (Platform.OS === "ios" && Platform.isPad
       ? Math.max(bottomSafeArea, 12) - (layout.usesSplitView ? 5 : 0)
-      : undefined);
+      : Platform.OS === "android"
+        ? Math.max(bottomSafeArea, COMPOSER_BOTTOM_GUTTER)
+        : undefined);
   // The Duo's floating sidebar pill ends three points below the composer's usual gutter.
   return Math.max(
     0,

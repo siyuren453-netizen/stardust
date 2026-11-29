@@ -27,7 +27,12 @@ const DEFAULT_CACHE_TTL_MS = 3_000;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_PROFILES_PER_ROOT = 64;
 const MAX_BRAINS_PER_PROFILE = 500;
+const IDLE_NO_RUNNING_TIMEOUT_MS = 30 * 60 * 1000;
+const COORDINATOR_ONLY_TIMEOUT_MS = 15 * 60 * 1000;
+const STALE_COMPLETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
+
+export type SwarmBoardStatus = "active" | "completed";
 
 interface SwarmBoardGoal {
   readonly title: string;
@@ -71,6 +76,7 @@ export interface SwarmBoardSummary {
   readonly conversationId: string;
   readonly rootKey: string;
   readonly nativeAvailable: boolean;
+  readonly status: SwarmBoardStatus;
   readonly title: string;
   readonly backend: string;
   readonly createdAt: string | null;
@@ -86,6 +92,9 @@ export interface SwarmBoardSummary {
     readonly runningMembers: number;
     readonly waitingMembers: number;
     readonly killedMembers: number;
+    readonly totalWorkers: number;
+    readonly activeWorkers: number;
+    readonly runningWorkers: number;
     readonly messageCount: number;
     readonly lastSeq: number;
   };
@@ -104,6 +113,8 @@ interface ScanSwarmBoardsOptions {
   readonly limit?: number | undefined;
   readonly boardTail?: number | undefined;
   readonly nowMs?: number | undefined;
+  readonly activeOnly?: boolean | undefined;
+  readonly includeStale?: boolean | undefined;
 }
 
 function clampInteger(raw: string | null, fallback: number, min: number, max: number): number {
@@ -369,12 +380,20 @@ function parsePlan(raw: unknown): {
   return { goal, tasks, threads };
 }
 
+function isCoordinatorMember(member: Pick<SwarmBoardMember, "role" | "name">): boolean {
+  return (
+    member.role.trim().toLowerCase() === "coordinator" ||
+    member.name.trim().toLowerCase() === "coordinator"
+  );
+}
+
 function memberSortRank(member: SwarmBoardMember): number {
-  if (member.role === "coordinator" && !member.killed) return 0;
+  const coordinator = isCoordinatorMember(member);
+  if (coordinator && !member.killed) return 0;
   if (!member.killed && member.phase.toUpperCase() === "RUNNING") return 1;
   if (!member.killed && member.phase.toUpperCase() === "WAITING") return 2;
   if (!member.killed) return 3;
-  return 4;
+  return coordinator ? 4 : 5;
 }
 
 function parseMembers(raw: unknown): {
@@ -430,7 +449,7 @@ async function readSingleSwarmDir(input: {
   readonly brainId: string;
   readonly root: SwarmAppDataRoot;
   readonly boardTail: number;
-  readonly fallbackNowMs: number;
+  readonly nowMs: number;
 }): Promise<{ readonly summary: SwarmBoardSummary; readonly updatedAtMs: number } | null> {
   if (!(await statRealDirectory(input.swarmDir))) {
     return null;
@@ -471,27 +490,75 @@ async function readSingleSwarmDir(input: {
     boardFile?.mtimeMs,
     createdAt ? Date.parse(createdAt) : Number.NaN,
   ].filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-  const updatedAtMs =
-    mtimeCandidates.length > 0 ? Math.max(...mtimeCandidates) : input.fallbackNowMs;
+  const updatedAtMs = mtimeCandidates.length > 0 ? Math.max(...mtimeCandidates) : input.nowMs;
 
-  let activeMembers = 0;
-  let runningMembers = 0;
-  let waitingMembers = 0;
-  let killedMembers = 0;
+  let rawActiveMembers = 0;
+  let rawRunningMembers = 0;
+  let rawWaitingMembers = 0;
+  let rawKilledMembers = 0;
+  let totalWorkers = 0;
+  let rawActiveWorkers = 0;
+  let rawRunningWorkers = 0;
   let maxMemberSeq = 0;
   for (const member of parsedMembers.members) {
     if (member.lastReadSeq > maxMemberSeq) maxMemberSeq = member.lastReadSeq;
+    const isWorker = !isCoordinatorMember(member);
+    if (isWorker) {
+      totalWorkers += 1;
+    }
     if (member.killed) {
-      killedMembers += 1;
+      rawKilledMembers += 1;
     } else {
-      activeMembers += 1;
+      rawActiveMembers += 1;
+      if (isWorker) {
+        rawActiveWorkers += 1;
+      }
       if (member.phase === "RUNNING") {
-        runningMembers += 1;
+        rawRunningMembers += 1;
+        if (isWorker) {
+          rawRunningWorkers += 1;
+        }
       } else if (member.phase === "WAITING") {
-        waitingMembers += 1;
+        rawWaitingMembers += 1;
       }
     }
   }
+
+  const ageMs = Math.max(0, input.nowMs - updatedAtMs);
+  const allWorkersKilled = totalWorkers > 0 && rawActiveWorkers === 0;
+  const coordinatorOnlyTimedOut = totalWorkers === 0 && ageMs > COORDINATOR_ONLY_TIMEOUT_MS;
+  const idleTimedOut = rawRunningMembers === 0 && ageMs > IDLE_NO_RUNNING_TIMEOUT_MS;
+  const status: SwarmBoardStatus =
+    rawActiveMembers === 0 || allWorkersKilled || coordinatorOnlyTimedOut || idleTimedOut
+      ? "completed"
+      : "active";
+
+  // Native swarms never mark coordinator as killed on disk; normalize completed boards so UIs never show zombie online counts.
+  const members: ReadonlyArray<SwarmBoardMember> =
+    status === "completed"
+      ? parsedMembers.members
+          .map((member) =>
+            member.killed
+              ? member
+              : {
+                  ...member,
+                  phase: "KILLED",
+                  desiredState: "KILLED",
+                  killed: true,
+                },
+          )
+          .toSorted(
+            (left, right) =>
+              memberSortRank(left) - memberSortRank(right) || left.name.localeCompare(right.name),
+          )
+      : parsedMembers.members;
+
+  const activeMembers = status === "completed" ? 0 : rawActiveMembers;
+  const runningMembers = status === "completed" ? 0 : rawRunningMembers;
+  const waitingMembers = status === "completed" ? 0 : rawWaitingMembers;
+  const killedMembers = status === "completed" ? members.length : rawKilledMembers;
+  const activeWorkers = status === "completed" ? 0 : rawActiveWorkers;
+  const runningWorkers = status === "completed" ? 0 : rawRunningWorkers;
 
   const title = parsedMembers.title ?? parsedPlan.goal?.title ?? swarmId;
   const messages = boardFile?.messages ?? [];
@@ -504,6 +571,7 @@ async function readSingleSwarmDir(input: {
       conversationId: input.brainId,
       rootKey: input.root.rootKey,
       nativeAvailable: input.root.nativeBoardDir !== null,
+      status,
       title,
       backend,
       createdAt,
@@ -511,14 +579,17 @@ async function readSingleSwarmDir(input: {
       goal: parsedPlan.goal,
       tasks: parsedPlan.tasks,
       threads: parsedPlan.threads,
-      members: parsedMembers.members,
+      members,
       messages,
       counts: {
-        totalMembers: parsedMembers.members.length,
+        totalMembers: members.length,
         activeMembers,
         runningMembers,
         waitingMembers,
         killedMembers,
+        totalWorkers,
+        activeWorkers,
+        runningWorkers,
         messageCount: boardFile?.totalParsedCount ?? 0,
         lastSeq,
       },
@@ -717,6 +788,10 @@ export async function resolveSwarmAppDataRootByKey(
   return roots.find((root) => root.rootKey === rootKey) ?? null;
 }
 
+function statusSortRank(status: SwarmBoardStatus): number {
+  return status === "active" ? 0 : 1;
+}
+
 export async function scanSwarmBoards(
   roots: ReadonlyArray<string>,
   options: ScanSwarmBoardsOptions = {},
@@ -724,6 +799,8 @@ export async function scanSwarmBoards(
   const limit = normalizeLimit(options.limit);
   const boardTail = normalizeBoardTail(options.boardTail);
   const nowMs = options.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const activeOnly = options.activeOnly === true;
+  const includeStale = options.includeStale === true;
   const appDataRoots = await discoverSwarmAppDataRoots({
     roots,
     appDataRoots: options.appDataRoots ?? [],
@@ -745,7 +822,7 @@ export async function scanSwarmBoards(
         brainId,
         root,
         boardTail,
-        fallbackNowMs: nowMs,
+        nowMs,
       });
       if (parsed === null) continue;
       const existing = bySwarmId.get(parsed.summary.swarmId);
@@ -756,8 +833,22 @@ export async function scanSwarmBoards(
   }
 
   const ordered = [...bySwarmId.values()]
+    .filter((entry) => {
+      if (activeOnly && entry.summary.status !== "active") {
+        return false;
+      }
+      if (
+        !includeStale &&
+        entry.summary.status === "completed" &&
+        nowMs - entry.updatedAtMs > STALE_COMPLETED_RETENTION_MS
+      ) {
+        return false;
+      }
+      return true;
+    })
     .toSorted(
       (left, right) =>
+        statusSortRank(left.summary.status) - statusSortRank(right.summary.status) ||
         right.updatedAtMs - left.updatedAtMs ||
         left.summary.swarmId.localeCompare(right.summary.swarmId),
     )
@@ -813,12 +904,27 @@ interface SwarmBoardCacheEntry {
   readonly payload: SwarmBoardsResponse;
 }
 
+function parseBooleanQueryParam(raw: string | null): boolean {
+  const normalized = raw?.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
 function buildSwarmBoardCacheKey(
   sources: SwarmScanSources,
   limit: number,
   boardTail: number,
+  activeOnly: boolean,
+  includeStale: boolean,
 ): string {
-  return [limit, boardTail, ...sources.roots, "", ...sources.appDataRoots].join("\u0000");
+  return [
+    limit,
+    boardTail,
+    activeOnly ? "1" : "0",
+    includeStale ? "1" : "0",
+    ...sources.roots,
+    "",
+    ...sources.appDataRoots,
+  ].join("\u0000");
 }
 
 function jsonError(status: number, error: string, code: string) {
@@ -830,6 +936,7 @@ export function createSwarmBoardRouteLayer(options?: {
   readonly appDataRoots?: ReadonlyArray<string> | undefined;
   readonly cacheTtlMs?: number | undefined;
   readonly scanBoards?: typeof scanSwarmBoards | undefined;
+  readonly nowMs?: number | undefined;
 }) {
   const cacheTtlMs =
     typeof options?.cacheTtlMs === "number" && Number.isFinite(options.cacheTtlMs)
@@ -852,12 +959,13 @@ export function createSwarmBoardRouteLayer(options?: {
         0,
         MAX_BOARD_TAIL,
       );
-      const refreshParam = parsedUrl.searchParams.get("refresh")?.trim().toLowerCase();
-      const bypassCache = refreshParam === "1" || refreshParam === "true";
+      const bypassCache = parseBooleanQueryParam(parsedUrl.searchParams.get("refresh"));
+      const activeOnly = parseBooleanQueryParam(parsedUrl.searchParams.get("activeOnly"));
+      const includeStale = parseBooleanQueryParam(parsedUrl.searchParams.get("includeStale"));
 
       const sources = yield* resolveSwarmScanSources(options);
-      const nowMs = yield* Clock.currentTimeMillis;
-      const cacheKey = buildSwarmBoardCacheKey(sources, limit, boardTail);
+      const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+      const cacheKey = buildSwarmBoardCacheKey(sources, limit, boardTail, activeOnly, includeStale);
 
       if (cacheTtlMs > 0 && !bypassCache) {
         const cached = cache.get(cacheKey);
@@ -880,6 +988,8 @@ export function createSwarmBoardRouteLayer(options?: {
             limit,
             boardTail,
             nowMs,
+            activeOnly,
+            includeStale,
           }),
         catch: (cause) => new SwarmScanError(cause),
       });

@@ -422,6 +422,8 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(routeSource).toContain('gt("No project")');
     expect(attachmentSource).not.toContain("<Menu");
     expect(attachmentSource).not.toContain('name="folder"');
+    expect(attachmentSource).toContain('name="camera"');
+    expect(attachmentSource).toContain("props.onTakePhoto");
     expect(attachmentSource).toContain('name="photo"');
     expect(attachmentSource).toContain("props.onPickMedia()");
     expect(attachmentSource).toContain("onLongPress=");
@@ -445,6 +447,14 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/usage/UsageLimitsPooled.tsx"),
       "utf8",
     );
+    const threadComposerSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "features/threads/ThreadComposer.tsx"),
+      "utf8",
+    );
+    const composerSurfaceSource = NodeFS.readFileSync(
+      NodePath.join(mobileSrcRoot, "components/ComposerSurface.tsx"),
+      "utf8",
+    );
 
     expect(detailSource).toContain("{props.draftMode || showContent ? (");
     expect(detailSource).toContain(
@@ -459,7 +469,10 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(draftSource).toContain('icon="bolt.circle"');
     expect(tabDockSource).not.toContain("12 + (onCompose ? 0 : 64)");
     expect(tabDockSource).toContain("{ left: 0, right: 0 }");
-    expect(usagePooledSource).toContain("CompactPaceMarker");
-    expect(usagePooledSource).toContain("pool.columns.length > 4");
+    expect(usagePooledSource).toContain("buildCodexUnifiedQuotaCard");
+    expect(usagePooledSource).toContain("buildLimitPoolUnifiedQuotaCard");
+    expect(usagePooledSource).not.toContain("function PoolWindowCard");
+    expect(threadComposerSource).not.toContain("themeColorWithAlpha(composerPanel");
+    expect(composerSurfaceSource).toContain("Math.max(bottomSafeArea, COMPOSER_BOTTOM_GUTTER)");
   });
 });

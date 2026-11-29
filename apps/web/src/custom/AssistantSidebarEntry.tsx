@@ -34,7 +34,7 @@ import { useOverviewText } from "./i18n/overviewText";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
 
 const entryClass =
-  "flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[status=active]:bg-sidebar-row-selected";
+  "flex h-7.5 min-h-7.5 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-stardust-body text-sidebar-foreground/90 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[status=active]:bg-sidebar-row-selected data-[status=active]:font-medium data-[status=active]:text-sidebar-foreground";
 
 export function AssistantSidebarEntry() {
   const t = useAssistantText();
@@ -83,7 +83,7 @@ export function AssistantSidebarEntry() {
     if (isMobile) setOpenMobile(false);
   };
   return (
-    <div className="mt-1 grid gap-0.5">
+    <div className="mt-1.5 grid gap-0.5 border-b border-sidebar-border/60 pb-2">
       <div className="flex items-center gap-1">
         <Link
           to="/bots"
@@ -92,7 +92,10 @@ export function AssistantSidebarEntry() {
           onClick={closeSidebar}
           className={entryClass}
         >
-          <MessageSquareIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+          <MessageSquareIcon
+            className="size-3.5 shrink-0 text-(--sidebar-icon-color)"
+            aria-hidden
+          />
           <span className="truncate">{t("Assistant messages")}</span>
           {hubStatus.badgeKind === "waiting" ? (
             <Badge size="sm" variant="warning" className="ml-auto shrink-0">
@@ -130,7 +133,7 @@ export function AssistantSidebarEntry() {
         {canCreate && (
           <Button
             variant="ghost-muted"
-            size="icon-sm"
+            size="icon-xs"
             aria-label={t("New assistant")}
             render={
               <Link
@@ -145,15 +148,15 @@ export function AssistantSidebarEntry() {
         )}
       </div>
       <Link to="/overview" onClick={closeSidebar} className={entryClass}>
-        <LayoutGridIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+        <LayoutGridIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
         <span className="truncate">{overview("Panoramic board")}</span>
       </Link>
       <Link to="/transfer" onClick={closeSidebar} className={entryClass}>
-        <ArrowUpDownIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+        <ArrowUpDownIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
         <span className="truncate">{fileTransfer("File transfer")}</span>
       </Link>
       <Link to="/metrics" onClick={closeSidebar} className={entryClass}>
-        <ActivityIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+        <ActivityIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
         <span className="truncate">{systemMetrics("System metrics")}</span>
       </Link>
     </div>

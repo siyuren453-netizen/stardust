@@ -23,7 +23,6 @@ import {
   subscribeThreadContextSplitDrag,
   subscribeThreadContextSplitDrop,
 } from "../components/chat/threadContextDrag";
-import { useSidebarVisibility } from "../components/ui/sidebar";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import {
   readLastUsedProjectKey,
@@ -448,7 +447,6 @@ export function SplitWorkbenchHost({
   const state = useSplitWorkbench();
   const isMobile = useIsMobile();
   const router = useRouter();
-  const sidebarVisible = useSidebarVisibility();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [rawExternalDrop, setRawExternalDrop] = useState<ResolvedStageDrop | null>(null);
 
@@ -503,7 +501,7 @@ export function SplitWorkbenchHost({
 
   const effectiveLayout: SplitWorkbenchLayout = suspended || isMobile ? "single" : state.layout;
   const isSplitActive = effectiveLayout !== "single";
-  const showWorkbenchChrome = !suspended && !isMobile && isSplitWorkbenchChromeVisible(state);
+  const showWorkbenchChrome = !suspended && !isMobile;
   const maximizedPane = isSplitActive ? state.maximizedPane : null;
   const visibleSecondaryPanes = isSplitActive ? getVisibleSecondaryPanes(state) : [];
   const totalPaneCount = isSplitActive ? getSplitPaneCount(state) : 1;
@@ -849,7 +847,7 @@ export function SplitWorkbenchHost({
       return;
     }
     if (event.code === "KeyW" || event.key.toLowerCase() === "w") {
-      if (!showWorkbenchChrome) return;
+      if (!isSplitWorkbenchChromeVisible(state)) return;
       event.preventDefault();
       event.stopPropagation();
       const activeGroup = getPaneTabGroup(state, activeTargetId);
@@ -1071,7 +1069,6 @@ export function SplitWorkbenchHost({
         isTopRightRect(primaryGeometry.rect)));
   const primaryReserveTopLeft =
     showWorkbenchChrome &&
-    !sidebarVisible &&
     (!isSplitActive ||
       isPrimaryMaximized ||
       (maximizedPane === null &&
@@ -1212,11 +1209,10 @@ export function SplitWorkbenchHost({
               paneGeometry !== undefined &&
               isTopRightRect(paneGeometry.rect));
           const reserveLeft =
-            !sidebarVisible &&
-            (isMaximized ||
-              (maximizedPane === null &&
-                paneGeometry !== undefined &&
-                isTopLeftRect(paneGeometry.rect)));
+            isMaximized ||
+            (maximizedPane === null &&
+              paneGeometry !== undefined &&
+              isTopLeftRect(paneGeometry.rect));
 
           return (
             <div

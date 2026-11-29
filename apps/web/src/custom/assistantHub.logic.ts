@@ -97,7 +97,7 @@ export interface AssistantHubStatusSummary<T extends HubThread = HubThread> {
   readonly badgeKind: AssistantHubBadgeKind;
 }
 
-export const ASSISTANT_FILTERS = ["All", "Assistant", "Delegated tasks"] as const;
+const ASSISTANT_FILTERS = ["All", "Assistant", "Delegated tasks"] as const;
 export type AssistantFilter = (typeof ASSISTANT_FILTERS)[number];
 
 export function assistantThreadKey(thread: Pick<HubThread, "environmentId" | "id">) {

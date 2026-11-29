@@ -63,9 +63,12 @@ export interface SwarmBoardMessageData {
   readonly kind: string | null;
 }
 
+export type SwarmBoardStatus = "active" | "completed";
+
 export interface SwarmBoardSummaryData {
   readonly swarmId: string;
   readonly conversationId: string;
+  readonly status?: SwarmBoardStatus | undefined;
   readonly title: string;
   readonly backend: string;
   readonly createdAt: string | null;
@@ -81,6 +84,9 @@ export interface SwarmBoardSummaryData {
     readonly runningMembers: number;
     readonly waitingMembers: number;
     readonly killedMembers: number;
+    readonly totalWorkers?: number | undefined;
+    readonly activeWorkers?: number | undefined;
+    readonly runningWorkers?: number | undefined;
     readonly messageCount: number;
     readonly lastSeq: number;
   };
@@ -126,6 +132,60 @@ const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
 const SWARM_NATIVE_ENDPOINT = "/api/custom/swarm-native";
 const SUBAGENT_STATUSES_ENDPOINT = "/api/custom/subagent-statuses";
 const LONG_MESSAGE_THRESHOLD = 360;
+const IDLE_NO_RUNNING_TIMEOUT_MS = 30 * 60 * 1000;
+const COORDINATOR_ONLY_TIMEOUT_MS = 15 * 60 * 1000;
+
+function isCoordinatorMemberData(member: Pick<SwarmBoardMemberData, "role" | "name">): boolean {
+  return (
+    member.role.trim().toLowerCase() === "coordinator" ||
+    member.name.trim().toLowerCase() === "coordinator"
+  );
+}
+
+export function resolveSwarmBoardStatus(
+  board: SwarmBoardSummaryData,
+  nowMs?: number,
+): SwarmBoardStatus {
+  if (board.status === "completed") return "completed";
+  if (board.status === "active") return "active";
+
+  if (board.counts.totalWorkers !== undefined && board.counts.totalWorkers > 0) {
+    if ((board.counts.activeWorkers ?? 0) <= 0) return "completed";
+  } else {
+    const workers = board.members.filter((member) => !isCoordinatorMemberData(member));
+    if (
+      workers.length > 0 &&
+      workers.every((member) => member.killed || member.phase.trim().toUpperCase() === "KILLED")
+    ) {
+      return "completed";
+    }
+    if (nowMs !== undefined && workers.length === 0) {
+      const updatedAtMs = Date.parse(board.updatedAt);
+      if (
+        Number.isFinite(updatedAtMs) &&
+        Math.max(0, nowMs - updatedAtMs) > COORDINATOR_ONLY_TIMEOUT_MS
+      ) {
+        return "completed";
+      }
+    }
+  }
+
+  if (board.counts.activeMembers <= 0 && board.counts.runningMembers <= 0) {
+    return "completed";
+  }
+
+  if (nowMs !== undefined && board.counts.runningMembers <= 0) {
+    const updatedAtMs = Date.parse(board.updatedAt);
+    if (
+      Number.isFinite(updatedAtMs) &&
+      Math.max(0, nowMs - updatedAtMs) > IDLE_NO_RUNNING_TIMEOUT_MS
+    ) {
+      return "completed";
+    }
+  }
+
+  return "active";
+}
 
 async function resolveCustomEndpointAndInit(
   pathname: string,
@@ -173,11 +233,15 @@ export async function fetchSwarmBoards(input?: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly limit?: number | undefined;
   readonly boardTail?: number | undefined;
+  readonly activeOnly?: boolean | undefined;
+  readonly includeStale?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<FetchSwarmBoardsResult> {
   const params = new URLSearchParams();
   if (input?.limit !== undefined) params.set("limit", String(input.limit));
   if (input?.boardTail !== undefined) params.set("boardTail", String(input.boardTail));
+  if (input?.activeOnly === true) params.set("activeOnly", "1");
+  if (input?.includeStale === true) params.set("includeStale", "1");
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
@@ -515,6 +579,35 @@ function shortModelLabel(model: string | null): string | null {
   return `${trimmed.slice(0, 26)}…`;
 }
 
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps SwarmBoardView active/history section zh-CN/en copy self-contained without touching shared i18n catalogs */
+function getSwarmSectionCopy(locale: "zh-CN" | "en") {
+  if (locale === "zh-CN") {
+    return {
+      activeSection: "当前活跃协作",
+      historySection: (count: number) => `历史协作 (${count})`,
+      noActiveTitle: "当前没有运行中的协作团队",
+      noActiveHint: "新发起 /swarm 多智能体协作后，实时状态与消息板会自动展示在这里。",
+      noActiveCompact: "暂无运行中的协作",
+      completedLabel: "已完成",
+      viewingHistory: "正在查看历史协作记录",
+      backToLive: "返回实时视图",
+      membersCount: (count: number) => `${count} 位成员`,
+    };
+  }
+  return {
+    activeSection: "Active collaborations",
+    historySection: (count: number) => `History (${count})`,
+    noActiveTitle: "No active collaborations running",
+    noActiveHint: "Start a /swarm collaboration and its live status and board will appear here.",
+    noActiveCompact: "No active teams",
+    completedLabel: "Completed",
+    viewingHistory: "Viewing completed collaboration",
+    backToLive: "Back to live view",
+    membersCount: (count: number) => `${count} members`,
+  };
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
+
 export function SwarmBoardView({
   payload,
   loading,
@@ -536,8 +629,10 @@ export function SwarmBoardView({
 }) {
   const { t, locale } = useOverviewText();
   const tn = useSwarmNativeText();
+  const copy = getSwarmSectionCopy(locale);
   const autoRefreshToggleId = useId();
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [preferClassic, setPreferClassic] = useState(false);
   const [nativeFailure, setNativeFailure] = useState<{
     readonly key: string;
@@ -550,18 +645,26 @@ export function SwarmBoardView({
   const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
 
   const boards = payload?.boards ?? [];
-  const activeBoard =
-    boards.find((board) => board.swarmId === selectedSwarmId) ??
-    (preferredSwarmId ? boards.find((board) => board.swarmId === preferredSwarmId) : undefined) ??
-    boards[0] ??
-    null;
+  const activeBoards = boards.filter((board) => resolveSwarmBoardStatus(board, nowMs) === "active");
+  const completedBoards = boards.filter(
+    (board) => resolveSwarmBoardStatus(board, nowMs) === "completed",
+  );
+  const explicitBoard =
+    selectedSwarmId !== null
+      ? (boards.find((board) => board.swarmId === selectedSwarmId) ?? null)
+      : null;
+  const preferredBoard = preferredSwarmId
+    ? (boards.find((board) => board.swarmId === preferredSwarmId) ?? null)
+    : null;
+  const activeBoard = explicitBoard ?? preferredBoard ?? activeBoards[0] ?? null;
+  const activeBoardStatus = activeBoard ? resolveSwarmBoardStatus(activeBoard, nowMs) : null;
   const nativeRootKey =
     activeBoard?.nativeAvailable === true && activeBoard.rootKey ? activeBoard.rootKey : null;
   const nativeKey =
     activeBoard && nativeRootKey ? `${nativeRootKey}:${activeBoard.conversationId}` : null;
   const nativeFailed = nativeKey !== null && nativeFailure?.key === nativeKey;
   const showNative = nativeKey !== null && !preferClassic && !nativeFailed;
-  const showBoardList = !showNative || boards.length > 1;
+  const showBoardList = activeBoard !== null && (!showNative || boards.length > 1);
 
   const handleNativeFailed = (message: string) => {
     if (nativeKey !== null) setNativeFailure({ key: nativeKey, message });
@@ -710,6 +813,84 @@ export function SwarmBoardView({
             <p className="max-w-md text-xs text-muted-foreground">{t("No swarm boards hint")}</p>
           </div>
         </div>
+      ) : activeBoard === null ? (
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-8 sm:px-6">
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 pb-safe">
+            <div
+              data-slot="swarm-no-active-empty"
+              className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/60 bg-card/40 px-6 py-10 text-center"
+            >
+              <div className="flex size-10 items-center justify-center rounded-xl border border-border/70 bg-background/80 text-muted-foreground">
+                <UsersIcon className="size-5" />
+              </div>
+              <p className="text-sm font-medium text-foreground">{copy.noActiveTitle}</p>
+              <p className="max-w-md text-xs text-muted-foreground">{copy.noActiveHint}</p>
+            </div>
+
+            {completedBoards.length > 0 ? (
+              <section
+                data-slot="swarm-history-section"
+                className="overflow-hidden rounded-xl border border-border/60 bg-card/35"
+              >
+                <button
+                  type="button"
+                  data-slot="swarm-history-toggle"
+                  aria-expanded={historyExpanded}
+                  onClick={() => setHistoryExpanded((prev) => !prev)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/30 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span className="flex items-center gap-1.5">
+                    {historyExpanded ? (
+                      <ChevronDownIcon className="size-3.5 shrink-0" />
+                    ) : (
+                      <ChevronRightIcon className="size-3.5 shrink-0" />
+                    )}
+                    <span>{copy.historySection(completedBoards.length)}</span>
+                  </span>
+                  {completedBoards[0] ? (
+                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground/80">
+                      {formatCompactRelativeTime(completedBoards[0].updatedAt, nowMs, locale)}
+                    </span>
+                  ) : null}
+                </button>
+
+                {historyExpanded ? (
+                  <div className="divide-y divide-border/50 border-t border-border/60">
+                    {completedBoards.map((board) => (
+                      <button
+                        key={board.swarmId}
+                        type="button"
+                        data-slot="swarm-history-item"
+                        data-swarm-id={board.swarmId}
+                        onClick={() => {
+                          setSelectedSwarmId(board.swarmId);
+                          setMessageFilter("");
+                        }}
+                        className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors outline-none hover:bg-accent/35 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <span
+                          aria-hidden
+                          className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                          {board.title}
+                        </span>
+                        <span className="hidden shrink-0 text-2xs tabular-nums text-muted-foreground sm:inline">
+                          {copy.membersCount(board.counts.totalMembers)} ·{" "}
+                          {t("{count} messages", { count: board.counts.messageCount })}
+                        </span>
+                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                          {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
+                        </span>
+                        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/70" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </div>
+        </div>
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex-row">
           {/* Swarm room selector */}
@@ -721,369 +902,493 @@ export function SwarmBoardView({
               )}
             >
               <div className="flex items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground">
-                <span>{t("Swarm boards list")}</span>
-                <Badge size="sm" variant="secondary">
-                  {boards.length}
+                <span>{copy.activeSection}</span>
+                <Badge size="sm" variant={activeBoards.length > 0 ? "success" : "secondary"}>
+                  {activeBoards.length}
                 </Badge>
               </div>
-              <div className="flex gap-1.5 overflow-x-auto px-2 pb-2 [-webkit-overflow-scrolling:touch] lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto">
-                {boards.map((board) => {
-                  const selected = board.swarmId === activeBoard?.swarmId;
-                  return (
+              <div className="flex flex-col gap-2 overflow-y-auto px-2 pb-2 lg:flex-1">
+                {activeBoards.length > 0 ? (
+                  <div className="flex gap-1.5 overflow-x-auto [-webkit-overflow-scrolling:touch] lg:flex-col lg:overflow-x-hidden">
+                    {activeBoards.map((board) => {
+                      const selected = board.swarmId === activeBoard.swarmId;
+                      return (
+                        <button
+                          key={board.swarmId}
+                          type="button"
+                          data-slot="swarm-active-item"
+                          data-swarm-id={board.swarmId}
+                          onClick={() => {
+                            setSelectedSwarmId(board.swarmId);
+                            setMessageFilter("");
+                          }}
+                          className={cn(
+                            "flex min-w-44 max-w-64 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0 lg:max-w-none",
+                            selected
+                              ? "border-border bg-accent/65 text-foreground"
+                              : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
+                          )}
+                        >
+                          <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {board.title}
+                            </span>
+                            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                              {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2 text-2xs tabular-nums text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "size-1.5 rounded-full",
+                                  board.counts.runningMembers > 0 ? "bg-success" : "bg-info",
+                                )}
+                              />
+                              {t("{count} active", { count: board.counts.activeMembers })}
+                            </span>
+                            <span>·</span>
+                            <span>
+                              {t("{count} messages", { count: board.counts.messageCount })}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border/60 bg-background/40 px-2.5 py-2 text-2xs text-muted-foreground">
+                    <span>{copy.noActiveCompact}</span>
+                    {selectedSwarmId !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSwarmId(null);
+                          setMessageFilter("");
+                        }}
+                        className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
+                      >
+                        {copy.backToLive}
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+
+                {completedBoards.length > 0 ? (
+                  <div
+                    data-slot="swarm-history-section"
+                    className="flex flex-col border-t border-border/50 pt-2"
+                  >
                     <button
-                      key={board.swarmId}
                       type="button"
-                      onClick={() => {
-                        setSelectedSwarmId(board.swarmId);
-                        setMessageFilter("");
-                      }}
-                      className={cn(
-                        "flex min-w-44 max-w-64 shrink-0 cursor-pointer flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring lg:min-w-0 lg:max-w-none",
-                        selected
-                          ? "border-border bg-accent/65 text-foreground"
-                          : "border-transparent bg-background/50 text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
-                      )}
+                      data-slot="swarm-history-toggle"
+                      aria-expanded={historyExpanded}
+                      onClick={() => setHistoryExpanded((prev) => !prev)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-accent/30 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
-                      <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-foreground">
-                          {board.title}
-                        </span>
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                          {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 text-2xs tabular-nums text-muted-foreground">
-                        <span className="inline-flex items-center gap-1">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-1.5 rounded-full",
-                              board.counts.runningMembers > 0
-                                ? "bg-success"
-                                : board.counts.activeMembers > 0
-                                  ? "bg-info"
-                                  : "bg-muted-foreground/45",
-                            )}
-                          />
-                          {t("{count} active", { count: board.counts.activeMembers })}
-                        </span>
-                        <span>·</span>
-                        <span>{t("{count} messages", { count: board.counts.messageCount })}</span>
-                      </div>
+                      <span className="flex items-center gap-1">
+                        {historyExpanded ? (
+                          <ChevronDownIcon className="size-3.5 shrink-0" />
+                        ) : (
+                          <ChevronRightIcon className="size-3.5 shrink-0" />
+                        )}
+                        <span>{copy.historySection(completedBoards.length)}</span>
+                      </span>
                     </button>
-                  );
-                })}
+
+                    {historyExpanded ? (
+                      <div className="mt-1 flex flex-col gap-1">
+                        {completedBoards.map((board) => {
+                          const selected = board.swarmId === activeBoard.swarmId;
+                          return (
+                            <button
+                              key={board.swarmId}
+                              type="button"
+                              data-slot="swarm-history-item"
+                              data-swarm-id={board.swarmId}
+                              onClick={() => {
+                                setSelectedSwarmId(board.swarmId);
+                                setMessageFilter("");
+                              }}
+                              className={cn(
+                                "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                selected
+                                  ? "border-border bg-accent/65 text-foreground"
+                                  : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-accent/30 hover:text-foreground",
+                              )}
+                            >
+                              <span
+                                aria-hidden
+                                className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45"
+                              />
+                              <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                                {board.title}
+                              </span>
+                              <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                                {formatCompactRelativeTime(board.updatedAt, nowMs, locale)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </aside>
           ) : null}
 
-          {showNative && activeBoard && nativeRootKey ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-safe">
-              <SwarmNativeFrame
-                key={`${nativeKey}:${nativeAttempt}`}
-                rootKey={nativeRootKey}
-                conversationId={activeBoard.conversationId}
-                onFailed={handleNativeFailed}
-                onOpenConversation={handleOpenNativeConversation}
-              />
-            </div>
-          ) : activeBoard ? (
-            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both p-3 sm:p-4">
-              <div className="mx-auto flex max-w-6xl flex-col gap-4 pb-safe">
-                {/* Goal Banner */}
-                <section className="rounded-xl border border-border/70 bg-card/65 p-3 sm:p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <TargetIcon className="size-4 shrink-0 text-primary" />
-                        <span className="text-xs font-medium text-muted-foreground">
-                          {t("Goal banner")}
-                        </span>
-                        <Badge size="sm" variant="outline">
-                          {activeBoard.backend}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {activeBoardStatus === "completed" && activeBoards.length === 0 ? (
+              <div
+                data-slot="swarm-history-detail-banner"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground sm:px-4"
+              >
+                <div className="flex items-center gap-2">
+                  <Badge size="sm" variant="outline">
+                    {copy.completedLabel}
+                  </Badge>
+                  <span>{copy.viewingHistory}</span>
+                </div>
+                {selectedSwarmId !== null ? (
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    onClick={() => {
+                      setSelectedSwarmId(null);
+                      setMessageFilter("");
+                    }}
+                  >
+                    {copy.backToLive}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {showNative && nativeRootKey ? (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col pb-safe">
+                <SwarmNativeFrame
+                  key={`${nativeKey}:${nativeAttempt}`}
+                  rootKey={nativeRootKey}
+                  conversationId={activeBoard.conversationId}
+                  onFailed={handleNativeFailed}
+                  onOpenConversation={handleOpenNativeConversation}
+                />
+              </div>
+            ) : (
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto scrollbar-gutter-both p-3 sm:p-4">
+                <div className="mx-auto flex max-w-6xl flex-col gap-4 pb-safe">
+                  {/* Goal Banner */}
+                  <section className="rounded-xl border border-border/70 bg-card/65 p-3 sm:p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <TargetIcon className="size-4 shrink-0 text-primary" />
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {t("Goal banner")}
+                          </span>
+                          <Badge size="sm" variant="outline">
+                            {activeBoard.backend}
+                          </Badge>
+                        </div>
+                        <h2 className="mt-1 break-words text-base font-semibold text-foreground">
+                          {activeBoard.goal?.title || activeBoard.title}
+                        </h2>
+                        {activeBoard.goal?.line ? (
+                          <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
+                            {activeBoard.goal.line}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {activeBoardStatus === "completed" ? (
+                          <>
+                            <Badge size="sm" variant="outline">
+                              {copy.completedLabel}
+                            </Badge>
+                            <Badge size="sm" variant="secondary">
+                              {copy.membersCount(activeBoard.counts.totalMembers)}
+                            </Badge>
+                          </>
+                        ) : (
+                          <Badge
+                            size="sm"
+                            variant={
+                              activeBoard.counts.runningMembers > 0 ? "success" : "secondary"
+                            }
+                          >
+                            {t("Active members {active}/{total}", {
+                              active: activeBoard.counts.activeMembers,
+                              total: activeBoard.counts.totalMembers,
+                            })}
+                          </Badge>
+                        )}
+                        <Badge size="sm" variant="secondary">
+                          #{activeBoard.counts.lastSeq}
                         </Badge>
                       </div>
-                      <h2 className="mt-1 break-words text-base font-semibold text-foreground">
-                        {activeBoard.goal?.title || activeBoard.title}
-                      </h2>
-                      {activeBoard.goal?.line ? (
-                        <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
-                          {activeBoard.goal.line}
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge
-                        size="sm"
-                        variant={activeBoard.counts.runningMembers > 0 ? "success" : "secondary"}
-                      >
-                        {t("Active members {active}/{total}", {
-                          active: activeBoard.counts.activeMembers,
-                          total: activeBoard.counts.totalMembers,
-                        })}
-                      </Badge>
-                      <Badge size="sm" variant="secondary">
-                        #{activeBoard.counts.lastSeq}
-                      </Badge>
-                    </div>
-                  </div>
-                </section>
-
-                {/* Task groups */}
-                {activeBoard.threads.length > 0 || ungroupedTasks.length > 0 ? (
-                  <section className="flex flex-col gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <LayersIcon className="size-3.5" />
-                      <span>{t("Task groups")}</span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-                      {activeBoard.threads.map((group) => (
-                        <div
-                          key={group.id}
-                          className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3"
-                        >
-                          <div>
-                            <h3 className="break-words text-xs font-semibold text-foreground">
-                              {group.title}
-                            </h3>
-                            {group.goal ? (
-                              <p className="mt-0.5 break-words text-2xs leading-relaxed text-muted-foreground">
-                                {group.goal}
-                              </p>
-                            ) : null}
-                          </div>
-                          {group.tasks.length > 0 ? (
-                            <ul className="flex flex-col gap-1 border-t border-border/50 pt-2">
-                              {group.tasks.map((taskId) => {
-                                const description = taskDescById.get(taskId);
-                                return (
-                                  <li
-                                    key={taskId}
-                                    className="break-words text-2xs leading-snug text-foreground"
-                                  >
-                                    <span className="font-mono font-medium text-primary">
-                                      {taskId}
-                                    </span>
-                                    {description ? (
-                                      <span className="text-muted-foreground">: {description}</span>
-                                    ) : null}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : null}
-                        </div>
-                      ))}
-
-                      {ungroupedTasks.length > 0 ? (
-                        <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3">
-                          <h3 className="text-xs font-semibold text-foreground">
-                            {t("Ungrouped tasks")}
-                          </h3>
-                          <ul className="flex flex-col gap-1">
-                            {ungroupedTasks.map((task) => (
-                              <li
-                                key={task.id}
-                                className="break-words text-2xs leading-snug text-foreground"
-                              >
-                                <span className="font-mono font-medium text-primary">
-                                  {task.id}
-                                </span>
-                                {task.description ? (
-                                  <span className="text-muted-foreground">
-                                    : {task.description}
-                                  </span>
-                                ) : null}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
                     </div>
                   </section>
-                ) : null}
 
-                {/* Member status wall */}
-                <section className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <UsersIcon className="size-3.5" />
-                      <span>{t("Members wall")}</span>
-                      <Badge size="sm" variant="secondary">
-                        {visibleMembers.length}
-                      </Badge>
-                    </div>
-                    {activeBoard.counts.killedMembers > 0 &&
-                    activeBoard.counts.activeMembers > 0 ? (
-                      <Button
-                        size="xs"
-                        variant="ghost-muted"
-                        onClick={() => setShowKilledMembers((prev) => !prev)}
-                      >
-                        {showKilledMembers
-                          ? t("Hide killed members")
-                          : t("Show killed members ({count})", {
-                              count: activeBoard.counts.killedMembers,
-                            })}
-                      </Button>
-                    ) : null}
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {visibleMembers.map((member) => {
-                      const phaseBadge = memberPhaseBadge(member);
-                      const modelLabel = shortModelLabel(member.model);
-                      return (
-                        <div
-                          key={member.name}
-                          className={cn(
-                            "flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-card/60 px-3 py-2.5",
-                            member.killed && "opacity-70",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                aria-hidden
-                                className={cn(
-                                  "size-2 shrink-0 rounded-full",
-                                  memberPhaseDotClass(member),
-                                )}
-                              />
-                              <span className="truncate font-mono text-xs font-medium text-foreground">
-                                {member.name}
-                              </span>
-                            </span>
-                            <Badge size="sm" variant={phaseBadge.variant}>
-                              {t(phaseBadge.labelKey)}
-                            </Badge>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                            <Badge size="sm" variant="secondary">
-                              {member.role === "coordinator"
-                                ? t("Role coordinator")
-                                : t("Role worker")}
-                            </Badge>
-                            {modelLabel ? (
-                              <span className="truncate font-mono">{modelLabel}</span>
-                            ) : null}
-                            <span className="ms-auto shrink-0 tabular-nums">
-                              {t("Last read #{seq}", { seq: member.lastReadSeq })}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <Separator />
-
-                {/* Live message stream */}
-                <section className="flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <MessageSquareTextIcon className="size-3.5" />
-                      <span>{t("Live message stream")}</span>
-                      <Badge size="sm" variant="secondary">
-                        {orderedMessages.length}
-                      </Badge>
-                      {activeBoard.truncatedBoard ? (
-                        <span className="text-2xs text-muted-foreground/80">
-                          {t("Board truncated hint", { count: activeBoard.messages.length })}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex w-full items-center gap-2 sm:w-auto">
-                      <Input
-                        size="compact"
-                        type="search"
-                        value={messageFilter}
-                        onChange={(event) => setMessageFilter(event.target.value)}
-                        placeholder={t("Filter messages placeholder")}
-                        aria-label={t("Filter messages placeholder")}
-                        className="min-w-0 flex-1 sm:w-56 sm:flex-none"
-                      />
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setNewestFirst((prev) => !prev)}
-                      >
-                        {newestFirst ? t("Newest first") : t("Oldest first")}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {orderedMessages.length === 0 ? (
-                    <div className="rounded-xl border border-border/60 bg-card/40 px-4 py-8 text-center text-xs text-muted-foreground">
-                      {t("No messages yet")}
-                    </div>
-                  ) : (
-                    <ul className="flex flex-col gap-2">
-                      {orderedMessages.map((message) => {
-                        const messageKey = `${activeBoard.swarmId}:${message.seq}:${message.time}`;
-                        const isLong = message.text.length > LONG_MESSAGE_THRESHOLD;
-                        const expanded = expandedMessages[messageKey] === true;
-                        const displayText =
-                          isLong && !expanded
-                            ? `${message.text.slice(0, LONG_MESSAGE_THRESHOLD).trimEnd()}…`
-                            : message.text;
-                        return (
-                          <li
-                            key={messageKey}
-                            className="min-w-0 rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
+                  {/* Task groups */}
+                  {activeBoard.threads.length > 0 || ungroupedTasks.length > 0 ? (
+                    <section className="flex flex-col gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <LayersIcon className="size-3.5" />
+                        <span>{t("Task groups")}</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                        {activeBoard.threads.map((group) => (
+                          <div
+                            key={group.id}
+                            className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3"
                           >
-                            <div className="flex flex-wrap items-center gap-1.5 text-2xs">
-                              <span className="font-mono font-semibold text-muted-foreground tabular-nums">
-                                #{message.seq}
-                              </span>
-                              <Badge
-                                size="sm"
-                                variant={message.agent === "coordinator" ? "info" : "secondary"}
-                              >
-                                {message.agent}
-                              </Badge>
-                              {message.kind ? (
-                                <Badge size="sm" variant="outline">
-                                  {message.kind}
-                                </Badge>
-                              ) : null}
-                              {message.time ? (
-                                <span className="ms-auto tabular-nums text-muted-foreground">
-                                  {message.time}
-                                </span>
+                            <div>
+                              <h3 className="break-words text-xs font-semibold text-foreground">
+                                {group.title}
+                              </h3>
+                              {group.goal ? (
+                                <p className="mt-0.5 break-words text-2xs leading-relaxed text-muted-foreground">
+                                  {group.goal}
+                                </p>
                               ) : null}
                             </div>
-                            <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
-                              {displayText}
-                            </p>
-                            {isLong ? (
-                              <button
-                                type="button"
-                                onClick={() => toggleMessageExpanded(messageKey)}
-                                className="mt-1 inline-flex min-h-0 min-w-0 cursor-pointer items-center gap-0.5 py-1 text-2xs font-medium text-primary hover:underline"
-                              >
-                                {expanded ? (
-                                  <>
-                                    <ChevronDownIcon className="size-3" />
-                                    <span>{t("Collapse message")}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ChevronRightIcon className="size-3" />
-                                    <span>{t("Expand message")}</span>
-                                  </>
-                                )}
-                              </button>
+                            {group.tasks.length > 0 ? (
+                              <ul className="flex flex-col gap-1 border-t border-border/50 pt-2">
+                                {group.tasks.map((taskId) => {
+                                  const description = taskDescById.get(taskId);
+                                  return (
+                                    <li
+                                      key={taskId}
+                                      className="break-words text-2xs leading-snug text-foreground"
+                                    >
+                                      <span className="font-mono font-medium text-primary">
+                                        {taskId}
+                                      </span>
+                                      {description ? (
+                                        <span className="text-muted-foreground">
+                                          : {description}
+                                        </span>
+                                      ) : null}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
                             ) : null}
-                          </li>
+                          </div>
+                        ))}
+
+                        {ungroupedTasks.length > 0 ? (
+                          <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border/70 bg-card/55 p-3">
+                            <h3 className="text-xs font-semibold text-foreground">
+                              {t("Ungrouped tasks")}
+                            </h3>
+                            <ul className="flex flex-col gap-1">
+                              {ungroupedTasks.map((task) => (
+                                <li
+                                  key={task.id}
+                                  className="break-words text-2xs leading-snug text-foreground"
+                                >
+                                  <span className="font-mono font-medium text-primary">
+                                    {task.id}
+                                  </span>
+                                  {task.description ? (
+                                    <span className="text-muted-foreground">
+                                      : {task.description}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </div>
+                    </section>
+                  ) : null}
+
+                  {/* Member status wall */}
+                  <section className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <UsersIcon className="size-3.5" />
+                        <span>{t("Members wall")}</span>
+                        <Badge size="sm" variant="secondary">
+                          {visibleMembers.length}
+                        </Badge>
+                      </div>
+                      {activeBoard.counts.killedMembers > 0 &&
+                      activeBoard.counts.activeMembers > 0 ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          onClick={() => setShowKilledMembers((prev) => !prev)}
+                        >
+                          {showKilledMembers
+                            ? t("Hide killed members")
+                            : t("Show killed members ({count})", {
+                                count: activeBoard.counts.killedMembers,
+                              })}
+                        </Button>
+                      ) : null}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {visibleMembers.map((member) => {
+                        const phaseBadge = memberPhaseBadge(member);
+                        const modelLabel = shortModelLabel(member.model);
+                        return (
+                          <div
+                            key={member.name}
+                            className={cn(
+                              "flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/70 bg-card/60 px-3 py-2.5",
+                              member.killed && "opacity-70",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  aria-hidden
+                                  className={cn(
+                                    "size-2 shrink-0 rounded-full",
+                                    memberPhaseDotClass(member),
+                                  )}
+                                />
+                                <span className="truncate font-mono text-xs font-medium text-foreground">
+                                  {member.name}
+                                </span>
+                              </span>
+                              <Badge size="sm" variant={phaseBadge.variant}>
+                                {t(phaseBadge.labelKey)}
+                              </Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+                              <Badge size="sm" variant="secondary">
+                                {member.role === "coordinator"
+                                  ? t("Role coordinator")
+                                  : t("Role worker")}
+                              </Badge>
+                              {modelLabel ? (
+                                <span className="truncate font-mono">{modelLabel}</span>
+                              ) : null}
+                              <span className="ms-auto shrink-0 tabular-nums">
+                                {t("Last read #{seq}", { seq: member.lastReadSeq })}
+                              </span>
+                            </div>
+                          </div>
                         );
                       })}
-                    </ul>
-                  )}
-                </section>
+                    </div>
+                  </section>
+
+                  <Separator />
+
+                  {/* Live message stream */}
+                  <section className="flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                        <MessageSquareTextIcon className="size-3.5" />
+                        <span>{t("Live message stream")}</span>
+                        <Badge size="sm" variant="secondary">
+                          {orderedMessages.length}
+                        </Badge>
+                        {activeBoard.truncatedBoard ? (
+                          <span className="text-2xs text-muted-foreground/80">
+                            {t("Board truncated hint", { count: activeBoard.messages.length })}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex w-full items-center gap-2 sm:w-auto">
+                        <Input
+                          size="compact"
+                          type="search"
+                          value={messageFilter}
+                          onChange={(event) => setMessageFilter(event.target.value)}
+                          placeholder={t("Filter messages placeholder")}
+                          aria-label={t("Filter messages placeholder")}
+                          className="min-w-0 flex-1 sm:w-56 sm:flex-none"
+                        />
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => setNewestFirst((prev) => !prev)}
+                        >
+                          {newestFirst ? t("Newest first") : t("Oldest first")}
+                        </Button>
+                      </div>
+                    </div>
+
+                    {orderedMessages.length === 0 ? (
+                      <div className="rounded-xl border border-border/60 bg-card/40 px-4 py-8 text-center text-xs text-muted-foreground">
+                        {t("No messages yet")}
+                      </div>
+                    ) : (
+                      <ul className="flex flex-col gap-2">
+                        {orderedMessages.map((message) => {
+                          const messageKey = `${activeBoard.swarmId}:${message.seq}:${message.time}`;
+                          const isLong = message.text.length > LONG_MESSAGE_THRESHOLD;
+                          const expanded = expandedMessages[messageKey] === true;
+                          const displayText =
+                            isLong && !expanded
+                              ? `${message.text.slice(0, LONG_MESSAGE_THRESHOLD).trimEnd()}…`
+                              : message.text;
+                          return (
+                            <li
+                              key={messageKey}
+                              className="min-w-0 rounded-lg border border-border/70 bg-card/55 px-3 py-2.5"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5 text-2xs">
+                                <span className="font-mono font-semibold text-muted-foreground tabular-nums">
+                                  #{message.seq}
+                                </span>
+                                <Badge
+                                  size="sm"
+                                  variant={message.agent === "coordinator" ? "info" : "secondary"}
+                                >
+                                  {message.agent}
+                                </Badge>
+                                {message.kind ? (
+                                  <Badge size="sm" variant="outline">
+                                    {message.kind}
+                                  </Badge>
+                                ) : null}
+                                {message.time ? (
+                                  <span className="ms-auto tabular-nums text-muted-foreground">
+                                    {message.time}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
+                                {displayText}
+                              </p>
+                              {isLong ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleMessageExpanded(messageKey)}
+                                  className="mt-1 inline-flex min-h-0 min-w-0 cursor-pointer items-center gap-0.5 py-1 text-2xs font-medium text-primary hover:underline"
+                                >
+                                  {expanded ? (
+                                    <>
+                                      <ChevronDownIcon className="size-3" />
+                                      <span>{t("Collapse message")}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronRightIcon className="size-3" />
+                                      <span>{t("Expand message")}</span>
+                                    </>
+                                  )}
+                                </button>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                </div>
               </div>
-            </div>
-          ) : null}
+            )}
+          </div>
         </div>
       )}
     </div>

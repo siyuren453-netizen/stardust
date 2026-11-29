@@ -281,6 +281,56 @@ async function pickTransferDocumentsAsync(): Promise<{
   return { assets, error };
 }
 
+async function takeTransferPhotoAsync(): Promise<{
+  readonly assets: ReadonlyArray<PickedUploadEntry>;
+  readonly error: string | null;
+}> {
+  const endHandoff = beginForegroundHandoff();
+  let assets: ReadonlyArray<PickedUploadEntry> = [];
+  let error: string | null = null;
+  try {
+    const imagePicker = await import("expo-image-picker");
+    const existing =
+      typeof imagePicker.getCameraPermissionsAsync === "function"
+        ? await imagePicker.getCameraPermissionsAsync()
+        : null;
+    if (!existing?.granted) {
+      const requested =
+        typeof imagePicker.requestCameraPermissionsAsync === "function"
+          ? await imagePicker.requestCameraPermissionsAsync()
+          : { granted: true };
+      if (!requested.granted) {
+        return { assets: [], error: "相机权限已被拒绝，请在系统设置中允许访问相机。" };
+      }
+    }
+    const picked = await imagePicker.launchCameraAsync({
+      mediaTypes: ["images"],
+      quality: 1,
+    });
+    if (!picked.canceled) {
+      assets = picked.assets.map((asset, index) => {
+        const name =
+          asset.fileName && asset.fileName.trim().length > 0
+            ? asset.fileName.trim()
+            : inferImagePickerFileName(asset.uri, "jpg", index);
+        const mimeType =
+          asset.mimeType && asset.mimeType.trim().length > 0 ? asset.mimeType : "image/jpeg";
+        return {
+          uri: asset.uri,
+          name,
+          mimeType,
+          sizeBytes: asset.fileSize ?? null,
+        };
+      });
+    }
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : "打开相机失败，请检查相机访问权限。";
+  } finally {
+    endHandoff();
+  }
+  return { assets, error };
+}
+
 async function pickTransferMediaAsync(): Promise<{
   readonly assets: ReadonlyArray<PickedUploadEntry>;
   readonly error: string | null;
@@ -1519,6 +1569,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     }
   };
 
+  const handleTakePhoto = async () => {
+    if (!isConnected || transferBusy) return;
+    Keyboard.dismiss();
+    void Haptics.selectionAsync();
+    const { assets, error } = await takeTransferPhotoAsync();
+    if (error) {
+      setFeedback({ tone: "danger", message: error });
+      return;
+    }
+    if (assets.length > 0) {
+      await uploadBatch(assets);
+    }
+  };
+
   const handlePasteText = async () => {
     if (!isConnected || sendingText) return;
     const clipboard = await readClipboardTextSafely();
@@ -2364,42 +2428,33 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                     </AppText>
                   </View>
 
-                  <View className="flex-row gap-2.5">
+                  <View className="flex-row gap-2">
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="选择任意文件上传"
+                      accessibilityLabel="直接拍照上传"
                       disabled={transferBusy}
-                      onPress={() => void handlePickDocuments()}
+                      onPress={() => void handleTakePhoto()}
                       className={cn(
-                        "flex-1 flex-row items-center gap-2.5 rounded-xl border border-border-subtle px-3 py-3 active:opacity-75",
+                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
                         !isRainyWindow && "bg-subtle",
                         transferBusy && "opacity-55",
                       )}
                       style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
                     >
-                      <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary">
+                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
                         <SymbolView
-                          name="folder"
-                          size={18}
+                          name="camera"
+                          size={16}
                           tintColorClassName="accent-primary-foreground"
                         />
                       </View>
-                      <View className="min-w-0 flex-1">
-                        <AppText
-                          textRole="footnote"
-                          numberOfLines={1}
-                          className="font-t3-semibold text-foreground"
-                        >
-                          选文件
-                        </AppText>
-                        <AppText
-                          textRole="micro"
-                          numberOfLines={1}
-                          className="text-foreground-muted"
-                        >
-                          文档 / 压缩包等
-                        </AppText>
-                      </View>
+                      <AppText
+                        textRole="footnote"
+                        numberOfLines={1}
+                        className="font-t3-semibold text-foreground"
+                      >
+                        直接拍照
+                      </AppText>
                     </Pressable>
 
                     <Pressable
@@ -2408,35 +2463,54 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                       disabled={transferBusy}
                       onPress={() => void handlePickMedia()}
                       className={cn(
-                        "flex-1 flex-row items-center gap-2.5 rounded-xl border border-border-subtle px-3 py-3 active:opacity-75",
+                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
                         !isRainyWindow && "bg-subtle",
                         transferBusy && "opacity-55",
                       )}
                       style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
                     >
-                      <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary">
+                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
                         <SymbolView
                           name="photo"
-                          size={18}
+                          size={16}
                           tintColorClassName="accent-primary-foreground"
                         />
                       </View>
-                      <View className="min-w-0 flex-1">
-                        <AppText
-                          textRole="footnote"
-                          numberOfLines={1}
-                          className="font-t3-semibold text-foreground"
-                        >
-                          选相册
-                        </AppText>
-                        <AppText
-                          textRole="micro"
-                          numberOfLines={1}
-                          className="text-foreground-muted"
-                        >
-                          照片与原画视频
-                        </AppText>
+                      <AppText
+                        textRole="footnote"
+                        numberOfLines={1}
+                        className="font-t3-semibold text-foreground"
+                      >
+                        选相册
+                      </AppText>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="选择任意文件上传"
+                      disabled={transferBusy}
+                      onPress={() => void handlePickDocuments()}
+                      className={cn(
+                        "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
+                        !isRainyWindow && "bg-subtle",
+                        transferBusy && "opacity-55",
+                      )}
+                      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                    >
+                      <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
+                        <SymbolView
+                          name="folder"
+                          size={16}
+                          tintColorClassName="accent-primary-foreground"
+                        />
                       </View>
+                      <AppText
+                        textRole="footnote"
+                        numberOfLines={1}
+                        className="font-t3-semibold text-foreground"
+                      >
+                        选文件
+                      </AppText>
                     </Pressable>
                   </View>
 

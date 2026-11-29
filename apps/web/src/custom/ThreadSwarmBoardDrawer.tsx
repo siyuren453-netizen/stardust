@@ -9,6 +9,7 @@ import { cn } from "../lib/utils";
 import {
   SwarmBoardView,
   fetchSwarmBoards,
+  resolveSwarmBoardStatus,
   type SwarmBoardSummaryData,
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
@@ -70,19 +71,21 @@ function boardMatchesThreadIds(board: SwarmBoardSummaryData, idSet: ReadonlySet<
 export function resolveThreadSwarmBoard(
   boards: readonly SwarmBoardSummaryData[],
   candidateIds: readonly (string | null | undefined)[],
+  nowMs?: number,
 ): ThreadSwarmMatch | null {
-  if (boards.length === 0) return null;
+  const activeBoards = boards.filter((board) => resolveSwarmBoardStatus(board, nowMs) === "active");
+  if (activeBoards.length === 0) return null;
 
   const idSet = normalizeCandidateIds(candidateIds);
   if (idSet.size > 0) {
-    const directMatches = boards.filter((board) => boardMatchesThreadIds(board, idSet));
+    const directMatches = activeBoards.filter((board) => boardMatchesThreadIds(board, idSet));
     if (directMatches.length > 0) {
       const sorted = directMatches.toSorted(compareSwarmBoardPriority);
       return { board: sorted[0]!, matchKind: "thread" };
     }
   }
 
-  const activeRunning = boards.filter((board) => board.counts.runningMembers > 0);
+  const activeRunning = activeBoards.filter((board) => board.counts.runningMembers > 0);
   if (activeRunning.length > 0) {
     const sorted = activeRunning.toSorted(compareSwarmBoardPriority);
     return { board: sorted[0]!, matchKind: "active" };
@@ -95,6 +98,7 @@ function requestThreadSwarmBoards(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly limit: number;
   readonly boardTail: number;
+  readonly activeOnly: boolean;
   readonly abortRef: { current: AbortController | null };
   readonly inFlightRef: { current: boolean };
   readonly lastFetchedAtRef: { current: number | null };
@@ -115,6 +119,7 @@ function requestThreadSwarmBoards(input: {
     environmentId: input.environmentId,
     limit: input.limit,
     boardTail: input.boardTail,
+    activeOnly: input.activeOnly,
     signal: controller.signal,
   })
     .then((result) => {
@@ -180,6 +185,7 @@ export function ThreadSwarmBoardDrawer({
         environmentId,
         limit,
         boardTail,
+        activeOnly: !open,
         abortRef,
         inFlightRef,
         lastFetchedAtRef,
@@ -233,6 +239,7 @@ export function ThreadSwarmBoardDrawer({
       environmentId,
       limit: OPEN_POLL_LIMIT,
       boardTail: OPEN_POLL_BOARD_TAIL,
+      activeOnly: false,
       abortRef,
       inFlightRef,
       lastFetchedAtRef,
@@ -245,7 +252,7 @@ export function ThreadSwarmBoardDrawer({
   };
 
   const boards = payload?.boards ?? [];
-  const matched = resolveThreadSwarmBoard(boards, candidateIds);
+  const matched = resolveThreadSwarmBoard(boards, candidateIds, nowMs);
 
   if (matched === null && !open) {
     return null;

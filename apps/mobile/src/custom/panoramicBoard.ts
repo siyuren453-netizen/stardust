@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board logic intentionally uses concise Chinese status and relative-time labels */
 import {
   threadRuntimeIsActive,
   type EnvironmentProject,
@@ -578,7 +579,11 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
 
 export const SWARM_BOARDS_API_PATH = "/api/custom/swarm-boards";
 
+export type BoardSwarmStatus = "active" | "completed";
 export type BoardSwarmMemberState = "running" | "waiting" | "stopped" | "killed";
+
+const SWARM_IDLE_TIMEOUT_MS = 30 * 60_000;
+const SWARM_COORDINATOR_ONLY_TIMEOUT_MS = 15 * 60_000;
 
 export interface BoardSwarmMember {
   readonly name: string;
@@ -603,6 +608,7 @@ export interface BoardSwarmSummary {
   readonly swarmId: string;
   readonly conversationId: string;
   readonly title: string;
+  readonly status: BoardSwarmStatus;
   readonly updatedAt: string;
   readonly updatedAtMs: number;
   readonly goalTitle: string | null;
@@ -614,7 +620,17 @@ export interface BoardSwarmSummary {
   readonly waitingMembers: number;
   readonly activeMembers: number;
   readonly totalMembers: number;
+  readonly totalWorkers: number;
+  readonly activeWorkers: number;
+  readonly runningWorkers: number;
+  readonly killedMembers: number;
+  readonly stoppedMembers: number;
   readonly messageCount: number;
+}
+
+export interface PartitionedSwarmBoards {
+  readonly active: readonly BoardSwarmSummary[];
+  readonly completed: readonly BoardSwarmSummary[];
 }
 
 export function classifySwarmMemberState(input: {
@@ -634,6 +650,63 @@ export function classifySwarmMemberState(input: {
   return { state: "stopped", label: "已停止" };
 }
 
+export function deriveSwarmBoardStatus(input: {
+  readonly rawStatus?: unknown;
+  readonly members: readonly Pick<BoardSwarmMember, "role" | "state" | "killed">[];
+  readonly runningMembers: number;
+  readonly totalWorkers: number;
+  readonly activeWorkers: number;
+  readonly updatedAtMs: number;
+  readonly nowMs: number;
+}): BoardSwarmStatus {
+  if (input.rawStatus === "active" || input.rawStatus === "completed") {
+    return input.rawStatus;
+  }
+  if (input.totalWorkers > 0 && input.activeWorkers === 0) {
+    return "completed";
+  }
+  if (
+    input.members.length > 0 &&
+    input.members.every((member) => member.killed || member.state === "stopped")
+  ) {
+    return "completed";
+  }
+  if (input.runningMembers === 0 && input.updatedAtMs > 0) {
+    const idleMs = input.nowMs - input.updatedAtMs;
+    const threshold =
+      input.totalWorkers === 0 ? SWARM_COORDINATOR_ONLY_TIMEOUT_MS : SWARM_IDLE_TIMEOUT_MS;
+    if (idleMs > threshold) {
+      return "completed";
+    }
+  }
+  return "active";
+}
+
+export function partitionSwarmBoards(boards: readonly BoardSwarmSummary[]): PartitionedSwarmBoards {
+  const active: BoardSwarmSummary[] = [];
+  const completed: BoardSwarmSummary[] = [];
+  for (const board of boards) {
+    if (board.status === "active") {
+      active.push(board);
+    } else {
+      completed.push(board);
+    }
+  }
+  return { active, completed };
+}
+
+export function formatSwarmMemberSummary(swarm: BoardSwarmSummary): string {
+  const parts: string[] = [];
+  if (swarm.runningMembers > 0) parts.push(`运行中 ${swarm.runningMembers}`);
+  if (swarm.waitingMembers > 0) parts.push(`待命 ${swarm.waitingMembers}`);
+  const finishedCount = swarm.killedMembers + swarm.stoppedMembers;
+  if (finishedCount > 0) parts.push(`已结束 ${finishedCount}`);
+  if (parts.length === 0) {
+    return swarm.totalMembers > 0 ? `共 ${swarm.totalMembers} 人` : "暂无成员";
+  }
+  return parts.join(" · ");
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -650,7 +723,16 @@ function nonNegativeInt(value: unknown, fallback = 0): number {
     : fallback;
 }
 
-export function parseSwarmBoardsResponse(payload: unknown): readonly BoardSwarmSummary[] {
+function optionalNonNegativeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : null;
+}
+
+export function parseSwarmBoardsResponse(
+  payload: unknown,
+  nowMs = Date.now(),
+): readonly BoardSwarmSummary[] {
   if (!isPlainRecord(payload) || !Array.isArray(payload.boards)) {
     return [];
   }
@@ -683,15 +765,18 @@ export function parseSwarmBoardsResponse(payload: unknown): readonly BoardSwarmS
       });
     }
 
-    const sortedMembers = [...members].sort((left, right) => {
-      const rank = (state: BoardSwarmMemberState) =>
-        state === "running" ? 0 : state === "waiting" ? 1 : state === "stopped" ? 2 : 3;
-      const diff = rank(left.state) - rank(right.state);
-      if (diff !== 0) return diff;
-      if (left.role === "coordinator" && right.role !== "coordinator") return -1;
-      if (right.role === "coordinator" && left.role !== "coordinator") return 1;
-      return left.name.localeCompare(right.name);
-    });
+    const sortMembers = (list: readonly BoardSwarmMember[]) =>
+      [...list].sort((left, right) => {
+        const rank = (state: BoardSwarmMemberState) =>
+          state === "running" ? 0 : state === "waiting" ? 1 : state === "stopped" ? 2 : 3;
+        const diff = rank(left.state) - rank(right.state);
+        if (diff !== 0) return diff;
+        if (left.role === "coordinator" && right.role !== "coordinator") return -1;
+        if (right.role === "coordinator" && left.role !== "coordinator") return 1;
+        return left.name.localeCompare(right.name);
+      });
+
+    const initialSortedMembers = sortMembers(members);
 
     const rawMessages = Array.isArray(rawBoard.messages) ? rawBoard.messages : [];
     const messages: BoardSwarmMessage[] = [];
@@ -711,26 +796,70 @@ export function parseSwarmBoardsResponse(payload: unknown): readonly BoardSwarmS
     const latestMessage = recentMessages[0] ?? null;
 
     const rawCounts = isPlainRecord(rawBoard.counts) ? rawBoard.counts : null;
-    const runningMembers = rawCounts
-      ? nonNegativeInt(rawCounts.runningMembers)
-      : sortedMembers.filter((member) => member.state === "running").length;
-    const waitingMembers = rawCounts
-      ? nonNegativeInt(rawCounts.waitingMembers)
-      : sortedMembers.filter((member) => member.state === "waiting").length;
-    const activeMembers = rawCounts
-      ? nonNegativeInt(rawCounts.activeMembers)
-      : sortedMembers.filter((member) => !member.killed).length;
-    const totalMembers = rawCounts ? nonNegativeInt(rawCounts.totalMembers) : sortedMembers.length;
-    const messageCount = rawCounts ? nonNegativeInt(rawCounts.messageCount) : messages.length;
+    const workers = initialSortedMembers.filter((member) => member.role !== "coordinator");
+    const totalWorkers = optionalNonNegativeInt(rawCounts?.totalWorkers) ?? workers.length;
+    const activeWorkers =
+      optionalNonNegativeInt(rawCounts?.activeWorkers) ??
+      workers.filter((member) => !member.killed).length;
+    const runningWorkers =
+      optionalNonNegativeInt(rawCounts?.runningWorkers) ??
+      workers.filter((member) => member.state === "running").length;
+
+    const rawRunningMembers =
+      optionalNonNegativeInt(rawCounts?.runningMembers) ??
+      initialSortedMembers.filter((member) => member.state === "running").length;
+    const rawWaitingMembers =
+      optionalNonNegativeInt(rawCounts?.waitingMembers) ??
+      initialSortedMembers.filter((member) => member.state === "waiting").length;
+    const rawActiveMembers =
+      optionalNonNegativeInt(rawCounts?.activeMembers) ??
+      initialSortedMembers.filter((member) => !member.killed).length;
+    const totalMembers =
+      optionalNonNegativeInt(rawCounts?.totalMembers) ?? initialSortedMembers.length;
+    const messageCount = optionalNonNegativeInt(rawCounts?.messageCount) ?? messages.length;
 
     const rawGoal = isPlainRecord(rawBoard.goal) ? rawBoard.goal : null;
     const updatedAt = nonEmptyString(rawBoard.updatedAt) ?? "";
+    const updatedAtMs = parseTimestampMs(updatedAt);
+    const status = deriveSwarmBoardStatus({
+      rawStatus: rawBoard.status,
+      members: initialSortedMembers,
+      runningMembers: rawRunningMembers,
+      totalWorkers,
+      activeWorkers,
+      updatedAtMs,
+      nowMs,
+    });
+
+    // Legacy payloads leave the coordinator unkilled after all workers finish; normalize so completed boards never claim active members.
+    const normalizeResidualCoordinator =
+      status === "completed" && totalWorkers > 0 && activeWorkers === 0;
+    const sortedMembers = normalizeResidualCoordinator
+      ? sortMembers(
+          initialSortedMembers.map((member) =>
+            member.role === "coordinator" && !member.killed
+              ? { ...member, state: "killed" as const, stateLabel: "已结束", killed: true }
+              : member,
+          ),
+        )
+      : initialSortedMembers;
+
+    const runningMembers = normalizeResidualCoordinator ? 0 : rawRunningMembers;
+    const waitingMembers = normalizeResidualCoordinator ? 0 : rawWaitingMembers;
+    const activeMembers = normalizeResidualCoordinator ? 0 : rawActiveMembers;
+    const killedMembers = normalizeResidualCoordinator
+      ? sortedMembers.filter((member) => member.state === "killed").length
+      : (optionalNonNegativeInt(rawCounts?.killedMembers) ??
+        sortedMembers.filter((member) => member.state === "killed").length);
+    const stoppedMembers = sortedMembers.filter((member) => member.state === "stopped").length;
+
     parsed.push({
       swarmId,
       conversationId,
       title: nonEmptyString(rawBoard.title) ?? "协作团队",
+      status,
       updatedAt,
-      updatedAtMs: parseTimestampMs(updatedAt),
+      updatedAtMs,
       goalTitle: rawGoal ? nonEmptyString(rawGoal.title) : null,
       goalLine: rawGoal ? nonEmptyString(rawGoal.line) : null,
       members: sortedMembers,
@@ -740,11 +869,19 @@ export function parseSwarmBoardsResponse(payload: unknown): readonly BoardSwarmS
       waitingMembers,
       activeMembers,
       totalMembers,
+      totalWorkers,
+      activeWorkers,
+      runningWorkers,
+      killedMembers,
+      stoppedMembers,
       messageCount,
     });
   }
 
   return [...parsed].sort((left, right) => {
+    const leftActive = left.status === "active" ? 1 : 0;
+    const rightActive = right.status === "active" ? 1 : 0;
+    if (rightActive !== leftActive) return rightActive - leftActive;
     const leftRunning = left.runningMembers > 0 ? 1 : 0;
     const rightRunning = right.runningMembers > 0 ? 1 : 0;
     if (rightRunning !== leftRunning) return rightRunning - leftRunning;
@@ -759,6 +896,7 @@ export async function fetchSwarmBoardsSnapshot(input: {
   readonly boardTail?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly nowMs?: number | undefined;
 }): Promise<
   | { readonly ok: true; readonly boards: readonly BoardSwarmSummary[] }
   | { readonly ok: false; readonly error: string }
@@ -782,7 +920,7 @@ export async function fetchSwarmBoardsSnapshot(input: {
       return { ok: false, error: `读取协作动态失败（HTTP ${response.status}）` };
     }
     const payload = (await response.json().catch(() => null)) as unknown;
-    return { ok: true, boards: parseSwarmBoardsResponse(payload) };
+    return { ok: true, boards: parseSwarmBoardsResponse(payload, input.nowMs ?? Date.now()) };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       return { ok: false, error: "请求已取消" };

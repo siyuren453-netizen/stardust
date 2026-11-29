@@ -74,11 +74,13 @@ export function WorkbenchInbox({
   projects,
   activeKey,
   navigate,
+  collapsibleActiveWork = false,
 }: {
   threads: readonly SidebarThreadSummary[];
   projects: readonly SidebarProjectSnapshot[];
   activeKey: string | null;
   navigate: (ref: ScopedThreadRef) => void;
+  collapsibleActiveWork?: boolean;
 }) {
   const boardTasks = useTaskBoard((s) => (s.error ? null : s.data));
   const hidden = useResumeCardStore((state) => state.hidden);
@@ -501,6 +503,7 @@ export function WorkbenchInbox({
         activeKey={activeKey}
         navigate={navigate}
         incomplete={incomplete}
+        collapsible={collapsibleActiveWork}
       />
       <SidebarMenu>
         {/* Nothing counted and nothing listed: the row folds out of the way. */}

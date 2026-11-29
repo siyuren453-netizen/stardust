@@ -3986,47 +3986,6 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
-  const panelToggleControlProps = {
-    terminalAvailable: !splitPane && activeProject !== null,
-    terminalOpen: terminalUiState.terminalOpen,
-    terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
-    threadPanelOpen,
-    threadPanelPresentation,
-    threadPanelPopoverHandle,
-    threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    rightPanelAvailable: activeProject !== null,
-    rightPanelOpen,
-    rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
-    onToggleTerminal: toggleTerminalVisibilityStable,
-    onToggleThreadPanel: toggleThreadPanelStable,
-    onToggleRightPanel: toggleRightPanelStable,
-  } satisfies PanelLayoutControlsProps;
-  const panelToggleControls = (
-    <PanelLayoutControls
-      {...panelToggleControlProps}
-      showThreadPanelControl={!splitPane && !inlineRightPanelOwnsTitleBar}
-      showTerminalControl={!isMobile || terminalUiState.terminalOpen}
-      showRightPanelControl={!isMobile || rightPanelOpen}
-      showSplitWorkbenchControl={!splitPane && !isMobile}
-    />
-  );
-  const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
-  const panelLayoutControls = (
-    <WorkspaceTitlebarControls
-      showMaximizeControl={!shouldUsePlanSidebarSheet}
-      rightPanelOpen={rightPanelOpen}
-      animationsActive={panelAnimationsActive}
-      maximized={rightPanelMaximized}
-      onToggleMaximized={toggleRightPanelMaximizedStable}
-    >
-      {panelToggleControls}
-    </WorkspaceTitlebarControls>
-  );
-  const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
-    setDragActive: setIsWorkspaceFileDragActive,
-    addFiles: addDroppedFilesToComposer,
-    addFolders: addDroppedFoldersToComposer,
-  });
   const swarmCandidateIds: (string | null | undefined)[] = [
     activeThread.id,
     activeThreadShell?.lineage?.rootThreadId,
@@ -4047,6 +4006,51 @@ export default function ChatView(props: ChatViewProps) {
       candidateIds={swarmCandidateIds}
     />
   );
+
+  const panelToggleControlProps = {
+    terminalAvailable: !splitPane && activeProject !== null,
+    terminalOpen: terminalUiState.terminalOpen,
+    terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
+    threadPanelOpen,
+    threadPanelPresentation,
+    threadPanelPopoverHandle,
+    threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
+    rightPanelAvailable: activeProject !== null,
+    rightPanelOpen,
+    rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+    onToggleTerminal: toggleTerminalVisibilityStable,
+    onToggleThreadPanel: toggleThreadPanelStable,
+    onToggleRightPanel: toggleRightPanelStable,
+  } satisfies PanelLayoutControlsProps;
+  const panelToggleControls = (
+    <PanelLayoutControls
+      {...panelToggleControlProps}
+      showThreadPanelControl={!splitPane && (!inlineRightPanelOwnsTitleBar || splitManagedHeader)}
+      showTerminalControl={!isMobile || terminalUiState.terminalOpen}
+      showRightPanelControl={!isMobile || rightPanelOpen}
+      showSplitWorkbenchControl={!splitPane && !isMobile}
+    />
+  );
+  const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const panelLayoutControls = (
+    <WorkspaceTitlebarControls
+      showMaximizeControl={!shouldUsePlanSidebarSheet}
+      rightPanelOpen={rightPanelOpen}
+      animationsActive={panelAnimationsActive}
+      maximized={rightPanelMaximized}
+      onToggleMaximized={toggleRightPanelMaximizedStable}
+    >
+      <div className="flex h-full items-center gap-1.5">
+        {splitManagedHeader ? swarmBoardControl : null}
+        {panelToggleControls}
+      </div>
+    </WorkspaceTitlebarControls>
+  );
+  const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
+    setDragActive: setIsWorkspaceFileDragActive,
+    addFiles: addDroppedFilesToComposer,
+    addFolders: addDroppedFoldersToComposer,
+  });
 
   const content = (
     <div
@@ -4082,7 +4086,15 @@ export default function ChatView(props: ChatViewProps) {
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {assistantConversation?.header}
-        {embedded || assistantConversation || splitManagedHeader ? null : (
+        {embedded || assistantConversation ? null : splitManagedHeader ? (
+          <div
+            ref={(node) => {
+              threadPanelPopoverAnchorRef.current = node;
+            }}
+            aria-hidden
+            className="pointer-events-none h-0 w-full shrink-0"
+          />
+        ) : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -4682,7 +4694,11 @@ export default function ChatView(props: ChatViewProps) {
                               threadId={threadId}
                               itemCount={activeThreadShell.itemCount}
                               disconnected={Boolean(activeEnvironmentUnavailable)}
-                              hasComposerContextRing={Boolean(activeWorkspaceRoot)}
+                              hasComposerContextRing={Boolean(
+                                activeWorkspaceRoot &&
+                                settings.longConversationReminderEnabled &&
+                                activeThread.lineage.relationshipToParent !== "subagent",
+                              )}
                             />
                           </div>
                         ) : null}

@@ -83,7 +83,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
     positionStatsDockPill(dockPillRef.current, target ?? null);
   }, [open]);
 
-  if (stats.runCount === 0 && !stats.usageReported) return null;
+  if (stats.runCount === 0 && (hasComposerContextRing || !stats.usageReported)) return null;
 
   const notRecorded = uiText("Not recorded");
   const notReported = uiText("Not reported");
@@ -98,9 +98,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
     hintText(count === 1 ? "{count} step" : "{count} steps", { count });
   const total = (stats.inputTokens ?? 0) + (stats.outputTokens ?? 0);
   const totalText =
-    stats.inputTokens === null && stats.outputTokens === null
-      ? null
-      : formatTokenCount(total);
+    stats.inputTokens === null && stats.outputTokens === null ? null : formatTokenCount(total);
   const cacheHitPercent = stats.cacheHitRate === null ? null : Math.round(stats.cacheHitRate * 100);
   const busyMs = stats.modelMs + stats.toolMs;
   const modelShare = stats.timedTurns && busyMs > 0 ? stats.modelMs / busyMs : null;
@@ -126,9 +124,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
       ? rounds
       : [currentRound, activeStatusLabel, elapsedLabel].filter(Boolean).join(" · ");
   const narrowLeftSummary =
-    current === null
-      ? rounds
-      : [currentRound, activeStatusLabel].filter(Boolean).join(" · ");
+    current === null ? rounds : [currentRound, activeStatusLabel].filter(Boolean).join(" · ");
 
   const sessionTooltip =
     current === null
@@ -253,7 +249,7 @@ export const SessionStatsBar = memo(function SessionStatsBar({
           </PopoverPopup>
         </Popover>
 
-        {stats.usageReported ? (
+        {!hasComposerContextRing && stats.usageReported ? (
           <>
             <span aria-hidden="true" data-v9-stats-sep />
             <ContextLiquidCapsule
@@ -263,10 +259,9 @@ export const SessionStatsBar = memo(function SessionStatsBar({
               open={open === "liquid"}
               onOpenChange={(next) => setOpen(next ? "liquid" : null)}
               onTriggerHover={moveDockPill}
-              softenPercent={hasComposerContextRing}
             />
           </>
-        ) : current !== null ? (
+        ) : !hasComposerContextRing && current !== null ? (
           <>
             <span aria-hidden="true" data-v9-stats-sep />
             <span className="px-2 text-xs text-muted-foreground">

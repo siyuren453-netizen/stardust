@@ -120,11 +120,13 @@ async function getSwarmBoards(input: {
   readonly appDataRoots?: ReadonlyArray<string>;
   readonly cacheTtlMs?: number;
   readonly query?: string;
+  readonly nowMs?: number;
 }) {
   let routeLayer = createSwarmBoardRouteLayer({
     scanRoots: input.scanRoots,
     appDataRoots: input.appDataRoots ?? [],
     cacheTtlMs: input.cacheTtlMs ?? 0,
+    nowMs: input.nowMs,
   }).pipe(Layer.provideMerge(makeAuthLayer(input.auth)));
   if (input.stateDir !== undefined) {
     routeLayer = routeLayer.pipe(Layer.provideMerge(makeServerConfigLayer(input.stateDir)));
@@ -159,16 +161,17 @@ describe("GET /api/custom/swarm-boards", () => {
 
   it("scans and parses swarm.json, plan.json, members.json, and board.jsonl ordered by latest activity", async () => {
     const stateDir = await makeTempDir("swarm-parse-");
+    const nowMs = Date.parse("2026-11-29T12:00:00.000Z");
 
     await writeSwarmFixture({
       stateDir,
       brainId: "brain-older",
-      mtimeMs: Date.parse("2026-11-27T08:00:00.000Z"),
+      mtimeMs: nowMs - 2 * 60 * 60 * 1000,
       swarmJson: JSON.stringify({
         version: 1,
         backend: "local",
         swarm_id: "swarm-older",
-        created_at: "2026-11-27T07:00:00Z",
+        created_at: "2026-11-29T09:00:00Z",
       }),
       membersJson: JSON.stringify({
         title: "旧协作任务",
@@ -190,12 +193,12 @@ describe("GET /api/custom/swarm-boards", () => {
     await writeSwarmFixture({
       stateDir,
       brainId: "brain-newer",
-      mtimeMs: Date.parse("2026-11-27T12:30:00.000Z"),
+      mtimeMs: nowMs - 5 * 60 * 1000,
       swarmJson: JSON.stringify({
         version: 1,
         backend: "local",
         swarm_id: "swarm-newer",
-        created_at: "2026-11-27T09:36:48Z",
+        created_at: "2026-11-29T11:50:00Z",
       }),
       planJson: JSON.stringify({
         goal: {
@@ -276,6 +279,7 @@ describe("GET /api/custom/swarm-boards", () => {
       auth: "read",
       scanRoots: [stateDir],
       query: "limit=10&boardTail=2",
+      nowMs,
     });
 
     expect(response.status).toBe(200);
@@ -287,6 +291,10 @@ describe("GET /api/custom/swarm-boards", () => {
     ]);
 
     const newest = body.boards[0]!;
+    const older = body.boards[1]!;
+    expect(newest.status).toBe("active");
+    expect(older.status).toBe("completed");
+    expect(older.counts.activeMembers).toBe(0);
     expect(newest.title).toBe("第三期协作");
     expect(newest.goal).toEqual({
       title: "微光第三期并行开发",
@@ -305,6 +313,9 @@ describe("GET /api/custom/swarm-boards", () => {
       runningMembers: 2,
       waitingMembers: 0,
       killedMembers: 1,
+      totalWorkers: 2,
+      activeWorkers: 1,
+      runningWorkers: 1,
       messageCount: 3,
       lastSeq: 10,
     });
@@ -501,7 +512,7 @@ describe("GET /api/custom/swarm-boards", () => {
   it("enforces the 512KB total response byte budget across large boards while keeping newest boards and messages intact", async () => {
     const stateDir = await makeTempDir("swarm-budget-");
     const cjkPayload = "中".repeat(1900); // ~5.7KB UTF-8 per message
-    const baseTimeMs = Date.parse("2026-11-27T12:00:00.000Z");
+    const baseTimeMs = Date.parse("2026-11-29T12:00:00.000Z");
 
     // 4 boards × 60 messages × ~5.7KB ≈ 1.37MB total (well above 512KB budget)
     for (let boardIndex = 1; boardIndex <= 4; boardIndex += 1) {
@@ -529,6 +540,7 @@ describe("GET /api/custom/swarm-boards", () => {
       auth: "read",
       scanRoots: [stateDir],
       query: "limit=20&boardTail=60",
+      nowMs: baseTimeMs,
     });
     expect(response.status).toBe(200);
     const body = response.json as unknown as SwarmBoardsResponse;
@@ -762,5 +774,240 @@ describe("GET /api/custom/swarm-boards", () => {
     expect(byName.get("worker-hunting")?.phase).toBe("WAITING");
     expect(board.counts.runningMembers).toBe(2);
     expect(board.counts.waitingMembers).toBe(2);
+    expect(board.counts.totalWorkers).toBe(3);
+    expect(board.counts.activeWorkers).toBe(3);
+    expect(board.counts.runningWorkers).toBe(1);
+    expect(board.status).toBe("active");
+  });
+
+  it("marks all-workers-killed swarms as completed and normalizes residual unkilled coordinator", async () => {
+    const stateDir = await makeTempDir("swarm-zombie-coord-");
+    const nowMs = Date.parse("2026-11-29T12:00:00.000Z");
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-zombie",
+      mtimeMs: nowMs - 2 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-zombie", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "已结束但残留 coordinator 的团队",
+        members: {
+          coordinator: {
+            role: "coordinator",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            killed: false,
+            last_read_seq: 20,
+          },
+          "worker-1": {
+            role: "worker",
+            phase: "KILLED",
+            killed: true,
+            last_read_seq: 18,
+          },
+          "worker-2": {
+            role: "worker",
+            phase: "KILLED",
+            killed: true,
+            last_read_seq: 20,
+          },
+        },
+      }),
+    });
+
+    const result = await scanSwarmBoards([stateDir], { nowMs });
+    expect(result.boards).toHaveLength(1);
+    const board = result.boards[0]!;
+    expect(board.status).toBe("completed");
+    expect(board.counts).toMatchObject({
+      totalMembers: 3,
+      activeMembers: 0,
+      runningMembers: 0,
+      waitingMembers: 0,
+      killedMembers: 3,
+      totalWorkers: 2,
+      activeWorkers: 0,
+      runningWorkers: 0,
+    });
+    const coordinator = board.members.find((member) => member.name === "coordinator");
+    expect(coordinator?.killed).toBe(true);
+    expect(coordinator?.phase).toBe("KILLED");
+  });
+
+  it("marks idle swarms completed after 30m without running members or 15m coordinator-only, while keeping live swarms active", async () => {
+    const stateDir = await makeTempDir("swarm-timeouts-");
+    const nowMs = Date.parse("2026-11-29T12:00:00.000Z");
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-running",
+      mtimeMs: nowMs - 45 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-running", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "真正在跑的团队",
+        members: {
+          coordinator: {
+            role: "coordinator",
+            phase: "RUNNING",
+            wake_mode: "mentions",
+            killed: false,
+          },
+          "worker-live": {
+            role: "worker",
+            phase: "RUNNING",
+            wake_mode: "working",
+            killed: false,
+          },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-waiting-fresh",
+      mtimeMs: nowMs - 20 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-waiting-fresh", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "短暂等待中的团队",
+        members: {
+          coordinator: { role: "coordinator", phase: "WAITING", killed: false },
+          "worker-wait": { role: "worker", phase: "WAITING", killed: false },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-waiting-stale",
+      mtimeMs: nowMs - 31 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-waiting-stale", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "超 30 分钟静默的团队",
+        members: {
+          coordinator: { role: "coordinator", phase: "WAITING", killed: false },
+          "worker-wait": { role: "worker", phase: "WAITING", killed: false },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-coord-fresh",
+      mtimeMs: nowMs - 10 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-coord-fresh", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "刚启动仅 coordinator",
+        members: {
+          coordinator: { role: "coordinator", phase: "WAITING", killed: false },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-coord-stale",
+      mtimeMs: nowMs - 16 * 60 * 1000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-coord-stale", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "超 15 分钟仅 coordinator",
+        members: {
+          coordinator: { role: "coordinator", phase: "RUNNING", killed: false },
+        },
+      }),
+    });
+
+    const result = await scanSwarmBoards([stateDir], { nowMs });
+    const statusById = new Map(result.boards.map((board) => [board.swarmId, board.status]));
+    expect(statusById.get("swarm-running")).toBe("active");
+    expect(statusById.get("swarm-waiting-fresh")).toBe("active");
+    expect(statusById.get("swarm-coord-fresh")).toBe("active");
+    expect(statusById.get("swarm-waiting-stale")).toBe("completed");
+    expect(statusById.get("swarm-coord-stale")).toBe("completed");
+
+    // Active boards must always sort ahead of completed boards even when a completed board has a newer mtime.
+    const orderedIds = result.boards.map((board) => board.swarmId);
+    expect(orderedIds).toEqual([
+      "swarm-coord-fresh",
+      "swarm-waiting-fresh",
+      "swarm-running",
+      "swarm-coord-stale",
+      "swarm-waiting-stale",
+    ]);
+  });
+
+  it("supports ?activeOnly=1, drops >7d completed boards by default, and returns them with ?includeStale=1", async () => {
+    const stateDir = await makeTempDir("swarm-filters-");
+    const nowMs = Date.parse("2026-11-29T12:00:00.000Z");
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-live",
+      mtimeMs: nowMs - 60_000,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-live", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "活跃团队",
+        members: {
+          coordinator: { role: "coordinator", phase: "RUNNING", killed: false },
+          "worker-a": { role: "worker", phase: "RUNNING", killed: false },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-recent-done",
+      mtimeMs: nowMs - 2 * dayMs,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-recent-done", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "两天前已结束",
+        members: {
+          coordinator: { role: "coordinator", phase: "WAITING", killed: false },
+          "worker-a": { role: "worker", phase: "KILLED", killed: true },
+        },
+      }),
+    });
+
+    await writeSwarmFixture({
+      stateDir,
+      brainId: "brain-stale-done",
+      mtimeMs: nowMs - 9 * dayMs,
+      swarmJson: JSON.stringify({ swarm_id: "swarm-stale-done", backend: "local" }),
+      membersJson: JSON.stringify({
+        title: "九天前陈旧目录",
+        members: {
+          coordinator: { role: "coordinator", phase: "WAITING", killed: false },
+          "worker-a": { role: "worker", phase: "KILLED", killed: true },
+        },
+      }),
+    });
+
+    const defaultRes = await getSwarmBoards({ auth: "read", scanRoots: [stateDir], nowMs });
+    expect(defaultRes.status).toBe(200);
+    expect(
+      (defaultRes.json as unknown as SwarmBoardsResponse).boards.map((board) => board.swarmId),
+    ).toEqual(["swarm-live", "swarm-recent-done"]);
+
+    const activeOnlyRes = await getSwarmBoards({
+      auth: "read",
+      scanRoots: [stateDir],
+      query: "activeOnly=1",
+      nowMs,
+    });
+    expect(activeOnlyRes.status).toBe(200);
+    expect(
+      (activeOnlyRes.json as unknown as SwarmBoardsResponse).boards.map((board) => board.swarmId),
+    ).toEqual(["swarm-live"]);
+
+    const includeStaleRes = await getSwarmBoards({
+      auth: "read",
+      scanRoots: [stateDir],
+      query: "includeStale=1",
+      nowMs,
+    });
+    expect(includeStaleRes.status).toBe(200);
+    expect(
+      (includeStaleRes.json as unknown as SwarmBoardsResponse).boards.map((board) => board.swarmId),
+    ).toEqual(["swarm-live", "swarm-recent-done", "swarm-stale-done"]);
   });
 });

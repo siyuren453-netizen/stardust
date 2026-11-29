@@ -26,7 +26,7 @@ const mockState = vi.hoisted(() => ({
 }));
 
 vi.mock("../state/entities", () => ({
-  useQuietThreadShells: () => mockState.threads,
+  useThreadShells: () => mockState.threads,
   useProjects: () => mockState.projects,
   useServerConfigs: () => new Map(),
 }));
@@ -552,6 +552,166 @@ describe("PanoramicOverviewPage", () => {
       else root.dataset.stardustPerf = prevPerf;
       if (prevBlurred === undefined) delete root.dataset.windowBlurred;
       else root.dataset.windowBlurred = prevBlurred;
+      vi.unstubAllGlobals();
+      mockState.threads = [];
+      mockState.projects = [];
+    }
+  });
+
+  it("renders the compact 2-layer header with inline status pills, filter popover, and active-only swarm badge count", async () => {
+    const runningSession = makeThread({
+      id: ThreadId.make("sess-live"),
+      title: "Live deployment task",
+      updatedAt: "2026-11-29T13:55:00.000Z",
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-live-2"),
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        providerName: "Claude Agent",
+        lastError: null,
+        updatedAt: "2026-11-29T13:55:00.000Z",
+      },
+    });
+    const doneSession = makeThread({
+      id: ThreadId.make("sess-done"),
+      title: "Completed cleanup task",
+      updatedAt: "2026-11-29T13:40:00.000Z",
+    });
+
+    mockState.projects = [makeProject(PROJ_ALPHA, "Glimmer Repo")];
+    mockState.threads = [runningSession, doneSession];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/custom/swarm-boards")) {
+          return Response.json({
+            scannedAt: "2026-11-29T13:59:00.000Z",
+            boards: [
+              {
+                swarmId: "swarm-active",
+                conversationId: "conv-a",
+                title: "Active team",
+                status: "active",
+                backend: "local",
+                createdAt: null,
+                updatedAt: "2026-11-29T13:59:00.000Z",
+                goal: null,
+                tasks: [],
+                threads: [],
+                members: [
+                  {
+                    name: "worker-1",
+                    conversationId: "c1",
+                    role: "worker",
+                    model: "gpt-6.2-sol",
+                    phase: "RUNNING",
+                    desiredState: "RUNNING",
+                    killed: false,
+                    lastReadSeq: 1,
+                  },
+                ],
+                messages: [],
+                counts: {
+                  totalMembers: 1,
+                  activeMembers: 1,
+                  runningMembers: 1,
+                  waitingMembers: 0,
+                  killedMembers: 0,
+                  messageCount: 0,
+                  lastSeq: 1,
+                },
+                truncatedBoard: false,
+                hasPlan: false,
+              },
+              {
+                swarmId: "swarm-done",
+                conversationId: "conv-b",
+                title: "Old finished team",
+                status: "completed",
+                backend: "local",
+                createdAt: null,
+                updatedAt: "2026-11-28T10:00:00.000Z",
+                goal: null,
+                tasks: [],
+                threads: [],
+                members: [
+                  {
+                    name: "coordinator",
+                    conversationId: "c2",
+                    role: "coordinator",
+                    model: null,
+                    phase: "WAITING",
+                    desiredState: "WAITING",
+                    killed: false,
+                    lastReadSeq: 2,
+                  },
+                  {
+                    name: "worker-old",
+                    conversationId: "c3",
+                    role: "worker",
+                    model: null,
+                    phase: "KILLED",
+                    desiredState: "KILLED",
+                    killed: true,
+                    lastReadSeq: 2,
+                  },
+                ],
+                messages: [],
+                counts: {
+                  totalMembers: 2,
+                  activeMembers: 1,
+                  runningMembers: 0,
+                  waitingMembers: 1,
+                  killedMembers: 1,
+                  messageCount: 0,
+                  lastSeq: 2,
+                },
+                truncatedBoard: false,
+                hasPlan: false,
+              },
+            ],
+          });
+        }
+        return Response.json({
+          scannedAt: "2026-11-29T13:59:00.000Z",
+          subagents: [],
+        });
+      }),
+    );
+
+    try {
+      await using screen = await render(
+        <div className="h-[720px] w-[1180px]">
+          <PanoramicOverviewPage />
+        </div>,
+      );
+
+      // Header displays page title, refresh action, and counts only the 1 active swarm (ignoring the completed one).
+      await expect
+        .element(screen.getByRole("heading", { name: overviewText("Panoramic board") }))
+        .toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: overviewText("Refresh board") }))
+        .toBeVisible();
+      await vi.waitFor(() => {
+        const swarmTab =
+          screen.container.querySelector<HTMLButtonElement>('[role="tab"]:last-child');
+        expect(swarmTab?.textContent).toContain("1");
+        expect(swarmTab?.textContent).not.toContain("2");
+      });
+
+      // Clicking the inline "In progress" status pill filters down to only the running session.
+      await screen
+        .getByRole("button", { name: new RegExp(overviewText("KPI in progress")) })
+        .click();
+      await expect.element(screen.getByText("Live deployment task")).toBeVisible();
+      expect(screen.container.textContent).not.toContain("Completed cleanup task");
+
+      // Opening the compact Filters popover reveals agent and archived controls cleanly.
+      await screen.getByRole("button", { name: overviewText("Filters") }).click();
+      await expect.element(screen.getByText(overviewText("Include archived"))).toBeVisible();
+    } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];
       mockState.projects = [];

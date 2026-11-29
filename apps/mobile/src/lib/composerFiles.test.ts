@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   documentUri: "file:///documents",
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
+  takePhoto: vi.fn(),
+  getCameraPermissions: vi.fn(),
+  requestCameraPermissions: vi.fn(),
   copy: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
@@ -85,7 +88,12 @@ vi.mock("expo-file-system", () => {
   };
 });
 
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
+vi.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: mocks.pickMedia,
+  launchCameraAsync: mocks.takePhoto,
+  getCameraPermissionsAsync: mocks.getCameraPermissions,
+  requestCameraPermissionsAsync: mocks.requestCameraPermissions,
+}));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
@@ -100,6 +108,7 @@ import {
   pickComposerImages,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
+  takeComposerPhoto,
 } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 import { retainComposerAttachmentFile } from "./composerAttachmentFiles";
@@ -1042,5 +1051,44 @@ describe("composer file attachments", () => {
       `${mocks.documentUri}/t3-composer-attachments/attachment-id-report.pdf`,
     );
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it("captures a photo via camera and persists it as an image attachment", async () => {
+    const uri = "file:///camera/capture.jpg";
+    const base64 = Buffer.from("fake-jpeg").toString("base64");
+    imageFiles.set(uri, base64);
+    sizeOtherFilesAs(9);
+    mocks.readBase64.mockResolvedValue(base64);
+    mocks.getCameraPermissions.mockResolvedValue({ granted: true });
+    mocks.takePhoto.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri,
+          width: 400,
+          height: 300,
+          type: "image",
+          mimeType: "image/jpeg",
+          fileName: "capture.jpg",
+          fileSize: 9,
+        } satisfies ImagePickerAsset,
+      ],
+    });
+
+    const result = await takeComposerPhoto({ existingCount: 0 });
+    expect(result.error).toBeNull();
+    expect(result.attachments).toHaveLength(1);
+    expect(result.attachments[0]?.name).toBe("capture.jpg");
+    expect(result.attachments[0]?.mimeType).toBe("image/jpeg");
+  });
+
+  it("returns a permission error when camera access is denied", async () => {
+    mocks.getCameraPermissions.mockResolvedValue({ granted: false });
+    mocks.requestCameraPermissions.mockResolvedValue({ granted: false });
+
+    const result = await takeComposerPhoto({ existingCount: 0 });
+    expect(result.attachments).toEqual([]);
+    expect(result.error).toContain("Camera access was denied");
+    expect(mocks.takePhoto).not.toHaveBeenCalled();
   });
 });

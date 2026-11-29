@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
@@ -13,6 +14,7 @@ import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
 import {
   fetchMobileSwarmBoards,
   formatSwarmMemberPhaseLabel,
+  isMobileSwarmBoardActive,
   selectRelevantSwarmBoard,
   type MobileSwarmBoardSummary,
 } from "./threadSwarm";
@@ -44,6 +46,8 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     readonly boards: ReadonlyArray<MobileSwarmBoardSummary>;
   } | null>(null);
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [showKilledMembers, setShowKilledMembers] = useState(false);
 
   const connectionKey =
     httpBaseUrl !== null ? `${httpBaseUrl}\0${authorizationHeader ?? bearerToken ?? ""}` : null;
@@ -72,8 +76,9 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       activeController = controller;
       void fetchMobileSwarmBoards({
         connection,
-        limit: 8,
+        limit: sheetOpen ? 12 : 8,
         boardTail: 25,
+        activeOnly: !sheetOpen,
         signal: controller.signal,
       }).then((result) => {
         if (disposed || controller.signal.aborted) return;
@@ -98,15 +103,21 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     payload !== null && connectionKey !== null && payload.connectionKey === connectionKey
       ? payload.boards
       : [];
-  const relevantBoard = selectRelevantSwarmBoard(boards, props.threadId);
-  if (!relevantBoard) {
+  const activeBoards = boards.filter(isMobileSwarmBoardActive);
+  const completedBoards = boards.filter((board) => !isMobileSwarmBoardActive(board));
+  const relevantBoard = selectRelevantSwarmBoard(activeBoards, props.threadId);
+  if (!relevantBoard && !sheetOpen) {
     return null;
   }
 
   const activeBoard =
     (selectedSwarmId !== null ? boards.find((board) => board.swarmId === selectedSwarmId) : null) ??
-    relevantBoard;
-  const runningCount = relevantBoard.counts.runningMembers;
+    relevantBoard ??
+    activeBoards[0] ??
+    completedBoards[0] ??
+    null;
+  const activeBoardIsLive = activeBoard !== null && isMobileSwarmBoardActive(activeBoard);
+  const runningCount = relevantBoard?.counts.runningMembers ?? 0;
   const isDark = props.appearance === "dark";
   const pillBg =
     runningCount > 0
@@ -128,47 +139,69 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     runningCount > 0 ? (isDark ? "#4ADE80" : "#16A34A") : isDark ? "#2DD4BF" : "#0D9488";
   const labelColor =
     runningCount > 0 ? (isDark ? "#86EFAC" : "#15803D") : isDark ? "#5EEAD4" : "#0F766E";
+  const mutedDotColor = isDark ? "#64748B" : "#94A3B8";
 
-  const recentMessages = [...activeBoard.messages].reverse().slice(0, 15);
+  const recentMessages = activeBoard ? [...activeBoard.messages].reverse().slice(0, 15) : [];
+  const activeMembersList = activeBoard
+    ? activeBoard.members.filter((member) => formatSwarmMemberPhaseLabel(member).tone !== "killed")
+    : [];
+  const killedMembersCount = activeBoard
+    ? activeBoard.members.length - activeMembersList.length
+    : 0;
+  const visibleMembers = activeBoard
+    ? !activeBoardIsLive || showKilledMembers || activeMembersList.length === 0
+      ? activeBoard.members
+      : activeMembersList
+    : [];
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          runningCount > 0 ? `打开 Swarm 看板，${runningCount} 位成员运行中` : "打开 Swarm 看板"
-        }
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setSheetOpen(true);
-        }}
-        hitSlop={4}
-        className="h-[26px] shrink-0 flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
-        style={{
-          backgroundColor: pillBg,
-          borderColor: pillBorder,
-          borderWidth: StyleSheet.hairlineWidth,
-        }}
-      >
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 999,
-            backgroundColor: dotColor,
+      {relevantBoard ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            runningCount > 0 ? `打开 Swarm 看板，${runningCount} 位成员运行中` : "打开 Swarm 看板"
+          }
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setSheetOpen(true);
           }}
-        />
-        <AppText
-          textRole="micro"
-          className="font-t3-semibold tabular-nums"
-          style={{ color: labelColor }}
+          hitSlop={4}
+          className="h-[26px] shrink-0 flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
+          style={{
+            backgroundColor: pillBg,
+            borderColor: pillBorder,
+            borderWidth: StyleSheet.hairlineWidth,
+          }}
         >
-          {runningCount > 0 ? `Swarm · ${runningCount}` : "Swarm"}
-        </AppText>
-      </Pressable>
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              backgroundColor: dotColor,
+            }}
+          />
+          <AppText
+            textRole="micro"
+            className="font-t3-semibold tabular-nums"
+            style={{ color: labelColor }}
+          >
+            {runningCount > 0 ? `Swarm · ${runningCount}` : "Swarm"}
+          </AppText>
+        </Pressable>
+      ) : null}
 
       {sheetOpen ? (
-        <Sheet title={activeBoard.title || "Swarm 协作看板"} onClose={() => setSheetOpen(false)}>
+        <Sheet
+          title={activeBoard?.title || "Swarm 协作看板"}
+          onClose={() => {
+            setSheetOpen(false);
+            setSelectedSwarmId(null);
+            setHistoryExpanded(false);
+            setShowKilledMembers(false);
+          }}
+        >
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             contentContainerStyle={{
@@ -179,44 +212,69 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             }}
           >
             <View className="flex-row items-center justify-between gap-2">
-              <AppText textRole="caption" className="text-foreground-muted">
-                {activeBoard.counts.runningMembers} 运行中 · {activeBoard.counts.activeMembers} 活跃
-                · 共 {activeBoard.counts.messageCount} 条消息
+              <AppText textRole="caption" className="min-w-0 flex-1 text-foreground-muted">
+                {activeBoard === null
+                  ? "当前没有运行中的协作团队"
+                  : activeBoardIsLive
+                    ? `${activeBoard.counts.runningMembers} 运行中 · ${activeBoard.counts.activeMembers} 活跃 · 共 ${activeBoard.counts.messageCount} 条消息`
+                    : `已完成 · ${activeBoard.counts.totalMembers} 位成员 · 共 ${activeBoard.counts.messageCount} 条消息`}
               </AppText>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="刷新 Swarm 看板"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  manualRefreshRef.current?.();
-                }}
-                hitSlop={6}
-                className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"
-              >
-                <SymbolView
-                  name="arrow.clockwise"
-                  size={12}
-                  tintColorClassName="accent-icon-muted"
-                />
-                <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                  刷新
-                </AppText>
-              </Pressable>
+              <View className="flex-row items-center gap-1.5">
+                {!activeBoardIsLive && relevantBoard ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="回到活跃协作"
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setSelectedSwarmId(relevantBoard.swarmId);
+                      setShowKilledMembers(false);
+                    }}
+                    hitSlop={6}
+                    className="rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"
+                  >
+                    <AppText textRole="micro" className="font-t3-medium text-foreground">
+                      回到活跃
+                    </AppText>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="刷新 Swarm 看板"
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    manualRefreshRef.current?.();
+                  }}
+                  hitSlop={6}
+                  className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70"
+                >
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                  <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                    刷新
+                  </AppText>
+                </Pressable>
+              </View>
             </View>
 
-            {boards.length > 1 ? (
+            {activeBoards.length > 1 ? (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: 6 }}
               >
-                {boards.map((board) => {
-                  const selected = board.swarmId === activeBoard.swarmId;
+                {activeBoards.map((board) => {
+                  const selected = board.swarmId === activeBoard?.swarmId;
                   return (
                     <Pressable
                       key={board.swarmId}
                       accessibilityRole="button"
-                      onPress={() => setSelectedSwarmId(board.swarmId)}
+                      onPress={() => {
+                        setSelectedSwarmId(board.swarmId);
+                        setShowKilledMembers(false);
+                      }}
                       className="rounded-full border px-2.5 py-1 active:opacity-75"
                       style={{
                         borderWidth: StyleSheet.hairlineWidth,
@@ -237,151 +295,255 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
               </ScrollView>
             ) : null}
 
-            {activeBoard.goal ? (
+            {activeBoard ? (
+              <>
+                {activeBoard.goal ? (
+                  <View
+                    className="gap-1 rounded-2xl border border-border-subtle bg-card p-3.5"
+                    style={{ borderWidth: StyleSheet.hairlineWidth }}
+                  >
+                    <AppText textRole="micro" className="font-t3-semibold text-foreground-muted">
+                      协作目标
+                    </AppText>
+                    <AppText textRole="body" className="font-t3-semibold text-sm text-foreground">
+                      {activeBoard.goal.title}
+                    </AppText>
+                    {activeBoard.goal.line.length > 0 ? (
+                      <AppText textRole="caption" className="leading-5 text-foreground-secondary">
+                        {activeBoard.goal.line}
+                      </AppText>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                <View className="gap-2">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
+                      成员状态（{visibleMembers.length}）
+                    </AppText>
+                    {activeBoardIsLive && killedMembersCount > 0 && activeMembersList.length > 0 ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setShowKilledMembers((prev) => !prev)}
+                        hitSlop={6}
+                      >
+                        <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                          {showKilledMembers ? "收起已结束" : `显示已结束 (${killedMembersCount})`}
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  <View className="gap-1.5">
+                    {visibleMembers.map((member) => {
+                      const status = formatSwarmMemberPhaseLabel(member);
+                      const badgeColor =
+                        status.tone === "running"
+                          ? isDark
+                            ? "#4ADE80"
+                            : "#16A34A"
+                          : status.tone === "waiting"
+                            ? isDark
+                              ? "#60A5FA"
+                              : "#2563EB"
+                            : isDark
+                              ? "#94A3B8"
+                              : "#64748B";
+                      const badgeBg =
+                        status.tone === "running"
+                          ? isDark
+                            ? "rgba(74, 222, 128, 0.16)"
+                            : "rgba(22, 163, 74, 0.12)"
+                          : status.tone === "waiting"
+                            ? isDark
+                              ? "rgba(96, 165, 250, 0.15)"
+                              : "rgba(37, 99, 235, 0.1)"
+                            : isDark
+                              ? "rgba(148, 163, 184, 0.14)"
+                              : "rgba(100, 116, 139, 0.1)";
+                      return (
+                        <View
+                          key={member.name}
+                          className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2"
+                          style={{ borderWidth: StyleSheet.hairlineWidth }}
+                        >
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <View className="flex-row items-center gap-1.5">
+                              <View
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: 999,
+                                  backgroundColor: badgeColor,
+                                }}
+                              />
+                              <AppText
+                                textRole="body"
+                                numberOfLines={1}
+                                className="font-t3-semibold text-sm text-foreground"
+                              >
+                                @{member.name}
+                              </AppText>
+                            </View>
+                            {member.model ? (
+                              <AppText
+                                textRole="micro"
+                                numberOfLines={1}
+                                className="text-foreground-secondary"
+                              >
+                                {member.model}
+                              </AppText>
+                            ) : null}
+                          </View>
+                          <View
+                            className="rounded-full px-2 py-0.5"
+                            style={{ backgroundColor: badgeBg }}
+                          >
+                            <AppText
+                              textRole="micro"
+                              className="font-t3-medium"
+                              style={{ color: badgeColor }}
+                            >
+                              {status.label}
+                            </AppText>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View className="gap-2">
+                  <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
+                    最新消息板动态
+                  </AppText>
+                  {recentMessages.length === 0 ? (
+                    <View className="rounded-xl border border-border-subtle bg-card px-3.5 py-4">
+                      <AppText textRole="caption" className="text-foreground-muted">
+                        暂无消息动态
+                      </AppText>
+                    </View>
+                  ) : (
+                    <View className="gap-2">
+                      {recentMessages.map((entry) => (
+                        <View
+                          key={entry.seq}
+                          className="gap-1 rounded-xl border border-border-subtle bg-card px-3 py-2.5"
+                          style={{ borderWidth: StyleSheet.hairlineWidth }}
+                        >
+                          <View className="flex-row items-center justify-between gap-2">
+                            <AppText textRole="micro" className="font-t3-semibold text-foreground">
+                              #{entry.seq} @{entry.agent}
+                            </AppText>
+                            {entry.time.length > 0 ? (
+                              <AppText
+                                textRole="micro"
+                                className="tabular-nums text-foreground-secondary"
+                              >
+                                {entry.time}
+                              </AppText>
+                            ) : null}
+                          </View>
+                          <AppText
+                            textRole="caption"
+                            numberOfLines={4}
+                            className="leading-5 text-foreground-secondary"
+                          >
+                            {entry.text}
+                          </AppText>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              </>
+            ) : null}
+
+            {completedBoards.length > 0 ? (
               <View
-                className="gap-1 rounded-2xl border border-border-subtle bg-card p-3.5"
+                className="overflow-hidden rounded-2xl border border-border-subtle bg-card"
                 style={{ borderWidth: StyleSheet.hairlineWidth }}
               >
-                <AppText textRole="micro" className="font-t3-semibold text-foreground-muted">
-                  协作目标
-                </AppText>
-                <AppText textRole="body" className="font-t3-semibold text-sm text-foreground">
-                  {activeBoard.goal.title}
-                </AppText>
-                {activeBoard.goal.line.length > 0 ? (
-                  <AppText textRole="caption" className="leading-5 text-foreground-secondary">
-                    {activeBoard.goal.line}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: historyExpanded }}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setHistoryExpanded((prev) => !prev);
+                  }}
+                  className="flex-row items-center justify-between gap-2 px-3.5 py-2.5 active:opacity-75"
+                >
+                  <View className="flex-row items-center gap-1.5">
+                    <SymbolView
+                      name={historyExpanded ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                    <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
+                      历史协作（{completedBoards.length}）
+                    </AppText>
+                  </View>
+                  <AppText textRole="micro" className="text-foreground-secondary">
+                    {historyExpanded ? "收起" : "展开查看"}
                   </AppText>
+                </Pressable>
+
+                {historyExpanded ? (
+                  <View
+                    className="border-t border-border-subtle px-2 py-1.5"
+                    style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+                  >
+                    {completedBoards.map((board) => {
+                      const selected = board.swarmId === activeBoard?.swarmId;
+                      return (
+                        <Pressable
+                          key={board.swarmId}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            setSelectedSwarmId(board.swarmId);
+                            setShowKilledMembers(false);
+                          }}
+                          className="flex-row items-center justify-between gap-2 rounded-xl px-2.5 py-2 active:opacity-75"
+                          style={
+                            selected
+                              ? {
+                                  backgroundColor: isDark
+                                    ? "rgba(148, 163, 184, 0.14)"
+                                    : "rgba(100, 116, 139, 0.1)",
+                                }
+                              : undefined
+                          }
+                        >
+                          <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                            <View
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 999,
+                                backgroundColor: mutedDotColor,
+                              }}
+                            />
+                            <AppText
+                              textRole="caption"
+                              numberOfLines={1}
+                              className="min-w-0 flex-1 font-t3-medium text-foreground"
+                            >
+                              {board.title}
+                            </AppText>
+                          </View>
+                          <AppText
+                            textRole="micro"
+                            className="shrink-0 tabular-nums text-foreground-secondary"
+                          >
+                            {board.counts.totalMembers} 人 · {board.counts.messageCount} 消息
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 ) : null}
               </View>
             ) : null}
-
-            <View className="gap-2">
-              <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-                成员状态（{activeBoard.members.length}）
-              </AppText>
-              <View className="gap-1.5">
-                {activeBoard.members.map((member) => {
-                  const status = formatSwarmMemberPhaseLabel(member);
-                  const badgeColor =
-                    status.tone === "running"
-                      ? isDark
-                        ? "#4ADE80"
-                        : "#16A34A"
-                      : status.tone === "waiting"
-                        ? isDark
-                          ? "#60A5FA"
-                          : "#2563EB"
-                        : isDark
-                          ? "#94A3B8"
-                          : "#64748B";
-                  const badgeBg =
-                    status.tone === "running"
-                      ? isDark
-                        ? "rgba(74, 222, 128, 0.16)"
-                        : "rgba(22, 163, 74, 0.12)"
-                      : status.tone === "waiting"
-                        ? isDark
-                          ? "rgba(96, 165, 250, 0.15)"
-                          : "rgba(37, 99, 235, 0.1)"
-                        : isDark
-                          ? "rgba(148, 163, 184, 0.14)"
-                          : "rgba(100, 116, 139, 0.1)";
-                  return (
-                    <View
-                      key={member.name}
-                      className="flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2"
-                      style={{ borderWidth: StyleSheet.hairlineWidth }}
-                    >
-                      <View className="min-w-0 flex-1 gap-0.5">
-                        <View className="flex-row items-center gap-1.5">
-                          <View
-                            style={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: 999,
-                              backgroundColor: badgeColor,
-                            }}
-                          />
-                          <AppText
-                            textRole="body"
-                            numberOfLines={1}
-                            className="font-t3-semibold text-sm text-foreground"
-                          >
-                            @{member.name}
-                          </AppText>
-                        </View>
-                        {member.model ? (
-                          <AppText
-                            textRole="micro"
-                            numberOfLines={1}
-                            className="text-foreground-secondary"
-                          >
-                            {member.model}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <View
-                        className="rounded-full px-2 py-0.5"
-                        style={{ backgroundColor: badgeBg }}
-                      >
-                        <AppText
-                          textRole="micro"
-                          className="font-t3-medium"
-                          style={{ color: badgeColor }}
-                        >
-                          {status.label}
-                        </AppText>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View className="gap-2">
-              <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
-                最新消息板动态
-              </AppText>
-              {recentMessages.length === 0 ? (
-                <View className="rounded-xl border border-border-subtle bg-card px-3.5 py-4">
-                  <AppText textRole="caption" className="text-foreground-muted">
-                    暂无消息动态
-                  </AppText>
-                </View>
-              ) : (
-                <View className="gap-2">
-                  {recentMessages.map((entry) => (
-                    <View
-                      key={entry.seq}
-                      className="gap-1 rounded-xl border border-border-subtle bg-card px-3 py-2.5"
-                      style={{ borderWidth: StyleSheet.hairlineWidth }}
-                    >
-                      <View className="flex-row items-center justify-between gap-2">
-                        <AppText textRole="micro" className="font-t3-semibold text-foreground">
-                          #{entry.seq} @{entry.agent}
-                        </AppText>
-                        {entry.time.length > 0 ? (
-                          <AppText
-                            textRole="micro"
-                            className="tabular-nums text-foreground-secondary"
-                          >
-                            {entry.time}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <AppText
-                        textRole="caption"
-                        numberOfLines={4}
-                        className="leading-5 text-foreground-secondary"
-                      >
-                        {entry.text}
-                      </AppText>
-                    </View>
-                  ))}
-                </View>
-              )}
-            </View>
           </ScrollView>
         </Sheet>
       ) : null}

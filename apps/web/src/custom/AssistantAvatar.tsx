@@ -90,35 +90,35 @@ interface BotPalette {
 const BOT_PALETTES = {
   violet: {
     toneClass:
-      "[--bot-from:#B28CFF] [--bot-to:#7040F6] dark:[--bot-from:#A780FF] dark:[--bot-to:#6032E0]",
+      "[--bot-from:#7692FF] [--bot-to:#4D68EE] dark:[--bot-from:#809BFF] dark:[--bot-to:#526DF0]",
   },
   amber: {
     toneClass:
-      "[--bot-from:#FFB647] [--bot-to:#EA6900] dark:[--bot-from:#FFA52E] dark:[--bot-to:#D65800]",
+      "[--bot-from:#FFD15C] [--bot-to:#F59E0B] dark:[--bot-from:#FFC947] dark:[--bot-to:#E89008]",
   },
   emerald: {
     toneClass:
-      "[--bot-from:#24DC8E] [--bot-to:#009B5A] dark:[--bot-from:#18CC80] dark:[--bot-to:#00854C]",
+      "[--bot-from:#9BE44D] [--bot-to:#4EBD34] dark:[--bot-from:#8EDD3F] dark:[--bot-to:#43AE2B]",
   },
   sky: {
     toneClass:
-      "[--bot-from:#52AAFF] [--bot-to:#1074E6] dark:[--bot-from:#3F9CFF] dark:[--bot-to:#0B61C8]",
+      "[--bot-from:#65C5FF] [--bot-to:#2592EE] dark:[--bot-from:#56BFFF] dark:[--bot-to:#1D84E0]",
   },
   rose: {
     toneClass:
-      "[--bot-from:#FF74B8] [--bot-to:#DE247A] dark:[--bot-from:#FF59A8] dark:[--bot-to:#C11B69]",
+      "[--bot-from:#FF7FBD] [--bot-to:#EB4690] dark:[--bot-from:#FF70B5] dark:[--bot-to:#DC3A84]",
   },
   indigo: {
     toneClass:
-      "[--bot-from:#8590FF] [--bot-to:#4A56E2] dark:[--bot-from:#7682FF] dark:[--bot-to:#3D48C8]",
+      "[--bot-from:#9384FF] [--bot-to:#5C4CE6] dark:[--bot-from:#8C7CFF] dark:[--bot-to:#5242D8]",
   },
   teal: {
     toneClass:
-      "[--bot-from:#42DEC9] [--bot-to:#00A08E] dark:[--bot-from:#27CFB9] dark:[--bot-to:#008778]",
+      "[--bot-from:#58D8E6] [--bot-to:#1CA3BA] dark:[--bot-from:#48CEE0] dark:[--bot-to:#1792AA]",
   },
   coral: {
     toneClass:
-      "[--bot-from:#FF6D7B] [--bot-to:#E0263A] dark:[--bot-from:#FF5466] dark:[--bot-to:#BE1C2E]",
+      "[--bot-from:#FF8578] [--bot-to:#E44D5A] dark:[--bot-from:#FF776A] dark:[--bot-to:#D63F4C]",
   },
 } as const satisfies Record<string, BotPalette>;
 
@@ -205,7 +205,7 @@ function BotEyes({ shape, mood }: { shape: BotShapeSpec; mood: AssistantAvatarMo
   const cy = 20 + shape.eyeShiftY;
   const leftX = 20 - shape.eyeGap;
   const rightX = 20 + shape.eyeGap;
-  const eyeW = 4.2;
+  const eyeW = 4.4;
   const eyeH = shape.eyeHeight;
 
   if (mood === "happy") {
@@ -275,7 +275,7 @@ function BotEyes({ shape, mood }: { shape: BotShapeSpec; mood: AssistantAvatarMo
 const SIZE_CLASSES = {
   sm: "size-6",
   md: "size-9",
-  lg: "size-11",
+  lg: "size-[52px]",
 } as const;
 
 export function AssistantAvatar({
@@ -286,6 +286,7 @@ export function AssistantAvatar({
   mood = "idle",
   interactive = false,
   pokeable = false,
+  hideStatusDot = false,
   className,
 }: {
   preset?: AssistantPreset | undefined;
@@ -295,6 +296,7 @@ export function AssistantAvatar({
   mood?: AssistantAvatarMood;
   interactive?: boolean;
   pokeable?: boolean;
+  hideStatusDot?: boolean;
   className?: string;
 }) {
   const t = useAssistantText();
@@ -363,32 +365,22 @@ export function AssistantAvatar({
       >
         <span className="assistant-bot-working-body grid size-full place-items-center">
           <span className="assistant-bot-stage grid size-full place-items-center">
-            <svg
-              viewBox="0 0 40 40"
-              aria-hidden
-              className="size-full overflow-visible text-white drop-shadow-xs"
-            >
+            <svg viewBox="0 0 40 40" aria-hidden className="size-full overflow-visible text-white">
               <defs>
-                <linearGradient id={gradId} x1="12%" y1="8%" x2="88%" y2="94%">
+                <linearGradient id={gradId} x1="14%" y1="6%" x2="86%" y2="94%">
                   <stop offset="0%" stopColor="var(--bot-from)" />
                   <stop offset="100%" stopColor="var(--bot-to)" />
                 </linearGradient>
-                <radialGradient id={sheenId} cx="32%" cy="22%" r="62%">
-                  <stop offset="0%" stopColor="currentColor" stopOpacity="0.32" />
-                  <stop offset="68%" stopColor="currentColor" stopOpacity="0" />
+                <radialGradient id={sheenId} cx="32%" cy="22%" r="64%">
+                  <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
+                  <stop offset="70%" stopColor="currentColor" stopOpacity="0" />
                 </radialGradient>
                 <clipPath id={clipId}>
                   <path d={shape.path} />
                 </clipPath>
               </defs>
               <g transform={`rotate(${shape.tiltDeg} 20 20)`}>
-                <path
-                  d={shape.path}
-                  fill={`url(#${gradId})`}
-                  stroke="currentColor"
-                  strokeOpacity="0.24"
-                  strokeWidth="0.9"
-                />
+                <path d={shape.path} fill={`url(#${gradId})`} />
                 <path d={shape.path} fill={`url(#${sheenId})`} clipPath={`url(#${clipId})`} />
                 <g className="assistant-bot-eyes-gaze">
                   <g className="assistant-bot-eyes-lid">
@@ -400,7 +392,7 @@ export function AssistantAvatar({
           </span>
         </span>
       </span>
-      {mood === "working" ? (
+      {hideStatusDot ? null : mood === "working" ? (
         <span
           aria-hidden
           className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background bg-info"

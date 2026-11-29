@@ -81,4 +81,23 @@ describe("AssistantAvatar", () => {
     const errorAvatar = screen.container.querySelector<HTMLElement>('[data-bot-shape="hex"]');
     expect(errorAvatar?.dataset.botMood).toBe("error");
   });
+
+  it("supports sm, md, and lg size tiers with ascending rendered dimensions", async () => {
+    await using screen = await render(
+      <div className="flex items-center gap-4 p-4">
+        <AssistantAvatar preset="butler" size="sm" />
+        <AssistantAvatar preset="design" size="md" />
+        <AssistantAvatar preset="development" size="lg" />
+      </div>,
+    );
+
+    const avatars = Array.from(
+      screen.container.querySelectorAll<HTMLElement>("[data-assistant-avatar]"),
+    );
+    expect(avatars).toHaveLength(3);
+    const widths = avatars.map((node) => node.getBoundingClientRect().width);
+    expect(widths[0]).toBeLessThan(widths[1]!);
+    expect(widths[1]).toBeLessThan(widths[2]!);
+    expect(widths[2]).toBeGreaterThanOrEqual(48);
+  });
 });

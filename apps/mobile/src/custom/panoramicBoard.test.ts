@@ -11,9 +11,12 @@ import {
   buildPanoramicBoard,
   classifyBoardStatus,
   classifySwarmMemberState,
+  deriveSwarmBoardStatus,
   fetchSwarmBoardsSnapshot,
   formatBoardRelativeTime,
+  formatSwarmMemberSummary,
   parseSwarmBoardsResponse,
+  partitionSwarmBoards,
   projectDisplayName,
 } from "./panoramicBoard";
 
@@ -370,63 +373,68 @@ describe("panoramic board", () => {
       label: "已结束",
     });
 
-    const parsed = parseSwarmBoardsResponse({
-      boards: [
-        {
-          swarmId: "swarm-idle",
-          conversationId: "conv-1",
-          title: "已完成调研",
-          updatedAt: "2026-11-29T12:30:00Z",
-          members: [{ name: "researcher", role: "worker", phase: "WAITING", killed: false }],
-          messages: [],
-          counts: {
-            totalMembers: 1,
-            activeMembers: 1,
-            runningMembers: 0,
-            waitingMembers: 1,
-            messageCount: 0,
-          },
-        },
-        {
-          swarmId: "swarm-live",
-          conversationId: "conv-2",
-          title: "手机看板升级",
-          updatedAt: "2026-11-29T12:00:00Z",
-          goal: { title: "交付原生看板", line: "三段切换与实时追踪" },
-          members: [
-            {
-              name: "verifier",
-              role: "worker",
-              phase: "WAITING",
-              killed: false,
-              model: "openai/gpt-6.2-sol",
+    const parsed = parseSwarmBoardsResponse(
+      {
+        boards: [
+          {
+            swarmId: "swarm-idle",
+            conversationId: "conv-1",
+            title: "已完成调研",
+            updatedAt: "2026-11-29T12:30:00Z",
+            members: [{ name: "researcher", role: "worker", phase: "WAITING", killed: false }],
+            messages: [],
+            counts: {
+              totalMembers: 1,
+              activeMembers: 1,
+              runningMembers: 0,
+              waitingMembers: 1,
+              messageCount: 0,
             },
-            {
-              name: "board-dev",
-              role: "worker",
-              phase: "RUNNING",
-              killed: false,
-              model: "google/gemini-neon",
-            },
-          ],
-          messages: [
-            { seq: 1, agent: "coordinator", text: "开始施工", time: "17:00", kind: "brief" },
-            { seq: 2, agent: "board-dev", text: "看板逻辑已完成", time: "17:20", kind: null },
-          ],
-          counts: {
-            totalMembers: 2,
-            activeMembers: 2,
-            runningMembers: 1,
-            waitingMembers: 1,
-            messageCount: 2,
           },
-        },
-      ],
-    });
+          {
+            swarmId: "swarm-live",
+            conversationId: "conv-2",
+            title: "手机看板升级",
+            updatedAt: "2026-11-29T12:00:00Z",
+            goal: { title: "交付原生看板", line: "三段切换与实时追踪" },
+            members: [
+              {
+                name: "verifier",
+                role: "worker",
+                phase: "WAITING",
+                killed: false,
+                model: "openai/gpt-6.2-sol",
+              },
+              {
+                name: "board-dev",
+                role: "worker",
+                phase: "RUNNING",
+                killed: false,
+                model: "google/gemini-neon",
+              },
+            ],
+            messages: [
+              { seq: 1, agent: "coordinator", text: "开始施工", time: "17:00", kind: "brief" },
+              { seq: 2, agent: "board-dev", text: "看板逻辑已完成", time: "17:20", kind: null },
+            ],
+            counts: {
+              totalMembers: 2,
+              activeMembers: 2,
+              runningMembers: 1,
+              waitingMembers: 1,
+              messageCount: 2,
+            },
+          },
+        ],
+      },
+      Date.parse("2026-11-29T12:40:00Z"),
+    );
     expect(parsed.map((board) => board.swarmId)).toEqual(["swarm-live", "swarm-idle"]);
+    expect(parsed[0]?.status).toBe("active");
     expect(parsed[0]?.members.map((member) => member.name)).toEqual(["board-dev", "verifier"]);
     expect(parsed[0]?.members[0]?.model).toBe("gemini-neon");
     expect(parsed[0]?.latestMessage?.text).toBe("看板逻辑已完成");
+    expect(formatSwarmMemberSummary(parsed[0]!)).toBe("运行中 1 · 待命 1");
 
     let seenUrl = "";
     let seenAuth = "";
@@ -460,5 +468,105 @@ describe("panoramic board", () => {
     if (result.ok) {
       expect(result.boards).toHaveLength(1);
     }
+  });
+
+  it("respects explicit swarm status and derives completed status for zombie or stale boards", () => {
+    const nowMs = Date.parse("2026-11-29T14:00:00Z");
+
+    expect(
+      deriveSwarmBoardStatus({
+        rawStatus: "completed",
+        members: [{ role: "worker", state: "running", killed: false }],
+        runningMembers: 1,
+        totalWorkers: 1,
+        activeWorkers: 1,
+        updatedAtMs: nowMs,
+        nowMs,
+      }),
+    ).toBe("completed");
+
+    const parsed = parseSwarmBoardsResponse(
+      {
+        boards: [
+          {
+            swarmId: "swarm-zombie",
+            conversationId: "conv-zombie",
+            title: "三天前的旧团队",
+            updatedAt: "2026-11-29T13:55:00Z",
+            members: [
+              { name: "coordinator", role: "coordinator", phase: "WAITING", killed: false },
+              { name: "worker-a", role: "worker", phase: "KILLED", killed: true },
+              { name: "worker-b", role: "worker", phase: "KILLED", killed: true },
+            ],
+            messages: [],
+            counts: {
+              totalMembers: 3,
+              activeMembers: 1,
+              runningMembers: 0,
+              waitingMembers: 1,
+              messageCount: 0,
+            },
+          },
+          {
+            swarmId: "swarm-stale",
+            conversationId: "conv-stale",
+            title: "超时静默团队",
+            updatedAt: "2026-11-29T13:10:00Z",
+            members: [
+              { name: "coordinator", role: "coordinator", phase: "WAITING", killed: false },
+              { name: "worker-1", role: "worker", phase: "WAITING", killed: false },
+            ],
+            messages: [],
+            counts: {
+              totalMembers: 2,
+              activeMembers: 2,
+              runningMembers: 0,
+              waitingMembers: 2,
+              messageCount: 0,
+            },
+          },
+          {
+            swarmId: "swarm-explicit-active",
+            conversationId: "conv-active",
+            title: "当前活跃团队",
+            status: "active",
+            updatedAt: "2026-11-29T13:59:00Z",
+            members: [
+              { name: "coordinator", role: "coordinator", phase: "WAITING", killed: false },
+              { name: "dev-1", role: "worker", phase: "RUNNING", killed: false },
+              { name: "done-1", role: "worker", phase: "KILLED", killed: true },
+            ],
+            messages: [],
+          },
+          {
+            swarmId: "swarm-explicit-done",
+            conversationId: "conv-done",
+            title: "服务端标记已结束",
+            status: "completed",
+            updatedAt: "2026-11-29T13:59:30Z",
+            members: [{ name: "dev-2", role: "worker", phase: "KILLED", killed: true }],
+            messages: [],
+          },
+        ],
+      },
+      nowMs,
+    );
+
+    const partitioned = partitionSwarmBoards(parsed);
+    expect(partitioned.active.map((board) => board.swarmId)).toEqual(["swarm-explicit-active"]);
+    expect(partitioned.completed.map((board) => board.swarmId)).toEqual([
+      "swarm-explicit-done",
+      "swarm-zombie",
+      "swarm-stale",
+    ]);
+
+    const zombie = partitioned.completed.find((board) => board.swarmId === "swarm-zombie");
+    expect(zombie?.status).toBe("completed");
+    expect(zombie?.activeMembers).toBe(0);
+    expect(zombie?.runningMembers).toBe(0);
+    expect(zombie?.killedMembers).toBe(3);
+    expect(formatSwarmMemberSummary(zombie!)).toBe("已结束 3");
+
+    expect(formatSwarmMemberSummary(partitioned.active[0]!)).toBe("运行中 1 · 待命 1 · 已结束 1");
   });
 });

@@ -93,6 +93,7 @@ export interface PanoramicExternalSubagentStatus {
 export interface PanoramicSwarmMemberStatus {
   readonly swarmId: string;
   readonly swarmTitle?: string | undefined;
+  readonly boardStatus?: "active" | "completed" | undefined;
   readonly name: string;
   readonly conversationId?: string | null | undefined;
   readonly role: string;
@@ -100,6 +101,70 @@ export interface PanoramicSwarmMemberStatus {
   readonly phase: string;
   readonly killed: boolean;
   readonly updatedAt?: string | undefined;
+}
+
+export interface PanoramicSwarmBoardActivityInput {
+  readonly status?: string | undefined;
+  readonly updatedAt?: string | null | undefined;
+  readonly members: readonly {
+    readonly role: string;
+    readonly phase: string;
+    readonly killed: boolean;
+  }[];
+  readonly counts?: {
+    readonly runningMembers?: number | undefined;
+    readonly activeWorkers?: number | undefined;
+    readonly totalWorkers?: number | undefined;
+  };
+}
+
+const SWARM_ACTIVE_IDLE_TIMEOUT_MS = 30 * 60_000;
+const SWARM_COORDINATOR_ONLY_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+export function isPanoramicSwarmBoardActive(
+  board: PanoramicSwarmBoardActivityInput,
+  nowMs: number,
+): boolean {
+  if (board.status === "active") return true;
+  if (board.status === "completed") return false;
+
+  const workers = board.members.filter((member) => member.role !== "coordinator");
+  const totalWorkers = board.counts?.totalWorkers ?? workers.length;
+  const activeWorkers =
+    board.counts?.activeWorkers ?? workers.filter((member) => !member.killed).length;
+  if (totalWorkers > 0 && activeWorkers === 0) {
+    return false;
+  }
+
+  const runningMembers =
+    board.counts?.runningMembers ??
+    board.members.filter((member) => {
+      if (member.killed) return false;
+      const phase = member.phase.trim().toUpperCase();
+      return phase === "RUNNING" || phase === "WORKING" || phase === "ACTIVE";
+    }).length;
+  if (runningMembers > 0) {
+    return true;
+  }
+
+  if (
+    board.members.length > 0 &&
+    board.members.every(
+      (member) => member.killed || member.phase.trim().toUpperCase() === "STOPPED",
+    )
+  ) {
+    return false;
+  }
+
+  const updatedAtMs = parseTimestampMs(board.updatedAt);
+  if (updatedAtMs > 0) {
+    const threshold =
+      totalWorkers === 0 ? SWARM_COORDINATOR_ONLY_IDLE_TIMEOUT_MS : SWARM_ACTIVE_IDLE_TIMEOUT_MS;
+    if (nowMs - updatedAtMs > threshold) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export interface PanoramicSubagentSummary {
@@ -571,7 +636,7 @@ function normalizeSubagentHandle(raw: string | null | undefined): string | null 
 
 function statusFromSwarmMember(member: PanoramicSwarmMemberStatus): PanoramicThreadStatus {
   const phase = member.phase.trim().toUpperCase();
-  if (member.killed || phase === "KILLED") {
+  if (member.boardStatus === "completed" || member.killed || phase === "KILLED") {
     return { column: "done", labelKey: "Phase KILLED" };
   }
   if (phase === "RUNNING") {

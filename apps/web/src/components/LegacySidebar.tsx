@@ -4042,7 +4042,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                     ) : null}
                     {projectSections.recent.length > 0 || !activeOnlyFilter ? (
                       <ProjectListSection
-                        label={uiText("Recent projects")}
+                        label={projectSections.pinned.length > 0 ? uiText("Recent projects") : ""}
                         projects={projectSections.recent}
                       >
                         <SidebarMenu ref={attachProjectListAutoAnimateRef}>
@@ -5002,6 +5002,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                   projects={allProviderSortedProjects}
                   activeKey={routeThreadKey}
                   navigate={navigateFromOverview}
+                  collapsibleActiveWork
                 />
               }
               openArchivedHistory={openArchivedHistory}

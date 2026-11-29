@@ -25,6 +25,7 @@ function makeBoard(overrides: Partial<SwarmBoardSummaryData> = {}): SwarmBoardSu
   return {
     swarmId: "swarm-1",
     conversationId: "brain-1",
+    status: "active",
     title: "Native swarm room",
     backend: "local",
     createdAt: null,
@@ -35,11 +36,14 @@ function makeBoard(overrides: Partial<SwarmBoardSummaryData> = {}): SwarmBoardSu
     members: [],
     messages: [],
     counts: {
-      totalMembers: 0,
-      activeMembers: 0,
-      runningMembers: 0,
-      waitingMembers: 0,
+      totalMembers: 2,
+      activeMembers: 2,
+      runningMembers: 1,
+      waitingMembers: 1,
       killedMembers: 0,
+      totalWorkers: 1,
+      activeWorkers: 1,
+      runningWorkers: 1,
       messageCount: 0,
       lastSeq: 0,
     },
@@ -211,5 +215,143 @@ describe("SwarmBoardView native board", () => {
     expect(cssVariables["--foreground"]).toMatch(/^rgba?\(\d+, \d+, \d+/);
     expect(cssVariables["--primary"]).toMatch(/^rgba?\(\d+, \d+, \d+/);
     expect(cssVariables["--font-family"]?.length).toBeGreaterThan(0);
+  });
+
+  it("shows a clean empty active state and collapses completed swarms into History by default", async () => {
+    using fetchStub = stubNativeFetch(() => 200);
+    const completedBoard = makeBoard({
+      swarmId: "swarm-old-1",
+      status: "completed",
+      title: "Finished historical swarm",
+      goal: { title: "Old completed goal", line: "" },
+      nativeAvailable: true,
+      counts: {
+        totalMembers: 4,
+        activeMembers: 0,
+        runningMembers: 0,
+        waitingMembers: 0,
+        killedMembers: 4,
+        totalWorkers: 3,
+        activeWorkers: 0,
+        runningWorkers: 0,
+        messageCount: 12,
+        lastSeq: 12,
+      },
+    });
+    // Also verify legacy payload without status field where all workers are killed and only coordinator remains waiting.
+    const legacyZombieBoard = makeBoard({
+      swarmId: "swarm-zombie-2",
+      status: undefined,
+      title: "Legacy zombie swarm",
+      goal: { title: "Zombie goal", line: "" },
+      nativeAvailable: false,
+      members: [
+        {
+          name: "coordinator",
+          conversationId: "c-coord",
+          role: "coordinator",
+          model: null,
+          phase: "WAITING",
+          desiredState: "WAITING",
+          killed: false,
+          lastReadSeq: 5,
+        },
+        {
+          name: "worker-1",
+          conversationId: "c-w1",
+          role: "worker",
+          model: null,
+          phase: "KILLED",
+          desiredState: "KILLED",
+          killed: true,
+          lastReadSeq: 5,
+        },
+      ],
+      counts: {
+        totalMembers: 2,
+        activeMembers: 1,
+        runningMembers: 0,
+        waitingMembers: 1,
+        killedMembers: 1,
+        messageCount: 5,
+        lastSeq: 5,
+      },
+    });
+
+    await using screen = await renderView(payloadOf(completedBoard, legacyZombieBoard));
+
+    expect(screen.container.querySelector('[data-slot="swarm-no-active-empty"]')).not.toBeNull();
+    expect(screen.container.querySelector("iframe")).toBeNull();
+    expect(fetchStub.calls).toEqual([]);
+    expect(screen.container.textContent).not.toContain("Old completed goal");
+
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="swarm-history-toggle"]',
+    )!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.container.querySelectorAll('[data-slot="swarm-history-item"]')).toHaveLength(0);
+
+    await toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const items = screen.container.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="swarm-history-item"]',
+    );
+    expect(items).toHaveLength(2);
+
+    // Clicking the legacy zombie history item opens its details on demand.
+    await items[1]!.click();
+    await expect.element(screen.getByText("Zombie goal")).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-slot="swarm-history-detail-banner"]'),
+    ).not.toBeNull();
+  });
+
+  it("displays active swarms immediately while keeping completed swarms collapsed in History", async () => {
+    using _fetchStub = stubNativeFetch(() => 200);
+    const liveBoard = makeBoard({
+      swarmId: "swarm-live",
+      status: "active",
+      title: "Live active swarm",
+      goal: { title: "Live goal title", line: "" },
+      nativeAvailable: false,
+    });
+    const completedBoard = makeBoard({
+      swarmId: "swarm-done",
+      status: "completed",
+      title: "Completed swarm",
+      goal: { title: "Completed goal title", line: "" },
+      nativeAvailable: false,
+      counts: {
+        totalMembers: 3,
+        activeMembers: 0,
+        runningMembers: 0,
+        waitingMembers: 0,
+        killedMembers: 3,
+        totalWorkers: 2,
+        activeWorkers: 0,
+        runningWorkers: 0,
+        messageCount: 9,
+        lastSeq: 9,
+      },
+    });
+
+    await using screen = await renderView(payloadOf(liveBoard, completedBoard));
+
+    await expect.element(screen.getByText("Live goal title")).toBeVisible();
+    expect(screen.container.querySelectorAll('[data-slot="swarm-active-item"]')).toHaveLength(1);
+    const historyToggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="swarm-history-toggle"]',
+    )!;
+    expect(historyToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.container.querySelectorAll('[data-slot="swarm-history-item"]')).toHaveLength(0);
+
+    await historyToggle.click();
+    const historyItems = screen.container.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="swarm-history-item"]',
+    );
+    expect(historyItems).toHaveLength(1);
+    await historyItems[0]!.click();
+    await expect.element(screen.getByText("Completed goal title")).toBeVisible();
   });
 });

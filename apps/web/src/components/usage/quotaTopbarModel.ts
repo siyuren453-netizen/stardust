@@ -221,7 +221,13 @@ export const DEFAULT_QUOTA_PREFERENCES: QuotaPreferences = {
 export function quotaBlockReason(limits: ServerProviderUsageLimits | undefined) {
   return (
     codexQuotaBlockCopy(limits) ??
-    (limits?.zeroSpendCap === true ? "Spending limit reached" : undefined)
+    (limits?.zeroSpendCap === true
+      ? codexQuotaBlockCopy({
+          checkedAt: "",
+          windows: [],
+          access: { status: "spendLimitReached", checkedAt: "" },
+        })
+      : undefined)
   );
 }
 
@@ -437,4 +443,178 @@ export function sortQuotaAccounts(
     .map((account, index) => ({ account, index, rank: rank(account) }))
     .toSorted((a, b) => b.rank - a.rank || a.index - b.index)
     .map(({ account }) => account);
+}
+
+const SIDEBAR_QUOTA_DRIVER_ORDER = [
+  "codex",
+  "claudeAgent",
+  "antigravity",
+  "cursor",
+  "grok",
+] as const;
+
+function sidebarQuotaDriverRank(driver: string): number {
+  const index = SIDEBAR_QUOTA_DRIVER_ORDER.indexOf(
+    driver as (typeof SIDEBAR_QUOTA_DRIVER_ORDER)[number],
+  );
+  return index < 0 ? SIDEBAR_QUOTA_DRIVER_ORDER.length : index;
+}
+
+export interface SidebarQuotaWindowItem {
+  readonly id: string;
+  readonly kind: ServerProviderUsageWindow["kind"];
+  readonly label: string;
+  readonly remainingPercent: number | null;
+  readonly state: "current" | "stale" | "reset" | "unknown";
+  readonly window: ServerProviderUsageWindow;
+}
+
+export interface SidebarQuotaCardItem {
+  readonly id: string;
+  readonly driver: ProviderDriverKind;
+  readonly title: string;
+  readonly isCodexPool: boolean;
+  readonly codexPoolEnabled?: boolean | undefined;
+  readonly codexPoolThreshold?: number | undefined;
+  readonly usableCount?: number | undefined;
+  readonly totalCount?: number | undefined;
+  readonly authIssue?: CodexAccountAuthIssueKey | undefined;
+  readonly blocked?: string | undefined;
+  readonly minRemaining: number | null;
+  readonly windows: ReadonlyArray<SidebarQuotaWindowItem>;
+  readonly codexPool?: CodexQuotaPool | undefined;
+}
+
+/**
+ * Builds a unified, deduplicated provider summary list for the compact sidebar quota popover.
+ * Codex accounts collapse into one smart-pool entry, and Antigravity prioritizes Gemini windows.
+ */
+export function buildSidebarQuotaCards(input: {
+  readonly accounts: readonly QuotaAccount[];
+  readonly codexPool: CodexQuotaPool | null;
+  readonly now: number;
+}): readonly SidebarQuotaCardItem[] {
+  const cards: SidebarQuotaCardItem[] = [];
+
+  if (input.codexPool) {
+    const { codexPool, now } = input;
+    const authIssue = codexPoolAuthSummary(codexPool);
+    const rawWindows = codexPool.account.limits?.windows ?? [];
+    const windows: SidebarQuotaWindowItem[] = rawWindows.map((window) => {
+      const status = quotaState(codexPool.account, window, now);
+      return {
+        id: window.id,
+        kind: window.kind,
+        label: window.label,
+        remainingPercent: status.remaining,
+        state: status.state,
+        window,
+      };
+    });
+    const usableCount = codexPool.accounts.filter(
+      (entry) =>
+        codexPool.account.connected &&
+        entry.available &&
+        !entry.authIssue &&
+        !entry.blocked &&
+        !entry.exhausted &&
+        entry.provider.usageLimits?.unavailable === undefined,
+    ).length;
+    const finiteRemaining = windows
+      .map((entry) => entry.remainingPercent)
+      .filter((value): value is number => value !== null);
+    const minRemaining = authIssue
+      ? 0
+      : finiteRemaining.length > 0
+        ? Math.min(...finiteRemaining)
+        : null;
+    cards.push({
+      id: CODEX_QUOTA_POOL_ID,
+      driver: ProviderDriverKind.make("codex"),
+      title: "Codex",
+      isCodexPool: true,
+      codexPoolEnabled: codexPool.settings.codexQuotaPoolEnabled,
+      codexPoolThreshold: codexPool.settings.codexQuotaPoolThreshold,
+      usableCount,
+      totalCount: codexPool.accounts.length,
+      authIssue,
+      minRemaining,
+      windows,
+      codexPool,
+    });
+  }
+
+  const nonCodexAccounts = input.accounts.filter(
+    (account) =>
+      hasQuotaDetails(account) &&
+      account.id !== CODEX_QUOTA_POOL_ID &&
+      !(input.codexPool && account.driver === "codex"),
+  );
+
+  for (const account of nonCodexAccounts) {
+    const blocked = quotaBlockReason(account.limits);
+    const ordered = orderAccountQuotaWindows(account.driver, account.limits?.windows ?? []);
+    const antigravityGemini =
+      account.driver === "antigravity" ? ordered.filter(isAntigravityGeminiWindow) : [];
+    const chosenWindows = antigravityGemini.length > 0 ? antigravityGemini : ordered;
+    const windows: SidebarQuotaWindowItem[] = blocked
+      ? []
+      : chosenWindows.map((window) => {
+          const status = quotaState(account, window, input.now);
+          return {
+            id: window.id,
+            kind: window.kind,
+            label: window.label,
+            remainingPercent: status.remaining,
+            state: status.state,
+            window,
+          };
+        });
+    const finiteRemaining = windows
+      .map((entry) => entry.remainingPercent)
+      .filter((value): value is number => value !== null);
+    const minRemaining = blocked
+      ? 0
+      : finiteRemaining.length > 0
+        ? Math.min(...finiteRemaining)
+        : null;
+    cards.push({
+      id: account.id,
+      driver: account.driver,
+      title:
+        account.driver === "antigravity" && account.title === "Antigravity"
+          ? // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
+            "Antigravity (Gemini)"
+          : account.title,
+      isCodexPool: false,
+      blocked,
+      minRemaining,
+      windows,
+    });
+  }
+
+  return cards
+    .map((card, index) => ({ card, index }))
+    .toSorted(
+      (left, right) =>
+        sidebarQuotaDriverRank(left.card.driver) - sidebarQuotaDriverRank(right.card.driver) ||
+        left.index - right.index,
+    )
+    .map(({ card }) => card);
+}
+
+/** Returns a subtle badge tone only when at least one provider needs attention. */
+export function sidebarQuotaIndicatorTone(
+  cards: readonly SidebarQuotaCardItem[],
+): "warning" | "critical" | null {
+  let hasWarning = false;
+  for (const card of cards) {
+    if (card.authIssue || card.blocked || (card.minRemaining !== null && card.minRemaining <= 10)) {
+      return "critical";
+    }
+    if (card.minRemaining !== null && card.minRemaining <= 30) {
+      hasWarning = true;
+    }
+  }
+  return hasWarning ? "warning" : null;
 }

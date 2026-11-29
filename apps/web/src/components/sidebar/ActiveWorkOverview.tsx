@@ -39,18 +39,21 @@ export function ActiveWorkOverview({
   activeKey,
   navigate,
   incomplete = false,
+  collapsible = false,
 }: {
   threads: readonly SidebarThreadSummary[];
   projects: readonly SidebarProjectSnapshot[];
   activeKey: string | null;
   navigate: (ref: ScopedThreadRef) => void;
   incomplete?: boolean;
+  collapsible?: boolean;
 }) {
   const text = useUiText();
   const groups = collectActiveWork(threads);
   // The shared minute clock; it only ticks while something subscribes and adds no timer here.
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [sectionExpanded, setSectionExpanded] = useState(false);
   const [open, setOpen] = useState(false);
   const projectByThread = activeWorkProjectNames(projects);
   const childCount = groups.reduce((count, group) => count + group.children.length, 0);
@@ -234,6 +237,91 @@ export function ActiveWorkOverview({
       })}
     </ul>
   );
+  const needsAttention = (thread: SidebarThreadSummary) =>
+    !thread.deletedAt &&
+    (thread.hasPendingApprovals ||
+      thread.hasPendingUserInput ||
+      thread.pendingSubagentRequest === "approval" ||
+      thread.pendingSubagentRequest === "user_input");
+  const hasAttention = groups.some(
+    (group) => needsAttention(group.root) || group.children.some(needsAttention),
+  );
+
+  if (collapsible && groups.length === 0 && leavingGroups.length === 0 && !incomplete) {
+    return null;
+  }
+
+  const overflowPopover = truncated ? (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
+        {uiText("View all {count} items", { count: groups.length + childCount })}
+      </PopoverTrigger>
+      <PopoverPopup side="right" align="start" width="lg" padding="compact">
+        <PopoverTitle>
+          {uiText("In progress · {main} main tasks, {subtasks} subtasks", {
+            main: groups.length,
+            subtasks: childCount,
+          })}
+        </PopoverTitle>
+        <div className="mt-2 max-h-[min(65vh,640px)] overflow-y-auto">{renderGroups(true)}</div>
+      </PopoverPopup>
+    </Popover>
+  ) : null;
+
+  if (collapsible) {
+    const hasRows = groups.length > 0 || leavingGroups.length > 0;
+    return (
+      <section
+        aria-label={text("Running tasks overview")}
+        className="pb-1"
+        data-sidebar-cap-section=""
+      >
+        <button
+          type="button"
+          aria-expanded={sectionExpanded}
+          data-active-work-summary=""
+          onClick={() => setSectionExpanded((value) => !value)}
+          className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              hasAttention
+                ? "bg-warning"
+                : groups.length > 0
+                  ? "bg-sidebar-running-dot"
+                  : "bg-sidebar-muted-foreground/45",
+            )}
+          />
+          <span className="truncate font-medium text-sidebar-foreground/85">{text("Running")}</span>
+          <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
+            {groups.length}
+          </span>
+          {childCount > 0 ? (
+            <span className="truncate text-2xs text-sidebar-muted-foreground">
+              {uiText("· Includes {count} subtasks", { count: childCount })}
+            </span>
+          ) : null}
+          <span className="ml-auto inline-flex shrink-0 items-center text-sidebar-muted-foreground">
+            <DisclosureChevron open={sectionExpanded} />
+          </span>
+        </button>
+        {incomplete ? (
+          <p role="status" className="px-2 pt-0.5 text-3xs text-sidebar-muted-foreground">
+            {uiText("Connection pending. Some statuses may be out of date.")}
+          </p>
+        ) : null}
+        <WorkbenchDisclosure open={sectionExpanded && hasRows}>
+          <div className="pt-0.5">
+            {hasRows ? renderGroups(false) : null}
+            {overflowPopover}
+          </div>
+        </WorkbenchDisclosure>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label={text("Running tasks overview")}
@@ -263,22 +351,7 @@ export function ActiveWorkOverview({
         </p>
       ) : null}
       {groups.length === 0 && leavingGroups.length === 0 ? null : renderGroups(false)}
-      {truncated ? (
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
-            {uiText("View all {count} items", { count: groups.length + childCount })}
-          </PopoverTrigger>
-          <PopoverPopup side="right" align="start" width="lg" padding="compact">
-            <PopoverTitle>
-              {uiText("In progress · {main} main tasks, {subtasks} subtasks", {
-                main: groups.length,
-                subtasks: childCount,
-              })}
-            </PopoverTitle>
-            <div className="mt-2 max-h-[min(65vh,640px)] overflow-y-auto">{renderGroups(true)}</div>
-          </PopoverPopup>
-        </Popover>
-      ) : null}
+      {overflowPopover}
     </section>
   );
 }

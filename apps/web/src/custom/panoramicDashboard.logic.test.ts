@@ -11,6 +11,7 @@ import {
   extractModelEffort,
   formatCanvasTimestamp,
   formatCompactRelativeTime,
+  isPanoramicSwarmBoardActive,
   isWithinTimeRange,
   resolveHoverChain,
   shortModelName,
@@ -496,5 +497,96 @@ describe("panoramicDashboard.logic", () => {
     expect(
       edgeById.get(`${parentNodeId}->sub:env-local:thread:subagent:native-fail`)?.isRunning,
     ).toBe(false);
+  });
+
+  it("identifies active vs completed swarm boards and avoids animating completed swarm members", () => {
+    const nowMs = Date.parse("2026-11-29T14:00:00.000Z");
+
+    expect(
+      isPanoramicSwarmBoardActive(
+        {
+          status: "completed",
+          updatedAt: "2026-11-29T13:59:00.000Z",
+          members: [{ role: "worker", phase: "RUNNING", killed: false }],
+        },
+        nowMs,
+      ),
+    ).toBe(false);
+
+    expect(
+      isPanoramicSwarmBoardActive(
+        {
+          updatedAt: "2026-11-29T13:55:00.000Z",
+          members: [
+            { role: "coordinator", phase: "WAITING", killed: false },
+            { role: "worker", phase: "KILLED", killed: true },
+          ],
+        },
+        nowMs,
+      ),
+    ).toBe(false);
+
+    expect(
+      isPanoramicSwarmBoardActive(
+        {
+          updatedAt: "2026-11-29T13:10:00.000Z",
+          members: [
+            { role: "coordinator", phase: "WAITING", killed: false },
+            { role: "worker", phase: "WAITING", killed: false },
+          ],
+        },
+        nowMs,
+      ),
+    ).toBe(false);
+
+    expect(
+      isPanoramicSwarmBoardActive(
+        {
+          updatedAt: "2026-11-29T13:58:00.000Z",
+          members: [
+            { role: "coordinator", phase: "WAITING", killed: false },
+            { role: "worker", phase: "RUNNING", killed: false },
+          ],
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+
+    const parent = makeThread({
+      id: ThreadId.make("parent-completed"),
+      title: "历史总控",
+      updatedAt: "2026-11-29T13:50:00.000Z",
+    });
+    const child = makeThread({
+      id: ThreadId.make("sub-completed"),
+      title: "@worker-old",
+      latestRun: null,
+      runtime: null,
+      lineage: { relationshipToParent: "subagent", parentThreadId: parent.id },
+      updatedAt: "2026-11-29T13:51:00.000Z",
+    });
+    const result = buildSessionsPanoramicData({
+      threads: [parent, child],
+      projects: PROJECTS,
+      swarmMembers: [
+        {
+          swarmId: "swarm-old",
+          boardStatus: "completed",
+          name: "worker-old",
+          role: "worker",
+          phase: "RUNNING",
+          killed: false,
+          updatedAt: "2026-11-29T13:52:00.000Z",
+        },
+      ],
+      groupBy: "project",
+      timeRange: "all",
+      nowMs,
+    });
+    expect(result.runningSubagents).toBe(0);
+    expect(result.groups[0]?.sessions[0]?.subagents[0]?.status).toEqual({
+      column: "done",
+      labelKey: "Phase KILLED",
+    });
   });
 });

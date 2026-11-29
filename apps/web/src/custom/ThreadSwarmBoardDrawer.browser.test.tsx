@@ -13,6 +13,7 @@ function makeBoard(overrides: Partial<SwarmBoardSummaryData> = {}): SwarmBoardSu
   return {
     swarmId: "swarm-1",
     conversationId: "conv-coord-1",
+    status: "active",
     title: "Mobile polish swarm",
     backend: "local",
     createdAt: "2026-11-29T08:00:00.000Z",
@@ -158,6 +159,102 @@ describe("ThreadSwarmBoardDrawer", () => {
 
     // No direct match and no running members -> hides cleanly.
     expect(resolveThreadSwarmBoard([matchedWaiting], ["conv-unrelated"])).toBeNull();
+
+    // Completed board matching the current thread must NOT show in the header pill.
+    const completedMatched = makeBoard({
+      swarmId: "swarm-done-mine",
+      conversationId: "conv-mine",
+      status: "completed",
+      counts: {
+        totalMembers: 3,
+        activeMembers: 0,
+        runningMembers: 0,
+        waitingMembers: 0,
+        killedMembers: 3,
+        totalWorkers: 2,
+        activeWorkers: 0,
+        runningWorkers: 0,
+        messageCount: 10,
+        lastSeq: 10,
+      },
+    });
+    expect(resolveThreadSwarmBoard([completedMatched], ["conv-mine"])).toBeNull();
+
+    // Legacy zombie board (all workers killed, residual unkilled coordinator, no status field) must also hide.
+    const legacyZombie = makeBoard({
+      swarmId: "swarm-zombie",
+      conversationId: "conv-zombie",
+      status: undefined,
+      members: [
+        {
+          name: "coordinator",
+          conversationId: "conv-zombie",
+          role: "coordinator",
+          model: "claude",
+          phase: "WAITING",
+          desiredState: "WAITING",
+          killed: false,
+          lastReadSeq: 9,
+        },
+        {
+          name: "worker-1",
+          conversationId: "conv-w1",
+          role: "worker",
+          model: "gpt",
+          phase: "KILLED",
+          desiredState: "KILLED",
+          killed: true,
+          lastReadSeq: 9,
+        },
+      ],
+      counts: {
+        totalMembers: 2,
+        activeMembers: 1,
+        runningMembers: 0,
+        waitingMembers: 1,
+        killedMembers: 1,
+        messageCount: 9,
+        lastSeq: 9,
+      },
+    });
+    expect(resolveThreadSwarmBoard([legacyZombie], ["conv-zombie"])).toBeNull();
+  });
+
+  it("hides the header pill when only completed swarms match the thread", async () => {
+    const completedBoard = makeBoard({
+      swarmId: "swarm-completed",
+      conversationId: "conv-history-thread",
+      status: "completed",
+      counts: {
+        totalMembers: 4,
+        activeMembers: 0,
+        runningMembers: 0,
+        waitingMembers: 0,
+        killedMembers: 4,
+        totalWorkers: 3,
+        activeWorkers: 0,
+        runningWorkers: 0,
+        messageCount: 8,
+        lastSeq: 8,
+      },
+    });
+    using fetchStub = stubBoardsFetch(() => ({
+      scannedAt: "2026-11-29T08:15:00.000Z",
+      boards: [completedBoard],
+    }));
+
+    await using screen = await render(
+      <ThreadSwarmBoardDrawer
+        environmentId={EnvironmentId.make("env-local")}
+        candidateIds={["conv-history-thread"]}
+      />,
+    );
+
+    await vi.waitFor(() => {
+      expect(fetchStub.calls.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(fetchStub.calls[0]).toContain("activeOnly=1");
+    expect(screen.container.querySelector('[data-slot="thread-swarm-trigger"]')).toBeNull();
   });
 
   it("hides quietly when no Swarm matches or runs", async () => {

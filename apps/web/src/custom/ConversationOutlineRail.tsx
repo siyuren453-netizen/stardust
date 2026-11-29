@@ -19,7 +19,6 @@ import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
 import {
-  OUTLINE_MIN_TURNS,
   buildConversationOutlineItems,
   filterConversationOutlineItems,
   hasOpenBlockingOverlay,
@@ -166,6 +165,8 @@ function OutlinePopoverBody({
   );
 }
 
+const OUTLINE_RAIL_MIN_TURNS = 4;
+
 export function ConversationOutlineRail({
   threadKey,
   items,
@@ -199,7 +200,7 @@ export function ConversationOutlineRail({
     setQuery("");
   }
 
-  const showOutline = items.length >= OUTLINE_MIN_TURNS;
+  const showOutline = items.length >= OUTLINE_RAIL_MIN_TURNS;
   const showStepsToggle = stepsToggleMode !== "hidden";
 
   const previousIndex = showOutline
@@ -221,7 +222,8 @@ export function ConversationOutlineRail({
 
   const handleShortcutKeyDown = useStableCallback((event: KeyboardEvent) => {
     const railElement = railRef.current;
-    if (!isOutlineRailVisibleAndActive(railElement) || items.length < OUTLINE_MIN_TURNS) return;
+    if (!isOutlineRailVisibleAndActive(railElement) || items.length < OUTLINE_RAIL_MIN_TURNS)
+      return;
     const focusedElement =
       event.target instanceof Element
         ? event.target
@@ -306,7 +308,12 @@ export function ConversationOutlineRail({
         role="toolbar"
         aria-orientation="vertical"
         aria-label={t("Conversation outline")}
-        className="surface-glass pointer-events-auto flex flex-col items-center gap-0.5 rounded-lg border border-border/70 bg-popover/90 p-0.5 text-foreground shadow-sm"
+        className={cn(
+          "pointer-events-auto flex flex-col items-center gap-0.5 rounded-lg border p-0.5 text-foreground transition-[opacity,background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none",
+          outlineOpen
+            ? "border-border/65 bg-popover/95 opacity-100 shadow-sm"
+            : "border-transparent bg-transparent opacity-30 hover:border-border/55 hover:bg-popover/90 hover:opacity-100 hover:shadow-xs focus-within:border-border/55 focus-within:bg-popover/90 focus-within:opacity-100 focus-within:shadow-xs",
+        )}
       >
         {showOutline ? (
           <>

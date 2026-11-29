@@ -71,6 +71,9 @@ import {
   CODEX_QUOTA_POOL_GROUP_KEY,
   appendFallbackItem,
   buildCodexQuotaPoolSummary,
+  buildCodexUnifiedQuotaCard,
+  buildHttpQuotaSourceUnifiedCard,
+  buildLimitPoolUnifiedQuotaCard,
   canRestoreModelFallbackDefault,
   codexQuotaPoolText,
   collapseCodexProviderGroups,
@@ -82,8 +85,10 @@ import {
   formatCodexAccountIdentity,
   formatCodexQuotaSwitchBannerCopy,
   formatCodexResetDuration,
+  formatUnifiedQuotaWindowLabel,
   isCodexQuotaPoolEnabled,
   isCodexQuotaSwitchNoticeActive,
+  orderProviderLimitWindows,
   parseCodexQuotaSwitchMessage,
   pickBestCodexPoolInstance,
   quotaRemainingTone,
@@ -91,10 +96,12 @@ import {
   reorderFallbackItems,
   resolveEffectiveModelFallbackChain,
   resolveProviderFallbackInstances,
+  unifiedQuotaProviderTitle,
   type CodexQuotaSwitchRunLike,
   type PooledModelOptionLike,
   type PooledProviderGroupLike,
 } from "./codexQuotaPool";
+import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
 
 const NOW = Date.parse("2026-11-29T12:00:00Z");
 const instanceId = ProviderInstanceId.make;
@@ -763,5 +770,175 @@ describe("cross-account Codex reasoning effort memory", () => {
     };
     const unrelatedClaude = withRememberedModelOptions(claudePick);
     expect(unrelatedClaude.options).toBeUndefined();
+  });
+});
+
+describe("unified quota card builders for mobile providers", () => {
+  it("builds uniform Codex smart pool, Claude, Antigravity (Gemini), Cursor, and HTTP quota cards", () => {
+    const codexA = makeCodexProvider({
+      id: "codex-a",
+      displayName: "Codex · Alpha (Business · Fast)",
+      sessionUsed: 10,
+      weeklyUsed: 25,
+    });
+    const codexB = makeCodexProvider({
+      id: "codex-b",
+      displayName: "Codex · Beta (Plus)",
+      sessionUsed: 30,
+      weeklyUsed: 55,
+    });
+    const codexSummary = buildCodexQuotaPoolSummary({
+      providers: [codexA, codexB],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      now: NOW,
+    })!;
+    const codexCard = buildCodexUnifiedQuotaCard({
+      environmentId: "env-1",
+      environmentLabel: null,
+      summary: codexSummary,
+      limitAccountByInstanceId: new Map(),
+      codexPoolWindows: [],
+      t: codexQuotaPoolText,
+    });
+    expect(codexCard.title).toBe("Codex 智能额度池");
+    expect(codexCard.badges.map((badge) => badge.text)).toEqual([
+      "智能额度池 · 阈值 90%",
+      "2/2 可用",
+    ]);
+    expect(codexCard.windows.map((window) => window.label)).toEqual(["5 小时", "每周"]);
+    expect(codexCard.accounts).toHaveLength(2);
+
+    const agyAccount: LimitAccount = {
+      key: "env-1:antigravity",
+      driver: "antigravity" as ServerProvider["driver"],
+      displayName: "Antigravity",
+      email: "user@example.com",
+      plan: "Ultra",
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          makeWindow({
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 100,
+            resetsInMs: 86_400_000,
+          }),
+          makeWindow({
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 4,
+            resetsInMs: 16 * 60_000,
+          }),
+          makeWindow({
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 31,
+            resetsInMs: 41 * 3_600_000,
+          }),
+        ],
+      },
+    };
+    const agyPool = collectLimitPools([agyAccount], NOW)[0]!;
+    const agyCard = buildLimitPoolUnifiedQuotaCard({
+      pool: agyPool,
+      driverLabel: "Antigravity",
+      now: NOW,
+      t: codexQuotaPoolText,
+    });
+    expect(agyCard.title).toBe("Antigravity (Gemini)");
+    expect(agyCard.windows.map((window) => window.label)).toEqual([
+      "Gemini · 5 小时",
+      "Gemini · 每周",
+    ]);
+    expect(agyCard.badges.map((badge) => badge.text)).toEqual(["可用"]);
+    expect(agyCard.windows[0]?.percent).toBe(96);
+    expect(agyCard.accounts).toHaveLength(1);
+    expect(agyCard.accounts[0]?.usable).toBe(true);
+    expect(agyCard.singleAccountDetailTarget?.accountKey).toBe("env-1:antigravity");
+
+    const claudeAccounts: LimitAccount[] = [
+      {
+        ...agyAccount,
+        key: "env-1:claude-1",
+        driver: "claudeAgent" as ServerProvider["driver"],
+        displayName: "Claude · Work (Max)",
+        limits: {
+          checkedAt: new Date(NOW).toISOString(),
+          windows: [
+            makeWindow({ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 20 }),
+            makeWindow({ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 40 }),
+          ],
+        },
+      },
+      {
+        ...agyAccount,
+        key: "env-1:claude-2",
+        driver: "claudeAgent" as ServerProvider["driver"],
+        displayName: "Claude · Backup (Pro)",
+        limits: {
+          checkedAt: new Date(NOW).toISOString(),
+          windows: [
+            makeWindow({ id: "five_hour", kind: "session", label: "5-hour", usedPercent: 100 }),
+            makeWindow({ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 60 }),
+          ],
+        },
+      },
+    ];
+    const claudePool = collectLimitPools(claudeAccounts, NOW)[0]!;
+    const claudeCard = buildLimitPoolUnifiedQuotaCard({
+      pool: claudePool,
+      driverLabel: "Claude",
+      now: NOW,
+      t: codexQuotaPoolText,
+    });
+    expect(claudeCard.title).toBe("Claude");
+    expect(claudeCard.badges.map((badge) => badge.text)).toEqual(["2 个账号", "1/2 可用"]);
+    expect(claudeCard.accounts.map((account) => account.name)).toEqual(["Backup", "Work"]);
+    expect(claudeCard.accounts.map((account) => account.plan)).toEqual(["Pro", "Max"]);
+    expect(claudeCard.singleAccountDetailTarget).toBeUndefined();
+
+    expect(unifiedQuotaProviderTitle("cursor", "Cursor")).toBe("Cursor");
+    expect(
+      formatUnifiedQuotaWindowLabel(
+        { id: "autoPercentUsed", kind: "monthly", label: "Cursor Models" },
+        "cursor",
+        codexQuotaPoolText,
+      ),
+    ).toBe("Cursor 模型");
+    expect(
+      orderProviderLimitWindows("antigravity", [{ id: "3p-weekly" }, { id: "gemini-5h" }]).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["gemini-5h", "3p-weekly"]);
+
+    const httpCard = buildHttpQuotaSourceUnifiedCard({
+      key: "env-1:hub",
+      label: "Team Relay",
+      quotaAccounts: [
+        {
+          id: "acc-1",
+          label: "Node A",
+          windows: [makeWindow({ id: "w1", kind: "weekly", label: "Weekly", usedPercent: 20 })],
+        },
+        {
+          id: "acc-2",
+          label: "Node B",
+          windows: [makeWindow({ id: "w1", kind: "weekly", label: "Weekly", usedPercent: 40 })],
+        },
+      ],
+      now: NOW,
+      t: codexQuotaPoolText,
+    });
+    expect(httpCard.title).toBe("Team Relay");
+    expect(httpCard.badges.map((badge) => badge.text)).toEqual(["2 个账号", "2/2 可用"]);
+    expect(httpCard.windows[0]?.percent).toBe(70);
+    expect(httpCard.accounts).toHaveLength(2);
   });
 });

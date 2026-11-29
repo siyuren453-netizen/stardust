@@ -14,7 +14,11 @@ import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStri
 import { ControlPill } from "../../components/ui/ControlPill";
 import { cn } from "../../lib/cn";
 import type { DraftComposerImageAttachment } from "../../lib/composerImages";
-import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
+import {
+  convertPastedImagesToAttachments,
+  pickComposerImages,
+  takeComposerPhoto,
+} from "../../lib/composerImages";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
@@ -139,6 +143,14 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     }
   }
 
+  async function handleTakePhoto(): Promise<void> {
+    const result = await takeComposerPhoto({ existingCount: attachmentsRef.current.length });
+    appendImages(result.attachments);
+    if (result.error && isMountedRef.current) {
+      setPendingConnectionError(result.error);
+    }
+  }
+
   const handleSubmit = () => {
     if (!target || !environmentId || !threadId || commentText.trim().length === 0) {
       return;
@@ -162,6 +174,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
+              <ControlPill
+                accessibilityLabel={gt("Take photo")}
+                icon="camera"
+                onPress={() => void handleTakePhoto()}
+              />
               <ControlPill
                 accessibilityLabel={gt("Add image")}
                 icon="plus"

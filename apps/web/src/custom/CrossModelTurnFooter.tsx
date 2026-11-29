@@ -288,8 +288,8 @@ export function CrossModelTurnFooter({
             className={cn(
               "inline-flex h-5 min-w-0 max-w-[145px] shrink cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium leading-none outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring sm:max-w-[240px] sm:shrink-0",
               summary.switched
-                ? "border-primary/35 bg-primary/10 text-foreground hover:bg-primary/16"
-                : "border-border/75 bg-card/85 text-foreground/85 hover:bg-card hover:text-foreground",
+                ? "border-primary/30 bg-primary/8 text-foreground hover:bg-primary/14"
+                : "border-transparent bg-transparent text-muted-foreground/80 hover:border-border/60 hover:bg-muted/45 hover:text-foreground",
             )}
           />
         }

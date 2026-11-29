@@ -7,7 +7,7 @@ import { QuotaTopbar } from "./usage/QuotaTopbar";
 export function WorkspacePageHeader({
   electron = false,
   reserveNativeControls = electron,
-  showQuota = true,
+  showQuota = false,
   className,
   children,
   ...props

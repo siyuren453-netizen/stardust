@@ -9,7 +9,7 @@ import type { MessagesTimelineRow } from "../components/chat/MessagesTimeline.lo
 import type { TimelineMinimapItem } from "../components/chat/timelineMinimapItems";
 import { isEditableFocused } from "../lib/editableFocus";
 
-export const OUTLINE_MIN_TURNS = 2;
+const OUTLINE_MIN_TURNS = 2;
 
 const OUTLINE_MAX_SOURCE_CHARS = 1_500;
 const OUTLINE_MAX_SUMMARY_CHARS = 160;

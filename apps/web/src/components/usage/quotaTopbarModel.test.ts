@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
+  buildSidebarQuotaCards,
   codexPoolAuthSummary,
   codexQuotaPool,
   mergeCodexQuotaPins,
@@ -22,6 +23,7 @@ import {
   quotaShownIds,
   quotaState,
   quotaWindow,
+  sidebarQuotaIndicatorTone,
   sortQuotaAccounts,
   type QuotaPreferences,
 } from "./quotaTopbarModel";
@@ -697,5 +699,98 @@ describe("quota topbar order", () => {
     expect(order("depleted", false)).toEqual(["a", "b", "c", "d", "depleted"]);
     expect(order(null, false)).toEqual(accounts.map(({ id }) => id));
     expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, accounts)).toEqual(["a"]);
+  });
+});
+
+describe("sidebar quota popover model", () => {
+  it("deduplicates Codex into one pool card, prioritizes Gemini on Antigravity, and computes alert tone", () => {
+    const codexA = provider({
+      instanceId: ProviderInstanceId.make("codex-a"),
+      auth: { status: "authenticated", email: "a@example.invalid" },
+    });
+    const codexB = provider({
+      instanceId: ProviderInstanceId.make("codex-b"),
+      auth: { status: "authenticated", email: "b@example.invalid" },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude-main"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      auth: { status: "authenticated", email: "c@example.invalid" },
+    });
+    const agy = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      auth: { status: "authenticated", email: "g@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 100,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini · 5-hour",
+            usedPercent: 10,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 25,
+            resetsAt: new Date(now + 2 * 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+
+    const presentations = present([agy, claude, codexA, codexB]);
+    const pool = codexQuotaPool(presentations, EnvironmentId.make("env"), codexA.instanceId, now);
+    const rawAccounts = quotaAccounts(presentations);
+    const cards = buildSidebarQuotaCards({ accounts: rawAccounts, codexPool: pool, now });
+
+    expect(cards.map((card) => card.driver)).toEqual(["codex", "claudeAgent", "antigravity"]);
+    expect(cards[0]?.isCodexPool).toBe(true);
+    expect(cards[0]?.totalCount).toBe(2);
+    expect(cards[0]?.usableCount).toBe(2);
+    expect(cards[2]?.title).toBe("Antigravity (Gemini)");
+    expect(cards[2]?.windows.map((window) => window.id)).toEqual(["gemini-5h", "gemini-weekly"]);
+    expect(cards[2]?.minRemaining).toBe(75);
+    expect(sidebarQuotaIndicatorTone(cards)).toBeNull();
+
+    const lowClaude = {
+      ...claude,
+      usageLimits: {
+        ...claude.usageLimits!,
+        windows: claude.usageLimits!.windows.map((window) => ({ ...window, usedPercent: 78 })),
+      },
+    };
+    const warnCards = buildSidebarQuotaCards({
+      accounts: quotaAccounts(present([lowClaude])),
+      codexPool: null,
+      now,
+    });
+    expect(sidebarQuotaIndicatorTone(warnCards)).toBe("warning");
+
+    const criticalClaude = {
+      ...claude,
+      usageLimits: {
+        ...claude.usageLimits!,
+        windows: claude.usageLimits!.windows.map((window) => ({ ...window, usedPercent: 95 })),
+      },
+    };
+    const criticalCards = buildSidebarQuotaCards({
+      accounts: quotaAccounts(present([criticalClaude])),
+      codexPool: null,
+      now,
+    });
+    expect(sidebarQuotaIndicatorTone(criticalCards)).toBe("critical");
   });
 });
