@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText } from "~/i18n";
 
 import {
@@ -90,8 +91,12 @@ export const ChatHeader = memo(function ChatHeader({
 }: ChatHeaderProps) {
   const gt = useGT();
   const localizedThreadTitle =
-    activeThreadTitle === "New thread" ? uiText("New thread") : activeThreadTitle;
-  const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
+    activeThreadTitle === "New thread"
+      ? uiText("New thread")
+      : stardustDisplayText(activeThreadTitle);
+  const activeProjectName = activeProject?.isScratch
+    ? gt("No project")
+    : stardustDisplayText(activeProject?.title ?? "");
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -176,7 +181,7 @@ export const ChatHeader = memo(function ChatHeader({
     setRenaming({
       environmentId: activeThreadEnvironmentId,
       threadId: activeThreadId,
-      title: activeThreadTitle,
+      title: stardustDisplayText(activeThreadTitle),
     });
   };
   const commitRename = (title: string) => {
@@ -313,19 +318,19 @@ export const ChatHeader = memo(function ChatHeader({
                   <button
                     type="button"
                     aria-label={gt("Open parent thread: {title}", {
-                      title: parentThreadLink.title,
+                      title: stardustDisplayText(parentThreadLink.title),
                     })}
                     onClick={() => onOpenThread(parentThreadLink.threadId)}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
-                label={parentThreadLink.title}
+                label={stardustDisplayText(parentThreadLink.title)}
               >
                 <WorkspaceBreadcrumbText
                   aria-hidden
                   className={collapseParentTitle ? "w-0" : undefined}
                 >
-                  {parentThreadLink.title}
+                  {stardustDisplayText(parentThreadLink.title)}
                 </WorkspaceBreadcrumbText>
                 {collapseParentTitle ? (
                   <span aria-hidden data-parent-breadcrumb-ellipsis>
@@ -366,7 +371,7 @@ export const ChatHeader = memo(function ChatHeader({
               render={
                 <button
                   type="button"
-                  aria-label={gt("Thread actions for {title}", { title: activeThreadTitle })}
+                  aria-label={gt("Thread actions for {title}", { title: localizedThreadTitle })}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}

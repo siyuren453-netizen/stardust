@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { useUiText } from "~/i18n/useUiText";
 import { useAtomValue } from "@effect/atom-react";
@@ -82,7 +83,7 @@ function ResumeTile({
       className="stardust-resume-tile min-w-0 rounded-xl bg-card p-3 text-left shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <strong className="block truncate text-xs font-semibold">
-        {board?.title ?? thread.title}
+        {stardustDisplayText(board?.title ?? thread.title)}
       </strong>
       <small className="mt-1 block text-2xs text-muted-foreground">
         {startRelativeTime(thread.updatedAt, now, uiText)}

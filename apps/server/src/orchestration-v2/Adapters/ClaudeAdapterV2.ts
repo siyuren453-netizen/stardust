@@ -230,6 +230,7 @@ import {
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   claudeRateLimitEventToUpdate,
+  claudeUnifiedWindowsToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
@@ -10795,6 +10796,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     failure: makeProviderFailure({
                       cause: cause === undefined ? undefined : Cause.squash(cause),
                       ...(cause === undefined ? {} : claudeProcessExitFailure(cause)),
+                      fallbackMessage:
+                        "Claude Code closed the connection before returning a final result.",
                       class: "transport_error",
                     }),
                   }),
@@ -11581,11 +11584,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const names = adapterOptions.scopedLimitNames
               ? yield* Ref.get(adapterOptions.scopedLimitNames)
               : { overageIncluded: undefined };
-            const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
+            const unified = claudeUnifiedWindowsToUpdate(rateLimitInfo);
+            const update = unified ?? claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits) {
+            // The terminal repeats the same headers on each window's notification.
+            if (
+              update &&
+              adapterOptions.onUsageLimits &&
+              (!unified || unified.windows[0]?.id === rateLimitInfo.rateLimitType)
+            ) {
               yield* adapterOptions.onUsageLimits({
                 ...update,
+                ...(unified ? { verified: true } : {}),
                 checkedAt: DateTime.formatIso(now),
               });
             }

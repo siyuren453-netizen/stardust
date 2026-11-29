@@ -3297,16 +3297,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
-  const onInboxContinue = useStableCallback(async () => {
-    if (currentRouteThreadKeyRef.current !== routeThreadKey)
-      throw new Error(uiText("Return to the original conversation to continue."));
-    if (canResume) {
-      if (!(await onResume()))
-        throw new Error(uiText("The task hasn’t resumed. Check the conversation and try again."));
-    } else {
-      await sendAppMessage(uiText("I’ve taken care of it. Please continue."));
-    }
-  });
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
@@ -4273,7 +4263,6 @@ export default function ChatView(props: ChatViewProps) {
                                 onSend={onComposerSendStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}
-                                onInboxContinue={onInboxContinue}
                                 onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={
                                   onSelectActivePendingUserInputOptionStable

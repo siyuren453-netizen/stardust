@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   foldSearchQuery,
@@ -58,7 +59,7 @@ export function buildLinkedThreadActionItems(
     kind: "action",
     value: `thread:${input.environmentId}:${thread.id}`,
     threadRef: { environmentId: input.environmentId, threadId: thread.id },
-    title: thread.title || resolve(msg("Untitled thread")),
+    title: stardustDisplayText(thread.title) || resolve(msg("Untitled thread")),
     description:
       thread.archivedAt === null ? resolve(msg("Linked thread")) : resolve(msg("Archived thread")),
     searchTerms: [input.query, thread.title],
@@ -422,7 +423,7 @@ export function buildProjectActionItems(input: {
         project.workspaceRoot,
         ...(input.searchTerms?.(project) ?? []),
       ],
-      title: project.displayName,
+      title: stardustDisplayText(project.displayName),
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
@@ -499,10 +500,11 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
       search: threadSearchSubject(
         {
           ...thread,
+          title: stardustDisplayText(thread.title),
           latestUserMessageAt: thread.latestUserMessageAt ?? null,
           opens: thread.opens ?? null,
         },
-        projectTitle,
+        projectTitle && stardustDisplayText(projectTitle),
         input.environmentLabelOf?.(thread),
       ),
     };
@@ -516,7 +518,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   return rows.map(({ thread, projectTitle, isCurrent, search }) => {
     const descriptionParts: string[] = [];
     if (projectTitle) {
-      descriptionParts.push(projectTitle);
+      descriptionParts.push(stardustDisplayText(projectTitle));
     }
     if (thread.branch) {
       descriptionParts.push(`#${thread.branch}`);
@@ -527,7 +529,9 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     const leadingContent = input.renderLeadingContent?.(thread);
     const trailingContent = input.renderTrailingContent?.(thread);
     const description = input.renderDescription
-      ? input.renderDescription(thread, { projectTitle })
+      ? input.renderDescription(thread, {
+          projectTitle: projectTitle && stardustDisplayText(projectTitle),
+        })
       : descriptionParts.join(` · `);
     return Object.assign(
       {
@@ -536,7 +540,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
         threadSearch: search,
-        title: thread.title,
+        title: stardustDisplayText(thread.title),
         description,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,

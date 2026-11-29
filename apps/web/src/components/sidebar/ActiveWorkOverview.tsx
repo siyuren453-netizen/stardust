@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { InboxQuickActions } from "./InboxQuickActions";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { uiText } from "../../i18n";
@@ -132,7 +133,7 @@ export function ActiveWorkOverview({
                     />
                   </span>
                   <span className="min-w-0 flex-1 truncate text-sm">
-                    {thread.title || uiText("Untitled thread")}
+                    {stardustDisplayText(thread.title) || uiText("Untitled thread")}
                   </span>
                   <span className="workbench-row-time ms-1.5 shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
                     {sidebarRelativeTime(thread.runtime?.activityStartedAt ?? thread.updatedAt)}
@@ -148,7 +149,7 @@ export function ActiveWorkOverview({
             }
           />
           <TooltipPopup side="right">
-            {thread.title || uiText("Untitled thread")}
+            {stardustDisplayText(thread.title) || uiText("Untitled thread")}
             <br />
             {tooltip}
           </TooltipPopup>
@@ -158,7 +159,7 @@ export function ActiveWorkOverview({
           <InboxQuickActions
             mode={attention ? "needs-you" : "running"}
             threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-            title={thread.title}
+            title={stardustDisplayText(thread.title)}
             onOpen={() => go(thread)}
           />
         )}

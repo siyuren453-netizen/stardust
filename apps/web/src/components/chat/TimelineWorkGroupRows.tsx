@@ -1,3 +1,4 @@
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { conversationLabel, chineseDuration } from "~/i18n/conversationLabel";
 import { useLocale } from "gt-react";
 
@@ -519,6 +520,9 @@ function LiveActivityRow({
   active?: boolean;
   shimmer?: boolean;
 }) {
+  const uiText = useUiText();
+  const visibleLabel =
+    typeof label === "string" && mentionsInternalBrand(label) ? uiText("Activity details") : label;
   const animated = active && !failed;
   const showShimmer = animated && shimmer;
   return (
@@ -527,7 +531,7 @@ function LiveActivityRow({
       className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
     >
       <LiveActivityContent
-        label={label}
+        label={visibleLabel}
         iconName={iconName}
         iconNode={iconNode}
         toolIcon={toolIcon}
@@ -538,7 +542,7 @@ function LiveActivityRow({
       {showShimmer ? (
         <ActivityShimmerOverlay>
           <LiveActivityContent
-            label={label}
+            label={visibleLabel}
             iconName={iconName}
             iconNode={iconNode}
             toolIcon={toolIcon}
@@ -633,7 +637,8 @@ export function LiveWorkEntryTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const threadTarget = useThreadReadTarget(row.entry, ctx.activeThreadEnvironmentId);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const rawLabel = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m);
+  const label = mentionsInternalBrand(rawLabel) ? uiText("Activity details") : rawLabel;
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -643,10 +648,13 @@ export function LiveWorkEntryTimelineRow({
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const noMatches = workEntryHasNoMatches(row.entry);
-  const thoughtLine =
+  const rawThoughtLine =
     row.thought && !row.expanded
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
+  const thoughtLine = mentionsInternalBrand(rawThoughtLine) ? gt("Thought") : rawThoughtLine;
+  const thoughtPreview =
+    row.entry.itemType === "reasoning" ? sliceThoughtPreviewSource(row.entry.detail ?? label) : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
   return (
@@ -704,7 +712,7 @@ export function LiveWorkEntryTimelineRow({
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
               inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+              text={mentionsInternalBrand(thoughtPreview) ? gt("Thought") : thoughtPreview}
               cwd={ctx.markdownCwd}
               parseRawHtml={false}
               extensions={
@@ -746,7 +754,11 @@ export function WorkGroupToggleTimelineRow({
   const ctx = use(TimelineRowCtx);
   return (
     <WorkGroupHeader
-      label={conversationLabel(row.summary, uiText)}
+      label={
+        mentionsInternalBrand(row.summary)
+          ? uiText("Activity details")
+          : conversationLabel(row.summary, uiText)
+      }
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
       toolIcon={row.toolIcon}
       failed={row.hasFailure}

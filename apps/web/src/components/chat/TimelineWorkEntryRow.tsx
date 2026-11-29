@@ -1,3 +1,6 @@
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { ExpandableText } from "../settings/ExpandableText";
 import { conversationLabel } from "~/i18n/conversationLabel";
 import { useUiText } from "~/i18n/useUiText";
 
@@ -91,7 +94,7 @@ export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: Env
   const threadId = rawThreadId === null ? null : ThreadId.make(rawThreadId);
   const shell = useThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
   const title = threadReadTargetTitle(shell);
-  return threadId && title ? { threadId, title } : null;
+  return threadId && title ? { threadId, title: stardustDisplayText(title) } : null;
 }
 
 const THREAD_READ_STATUSES = ["inProgress", "completed", "failed", "declined", "stopped"] as const;
@@ -364,7 +367,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt(
             "Automatic recovery couldn’t complete this request. Your conversation is still here. Select another provider in the composer and send the request again.",
           )
-      : failureItem.failure.message;
+      : uiText(failureItem.failure.message);
     const warning = failureItem.failure.class === "usage_limit";
     const resetAt = failureItem.failure.resetAt;
     const verificationUrl = failureItem.failure.verificationUrl;
@@ -399,7 +402,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <span
             className={cn("text-sm font-medium", warning ? "text-warning" : "text-destructive")}
           >
-            {conversationLabel(label, uiText)}
+            {mentionsInternalBrand(label)
+              ? uiText("Provider error")
+              : conversationLabel(label, uiText)}
           </span>
         }
         trailing={
@@ -411,9 +416,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         }
       >
         {!warning ? (
-          <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {failureMessage}
-          </p>
+          <div className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
+            {mentionsInternalBrand(failureMessage) ? (
+              <ExpandableText text={failureMessage} collapsedText={uiText("Provider error")} />
+            ) : (
+              failureMessage
+            )}
+          </div>
         ) : null}
         {verificationUrl !== undefined ? (
           <div className="ms-7 pb-1">
@@ -473,6 +482,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showWarningIndicator || !(isReasoning || questionHeading)
       ? conversationLabel(rawPreviewText, uiText)
       : rawPreviewText;
+  const thoughtPreview = isReasoning
+    ? sliceThoughtPreviewSource(workEntry.detail ?? previewText)
+    : "";
+  const internalPreview =
+    mentionsInternalBrand(previewText) || mentionsInternalBrand(thoughtPreview);
+  const hiddenPreview = !expanded && internalPreview;
+  const visiblePreview = hiddenPreview
+    ? uiText(isReasoning ? "Thought" : "Activity details")
+    : previewText;
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(workEntry.questionAnswer)
@@ -543,18 +561,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     turnItemNeedsDetailFetch(workEntry.projectedItem.item);
   // A notice's details repeat its row, so it expands only to show text the row cuts off.
   const canExpandProjectedItem =
-    (noticeMessage === null || noticeCutOff) &&
-    (plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
-      : workEntry.projectedItem === undefined
-        ? canExpand
-        : isReasoning
-          ? Boolean(workEntry.detail?.trim())
-          : Boolean(
-              viewedImage ||
-              workEntry.questionAnswer ||
-              turnItemHasDetail(workEntry.projectedItem.item),
-            ));
+    internalPreview ||
+    ((noticeMessage === null || noticeCutOff || mentionsInternalBrand(noticeMessage)) &&
+      (plainOutput !== undefined
+        ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
+        : workEntry.projectedItem === undefined
+          ? canExpand
+          : isReasoning
+            ? Boolean(workEntry.detail?.trim())
+            : Boolean(
+                viewedImage ||
+                workEntry.questionAnswer ||
+                turnItemHasDetail(workEntry.projectedItem.item),
+              )));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
     showWarningIndicator
@@ -575,7 +594,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-secondary-label"
         : "text-foreground/80";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
-  const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
+  const visibleAnswer =
+    !expanded && answerPreview && mentionsInternalBrand(answerPreview) ? null : answerPreview;
+  const accessiblePreview = [threadLabel?.text ?? visiblePreview, visibleAnswer]
     .filter(Boolean)
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
@@ -628,10 +649,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 headingClass,
               )}
             >
-              {isReasoning && !expanded ? (
+              {isReasoning && !expanded && !hiddenPreview ? (
                 <ChatMarkdown
                   inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                  text={thoughtPreview}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
@@ -647,10 +668,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   linked
                 />
               ) : (
-                previewText
+                visiblePreview
               )}
             </span>
-            {answerPreview ? (
+            {visibleAnswer ? (
               <span
                 className={cn(
                   "min-w-0 truncate",
@@ -661,7 +682,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     : "text-muted-foreground",
                 )}
               >
-                {answerPreview}
+                {visibleAnswer}
               </span>
             ) : null}
             {mcpSignIn}

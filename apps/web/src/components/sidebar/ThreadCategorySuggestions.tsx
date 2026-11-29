@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import * as Schema from "effect/Schema";
@@ -168,22 +169,26 @@ export function ThreadCategorySuggestions({
                   >
                     <Checkbox
                       checked={row.checked}
-                      aria-label={text("Include {title}", { title: row.title })}
+                      aria-label={text("Include {title}", {
+                        title: stardustDisplayText(row.title),
+                      })}
                       onCheckedChange={(checked) => update(row.key, { checked })}
                     />
                     <div className="min-w-0 text-stardust-body">
-                      <p className="break-words">{row.title}</p>
+                      <p className="break-words">{stardustDisplayText(row.title)}</p>
                       <p className="break-words text-xs text-muted-foreground">{row.reason}</p>
                     </div>
                     <select
-                      aria-label={text("Category for {title}", { title: row.title })}
+                      aria-label={text("Category for {title}", {
+                        title: stardustDisplayText(row.title),
+                      })}
                       className="col-start-2 min-w-0 rounded-md border bg-background p-1 text-xs outline-primary sm:col-start-auto"
                       value={row.categoryId}
                       onChange={(event) => update(row.key, { categoryId: event.target.value })}
                     >
                       {categories.map((category) => (
                         <option key={category.id} value={category.id}>
-                          {category.label}
+                          {stardustDisplayText(category.label)}
                         </option>
                       ))}
                     </select>

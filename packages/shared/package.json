@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./stardustDisplayText": "./src/stardustDisplayText.ts",
     "./stardustProfileMigration": "./src/stardustProfileMigration.ts",
     "./stardustWindowsBrand": "./src/stardustWindowsBrand.ts",
     "./png": {

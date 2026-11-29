@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { ThreadCategorySuggestions } from "./sidebar/ThreadCategorySuggestions";
@@ -382,8 +383,8 @@ function formatProjectMemberActionLabel(
     return member.title;
   }
   return member.environmentLabel
-    ? `${member.title} · ${member.environmentLabel}: ${member.workspaceRoot}`
-    : `${member.title}: ${member.workspaceRoot}`;
+    ? `${stardustDisplayText(member.title)} · ${member.environmentLabel}: ${member.workspaceRoot}`
+    : `${stardustDisplayText(member.title)}: ${member.workspaceRoot}`;
 }
 function projectExpansionPreferenceKeys(project: SidebarProjectSnapshot): string[] {
   if (project.providerLabel) return [project.projectKey];
@@ -934,11 +935,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     data-testid={`thread-title-${thread.id}`}
                   >
                     {thread.archivedAt ? uiText("[Archived] ") : ""}
-                    {thread.title}
+                    {stardustDisplayText(thread.title)}
                   </span>
                 }
               />
-              <TooltipPopup side="top">{thread.title}</TooltipPopup>
+              <TooltipPopup side="top">{stardustDisplayText(thread.title)}</TooltipPopup>
             </Tooltip>
           )}
         </div>
@@ -1032,7 +1033,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 type="button"
                 data-thread-selection-safe
                 data-testid={`thread-archive-confirm-${thread.id}`}
-                aria-label={uiText("Confirm archive {0}", { "0": thread.title })}
+                aria-label={uiText("Confirm archive {0}", {
+                  "0": stardustDisplayText(thread.title),
+                })}
                 className="absolute top-1/2 right-1 inline-flex h-5 -translate-y-1/2 cursor-pointer items-center rounded-md bg-destructive/12 px-2 text-3xs font-medium text-destructive transition-colors hover:bg-destructive/18 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-destructive/40"
                 onPointerDown={stopPropagationOnPointerDown}
                 onClick={handleConfirmArchiveClick}
@@ -1046,7 +1049,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     type="button"
                     data-thread-selection-safe
                     data-testid={`thread-archive-${thread.id}`}
-                    aria-label={uiText("Archive {0}", { "0": thread.title })}
+                    aria-label={uiText("Archive {0}", { "0": stardustDisplayText(thread.title) })}
                     className={SIDEBAR_ICON_ACTION_BUTTON_CLASS}
                     onPointerDown={stopPropagationOnPointerDown}
                     onClick={handleStartArchiveConfirmation}
@@ -1063,7 +1066,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           type="button"
                           data-thread-selection-safe
                           data-testid={`thread-archive-${thread.id}`}
-                          aria-label={uiText("Archive {0}", { "0": thread.title })}
+                          aria-label={uiText("Archive {0}", {
+                            "0": stardustDisplayText(thread.title),
+                          })}
                           className={SIDEBAR_ICON_ACTION_BUTTON_CLASS}
                           onPointerDown={stopPropagationOnPointerDown}
                           onClick={handleArchiveImmediateClick}
@@ -1823,7 +1828,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
   const openProjectRenameDialog = (member: SidebarProjectGroupMember) => {
     if (!checkTaskPermission(member.environmentId)) return;
     setProjectRenameTarget(member);
-    setProjectRenameTitle(member.title);
+    setProjectRenameTitle(stardustDisplayText(member.title));
   };
   const openProjectGroupingDialog = (member: SidebarProjectGroupMember) => {
     const overrideKey = deriveProjectGroupingOverrideKey(member);
@@ -1907,7 +1912,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                 const confirmed = await api.dialogs.confirm(
                   threadCount > 0
                     ? [
-                        `Remove project "${member.title}" and delete its ${threadCount} thread${threadCount === 1 ? "" : "s"}?`,
+                        `Remove project "${stardustDisplayText(member.title)}" and delete its ${threadCount} thread${threadCount === 1 ? "" : "s"}?`,
                         `Path: ${member.workspaceRoot}`,
                         ...(member.environmentLabel
                           ? [`Environment: ${member.environmentLabel}`]
@@ -1917,7 +1922,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                         "This action cannot be undone.",
                       ].join("\n")
                     : [
-                        `Remove project "${member.title}"?`,
+                        `Remove project "${stardustDisplayText(member.title)}"?`,
                         `Path: ${member.workspaceRoot}`,
                         ...(member.environmentLabel
                           ? [`Environment: ${member.environmentLabel}`]
@@ -1936,7 +1941,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                   toastManager.add(
                     stackedThreadToast({
                       type: "error",
-                      title: uiText('Failed to remove "{0}"', { "0": member.title }),
+                      title: uiText('Failed to remove "{0}"', {
+                        "0": stardustDisplayText(member.title),
+                      }),
                       description:
                         error instanceof Error ? error.message : "Unknown error removing project.",
                     }),
@@ -1953,7 +1960,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                 toastManager.add(
                   stackedThreadToast({
                     type: "error",
-                    title: uiText('Failed to remove "{0}"', { "0": member.title }),
+                    title: uiText('Failed to remove "{0}"', {
+                      "0": stardustDisplayText(member.title),
+                    }),
                     description: message,
                   }),
                 );
@@ -1965,7 +1974,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       return;
     }
     const message = [
-      `Remove project "${member.title}"?`,
+      `Remove project "${stardustDisplayText(member.title)}"?`,
       `Path: ${member.workspaceRoot}`,
       ...(member.environmentLabel ? [`Environment: ${member.environmentLabel}`] : []),
       "This permanently clears any archived conversation history.",
@@ -1987,7 +1996,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: uiText('Failed to remove "{0}"', { "0": member.title }),
+          title: uiText('Failed to remove "{0}"', { "0": stardustDisplayText(member.title) }),
           description: message,
         }),
       );
@@ -2401,7 +2410,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       const clickedResult = await settlePromise(() =>
         api.contextMenu.show(
           projectMemberMenu(project.memberProjects, sidebarThreads, {
-            heading: project.displayName,
+            heading: stardustDisplayText(project.displayName),
             remembered: readDefaultMember(project.sourceProjectKey ?? project.projectKey),
           }),
           {
@@ -2456,7 +2465,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     const threadRef = parseScopedThreadKey(threadKey);
     if (!threadRef || !checkTaskPermission(threadRef.environmentId)) return;
     setRenamingThreadKey(threadKey);
-    setRenamingTitle(title);
+    setRenamingTitle(stardustDisplayText(title));
     renamingCommittedRef.current = false;
   };
   const commitRename = async (
@@ -2481,7 +2490,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       finishRename();
       return;
     }
-    if (trimmed === originalTitle) {
+    if (trimmed === stardustDisplayText(originalTitle)) {
       finishRename();
       return;
     }
@@ -2520,7 +2529,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       });
       return;
     }
-    if (trimmed === projectRenameTarget.title) {
+    if (trimmed === stardustDisplayText(projectRenameTarget.title)) {
       closeProjectRenameDialog();
       return;
     }
@@ -2705,7 +2714,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     if (appSettingsConfirmThreadDelete) {
       const confirmed = await api.dialogs.confirm(
         [
-          `Delete thread "${thread.title}"?`,
+          `Delete thread "${stardustDisplayText(thread.title)}"?`,
           "This permanently clears conversation history for this thread.",
         ].join("\n"),
         { variant: "destructive" },
@@ -2781,7 +2790,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                   aria-hidden
                   className="inline-flex size-4.5 items-center justify-center rounded-md bg-sidebar-control-surface text-2xs text-sidebar-muted-foreground"
                 >
-                  {Array.from(project.displayName)[0]}
+                  {Array.from(stardustDisplayText(project.displayName))[0]}
                 </span>
               ) : (
                 <ProjectFavicon project={project} />
@@ -2797,7 +2806,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                     : "font-medium",
                 )}
               >
-                {project.displayName}
+                {stardustDisplayText(project.displayName)}
               </span>
               {!projectAttentionReason &&
               project.groupedProjectCount > 1 &&
@@ -3824,7 +3833,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                     section.projects.length === 1 &&
                     section.projects[0]!.displayName === section.group
                       ? ""
-                      : section.group
+                      : stardustDisplayText(section.group)
                   }
                   projects={section.projects}
                 >
@@ -3841,7 +3850,7 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
                   {emptyCategories.map((category) => (
                     <li key={category.id} className="flex min-h-6 items-center gap-2">
                       <span aria-hidden className="size-2 shrink-0 rounded-sm bg-current/30" />
-                      <span className="truncate">{category.label}</span>
+                      <span className="truncate">{stardustDisplayText(category.label)}</span>
                     </li>
                   ))}
                 </ul>

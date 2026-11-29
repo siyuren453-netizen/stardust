@@ -3,6 +3,18 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as NodeSqlite from "node:sqlite";
+import {
+  HISTORY_RECOVERY_MARKER,
+  recoverInitializedServerProfile,
+} from "./stardustInitializedProfileRecovery.ts";
+
+import {
+  canResumeUninitializedProfile,
+  publishUninitializedProfile,
+  resumePendingProfile,
+} from "./stardustUninitializedProfileRecovery.ts";
+
 export const MIGRATION_MARKER = "stardust-v127-migration";
 export const LOCAL_STORAGE_FALLBACK = "copied-with-local-storage-fallback";
 
@@ -29,7 +41,9 @@ const TRANSIENT = new Set([
   MIGRATION_MARKER,
 ]);
 
+const QUOTA_SOURCE_ENVIRONMENT = "stardust-quota-source-environment";
 const STATE_TRANSIENT = new Set([
+  QUOTA_SOURCE_ENVIRONMENT,
   "anonymous-id",
   "environment-id",
   "environment-relay.json",
@@ -55,9 +69,20 @@ const { readFileSync } = require("node:fs");
   for (const [index, [source, destination]] of databases.entries()) {
     try {
       const database = new DatabaseSync(source, { readOnly: true });
+      // A progressing history backup can exceed two minutes on a large library.
+      // Only stop the server copy if it makes no forward progress for that long.
+      const stalled = bestEffort ? undefined : setTimeout(() => process.exit(1), 120_000);
+      let leastRemaining = Infinity;
       try {
-        await backup(database, destination);
+        database.exec("PRAGMA busy_timeout = 5000");
+        await backup(database, destination, { progress({ remainingPages }) {
+          if (remainingPages < leastRemaining) {
+            leastRemaining = remainingPages;
+            stalled?.refresh();
+          }
+        } });
       } finally {
+        clearTimeout(stalled);
         database.close();
       }
     } catch (error) {
@@ -151,7 +176,7 @@ function backupDatabases(databases: ReadonlyArray<[string, string]>, bestEffort:
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       input: JSON.stringify({ databases, bestEffort }),
       stdio: ["pipe", "pipe", "pipe"],
-      timeout: 120_000,
+      ...(bestEffort ? { timeout: 120_000 } : {}),
       windowsHide: true,
     });
     skipped = JSON.parse(result.toString("utf8")) as number[];
@@ -168,6 +193,31 @@ function backupDatabases(databases: ReadonlyArray<[string, string]>, bestEffort:
   });
 }
 
+function readIdentityFile(directory: string, name: string): string | null {
+  try {
+    const file = NodePath.join(directory, name);
+    const stat = NodeFS.lstatSync(file);
+    if (!stat.isFile() || stat.size > 256) return null;
+    return NodeFS.readFileSync(file, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Older migrations copied the host scope but deliberately generated a new environment ID.
+export function readQuotaProfileMigration(destination: string, source: string) {
+  if (readIdentityFile(destination, MIGRATION_MARKER) !== "copied") return null;
+  const current = readIdentityFile(destination, "environment-id");
+  if (!current) return null;
+  let previous = readIdentityFile(destination, QUOTA_SOURCE_ENVIRONMENT);
+  if (!previous) {
+    const scope = readIdentityFile(destination, "desktop-host-scope");
+    if (!scope || scope !== readIdentityFile(source, "desktop-host-scope")) return null;
+    previous = readIdentityFile(source, "environment-id");
+  }
+  return previous && previous !== current ? { previous, current } : null;
+}
+
 export interface ProfileMigration {
   readonly destination: string;
   readonly source: string;
@@ -175,9 +225,82 @@ export interface ProfileMigration {
   readonly kind: "chromium" | "server";
 }
 
+function destinationState(input: ProfileMigration) {
+  const stat = NodeFS.lstatSync(input.destination, { throwIfNoEntry: false });
+  if (!stat) return "missing";
+  if (input.kind === "chromium" || !stat.isDirectory()) return "existing";
+  if (NodeFS.existsSync(NodePath.join(input.destination, HISTORY_RECOVERY_MARKER)))
+    return "existing";
+  const marker = readIdentityFile(input.destination, MIGRATION_MARKER);
+  if (marker !== null && marker !== "fresh-after-error") return "existing";
+  const names = NodeFS.readdirSync(input.destination);
+  if (names.length === 0) return "empty";
+  if (marker === "fresh-after-error" && names.length === 1 && names[0] === MIGRATION_MARKER)
+    return "failed";
+  return canResumeUninitializedProfile(input.destination) ? "uninitialized" : "initialized";
+}
+
+function isPublicationRace(error: unknown) {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EEXIST" || error.code === "ENOTEMPTY" || error.code === "EPERM")
+  );
+}
+
+function publishSnapshot(input: ProfileMigration, staging: string): boolean {
+  const state = destinationState(input);
+  if (state === "uninitialized") return publishUninitializedProfile(staging, input.destination);
+  if (state === "existing" || state === "initialized") return false;
+  const publish = (removeEmptyDirectory: boolean) => {
+    try {
+      if (removeEmptyDirectory) {
+        try {
+          NodeFS.rmdirSync(input.destination);
+        } catch (cause) {
+          if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
+        }
+      }
+      NodeFS.renameSync(staging, input.destination);
+      return true;
+    } catch (error) {
+      if (isPublicationRace(error) && NodeFS.existsSync(input.destination)) {
+        const winner = destinationState(input);
+        if (winner === "uninitialized")
+          return publishUninitializedProfile(staging, input.destination);
+        if (winner === "existing" || winner === "initialized") return false;
+      }
+      throw error;
+    }
+  };
+  if (state === "failed") {
+    // A stale failure marker is the only file we may unlink. Serialize claimants so a
+    // second launcher can never unlink the completion marker of an already published copy.
+    const lock = new NodeSqlite.DatabaseSync(
+      NodePath.join(NodePath.dirname(input.destination), ".stardust-upgrade-lock.sqlite"),
+    );
+    try {
+      lock.exec("PRAGMA busy_timeout=5000; BEGIN EXCLUSIVE");
+      if (destinationState(input) !== "failed") return false;
+      NodeFS.unlinkSync(NodePath.join(input.destination, MIGRATION_MARKER));
+      return publish(true);
+    } finally {
+      lock.close();
+    }
+  }
+  return publish(state === "empty");
+}
+
 export function migrateProfile(input: ProfileMigration) {
-  if (NodeFS.existsSync(input.destination)) return "existing";
+  if (input.kind === "server" && resumePendingProfile(input.destination)) return "copied";
+  const state = destinationState(input);
+  if (state === "existing") return "existing";
   const hasSource = NodeFS.existsSync(input.source);
+  if (state === "initialized") {
+    return hasSource && recoverInitializedServerProfile(input.source, input.destination)
+      ? "copied"
+      : "existing";
+  }
   const credentialFallback =
     hasSource && NodeFS.existsSync(NodePath.join(input.source, "Local State"))
       ? undefined
@@ -192,6 +315,13 @@ export function migrateProfile(input: ProfileMigration) {
     if (hasSource) {
       const sqlite: Array<[string, string]> = [];
       copyDirectory(input.source, staging, sqlite, input.kind, true, skipped);
+      if (input.kind === "server") {
+        const previous = readIdentityFile(input.source, "environment-id");
+        if (previous)
+          NodeFS.writeFileSync(NodePath.join(staging, QUOTA_SOURCE_ENVIRONMENT), previous, {
+            mode: 0o600,
+          });
+      }
       for (const destination of backupDatabases(sqlite, input.kind === "chromium")) {
         const [root] = NodePath.relative(staging, destination).split(NodePath.sep);
         if (root) skipped.add(root);
@@ -202,13 +332,8 @@ export function migrateProfile(input: ProfileMigration) {
     }
     const marker = skipped.has("Local Storage") ? LOCAL_STORAGE_FALLBACK : "copied";
     NodeFS.writeFileSync(NodePath.join(staging, MIGRATION_MARKER), `${marker}\n`, { mode: 0o600 });
-    // A competing launcher can only publish a non-empty destination, which rename never replaces.
-    if (NodeFS.existsSync(input.destination)) return "existing";
-    NodeFS.renameSync(staging, input.destination);
+    if (!publishSnapshot(input, staging)) return "existing";
     return skipped.size > 0 ? "copied-partial" : "copied";
-  } catch (error) {
-    if (NodeFS.existsSync(input.destination)) return "existing";
-    throw error;
   } finally {
     NodeFS.rmSync(staging, { recursive: true, force: true });
   }

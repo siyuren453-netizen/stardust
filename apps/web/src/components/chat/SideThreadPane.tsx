@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -114,7 +115,7 @@ export default function SideThreadPane(props: {
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
-            text('Delete side chat "{title}"?', { title: shell.title }),
+            text('Delete side chat "{title}"?', { title: stardustDisplayText(shell.title) }),
             text("This permanently clears its conversation history."),
           ].join("\n"),
           { variant: "destructive" },
@@ -148,8 +149,8 @@ export default function SideThreadPane(props: {
       : thread === null
         ? text("Subagent")
         : isSideChat
-          ? thread.title
-          : formatSubagentDisplayTitle(thread.title);
+          ? stardustDisplayText(thread.title)
+          : stardustDisplayText(formatSubagentDisplayTitle(thread.title));
 
   return (
     <div

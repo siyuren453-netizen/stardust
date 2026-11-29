@@ -6,7 +6,7 @@ import {
   type SignalExport,
 } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import { migrateProfile, MIGRATION_MARKER } from "@t3tools/shared/stardustProfileMigration";
+import { migrateProfile } from "@t3tools/shared/stardustProfileMigration";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { DesktopBackendBootstrap, PortSchema } from "@t3tools/contracts";
 import * as Config from "effect/Config";
@@ -369,24 +369,13 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     yield* Effect.try({
       try: () =>
         migrateProfile({ kind: "server", source: legacy, destination: derivedPaths.stateDir }),
-      catch: () => "Legacy WSL profile copy failed",
-    }).pipe(
-      Effect.catch(() =>
-        Effect.gen(function* () {
-          yield* Effect.logWarning(
-            "Could not copy the legacy WSL server profile. Starting with a fresh profile.",
-          );
-          yield* fs.makeDirectory(derivedPaths.stateDir, { recursive: true }).pipe(Effect.ignore);
-          yield* fs
-            .writeFileString(
-              path.join(derivedPaths.stateDir, MIGRATION_MARKER),
-              "fresh-after-error\n",
-              { flag: "wx" },
-            )
-            .pipe(Effect.ignore);
+      catch: (cause) =>
+        new CliError.UserError({
+          cause,
+          userMessage:
+            "Stardust could not load your previous conversations. Your original data is preserved. The next server start will retry automatically.",
         }),
-      ),
-    );
+    });
   }
   yield* ServerConfig.ensureServerDirectories(derivedPaths);
   const persistedObservabilitySettings = yield* loadPersistedObservabilitySettings(

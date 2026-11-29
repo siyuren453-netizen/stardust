@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText } from "../../i18n";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { memo, useState } from "react";
@@ -126,7 +127,9 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                   >
                     <div className="flex items-center gap-2 truncate">
                       <ProjectFavicon project={project} className="size-3.5 shrink-0" />
-                      <span className="truncate">{project.displayName || project.title}</span>
+                      <span className="truncate">
+                        {stardustDisplayText(project.displayName || project.title)}
+                      </span>
                     </div>
                   </MenuItem>
                 ))}
@@ -233,7 +236,7 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                             className="flex items-center gap-1.5 truncate text-left text-xs font-medium text-foreground hover:text-primary transition-colors flex-1 min-w-0"
                           >
                             <ProjectFavicon project={snapshot} className="size-3.5 shrink-0" />
-                            <span className="truncate">{item.title}</span>
+                            <span className="truncate">{stardustDisplayText(item.title)}</span>
                           </button>
                         }
                       />
@@ -250,7 +253,9 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                       variant="ghost"
                       disabled={index === 0}
                       onClick={() => moveGroup(groupKeys, item.key, "up")}
-                      aria-label={uiText("Move {title} up", { title: item.title })}
+                      aria-label={uiText("Move {title} up", {
+                        title: stardustDisplayText(item.title),
+                      })}
                       title={uiText("Move up")}
                     >
                       <ArrowUpIcon className="size-3" />
@@ -260,7 +265,9 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                       variant="ghost"
                       disabled={index === resolvedItems.length - 1}
                       onClick={() => moveGroup(groupKeys, item.key, "down")}
-                      aria-label={uiText("Move {title} down", { title: item.title })}
+                      aria-label={uiText("Move {title} down", {
+                        title: stardustDisplayText(item.title),
+                      })}
                       title={uiText("Move down")}
                     >
                       <ArrowDownIcon className="size-3" />
@@ -279,7 +286,7 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                         }
                       }}
                       aria-label={uiText("Remove {title} from persistent projects", {
-                        title: item.title,
+                        title: stardustDisplayText(item.title),
                       })}
                       title={uiText("Remove from persistent list")}
                     >
@@ -307,7 +314,7 @@ export const StickyProjectsPanel = memo(function StickyProjectsPanel({
                           className="w-full flex items-center justify-between py-1 px-1.5 text-left text-xs rounded hover:bg-accent/60 group/thread text-muted-foreground hover:text-foreground transition-colors"
                         >
                           <span className="truncate flex-1 font-normal group-hover/thread:text-foreground">
-                            {thread.title || uiText("Untitled thread")}
+                            {stardustDisplayText(thread.title) || uiText("Untitled thread")}
                           </span>
                           <span className="text-3xs text-muted-foreground/70 ml-2 whitespace-nowrap">
                             {formatRelativeTimeLabel(thread.updatedAt ?? thread.createdAt)}

@@ -36,7 +36,7 @@ const GNOME_ACCESS_COPY = {
     },
     get description() {
       return uiText(
-        "The T3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+        "The Stardust GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
       );
     },
   },
@@ -69,7 +69,7 @@ const GNOME_ACCESS_COPY = {
       return uiText("Enable the extension");
     },
     get description() {
-      return uiText("Enable T3 Code SnapShots to start capturing windows.");
+      return uiText("Enable Stardust SnapShots to start capturing windows.");
     },
   },
   enabled: {
@@ -93,7 +93,7 @@ const GNOME_ACCESS_COPY = {
       return uiText("Couldn't set up the extension");
     },
     get description() {
-      return uiText("Check T3 Code SnapShots in GNOME Extensions, then try again.");
+      return uiText("Check Stardust SnapShots in GNOME Extensions, then try again.");
     },
   },
 };

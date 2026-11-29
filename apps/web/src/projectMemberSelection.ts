@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText } from "./i18n";
 import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SidebarProjectGroupMember } from "./sidebarProjectGrouping";
@@ -81,7 +82,7 @@ export function projectMemberMenu(
   // Names only; a path is shown just to tell apart two folders with the same name.
   const item = (member: Member): ContextMenuItem => ({
     id: member.physicalProjectKey,
-    label: `${member.title}${multipleEnvironments && member.environmentLabel ? ` · ${member.environmentLabel}` : ""}${(titleCount.get(member.title) ?? 0) > 1 ? ` · ${compactWorkspacePath(member.workspaceRoot)}` : ""}`,
+    label: `${stardustDisplayText(member.title)}${multipleEnvironments && member.environmentLabel ? ` · ${member.environmentLabel}` : ""}${(titleCount.get(member.title) ?? 0) > 1 ? ` · ${compactWorkspacePath(member.workspaceRoot)}` : ""}`,
     ...(member === chosen ? { checked: true } : {}),
   });
   const sorted = recentProjectMembers(members, threads);

@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -69,7 +70,7 @@ import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
-import { T3Wordmark } from "../T3Wordmark";
+import { StardustMark } from "../sidebar/StardustMark";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -119,6 +120,7 @@ export function V2LifecycleRow(props: {
     );
   }
   if (item.type === "thread_created") {
+    const title = item.title == null ? null : stardustDisplayText(item.title);
     if (props.resourceSummary) {
       return (
         <div
@@ -129,16 +131,12 @@ export function V2LifecycleRow(props: {
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {item.title ?? gt("Created thread")}
+            {title ?? gt("Created thread")}
           </span>
           <Button
             size="xs"
             variant="outline"
-            aria-label={
-              item.title != null
-                ? gt("Open {title}", { title: item.title })
-                : gt("Open created thread")
-            }
+            aria-label={title != null ? gt("Open {title}", { title }) : gt("Open created thread")}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             <T>Open chat</T>
@@ -149,11 +147,11 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<StardustMark className="size-4 text-icon-muted" />}
         label={
-          item.title ? (
+          title ? (
             <T>
-              Created thread · <Var>{item.title}</Var>
+              Created thread · <Var>{title}</Var>
             </T>
           ) : (
             <T>Created thread</T>
@@ -161,11 +159,7 @@ export function V2LifecycleRow(props: {
         }
         trailing={
           <InlineButton
-            aria-label={
-              item.title != null
-                ? gt("Open {title}", { title: item.title })
-                : gt("Open created thread")
-            }
+            aria-label={title != null ? gt("Open {title}", { title }) : gt("Open created thread")}
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
             <T>Open chat</T>
@@ -183,7 +177,7 @@ export function V2LifecycleRow(props: {
         origin={item.origin}
         status={item.status}
         driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? gt("Subagent"))}
+        title={stardustDisplayText(formatSubagentDisplayTitle(item.title ?? gt("Subagent")))}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}

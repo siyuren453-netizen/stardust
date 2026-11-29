@@ -42,7 +42,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 it("the new-thread project picker follows the manual sidebar project order", async () => {
   using _environment = installFakeEnvironment([], {
     extraProjects: [
-      { id: ProjectId.make("project-alpha"), title: "alpha" },
+      { id: ProjectId.make("project-alpha"), title: "T3 源码" },
       { id: ProjectId.make("project-beta"), title: "beta" },
     ],
   });
@@ -55,7 +55,7 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     projectOrder: [
       `${ENVIRONMENT_ID}:/workspace/beta`,
       `${ENVIRONMENT_ID}:/workspace/render`,
-      `${ENVIRONMENT_ID}:/workspace/alpha`,
+      `${ENVIRONMENT_ID}:/workspace/T3 源码`,
     ],
   });
   using _order = { [Symbol.dispose]: () => useUiStateStore.setState({ projectOrder: [] }) };
@@ -88,7 +88,7 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     ).toEqual([
       expect.stringMatching(/render$/),
       expect.stringMatching(/beta$/),
-      expect.stringMatching(/alpha$/),
+      expect.stringMatching(/星尘 源码$/),
       "Add project",
     ]);
   });

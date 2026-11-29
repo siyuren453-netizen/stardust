@@ -2,7 +2,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as NodeSqlite from "node:sqlite";
-import { MIGRATION_MARKER } from "@t3tools/shared/stardustProfileMigration";
+import {
+  MIGRATION_MARKER,
+  migrateProfile,
+  readQuotaProfileMigration,
+} from "@t3tools/shared/stardustProfileMigration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -20,6 +24,36 @@ const profile = (appDataDirectory: string, platform: NodeJS.Platform = "win32") 
   platform,
   isDevelopment: false,
 });
+
+it.effect(
+  "keeps only a quota alias when copying the old server, and proves pre-existing migrations by host scope",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const source = path.join(root, "old");
+      const destination = path.join(root, "new");
+      yield* fs.makeDirectory(source);
+      yield* fs.writeFileString(path.join(source, "environment-id"), "before");
+      yield* fs.writeFileString(path.join(source, "desktop-host-scope"), "same-host");
+      assert.strictEqual(migrateProfile({ kind: "server", source, destination }), "copied");
+      assert.isFalse(yield* fs.exists(path.join(destination, "environment-id")));
+      yield* fs.writeFileString(path.join(destination, "environment-id"), "after");
+      const expected = { previous: "before", current: "after" };
+      assert.deepEqual(
+        readQuotaProfileMigration(destination, path.join(root, "removed")),
+        expected,
+      );
+      yield* fs.remove(path.join(destination, "stardust-quota-source-environment"));
+      assert.deepEqual(readQuotaProfileMigration(destination, source), expected);
+      yield* fs.writeFileString(path.join(source, "desktop-host-scope"), "another-host");
+      assert.strictEqual(readQuotaProfileMigration(destination, source), null);
+      yield* fs.writeFileString(path.join(destination, MIGRATION_MARKER), "fresh-after-error");
+      yield* fs.writeFileString(path.join(source, "desktop-host-scope"), "same-host");
+      assert.strictEqual(readQuotaProfileMigration(destination, source), null);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each(["win32", "darwin", "linux"] as const)(
   "isolates packaged and developer paths on %s",
@@ -184,7 +218,7 @@ it.effect(
 );
 
 it.effect(
-  "writes a failure marker and discards a partial copy without modifying the legacy state",
+  "preserves the original conversations when a server profile copy fails and retries on the next start",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -196,12 +230,9 @@ it.effect(
       yield* fs.writeFileString(path.join(source, "statev2.sqlite"), "invalid sqlite");
       yield* fs.writeFileString(path.join(source, "settings.json"), "{}");
       const migrate = migrateOrStartFresh(root, { kind: "server", source, destination });
-      yield* migrate;
-      assert.deepEqual(yield* fs.readDirectory(destination), [MIGRATION_MARKER]);
-      assert.equal(
-        yield* fs.readFileString(path.join(destination, MIGRATION_MARKER)),
-        "fresh-after-error\n",
-      );
+      const error = yield* Effect.flip(migrate);
+      assert.equal(error._tag, "DesktopUserDataInitializationError");
+      assert.isFalse(yield* fs.exists(destination));
       assert.equal(yield* fs.readFileString(path.join(source, "statev2.sqlite")), "invalid sqlite");
       assert.include(
         yield* fs.readFileString(path.join(root, "stardust-startup.log")),
@@ -210,8 +241,23 @@ it.effect(
       assert.isFalse(
         (yield* fs.readDirectory(root)).some((name) => name.startsWith(".stardust-migrate-")),
       );
+      yield* fs.remove(path.join(source, "statev2.sqlite"));
+      const oldDb = new NodeSqlite.DatabaseSync(path.join(source, "statev2.sqlite"));
+      try {
+        oldDb.exec("CREATE TABLE records (title TEXT); INSERT INTO records VALUES ('old chat')");
+      } finally {
+        oldDb.close();
+      }
       yield* migrate;
-      assert.deepEqual(yield* fs.readDirectory(destination), [MIGRATION_MARKER]);
+      const copied = new NodeSqlite.DatabaseSync(path.join(destination, "statev2.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        assert.equal(copied.prepare("SELECT title FROM records").get()?.title, "old chat");
+      } finally {
+        copied.close();
+      }
+      assert.equal(yield* fs.readFileString(path.join(destination, MIGRATION_MARKER)), "copied\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

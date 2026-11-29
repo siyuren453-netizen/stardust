@@ -64,7 +64,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
           <SidebarMenuButton onClick={retryClerkLoad}>
             <RotateCwIcon />
             <span>
-              <T>Retry T3 Connect</T>
+              <T>Retry Remote Connect</T>
             </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -79,7 +79,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
           <span>
-            {connectText("T3 Connect (third-party service operated by the upstream project)")}
+            {connectText("Remote Connect (third-party service operated by the upstream project)")}
           </span>
         </SidebarMenuButton>
       </SidebarMenuItem>

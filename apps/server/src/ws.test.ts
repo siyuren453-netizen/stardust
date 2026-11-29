@@ -54,6 +54,7 @@ import {
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "./provider/Errors.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -2993,6 +2994,100 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+it.effect("model refresh checks later accounts after an earlier sign-in failure", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("antigravity");
+    const main = ProviderInstanceId.make("main");
+    const secondary = ProviderInstanceId.make("secondary");
+    const model = { slug: "gemini", name: "Gemini", capabilities: null, isCustom: false };
+    const calls: ProviderInstanceId[] = [];
+    let secondarySignedIn = true;
+    let providers = [main, secondary].map((instanceId): ServerProvider => ({
+      instanceId,
+      driver,
+      installed: true,
+      enabled: true,
+      version: null,
+      status: "ready",
+      auth: { status: "unknown" },
+      checkedAt: "2026-11-28T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    }));
+    const instances = providers.map(({ instanceId }) => ({
+      instanceId,
+      refreshModels: Effect.fnUntraced(function* () {
+        calls.push(instanceId);
+        if (instanceId === main || !secondarySignedIn) {
+          providers = providers.map((p) =>
+            p.instanceId === instanceId
+              ? { ...p, status: "warning", auth: { status: "unauthenticated" } }
+              : p,
+          );
+          return yield* new ProviderDriverError({ driver, instanceId, detail: "Sign in required" });
+        }
+        providers = providers.map((p) =>
+          p.instanceId === instanceId ? { ...p, models: [model] } : p,
+        );
+      }),
+    }));
+    const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope];
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        refresh: () => Effect.succeed(providers),
+        refreshInstance: () => Effect.succeed(providers),
+        invalidateModelCaches: () => Effect.void,
+      }),
+      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed(instances as unknown as ProviderInstance[]),
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({ refresh: Effect.void }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("refresh-test"),
+            subject: "refresh-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+    const refresh = client[WS_METHODS.serverRefreshProviders];
+    const mixed = yield* refresh({ refreshModels: true });
+    assert.deepEqual(calls.splice(0), [main, secondary]);
+    assert.deepEqual(mixed.providers[1]?.models, [model]);
+    assert.equal(mixed.providers[0]?.auth.status, "unauthenticated");
+
+    const targeted = yield* refresh({ refreshModels: true, instanceId: main }).pipe(Effect.flip);
+    assert.deepEqual(calls.splice(0), [main]);
+    assert.equal(targeted._tag, "ProviderSetupError");
+    if (targeted._tag === "ProviderSetupError") {
+      assert.equal(targeted.instanceId, main);
+      assert.equal(targeted.detail, "Sign in required");
+    }
+
+    secondarySignedIn = false;
+    const allFailed = yield* refresh({ refreshModels: true }).pipe(Effect.flip);
+    assert.deepEqual(calls, [main, secondary]);
+    assert.equal(allFailed._tag, "ProviderSetupError");
+  }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

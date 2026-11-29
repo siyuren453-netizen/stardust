@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import type { ProjectIconColor } from "@t3tools/contracts";
 import { projectIconColorClassName } from "../projectIconColors";
 import { cn } from "~/lib/utils";
@@ -13,6 +14,7 @@ export function ProjectMonogram({
   readonly color: ProjectIconColor;
   readonly className?: string | undefined;
 }) {
+  const display = stardustDisplayText(text) === text ? text : "✦";
   // Wrap the tile to avoid menu/button SVG margin trimming.
   return (
     <span
@@ -38,11 +40,11 @@ export function ProjectMonogram({
           className="font-mono"
           fontSize="8.25"
           fontWeight="700"
-          textLength={Array.from(monogramSegmenter.segment(text)).length === 1 ? 6 : 12}
+          textLength={Array.from(monogramSegmenter.segment(display)).length === 1 ? 6 : 12}
           lengthAdjust="spacingAndGlyphs"
           textRendering="geometricPrecision"
         >
-          {text}
+          {display}
         </text>
       </svg>
     </span>

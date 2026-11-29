@@ -125,7 +125,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     );
   });
 
-  it.effect("copies the default WSL desktop home without reusing its old runtime owner", () =>
+  it.effect("retries WSL history migration without copying the old runtime owner", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -134,7 +134,9 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       yield* fs.makeDirectory(legacy, { recursive: true });
       yield* fs.writeFileString(path.join(legacy, "keybindings.json"), "[]");
       yield* fs.writeFileString(path.join(legacy, "server-runtime.json"), "old ownership");
-      const config = yield* resolveServerConfig(
+      const database = path.join(legacy, "statev2.sqlite");
+      yield* fs.writeFileString(database, "invalid sqlite");
+      const resolve = resolveServerConfig(
         {
           ...minimalWebFlags(root),
           baseDir: Option.none(),
@@ -154,6 +156,14 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           ),
         ),
       );
+      const error = yield* Effect.flip(resolve);
+      assert.equal(error._tag, "UserError");
+      assert.include(error.message, "retry automatically");
+      assert.equal(yield* fs.readFileString(database), "invalid sqlite");
+      assert.isFalse(yield* fs.exists(path.join(root, ".stardust", "userdata")));
+
+      yield* fs.remove(database);
+      const config = yield* resolve;
       assert.equal(config.baseDir, path.join(root, ".stardust"));
       assert.equal(yield* fs.readFileString(config.keybindingsConfigPath), "[]");
       assert.isFalse(yield* fs.exists(config.serverRuntimeStatePath));

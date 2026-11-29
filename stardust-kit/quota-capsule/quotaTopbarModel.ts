@@ -1,9 +1,24 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
-import { quotaAccounts, type QuotaAccount } from "@t3tools/shared/usageLimits";
-export { quotaAccounts, type QuotaAccount } from "@t3tools/shared/usageLimits";
+import { quotaAccounts, type QuotaAccount as HostQuotaAccount } from "@t3tools/shared/usageLimits";
+export { quotaAccounts } from "@t3tools/shared/usageLimits";
 import * as Schema from "effect/Schema";
 
 import { quotaReadingStale } from "./usageQuotaPresentation";
+
+// The workshop also runs on hosts that expose accounts without desktop migration metadata.
+export type QuotaAccount = HostQuotaAccount & {
+  readonly equivalentIds?: readonly string[];
+  readonly migratedIds?: ReadonlyArray<{ readonly previous: string; readonly current: string }>;
+};
+export interface QuotaProfileMigration {
+  readonly previous: string;
+  readonly current: string;
+}
+
+const readAccounts: (
+  presentations: Parameters<typeof quotaAccounts>[0],
+  migration?: QuotaProfileMigration | null,
+) => readonly QuotaAccount[] = quotaAccounts;
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
@@ -27,12 +42,66 @@ export const DEFAULT_QUOTA_PREFERENCES: QuotaPreferences = {
   followSession: true,
   sortByRemaining: true,
 };
+/** Translate only proven source IDs. Keep offline pins recoverable and newer window edits intact. */
+export function migrateQuotaPreferences(
+  preferences: QuotaPreferences,
+  accounts: readonly QuotaAccount[],
+): QuotaPreferences {
+  const current = new Set(
+    accounts.flatMap((account) => [account.id, ...(account.equivalentIds ?? [])]),
+  );
+  const aliases = new Map<string, string>();
+  for (const account of accounts) {
+    for (const binding of account.migratedIds ?? []) {
+      if (!current.has(binding.previous)) aliases.set(binding.previous, binding.current);
+    }
+  }
+  const pins = preferences.pins;
+  const changedPins = pins?.some((id) => aliases.has(id));
+  const changedWindows = Object.keys(preferences.windows).some((id) => aliases.has(id));
+  if (!changedPins && !changedWindows) return preferences;
+  const windows = { ...preferences.windows };
+  for (const [previous, id] of aliases) {
+    if (Object.hasOwn(windows, previous)) {
+      windows[id] ??= windows[previous]!;
+      delete windows[previous];
+    }
+  }
+  return {
+    ...preferences,
+    pins: changedPins && pins ? [...new Set(pins.map((id) => aliases.get(id) ?? id))] : pins,
+    windows,
+  };
+}
+/** Keep edits bound to the pinned machine when a pooled login changes its first reporting row. */
+export function pinnedQuotaIdentity(
+  account: QuotaAccount,
+  preferences: QuotaPreferences,
+): QuotaAccount {
+  if (!account.equivalentIds?.length) return account;
+  const ids = [account.id, ...account.equivalentIds];
+  const selected =
+    preferences.pins?.find((pin) => ids.includes(pin)) ??
+    ids.find((id) => preferences.windows[id] !== undefined);
+  return selected && selected !== account.id
+    ? { ...account, id: selected, equivalentIds: ids.filter((id) => id !== selected) }
+    : account;
+}
+
 export function quotaPins(
   preferences: QuotaPreferences,
   accounts: readonly QuotaAccount[],
 ): readonly string[] {
   if (preferences.pinsEdited === true && preferences.pins !== null)
-    return [...new Set(preferences.pins)].slice(0, 4);
+    return [
+      ...new Set(
+        preferences.pins.map(
+          (pin) =>
+            accounts.find((account) => account.id === pin || account.equivalentIds?.includes(pin))
+              ?.id ?? pin,
+        ),
+      ),
+    ].slice(0, 4);
   const drivers = new Set<string>();
   const priority = ["codex", "claudeAgent", "antigravity"];
   return [...accounts]
@@ -127,7 +196,7 @@ export function quotaState(
 }
 
 /** Keep quota derivation and subscribers asleep for catalog/status-only pushes. */
-export function createQuotaAccountsSelector() {
+export function createQuotaAccountsSelector(migration?: QuotaProfileMigration | null) {
   let previousInputs: readonly unknown[] | undefined;
   let previous: readonly QuotaAccount[] = [];
   return (presentations: Parameters<typeof quotaAccounts>[0]): readonly QuotaAccount[] => {
@@ -156,7 +225,7 @@ export function createQuotaAccountsSelector() {
     )
       return previous;
     previousInputs = inputs;
-    previous = quotaAccounts(presentations);
+    previous = readAccounts(presentations, migration);
     return previous;
   };
 }

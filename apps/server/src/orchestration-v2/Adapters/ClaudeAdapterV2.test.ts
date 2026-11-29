@@ -125,6 +125,7 @@ import {
   PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { rateLimitInfosFromHeaders } from "./ClaudeTerminalMessages.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
@@ -3980,6 +3981,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
+    readonly onUsageLimits?: ClaudeAdapterV2.ClaudeAdapterV2Options["onUsageLimits"];
     readonly subagentLaunchToolUseId?: string;
     readonly subagentModel?: string;
     readonly nativeSessionId?: string;
@@ -4056,6 +4058,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         random: yield* SecureRandom.SecureRandom,
         idAllocator,
         ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
+        ...(options?.onUsageLimits ? { onUsageLimits: options.onUsageLimits } : {}),
         ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
         continuationRequests: {
           offer: (request) =>
@@ -9847,6 +9850,74 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "publishes one verified quota reading per terminal response and keeps SDK events sparse",
+    () =>
+      Effect.gen(function* () {
+        type Update = Parameters<
+          NonNullable<ClaudeAdapterV2.ClaudeAdapterV2Options["onUsageLimits"]>
+        >[0];
+        const updates: Update[] = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          onUsageLimits: (update) =>
+            Effect.sync(() => {
+              updates.push(update);
+            }),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-quota"),
+            text: "Continue.",
+            attachments: [],
+          }),
+        );
+        const infos = rateLimitInfosFromHeaders({
+          "anthropic-ratelimit-unified-5h-utilization": "0",
+          "anthropic-ratelimit-unified-5h-reset": "1795300000",
+          "anthropic-ratelimit-unified-7d-utilization": "0.75",
+        });
+        for (const rateLimitInfo of [
+          ...infos,
+          { status: "allowed", rateLimitType: "five_hour", utilization: 0.1 },
+        ]) {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "rate_limit_event",
+              rate_limit_info: rateLimitInfo,
+              uuid: "00000000-0000-4000-8000-000000000601",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        }
+        assert.deepEqual(
+          updates.map((u) => [u.verified, u.windows.map((w) => [w.id, w.usedPercent])]),
+          [
+            [
+              true,
+              [
+                ["five_hour", 0],
+                ["seven_day", 75],
+              ],
+            ],
+            [undefined, [["five_hour", 10]]],
+          ],
+        );
+        assert.equal(updates[0]?.windows[0]?.resetsAt, new Date(1_795_300_000_000).toISOString());
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("announces usage-limit pauses once per window and again on a new turn", () =>
@@ -15673,7 +15744,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* harness.offerAndWait(wakeTaskStarted);
       assert.isTrue(yield* harness.hasPendingBackgroundWork);
       yield* Queue.shutdown(harness.sdkMessages);
-      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "failed");
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(
+        terminal.failure.message,
+        "Claude Code closed the connection before returning a final result.",
+      );
       assert.deepStrictEqual(
         providerThreadRosterEvents(harness.events)
           .at(-1)

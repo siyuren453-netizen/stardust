@@ -114,32 +114,39 @@ export const migrateOrStartFresh = Effect.fn("desktop.userData.migrateOrStartFre
   logDirectory: string,
   input: ProfileMigration,
 ) {
+  const attempt = Effect.try({
+    try: () => migrateProfile(input),
+    catch: (cause) =>
+      new DesktopUserDataInitializationError({
+        operation: "copy",
+        resourcePath: input.destination,
+        category: "ProfileMigration",
+        cause,
+      }),
+  });
+  if (input.kind === "server") {
+    yield* attempt.pipe(
+      Effect.tapError(() =>
+        logEarlyStartup(
+          logDirectory,
+          "Could not copy the previous conversation history. Stardust will retry on its next start.",
+        ),
+      ),
+    );
+    return;
+  }
+
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const attempt = Effect.gen(function* () {
-    if (yield* fs.exists(input.destination)) return;
-    for (const source of [input.source, ...(input.credentialFallbacks ?? [])]) {
-      if (!(yield* fs.exists(source))) continue;
-      const outcome = yield* Effect.try({
-        try: () => migrateProfile(input),
-        catch: (cause) =>
-          new DesktopUserDataInitializationError({
-            operation: "copy",
-            resourcePath: input.destination,
-            category: "ProfileMigration",
-            cause,
-          }),
-      });
-      if (outcome === "copied-partial") {
-        yield* logEarlyStartup(
-          logDirectory,
-          "Copied the legacy Chromium profile. Some browser files were busy or unreadable and were skipped.",
-        );
-      }
-      return;
-    }
-  });
   yield* attempt.pipe(
+    Effect.tap((outcome) =>
+      outcome === "copied-partial"
+        ? logEarlyStartup(
+            logDirectory,
+            "Copied the legacy Chromium profile. Some browser files were busy or unreadable and were skipped.",
+          )
+        : Effect.void,
+    ),
     Effect.catch(() =>
       Effect.gen(function* () {
         yield* logEarlyStartup(

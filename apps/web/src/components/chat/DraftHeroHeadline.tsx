@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useUiText } from "~/i18n/useUiText";
 
 import { useTaskBoard } from "~/taskBoard";
@@ -11,7 +12,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -56,20 +57,6 @@ const ADD_PROJECT_VALUE = "add-project";
 interface PickerItem {
   readonly value: string;
   readonly label: string;
-}
-
-// Stands in for the project picker so the translated sentence decides where the name goes.
-const PROJECT_SLOT = "\u0000project\u0000";
-
-function withProjectNode(sentence: string, project: ReactNode): ReactNode {
-  const [before = "", after = ""] = sentence.split(PROJECT_SLOT);
-  return (
-    <>
-      {before}
-      {project}
-      {after}
-    </>
-  );
 }
 
 interface DraftHeroHeadlineProps {
@@ -165,7 +152,10 @@ export function DraftHeroHeadline({
   // Pinning from a row keeps rows in place while the picker is open.
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
-      ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+      ...menuEntries.map(({ group }) => ({
+        value: group.projectKey,
+        label: stardustDisplayText(group.displayName),
+      })),
       { value: ADD_PROJECT_VALUE, label: gt("Add project") },
     ],
     (item) => item.value,
@@ -248,27 +238,13 @@ export function DraftHeroHeadline({
         selectProject(entry.targetProject);
       }}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ComboboxTrigger
-              render={<InlineButton tone="picker" />}
-              data-draft-project-trigger=""
-              className="pointer-events-auto min-w-0 max-w-full align-baseline"
-            />
-          }
-        >
-          <DraftProjectName
-            value={
-              isScratchDraft ? gt("No project") : (activeProjectTitle ?? gt("Choose a project"))
-            }
-            singleLine
-          />
-        </TooltipTrigger>
-        {activeProjectTitle && !isScratchDraft ? (
-          <TooltipPopup side="top">{activeProjectTitle}</TooltipPopup>
-        ) : null}
-      </Tooltip>
+      <ComboboxTrigger
+        render={<InlineButton tone="picker" />}
+        data-draft-project-trigger=""
+        className="pointer-events-auto min-w-0 max-w-full"
+      >
+        {hasResolvedProject && !isScratchDraft ? uiText("Switch project") : gt("Choose a project")}
+      </ComboboxTrigger>
       <ComboboxPopup
         align="center"
         className="w-72 overflow-hidden"
@@ -311,7 +287,7 @@ export function DraftHeroHeadline({
                 </SharedTooltipTrigger>
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
-                    name={entry.group.displayName}
+                    name={stardustDisplayText(entry.group.displayName)}
                     pinned={entry.group.pinned}
                     shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
                     onToggle={() => toggleProjectGroupPin(entry.group)}
@@ -336,7 +312,7 @@ export function DraftHeroHeadline({
       onClick={openAddProject}
       className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <DraftProjectName value={activeProjectTitle ?? gt("Add a project")} singleLine />
+      {gt("Add a project")}
     </button>
   );
 
@@ -381,33 +357,17 @@ export function DraftHeroHeadline({
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center" data-stardust-heading>
       <StardustHeroMark />
       <h1 className="text-center text-2xl font-semibold tracking-tight">
-        <span className="block">
-          {uiText("{greeting}, Stardust is ready.", { greeting: uiText(greeting) })}
-        </span>
-        <span className="block">
-          {hasResolvedProject && !isScratchDraft
-            ? withProjectNode(
-                uiText("What will you light up in {project} today?", {
-                  project: PROJECT_SLOT,
-                }),
-                <span className="stardust-project-name mx-1.5">{projectSelector}</span>,
-              )
-            : uiText("Which star shall we start from?")}
-        </span>
+        {uiText("{greeting}, Stardust is ready.", { greeting: uiText(greeting) })}
       </h1>
       <p className="mt-2 text-sm text-muted-foreground">
         {hasContinuation
           ? uiText("Start something new, or continue below")
           : uiText("Hand your ideas to Stardust and watch them gather into galaxies.")}
       </p>
-      {!hasResolvedProject && !isScratchDraft ? (
-        <div className="mt-2">{projectSelector}</div>
-      ) : null}
-      {!hasContinuation && scratchWorkspaceRoot !== null ? (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
-        </p>
-      ) : null}
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2 text-sm">
+        {projectSelector}
+        {!hasContinuation ? orStartWithoutProject : null}
+      </div>
     </div>
   );
 }

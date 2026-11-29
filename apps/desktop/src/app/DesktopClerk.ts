@@ -21,7 +21,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
-import { startupLockCopy } from "../i18n/catalog.ts";
+import { startupLockCopy, startupMigrationCopy } from "../i18n/catalog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
@@ -204,7 +204,16 @@ export const make = Effect.gen(function* () {
       kind: "server",
       source: environment.legacyStateDir.value,
       destination: environment.stateDir,
-    });
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          if (environment.platform === "linux") yield* electronApp.whenReady.pipe(Effect.ignore);
+          const copy = startupMigrationCopy(yield* electronApp.preferredSystemLanguages);
+          yield* dialog.showErrorBox(copy.title, copy.message);
+          yield* electronApp.exit(1);
+        }),
+      ),
+    );
   }
 
   yield* Effect.acquireRelease(

@@ -1,3 +1,4 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { applyPlatformProfile, platformProfile } from "./lib/PlatformProfile";
 import {
   scopedThreadKey,
@@ -187,8 +188,8 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.title ?? null,
-      threadTitle: thread?.title ?? null,
+      projectTitle: project ? stardustDisplayText(project.title) : null,
+      threadTitle: thread ? stardustDisplayText(thread.title) : null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
           threadStatus: windowTitleThreadStatus(thread),

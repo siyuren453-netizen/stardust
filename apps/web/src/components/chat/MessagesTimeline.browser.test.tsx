@@ -513,6 +513,109 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it.each([
+    ["Provider turn failed.", "这次模型调用失败，服务未提供具体原因。"],
+    [
+      "Claude Code closed the connection before returning a final result.",
+      "Claude Code 在返回最终结果前关闭了连接。",
+    ],
+  ])("localizes the persisted provider failure %s in the timeline", async (message, localized) => {
+    setup();
+    await using screen = await renderTimeline(
+      [
+        work("provider-failure", {
+          label: "Provider error",
+          tone: "error",
+          itemType: "error",
+          projectedItem: v2Item("error", {
+            status: "failed",
+            failure: { class: "transport_error", message, code: null, retryable: null },
+          }),
+        }),
+      ],
+      {},
+      "zh",
+    );
+    expect(screen.text()).toContain(localized);
+    expect(screen.text()).toContain("模型服务错误");
+    expect(screen.text()).not.toContain(message);
+    await screen.rerender(
+      <GTProvider locale="en" translations={{ zh, en: {} } as never}>
+        <span />
+      </GTProvider>,
+    );
+  });
+
+  it("discloses only automatic replies that contain internal names", async () => {
+    setup();
+    const automatic = RunId.make("run-automatic");
+    const manual = RunId.make("run-manual");
+    await using screen = await renderTimeline([
+      message(
+        "Check status",
+        {
+          runId: RunId.make("run-regular-report"),
+          scheduledTaskId: ScheduledTaskId.make("task-2"),
+        },
+        "regular-trigger",
+      ),
+      message(
+        "Regular status report",
+        { runId: RunId.make("run-regular-report"), role: "assistant" },
+        "regular-report",
+      ),
+      message(
+        "Report T3 status",
+        {
+          runId: automatic,
+          createdBy: "agent",
+          creationSource: "server",
+          scheduledTaskId: ScheduledTaskId.make("task-1"),
+        },
+        "trigger",
+      ),
+      {
+        id: "sent-status",
+        kind: "sent-message",
+        runId: automatic,
+        createdAt: CREATED_AT,
+        text: "T3 source status",
+      },
+      message("T3 version report", { runId: automatic, role: "assistant" }, "automatic-reply"),
+      message("Explain T3 source", { runId: manual }, "user"),
+      message("T3 source explained", { runId: manual, role: "assistant" }, "manual-reply"),
+    ]);
+    expect(screen.text()).toContain("Regular status report");
+    expect(screen.text()).toContain("T3 source explained");
+    expect(screen.text()).not.toContain("Report T3 status");
+    expect(screen.text()).not.toContain("T3 source status");
+    expect(screen.text()).not.toContain("T3 version report");
+    const toggles = screen.buttons("Show original message");
+    expect(toggles).toHaveLength(2);
+    await click(toggles[0]!);
+    await click(toggles[1]!);
+    expect(screen.text()).toContain("T3 source status");
+    expect(screen.text()).toContain("T3 version report");
+  });
+
+  it("keeps the original internal command and output behind the activity disclosure", async () => {
+    setup();
+    const rawCommand = "t3 --version";
+    await using screen = await renderTimeline([
+      work("internal-tool-command", {
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: rawCommand,
+        detail: "T3 Code CLI output",
+      }),
+    ]);
+    expect(screen.text()).not.toMatch(/t3/i);
+    await click(screen.button("Activity details"));
+    expect(screen.text()).toContain(rawCommand);
+    expect(screen.text()).toContain("T3 Code CLI output");
+  });
+
   it("keeps expanded tool output outside the row's toggle button", async () => {
     setup();
     await using screen = await renderTimeline([

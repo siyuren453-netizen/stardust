@@ -46,11 +46,11 @@ function header(title: string) {
 it.each(["blur", "Enter"] as const)(
   "preserves a concurrent title update when an untouched rename ends with %s",
   async (finish) => {
-    persisted.title = "New thread";
+    persisted.title = "T3 workspace";
     await using screen = await render(header(persisted.title));
-    await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+    await screen.getByRole("button", { name: "Thread actions for Stardust workspace" }).dblClick();
     const input = screen.getByRole("textbox", { name: "Thread title" });
-    await expect.element(input).toHaveValue("New thread");
+    await expect.element(input).toHaveValue("Stardust workspace");
 
     persisted.title = "Fix login redirect";
     await screen.rerender(header(persisted.title));

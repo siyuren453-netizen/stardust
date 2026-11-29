@@ -1,3 +1,5 @@
+import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -335,7 +337,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
           icon={CalendarClockIcon}
           label={gt("Automation")}
           fitLabel
-          summary={summary}
+          summary={mentionsInternalBrand(summary) ? "" : summary}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
         />
@@ -495,13 +497,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
-  const folded = userMessage.attribution === "agent";
+  const systemMessage = userMessage.attribution === "t3code";
+  const folded =
+    userMessage.attribution === "agent" ||
+    (systemMessage && mentionsInternalBrand(userMessage.text));
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
-  const senderLabel =
-    senderTitle || gt("Agent", { $context: "sender of a message from another agent" });
+  const senderLabel = systemMessage
+    ? gt("Automation")
+    : senderTitle
+      ? stardustDisplayText(senderTitle)
+      : gt("Agent", { $context: "sender of a message from another agent" });
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
   const canOpenSender =
@@ -901,7 +909,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   return (
     <div
       className="group @container flex flex-col items-end gap-1"
-      data-user-message-attribution={folded ? "agent" : undefined}
+      data-user-message-attribution={userMessage.attribution === "agent" ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (
         <p
@@ -963,7 +971,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             icon={MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
-            summary={foldSummary}
+            summary={mentionsInternalBrand(foldSummary) ? "" : foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
           />
