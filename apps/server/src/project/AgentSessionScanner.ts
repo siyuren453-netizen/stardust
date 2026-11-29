@@ -938,7 +938,7 @@ type TranscriptIdentity = Pick<
 
 const fileIdKey = (inode: TranscriptIdentity["inode"]) => (inode === null ? null : String(inode));
 
-function sameTranscriptIdentity(left: TranscriptIdentity, right: TranscriptIdentity): boolean {
+export function sameTranscriptFile(left: TranscriptIdentity, right: TranscriptIdentity): boolean {
   // Unsafe legacy numbers may already have lost file ID precision.
   if (
     (typeof left.inode === "number" && !Number.isSafeInteger(left.inode)) ||
@@ -948,11 +948,15 @@ function sameTranscriptIdentity(left: TranscriptIdentity, right: TranscriptIdent
   }
   return (
     left.filePath === right.filePath &&
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
     left.device === right.device &&
     fileIdKey(left.inode) === fileIdKey(right.inode) &&
     left.birthtimeMs === right.birthtimeMs
+  );
+}
+
+function sameTranscriptIdentity(left: TranscriptIdentity, right: TranscriptIdentity): boolean {
+  return (
+    left.size === right.size && left.mtimeMs === right.mtimeMs && sameTranscriptFile(left, right)
   );
 }
 

@@ -24,6 +24,7 @@ export function HistorySyncButton() {
     setProgress(uiText("Scanning…."));
     await (async () => {
       let totalReconciled = 0;
+      let totalUpdated = 0;
       let totalSkipped = 0;
       let totalFailed = 0;
       let newProjectsCount = 0;
@@ -87,8 +88,9 @@ export function HistorySyncButton() {
             continue;
           }
 
-          const { importedCount, skippedCount } = imported.value;
+          const { importedCount, updatedCount = 0, skippedCount } = imported.value;
           totalReconciled += importedCount;
+          totalUpdated += updatedCount;
           totalSkipped += skippedCount;
         }
 
@@ -101,9 +103,11 @@ export function HistorySyncButton() {
             count: candidates.length,
             created:
               newProjectsCount > 0 ? uiText(" ({newProjectsCount} new)", { newProjectsCount }) : "",
-            total: totalReconciled,
+            total: totalReconciled + totalUpdated,
           },
         );
+        if (totalUpdated > 0)
+          desc += uiText(" Updated {totalUpdated} from earlier imports.", { totalUpdated });
         if (totalSkipped > 0) desc += uiText(" Skipped {totalSkipped}.", { totalSkipped });
         if (totalFailed > 0) desc += uiText(" Couldn’t import {totalFailed}.", { totalFailed });
         if (isTruncated) {
@@ -117,15 +121,17 @@ export function HistorySyncButton() {
         }
 
         toastManager.add({
-          type: hasFailures || isTruncated ? "warning" : "success",
+          type: hasFailures || isTruncated || totalSkipped > 0 ? "warning" : "success",
           title:
-            hasFailures && totalReconciled === 0
+            hasFailures && totalReconciled + totalUpdated === 0
               ? uiText("History sync failed")
               : isTruncated
                 ? uiText("History partially synced (scan limit reached)")
                 : hasFailures
                   ? uiText("History partially synced (some failures)")
-                  : uiText("History synced"),
+                  : totalSkipped > 0
+                    ? uiText("History sync skipped some conversations")
+                    : uiText("History synced"),
           description: desc,
         });
       } catch (error) {

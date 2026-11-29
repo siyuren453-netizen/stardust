@@ -8659,6 +8659,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Scanned {count} project folders{total} and checked {totalReconciled} existing or imported conversations.":
     "已扫描 {count} 个项目目录{total}，核对处理 {totalReconciled} 个已有/导入会话。",
   " ({newProjectsCount} new)": "（其中新建 {newProjectsCount} 个）",
+  " Updated {totalUpdated} from earlier imports.": " 已更新 {totalUpdated} 个先前导入的会话。",
   " Skipped {totalSkipped}.": " 已跳过 {totalSkipped} 个。",
   " Couldn’t import {totalFailed}.": " 导入失败 {totalFailed} 个。",
   " Scan limit reached. Results are incomplete.": " 扫描达到上限，结果尚不完整。",
@@ -8667,6 +8668,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "History sync failed": "历史同步未成功",
   "History partially synced (scan limit reached)": "历史同步部分完成（扫描达到上限）",
   "History partially synced (some failures)": "历史同步部分完成（存在失败）",
+  "History sync skipped some conversations": "历史同步跳过了部分会话",
   "History synced": "历史同步完成",
   "History sync incomplete": "历史同步未完成",
   "Scan and import external conversations": "手动扫描导入外部历史会话",

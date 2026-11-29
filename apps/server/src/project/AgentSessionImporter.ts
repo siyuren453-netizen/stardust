@@ -109,6 +109,45 @@ type HistoryMessage = Omit<AgentSessionScanner.AgentSessionThreadMessage, "role"
   readonly role: AgentSessionScanner.AgentSessionThreadMessage["role"] | "reasoning";
 };
 
+function importedMessageId(threadId: ThreadId, index: number): MessageId {
+  return MessageId.make(`${threadId}:${String(index).padStart(6, "0")}`);
+}
+
+function continuationStart(
+  stored: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  transcript: ReadonlyArray<AgentSessionScanner.AgentSessionThreadMessage>,
+  truncated: boolean,
+): number | null {
+  const matches = (
+    previous: OrchestrationV2ConversationMessage | undefined,
+    current: AgentSessionScanner.AgentSessionThreadMessage | undefined,
+  ) =>
+    previous !== undefined &&
+    current !== undefined &&
+    previous.role === current.role &&
+    previous.text === current.text &&
+    DateTime.toEpochMillis(previous.createdAt) === Date.parse(current.createdAt);
+
+  if (stored.length === 0 || !matches(stored[0], transcript[0])) return null;
+  if (!truncated) {
+    return stored.every((message, index) => matches(message, transcript[index]))
+      ? stored.length
+      : null;
+  }
+
+  // The capped scan keeps the first user message separately from the rolling tail.
+  // Require a unique overlap in the tail so an unseen gap is never imported as complete.
+  let start: number | null = null;
+  for (let count = 1; count < Math.min(stored.length, transcript.length); count++) {
+    if (!stored.slice(-count).every((message, index) => matches(message, transcript[index + 1]))) {
+      continue;
+    }
+    if (start !== null) return null;
+    start = count + 1;
+  }
+  return start;
+}
+
 function messageEvents(input: {
   readonly threadId: ThreadId;
   readonly index: number;
@@ -116,7 +155,7 @@ function messageEvents(input: {
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
-  const messageId = MessageId.make(`${input.threadId}:${suffix}`);
+  const messageId = importedMessageId(input.threadId, input.index);
   const turnItemId = TurnItemId.make(
     `${IMPORT_EVENT_PREFIX}:turn-item:${input.threadId}:${suffix}`,
   );
@@ -265,6 +304,7 @@ const make = Effect.gen(function* () {
     const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
+    let updatedCount = 0;
     let skippedCount = 0;
 
     yield* Stream.runForEach(outcomes, (outcome) =>
@@ -320,9 +360,15 @@ const make = Effect.gen(function* () {
             },
             { onConflict: "ignore" },
           );
-          const existing = yield* Effect.option(
-            orchestrator.getThreadRecords(threadId, ["messages"]),
-          );
+          const existing = yield* orchestrator
+            .getThreadRecords(threadId, ["messages", "runs"])
+            .pipe(
+              Effect.asSome,
+              Effect.catchIf(
+                (error) => isProjectionStoreThreadNotFoundError(error.cause),
+                () => Effect.succeedNone,
+              ),
+            );
           if (Option.isSome(existing)) {
             if (existing.value.thread.projectId !== input.projectId) {
               return yield* new AgentSessionThreadProjectConflictError({
@@ -334,23 +380,88 @@ const make = Effect.gen(function* () {
             if (existing.value.thread.historyOrigin !== "v1_import") {
               return yield* new AgentSessionThreadModifiedError({ threadId });
             }
-            // A transcript can change after the import, so record it only when the
-            // thread already holds exactly its messages.
-            const stored = existing.value.messages;
+            const current = existing.value.thread;
+            if (current.deletedAt !== null) return false;
+            const stored = existing.value.messages.toSorted((left, right) =>
+              left.id.localeCompare(right.id),
+            );
             if (
-              stored.length !== thread.messages.length ||
-              stored.some(
+              stored.length === thread.messages.length &&
+              stored.every(
                 (message, index) =>
-                  message.role !== thread.messages[index]?.role ||
-                  message.text !== thread.messages[index]?.text,
+                  message.role === thread.messages[index]?.role &&
+                  message.text === thread.messages[index]?.text,
               )
             ) {
-              return false;
+              yield* persistRuntime;
+              yield* runtimes.recordImportedTranscript({ threadId, source });
+              importedThreadIds.add(threadId);
+              return null;
             }
-            yield* persistRuntime;
+
+            if (
+              existing.value.runs.length > 0 ||
+              stored.some((message, index) => message.id !== importedMessageId(threadId, index))
+            )
+              return false;
+
+            const runtime = yield* runtimes.getByThreadId({ threadId });
+            const recorded = runtime.pipe(
+              Option.flatMap((row) =>
+                AgentSessionScanner.decodeImportedTranscriptPayload(row.runtimePayload),
+              ),
+            );
+            if (
+              Option.isNone(recorded) ||
+              !recorded.value.importedTranscripts?.some(
+                (previous) =>
+                  previous.provider === source.provider &&
+                  previous.providerInstanceId === source.providerInstanceId &&
+                  previous.providerSessionId === source.providerSessionId &&
+                  previous.inode !== null &&
+                  source.size > previous.size &&
+                  AgentSessionScanner.sameTranscriptFile(previous, source),
+              )
+            )
+              return false;
+
+            const start = continuationStart(
+              stored,
+              thread.messages,
+              thread.omittedMessageCount > 0,
+            );
+            if (start === null) return false;
+            const added = thread.messages.slice(start);
+            if (added.length > 0) {
+              const updatedAt = dateTime(thread.updatedAt);
+              yield* eventSink.write({
+                events: [
+                  ...added.flatMap((message, index) =>
+                    messageEvents({ threadId, index: stored.length + index, message }),
+                  ),
+                  {
+                    id: EventId.make(
+                      `${IMPORT_EVENT_PREFIX}:thread:${threadId}:history:${stored.length + added.length}`,
+                    ),
+                    type: "thread.metadata-updated",
+                    threadId,
+                    providerInstanceId: current.providerInstanceId,
+                    occurredAt: updatedAt,
+                    payload: {
+                      ...current,
+                      updatedAt:
+                        DateTime.toEpochMillis(updatedAt) >
+                        DateTime.toEpochMillis(current.updatedAt)
+                          ? updatedAt
+                          : current.updatedAt,
+                    },
+                  },
+                ],
+              });
+            }
             yield* runtimes.recordImportedTranscript({ threadId, source });
             importedThreadIds.add(threadId);
-            return null;
+            return added.length > 0 ? ("updated" as const) : null;
           }
 
           const model = thread.model ?? DEFAULT_MODEL_BY_PROVIDER[driver] ?? DEFAULT_MODEL;
@@ -478,6 +589,7 @@ const make = Effect.gen(function* () {
           yield* runtimes.recordImportedTranscript({ threadId, source });
           return true;
         }).pipe(
+          (effect) => threadCommands.withLock(threadId, effect),
           Effect.catch((cause) =>
             Effect.logWarning("Could not import an agent session", {
               provider: outcome.thread.source,
@@ -489,13 +601,19 @@ const make = Effect.gen(function* () {
         if (imported === true) {
           importedThreadIds.add(threadId);
           importedCount += 1;
+        } else if (imported === "updated") {
+          updatedCount += 1;
         } else if (imported === false) {
           skippedCount += 1;
         }
       }),
     );
 
-    return { importedCount, skippedCount } satisfies AgentSessionImportResult;
+    return {
+      importedCount,
+      skippedCount,
+      ...(updatedCount > 0 ? { updatedCount } : {}),
+    } satisfies AgentSessionImportResult;
   });
 
   /**
