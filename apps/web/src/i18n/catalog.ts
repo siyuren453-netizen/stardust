@@ -4927,7 +4927,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.":
     "链接缺少授权请求。请在终端重新运行 `t3 connect`，并打开刚打印出的 URL。",
   "Connecting your terminal": "正在连接你的终端",
-  "Redirecting to authorize T3 Connect for your CLI…": "正在跳转，以便为你的 CLI 授权第三方远程连接…",
+  "Redirecting to authorize T3 Connect for your CLI…":
+    "正在跳转，以便为你的 CLI 授权第三方远程连接…",
   "Sign in to continue authorizing T3 Connect for your CLI.":
     "请登录以继续为你的 CLI 授权第三方远程连接。",
   "Sign in": "去登录",
@@ -10429,47 +10430,73 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Feedback for the upstream team": "给 上游团队的反馈",
   "Remote Connect settings": "第三方远程连接设置",
   "It's no longer on your Remote Connect account.": "它已不在你的第三方远程连接账号中。",
-  "Remote Connect (third-party service operated by the upstream project)": "第三方远程连接（上游项目提供的第三方服务）",
-  "Remote Connect access was revoked and a host space is now available.": "第三方远程连接访问已撤销，现在有一个可用的主机名额。",
-  "Connecting to {environment} through Remote Connect.": "正在通过第三方远程连接连接到 {environment}。",
+  "Remote Connect (third-party service operated by the upstream project)":
+    "第三方远程连接（上游项目提供的第三方服务）",
+  "Remote Connect access was revoked and a host space is now available.":
+    "第三方远程连接访问已撤销，现在有一个可用的主机名额。",
+  "Connecting to {environment} through Remote Connect.":
+    "正在通过第三方远程连接连接到 {environment}。",
   "Could not connect the Remote Connect environment.": "无法连接第三方远程连接环境。",
-  "Redirecting to authorize Remote Connect for your CLI…": "正在跳转，以便为你的 CLI 授权第三方远程连接…",
-  "Sign in to continue authorizing Remote Connect for your CLI.": "请登录以继续为你的 CLI 授权第三方远程连接。",
+  "Redirecting to authorize Remote Connect for your CLI…":
+    "正在跳转，以便为你的 CLI 授权第三方远程连接…",
+  "Sign in to continue authorizing Remote Connect for your CLI.":
+    "请登录以继续为你的 CLI 授权第三方远程连接。",
   "Remote Connect enabled": "已启用第三方远程连接",
-  "This environment is available to your other devices through Remote Connect.": "其他设备现在可以通过第三方远程连接访问此环境。",
-  "Make this environment available to your other devices through Remote Connect.": "让其他设备可通过第三方远程连接访问此环境。",
-  "Stardust is preparing this environment for secure access through Remote Connect.": "星尘正在为此环境配置通过第三方远程连接的安全访问。",
-  "Stardust needs the relay client to make this environment available through Remote Connect.": "星尘需要安装中继客户端，才能通过第三方远程连接访问此环境。",
+  "This environment is available to your other devices through Remote Connect.":
+    "其他设备现在可以通过第三方远程连接访问此环境。",
+  "Make this environment available to your other devices through Remote Connect.":
+    "让其他设备可通过第三方远程连接访问此环境。",
+  "Stardust is preparing this environment for secure access through Remote Connect.":
+    "星尘正在为此环境配置通过第三方远程连接的安全访问。",
+  "Stardust needs the relay client to make this environment available through Remote Connect.":
+    "星尘需要安装中继客户端，才能通过第三方远程连接访问此环境。",
   "Check Remote Connect": "检查第三方远程连接",
-  "Remote Connect is on, but the app cannot reach this computer.": "第三方远程连接已开启，但应用暂时连不上这台电脑。",
+  "Remote Connect is on, but the app cannot reach this computer.":
+    "第三方远程连接已开启，但应用暂时连不上这台电脑。",
   "Set up Remote Connect": "设置第三方远程连接",
-  "Devices connected over your local network will disconnect. Existing tunnels, such as Remote Connect or Tailscale HTTPS, keep working. Stardust will restart.": "通过本地网络连接的设备将会断开。现有隧道（如第三方远程连接或 Tailscale HTTPS）会继续工作。星尘将会重启。",
-  "Run multi-step workflows from files in the workflows folder of this server's Stardust home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.": "从此服务器星尘主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
+  "Devices connected over your local network will disconnect. Existing tunnels, such as Remote Connect or Tailscale HTTPS, keep working. Stardust will restart.":
+    "通过本地网络连接的设备将会断开。现有隧道（如第三方远程连接或 Tailscale HTTPS）会继续工作。星尘将会重启。",
+  "Run multi-step workflows from files in the workflows folder of this server's Stardust home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.":
+    "从此服务器星尘主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
   "Agents send no feedback to the upstream team.": "智能体不会向 上游团队发送反馈。",
-  "When you ask, agents show you a short report about Stardust and send it to the upstream team if you approve.": "当你要求时，智能体会向你展示一份关于星尘的简短报告，经你批准后发送给 上游团队。",
-  "Agents also report Stardust problems they hit on their own, such as a Stardust tool that failed.": "智能体还会主动报告自己遇到的星尘问题，例如星尘工具运行失败。",
-  "Revoke the linked session in {label}''s Sharing & access to end the session there too.": "在 {label} 的“共享与访问”中撤销已关联的会话，即可结束对方的连接。",
-  "Your session does not have permission to manage Remote Connect access.": "当前会话无权管理第三方远程连接访问权限。",
+  "When you ask, agents show you a short report about Stardust and send it to the upstream team if you approve.":
+    "当你要求时，智能体会向你展示一份关于星尘的简短报告，经你批准后发送给 上游团队。",
+  "Agents also report Stardust problems they hit on their own, such as a Stardust tool that failed.":
+    "智能体还会主动报告自己遇到的星尘问题，例如星尘工具运行失败。",
+  "Revoke the linked session in {label}''s Sharing & access to end the session there too.":
+    "在 {label} 的“共享与访问”中撤销已关联的会话，即可结束对方的连接。",
+  "Your session does not have permission to manage Remote Connect access.":
+    "当前会话无权管理第三方远程连接访问权限。",
   "Remote Connect linked": "已连接第三方远程连接",
   "Remote Connect tunnel disabled": "已停用第三方远程连接隧道",
   "Remote Connect unlinked": "已断开第三方远程连接",
   "This environment is available through Remote Connect.": "此环境现可通过第三方远程连接访问。",
-  "This environment is no longer available through Remote Connect.": "此环境已无法通过第三方远程连接访问。",
-  "This environment was removed from Remote Connect. Turn it on to link it again.": "此环境已从第三方远程连接移除。打开它即可重新关联。",
-  "Remote Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Remote Connect on to repair it.": "第三方远程连接已不同步。此环境的关联只用于发布智能体活动，因此其他设备无法连接。请打开第三方远程连接以修复。",
-  "This environment was removed from Remote Connect. Run `t3 connect link` on the host to link it again.": "此环境已从第三方远程连接移除。请在主机上运行 `t3 connect link` 重新关联。",
-  "Send activity to mobile notifications and Live Activities without Remote Connect.": "无需第三方远程连接，即可将动态发送到移动端通知和实时活动。",
-  "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: Remote Connect only forwards requests and stores nothing.": "此环境离线时，最多保留 Webhook 请求 24 小时，然后再投递。关闭后：第三方远程连接只转发请求，不保存任何内容。",
+  "This environment is no longer available through Remote Connect.":
+    "此环境已无法通过第三方远程连接访问。",
+  "This environment was removed from Remote Connect. Turn it on to link it again.":
+    "此环境已从第三方远程连接移除。打开它即可重新关联。",
+  "Remote Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Remote Connect on to repair it.":
+    "第三方远程连接已不同步。此环境的关联只用于发布智能体活动，因此其他设备无法连接。请打开第三方远程连接以修复。",
+  "This environment was removed from Remote Connect. Run `t3 connect link` on the host to link it again.":
+    "此环境已从第三方远程连接移除。请在主机上运行 `t3 connect link` 重新关联。",
+  "Send activity to mobile notifications and Live Activities without Remote Connect.":
+    "无需第三方远程连接，即可将动态发送到移动端通知和实时活动。",
+  "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: Remote Connect only forwards requests and stores nothing.":
+    "此环境离线时，最多保留 Webhook 请求 24 小时，然后再投递。关闭后：第三方远程连接只转发请求，不保存任何内容。",
   "Remote Connect is not configured in this build.": "此版本未配置第三方远程连接。",
-  "Click “Add environment” to pair another environment, or connect one from Remote Connect.": "点击“添加环境”以配对其他环境，也可以从第三方远程连接连接环境。",
-  "The Stardust GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.": "星尘的 GNOME 扩展可以捕获其他窗口并带入草稿。安装后请退出登录一次。",
+  "Click “Add environment” to pair another environment, or connect one from Remote Connect.":
+    "点击“添加环境”以配对其他环境，也可以从第三方远程连接连接环境。",
+  "The Stardust GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.":
+    "星尘的 GNOME 扩展可以捕获其他窗口并带入草稿。安装后请退出登录一次。",
   "Enable Stardust SnapShots to start capturing windows.": "启用星尘 SnapShots 以开始捕获窗口。",
-  "Check Stardust SnapShots in GNOME Extensions, then try again.": "请在 GNOME Extensions 中检查星尘 SnapShots，然后重试。",
+  "Check Stardust SnapShots in GNOME Extensions, then try again.":
+    "请在 GNOME Extensions 中检查星尘 SnapShots，然后重试。",
   "Show original source": "查看源码原文",
   "Activity details": "活动详情",
   "Provider error": "模型服务错误",
   "Provider turn failed.": "这次模型调用失败，服务未提供具体原因。",
-  "Claude Code closed the connection before returning a final result.": "Claude Code 在返回最终结果前关闭了连接。",
+  "Claude Code closed the connection before returning a final result.":
+    "Claude Code 在返回最终结果前关闭了连接。",
   "External Chat": "第三方聊天服务",
   "Show original message": "查看消息原文",
 };

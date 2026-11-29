@@ -508,7 +508,10 @@ it("opens a saved draft without inserting its project name into the greeting", a
   const heading = page.getByRole("heading", { level: 1 });
   await expect.element(heading).toBeVisible();
   await vi.waitFor(() => {
-    const text = heading.element().textContent?.replace(/\p{Cf}/gu, "").trim();
+    const text = heading
+      .element()
+      .textContent?.replace(/\p{Cf}/gu, "")
+      .trim();
     expect(text).toMatch(/^(上午好|下午好|晚上好)，星尘已就位。$/u);
   });
   expect(heading.element().textContent).not.toContain(project.title);

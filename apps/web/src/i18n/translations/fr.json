@@ -3221,10 +3221,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ],
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
       "i": 2,
       "t": "span"
     }
@@ -3236,10 +3233,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ],
+      "c": [" ", "· quiconque l’exécute obtient cet accès"],
       "i": 2,
       "t": "span"
     }
@@ -13541,7 +13535,7 @@
   "446ab6d15aa19ef5": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans Stardust, comme un outil T3 qui échoue.",
   "0b8a49b3a33d1b9a": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à Remote Connect pour utiliser les liens invités.",
   "0f5b9248af0206ea": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
-  "05355cf7a66af6c8": [
+  "0406d0729d555270": [
     "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Nécessite Remote Connect : connectez-vous et associez cette machine dans",
     " ",
     {

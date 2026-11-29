@@ -255,7 +255,9 @@ function ConfiguredConnectOnboardingDialog() {
     >
       <WizardPopup>
         <WizardHeader
-          title={connectText("Remote Connect (third-party service operated by the upstream project)")}
+          title={connectText(
+            "Remote Connect (third-party service operated by the upstream project)",
+          )}
           description={
             <T>
               Mesh your devices together. Publish this environment and connect the rest, all in one

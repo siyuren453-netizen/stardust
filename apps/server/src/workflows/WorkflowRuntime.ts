@@ -215,7 +215,8 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
   if (!definitions.every(isDefinition)) {
     return yield* new WorkflowDefinitionsLoadError({
       module,
-      cause: "Something it exports is not a workflow. Export only what `Stardust.workflow` returned.",
+      cause:
+        "Something it exports is not a workflow. Export only what `Stardust.workflow` returned.",
     });
   }
   return definitions;

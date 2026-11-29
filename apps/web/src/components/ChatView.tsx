@@ -16,7 +16,7 @@ import { TaskTrailHost } from "./chat/TaskTrailHost";
 import { TaskPlanSummary } from "./chat/TaskPlanSummary";
 import { liveActivityTrailSnapshot, taskTrailDetails } from "./chat/taskTrailModel";
 import { taskProgressSnapshot } from "../taskProgress";
-import { onToggleThreadPanelRequest, onOpenThreadPanelRequest } from "../threadPanelBus";
+import { onToggleThreadPanelRequest } from "../threadPanelBus";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
@@ -2606,14 +2606,6 @@ export default function ChatView(props: ChatViewProps) {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Route-owned inspector responds to explicit toolbar and artifact strip actions.
   useEffect(() => onToggleThreadPanelRequest(toggleThreadPanelStable), [toggleThreadPanelStable]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Explicit artifact links reveal the inspector without closing an already visible one.
-  useEffect(
-    () =>
-      onOpenThreadPanelRequest(() => {
-        if (!threadPanelOpen) toggleThreadPanelStable();
-      }),
-    [threadPanelOpen, toggleThreadPanelStable],
-  );
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
     acknowledgeActiveThreadWoke,

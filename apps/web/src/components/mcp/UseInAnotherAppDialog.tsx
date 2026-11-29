@@ -417,15 +417,20 @@ function GateScreen({
     case "sign-in":
       return (
         <GateMessage
-          title={connectText("Remote Connect (third-party service operated by the upstream project)")}
+          title={connectText(
+            "Remote Connect (third-party service operated by the upstream project)",
+          )}
           lines={[
             gt(
               "Apps like Poke and Claude run in the cloud. They need a public address to reach {environment}.",
               { environment: name },
             ),
-            gt("Remote Connect gives {environment} that address. Each app still needs your approval.", {
-              environment: name,
-            }),
+            gt(
+              "Remote Connect gives {environment} that address. Each app still needs your approval.",
+              {
+                environment: name,
+              },
+            ),
           ]}
         >
           {/* Clerk's sign-in is its own modal, so this dialog closes first. */}

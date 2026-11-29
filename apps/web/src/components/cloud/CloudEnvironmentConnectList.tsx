@@ -182,9 +182,12 @@ export function CloudEnvironmentConnectRows({
           ? gt("Remote Connect route added")
           : gt("Environment added"),
         description: savedWithoutRelay.has(environment.environmentId)
-          ? gt("{environment} falls back to Remote Connect when its other routes are unreachable.", {
-              environment: environment.label,
-            })
+          ? gt(
+              "{environment} falls back to Remote Connect when its other routes are unreachable.",
+              {
+                environment: environment.label,
+              },
+            )
           : gt("Connecting to {environment} through Remote Connect.", {
               environment: environment.label,
             }),

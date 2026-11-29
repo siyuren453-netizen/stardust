@@ -3221,10 +3221,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ],
+      "c": [" ", "på datorn som öppnade den här sidan"],
       "i": 2,
       "t": "span"
     }
@@ -3236,10 +3233,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ],
+      "c": [" ", "· den som kör den får den här åtkomsten"],
       "i": 2,
       "t": "span"
     }
@@ -13547,7 +13541,7 @@
   "446ab6d15aa19ef5": "Agenter rapporterar även problem med Stardust som de själva stöter på, till exempel ett T3-verktyg som misslyckats.",
   "0b8a49b3a33d1b9a": "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Logga in på Remote Connect för att använda gästlänkar.",
   "0f5b9248af0206ea": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
-  "05355cf7a66af6c8": [
+  "0406d0729d555270": [
     "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver Remote Connect: logga in och länka den här datorn under",
     " ",
     {

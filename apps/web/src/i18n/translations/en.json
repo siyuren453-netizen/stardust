@@ -3221,10 +3221,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ],
+      "c": [" ", "on the computer that opened this page"],
       "i": 2,
       "t": "span"
     }
@@ -3236,10 +3233,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ],
+      "c": [" ", "· whoever runs it gets this access"],
       "i": 2,
       "t": "span"
     }
@@ -13553,14 +13547,10 @@
   "446ab6d15aa19ef5": "Agents also report Stardust problems they hit on their own, such as a Stardust tool that failed.",
   "0b8a49b3a33d1b9a": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to Remote Connect to use guest links.",
   "0f5b9248af0206ea": "Run multi-step workflows from files in the workflows folder of this server's Stardust home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
-  "05355cf7a66af6c8": [
-    "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs Remote Connect: sign in and link this machine in",
+  "0406d0729d555270": [
+    "Guests can watch a shared thread live and send messages you approve. Needs Remote Connect: sign in and link this machine in",
     " ",
-    {
-      "c": "Sharing & access",
-      "i": 1,
-      "t": "Link"
-    },
+    { "t": "Link", "i": 1, "c": "Sharing & access" },
     ". Turning it off stops every guest link."
   ],
   "2f477152f7d462cf": "Revoke the linked session in {label}''s Sharing & access to end the session there too.",

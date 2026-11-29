@@ -725,7 +725,9 @@ function ConfiguredCloudLinkRow({
     <>
       {showSwitch ? (
         <SettingsRow
-          title={connectText("Remote Connect (third-party service operated by the upstream project)")}
+          title={connectText(
+            "Remote Connect (third-party service operated by the upstream project)",
+          )}
           description={
             connectDenial !== undefined && !managedTunnelActive
               ? connectDenial
@@ -734,7 +736,9 @@ function ConfiguredCloudLinkRow({
                     "Sign in to make this environment available to your other devices through Remote Connect.",
                   )
                 : linkRevoked
-                  ? gt("This environment was removed from Remote Connect. Turn it on to link it again.")
+                  ? gt(
+                      "This environment was removed from Remote Connect. Turn it on to link it again.",
+                    )
                   : managedTunnelActive
                     ? reachability?.status === "unreachable"
                       ? gt("Remote Connect is on, but other devices cannot reach this environment.")
@@ -772,14 +776,18 @@ function ConfiguredCloudLinkRow({
         </SettingsRow>
       ) : linkRevoked ? (
         <SettingsRow
-          title={connectText("Remote Connect (third-party service operated by the upstream project)")}
+          title={connectText(
+            "Remote Connect (third-party service operated by the upstream project)",
+          )}
           description={gt(
             "This environment was removed from Remote Connect. Run `t3 connect link` on the host to link it again.",
           )}
         />
       ) : (
         <SettingsRow
-          title={connectText("Remote Connect (third-party service operated by the upstream project)")}
+          title={connectText(
+            "Remote Connect (third-party service operated by the upstream project)",
+          )}
           description={gt("Run `t3 connect link` on the host, then restart Stardust there.")}
         />
       )}
@@ -789,7 +797,9 @@ function ConfiguredCloudLinkRow({
           description={
             signedOut
               ? gt("Sign in to send activity to mobile notifications and Live Activities.")
-              : gt("Send activity to mobile notifications and Live Activities without Remote Connect.")
+              : gt(
+                  "Send activity to mobile notifications and Live Activities without Remote Connect.",
+                )
           }
           managed={connectDenial}
           control={

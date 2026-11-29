@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { m } from "./messages";
+import { m } from "./messages.ts";
 
 describe("desktop recovery messages", () => {
   it("brands the message and preserves commands, variables and URLs used for recovery", () => {

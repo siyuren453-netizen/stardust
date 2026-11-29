@@ -231,7 +231,7 @@ export function QuotaTopbarView({
   // V11 smoothness: the automatic quota probe re-renders provider state app-wide, so it starts
   // only after the 360ms open spring instead of competing with it for frames.
   const refreshTimerRef = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the deferred open-refresh timeout on unmount
+  // clears the deferred open-refresh timeout on unmount
   useEffect(
     () => () => {
       if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
@@ -244,7 +244,7 @@ export function QuotaTopbarView({
       topbarRef.current ?? anchorRef.current,
       originEl ?? originRef.current ?? anchorRef.current ?? topbarRef.current,
     );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the popup DOM node's transform-origin on the opening chip before the open transition paints
+  // keeps the popup DOM node's transform-origin on the opening chip before the open transition paints
   useLayoutEffect(() => {
     if (!open) return;
     // The portal can mount (and get its width) a frame after `open` flips; retry briefly.
@@ -822,7 +822,7 @@ export function QuotaTopbar() {
   const needsLookup =
     accounts.length > 0 &&
     (Boolean(storedPreferences.pins?.length) || Object.keys(storedPreferences.windows).length > 0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Recover preferences from the desktop profile only after the new host has connected.
+  // Recover preferences from the desktop profile only after the new host has connected.
   useEffect(() => {
     if (!needsLookup) return;
     let active = true;
@@ -841,7 +841,7 @@ export function QuotaTopbar() {
       active = false;
     };
   }, [needsLookup]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist proven ID changes, re-reading current edits before the write.
+  // Persist proven ID changes, re-reading current edits before the write.
   useEffect(() => {
     if (preferences !== storedPreferences)
       setPreferences((latest) => migrateQuotaPreferences(latest, accounts));
@@ -865,7 +865,7 @@ export function QuotaTopbar() {
           instanceId: resolveThreadProviderStack(threadShell).at(-1)!,
         }
       : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
+  // Maintain the visibility listener and minute timer that advance quota age labels.
   useEffect(() => {
     if (!panelOpen) return;
     // While the popup is open only the age labels advance; probes come from the visible-only refresh timer.
@@ -879,7 +879,7 @@ export function QuotaTopbar() {
       document.removeEventListener("visibilitychange", advance);
     };
   }, [panelOpen]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedule only the next reading-expiry boundary while the native quota popup is closed.
+  // Schedule only the next reading-expiry boundary while the native quota popup is closed.
   useEffect(() => {
     if (panelOpen) return;
     const time = Math.max(now, Date.now());
@@ -922,7 +922,7 @@ export function QuotaTopbar() {
     });
   };
   const autoRefresh = useStableCallback(() => refresh(true));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only quota refresh timer so readings stay current without opening the popup.
+  // Own the visible-only quota refresh timer so readings stay current without opening the popup.
   useEffect(() => {
     if (!connectedEnvironments.length) return;
     const tick = () => {
@@ -945,7 +945,7 @@ export function QuotaTopbar() {
         : [],
     ),
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wake once at an upcoming reset; the regular probe covers later windows.
+  // Wake once at an upcoming reset; the regular probe covers later windows.
   useEffect(() => {
     const delay = nextReset - Date.now();
     if (!Number.isFinite(delay)) return;

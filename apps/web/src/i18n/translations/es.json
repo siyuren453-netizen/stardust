@@ -3221,10 +3221,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3236,10 +3233,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -13535,7 +13529,7 @@
   "446ab6d15aa19ef5": "Los agentes también informan por su cuenta de los problemas que encuentran en Stardust, como una herramienta de T3 que falla.",
   "0b8a49b3a33d1b9a": "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Inicia sesión en Remote Connect para usar enlaces de invitado.",
   "0f5b9248af0206ea": "Ejecuta flujos de trabajo de varios pasos a partir de archivos en la carpeta workflows del directorio T3 de este servidor. Ábrelos desde la paleta de comandos. Mientras está desactivado, no se ejecuta nada de esa carpeta; las ejecuciones esperan hasta que se vuelva a activar.",
-  "05355cf7a66af6c8": [
+  "0406d0729d555270": [
     "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Requiere Remote Connect: inicia sesión y vincula esta máquina en",
     " ",
     {
