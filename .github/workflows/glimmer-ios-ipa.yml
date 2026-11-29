@@ -1,6 +1,9 @@
 name: Build unsigned Glimmer iOS IPA
 
 on:
+  push:
+    tags:
+      - "ios-ipa-*"
   workflow_dispatch:
     inputs:
       bundle_id:
@@ -25,7 +28,7 @@ jobs:
     env:
       APP_VARIANT: production
       T3CODE_IOS_PERSONAL_TEAM: "1"
-      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ inputs.bundle_id }}
+      T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ inputs.bundle_id || 'com.siyu.glimmer' }}
       EXPO_NO_GIT_STATUS: "1"
       NODE_OPTIONS: --max-old-space-size=6144
 
