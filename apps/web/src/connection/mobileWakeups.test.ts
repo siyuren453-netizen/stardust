@@ -150,7 +150,7 @@ describe("isMobileWakeupEnvironment", () => {
 });
 
 describe("classifyMobileResumeWakeup", () => {
-  it("emits application-active-long at or above the 3s threshold and on persisted pageshow", () => {
+  it("emits application-active-long at or above the long-background threshold and on persisted pageshow", () => {
     expect(
       classifyMobileResumeWakeup({
         backgroundedAtMs: 1_000,
@@ -186,19 +186,22 @@ describe("createMobileWakeupTracker", () => {
   it("keeps the earliest background timestamp across visibilitychange(hidden) and pagehide", () => {
     const tracker = createMobileWakeupTracker();
     tracker.onHide(1_000);
-    tracker.onHide(3_500);
+    tracker.onHide(1_000 + MOBILE_LONG_BACKGROUND_AFTER_MS - 500);
 
-    expect(tracker.onVisible(4_200)).toBe("application-active-long");
+    expect(tracker.onVisible(1_000 + MOBILE_LONG_BACKGROUND_AFTER_MS + 200)).toBe(
+      "application-active-long",
+    );
   });
 
   it("deduplicates duplicate resume signals within 300ms", () => {
     const tracker = createMobileWakeupTracker();
     tracker.onHide(1_000);
+    const resumeAt = 1_000 + MOBILE_LONG_BACKGROUND_AFTER_MS + 1_000;
 
-    expect(tracker.onVisible(5_000)).toBe("application-active-long");
-    expect(tracker.onPageShow(5_050, true)).toBeNull();
-    expect(tracker.onFocus(5_100)).toBeNull();
-    expect(tracker.onVisible(5_000 + MOBILE_WAKEUP_DEDUPE_WINDOW_MS - 1)).toBeNull();
+    expect(tracker.onVisible(resumeAt)).toBe("application-active-long");
+    expect(tracker.onPageShow(resumeAt + 50, true)).toBeNull();
+    expect(tracker.onFocus(resumeAt + 100)).toBeNull();
+    expect(tracker.onVisible(resumeAt + MOBILE_WAKEUP_DEDUPE_WINDOW_MS - 1)).toBeNull();
   });
 
   it("allows a persisted pageshow to upgrade an immediately preceding short probe", () => {
@@ -219,9 +222,10 @@ describe("createMobileWakeupTracker", () => {
   it("recovers via focus when returning from hidden without visibilitychange", () => {
     const tracker = createMobileWakeupTracker();
     tracker.onHide(1_000);
+    const resumeAt = 1_000 + MOBILE_LONG_BACKGROUND_AFTER_MS + 500;
 
-    expect(tracker.onFocus(4_500)).toBe("application-active-long");
-    expect(tracker.onFocus(5_000)).toBeNull();
+    expect(tracker.onFocus(resumeAt)).toBe("application-active-long");
+    expect(tracker.onFocus(resumeAt + 500)).toBeNull();
   });
 });
 
@@ -273,12 +277,12 @@ describe("subscribeWebLifecycleWakeups", () => {
     mock.dispatchFocus();
     expect(emitted).toEqual(["application-active-probe"]);
 
-    // Long background (>= 3s) -> application-active-long.
+    // Long background (>= MOBILE_LONG_BACKGROUND_AFTER_MS) -> application-active-long.
     nowMs += 1_000;
     mock.setVisibility("hidden");
     nowMs += 50;
     mock.dispatchPageHide();
-    nowMs += 3_100;
+    nowMs += MOBILE_LONG_BACKGROUND_AFTER_MS + 100;
     mock.setVisibility("visible");
     nowMs += 15;
     mock.dispatchPageShow(true);
@@ -289,7 +293,7 @@ describe("subscribeWebLifecycleWakeups", () => {
     // Focus-only recovery after pagehide when visibilitychange did not fire.
     nowMs += 1_000;
     mock.dispatchPageHide();
-    nowMs += 3_500;
+    nowMs += MOBILE_LONG_BACKGROUND_AFTER_MS + 500;
     mock.dispatchFocus();
     expect(emitted).toEqual([
       "application-active-probe",
