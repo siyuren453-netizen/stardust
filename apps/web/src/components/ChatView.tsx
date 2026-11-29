@@ -4220,9 +4220,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
                                 promptHistoryEntries={timelineEntries}
-                                forceExpandedOnMobile={
-                                  forceExpandedMobileComposer && isDraftHeroState
-                                }
+                                forceExpandedOnMobile={true}
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
