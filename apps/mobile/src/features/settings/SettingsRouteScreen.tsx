@@ -133,6 +133,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: () => navigation.navigate("SettingsAuth"),
         },
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
+        fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -146,11 +147,13 @@ function ConfiguredSettingsRouteScreen() {
 
 function LocalSettingsRouteScreen() {
   const gt = useGT();
+  const navigation = useNavigation();
   const { savedConnectionsById } = useSavedRemoteConnections();
   return (
     <SettingsList
       connections={[
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
+        fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -170,6 +173,15 @@ function environmentsRow(label: string, count: number): SettingsListRow {
     value: `${count}`,
     valuePosition: "trailing",
     target: "SettingsEnvironments",
+  };
+}
+
+function fileTransferRow(label: string, onPress: () => void): SettingsListRow {
+  return {
+    id: "FileTransfer",
+    icon: "arrow.left.arrow.right",
+    label,
+    onPress,
   };
 }
 

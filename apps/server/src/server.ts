@@ -116,6 +116,8 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as BarkPushRoute from "./custom/barkPushRoute.ts";
 import * as BarkPushService from "./custom/barkPushService.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
+import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
+import * as FileTransferService from "./custom/fileTransferService.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
 import * as SubagentStatusRoute from "./custom/subagentStatusRoute.ts";
 import * as SwarmBoardRoute from "./custom/swarmBoardRoute.ts";
@@ -877,6 +879,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(WebPushService.layer),
   Layer.provideMerge(BarkPushService.layer),
+  Layer.provideMerge(FileTransferService.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
@@ -949,6 +952,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
     WebPushRoute.layerWebPushRoute,
     BarkPushRoute.layerBarkPushRoute,
+    FileTransferRoute.layerFileTransferRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,

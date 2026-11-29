@@ -22,6 +22,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("remote", { $context: "settings search keyword" }),
     "tailscale",
   ],
+  FileTransfer: ["文件互传", "互传", "传文件", "transfer", "file", "clipboard"],
   SettingsNotifications: [
     msg("push", { $context: "settings search keyword" }),
     msg("alerts", { $context: "settings search keyword" }),
@@ -179,7 +180,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("terms", { $context: "settings search keyword" }),
     msg("open source licenses", { $context: "settings search keyword" }),
   ],
-} satisfies Partial<Record<SettingsPageTarget | "account", readonly string[]>>;
+} satisfies Partial<Record<SettingsPageTarget | "account" | "FileTransfer", readonly string[]>>;
 const termsById: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
 );

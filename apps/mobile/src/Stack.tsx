@@ -50,6 +50,7 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
+import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
@@ -208,6 +209,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsUsage: msg("Usage"),
   ComponentCatalog: msg("UI components"),
   AssistantHub: msg("助手"),
+  FileTransfer: msg("文件互传"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),
   NewTaskBranch: msg("Branch"),
@@ -667,6 +669,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     AssistantHub: createNativeStackScreen({
       screen: AssistantHubRouteScreen,
       linking: "assistants",
+      options: pageRoute(),
+    }),
+    FileTransfer: createNativeStackScreen({
+      screen: FileTransferRouteScreen,
+      linking: "file-transfer",
       options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({

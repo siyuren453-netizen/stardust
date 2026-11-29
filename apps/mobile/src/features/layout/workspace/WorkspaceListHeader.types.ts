@@ -20,6 +20,8 @@ export interface WorkspaceListHeaderProps {
   readonly onOpenSettings?: () => void;
   /** Opens the Assistant Hub screen. */
   readonly onOpenAssistants?: () => void;
+  /** Opens the cross-device File Transfer screen. */
+  readonly onOpenFileTransfer?: () => void;
   /**
    * Set when the list is the workspace's sidebar column, which draws its own bar on iOS. Without
    * it the iOS workspace root's toolbar draws the list's bar and search.

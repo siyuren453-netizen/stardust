@@ -58,9 +58,30 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
+  const actions = [
+    ...(props.onOpenFileTransfer
+      ? [
+          {
+            icon: "arrow.left.arrow.right" as const,
+            accessibilityLabel: gt("文件互传"),
+            onPress: props.onOpenFileTransfer,
+          },
+        ]
+      : []),
+    ...(props.onOpenAssistants
+      ? [
+          {
+            icon: "robot" as const,
+            accessibilityLabel: gt("助手"),
+            onPress: props.onOpenAssistants,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <AppBar
-      title="微光"
+      title={gt("微光")}
       titleContent={
         <WorkspaceBrandTitle
           accessibilityLabel={props.accessibilityLabel}
@@ -76,17 +97,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onOpen: openSearch,
         onClose: closeSearch,
       }}
-      actions={
-        props.onOpenAssistants
-          ? [
-              {
-                icon: "robot",
-                accessibilityLabel: gt("助手"),
-                onPress: props.onOpenAssistants,
-              },
-            ]
-          : undefined
-      }
+      actions={actions.length > 0 ? actions : undefined}
       menus={
         connectionState.hasConnections
           ? [

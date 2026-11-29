@@ -99,6 +99,7 @@ interface ThreadNavigationSidebarProps {
   readonly selectedThreadKey: string | null;
   readonly onOpenSettings: () => void;
   readonly onOpenAssistants?: () => void;
+  readonly onOpenFileTransfer?: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
@@ -543,6 +544,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       onOpenAssistants={props.onOpenAssistants}
+      onOpenFileTransfer={props.onOpenFileTransfer}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -575,32 +577,69 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       isAvailableAssistant(thread, options.selectedEnvironmentId) &&
       hasUnreadAssistantReply(thread),
   ).length;
-  const sidebarAssistantHeader = props.onOpenAssistants ? (
-    <View className={Platform.OS === "android" ? "px-3 pb-2 pt-1" : "px-2 pb-2 pt-0.5"}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("助手")}
-        onPress={props.onOpenAssistants}
-        className="flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+  const sidebarAssistantHeader =
+    props.onOpenAssistants || props.onOpenFileTransfer ? (
+      <View
+        className={
+          Platform.OS === "android"
+            ? "flex-row gap-2 px-3 pb-2 pt-1"
+            : "flex-row gap-2 px-2 pb-2 pt-0.5"
+        }
       >
-        <View className="flex-row items-center gap-2">
-          <SymbolView name="robot" size={15} tintColorClassName="accent-primary" />
-          <Text textRole="footnote" className="font-t3-medium text-foreground">
-            {gt("助手")}
-          </Text>
-        </View>
-        <View className="flex-row items-center gap-1.5">
-          {assistantUnreadCount > 0 ? (
-            <View
-              accessibilityLabel={gt("助手有未读回复")}
-              className="h-2 w-2 rounded-full bg-primary"
-            />
-          ) : null}
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
-        </View>
-      </Pressable>
-    </View>
-  ) : null;
+        {props.onOpenAssistants ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("助手")}
+            onPress={props.onOpenAssistants}
+            className="flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+          >
+            <View className="flex-row items-center gap-2">
+              <SymbolView name="robot" size={15} tintColorClassName="accent-primary" />
+              <Text
+                textRole="footnote"
+                numberOfLines={1}
+                className="font-t3-medium text-foreground"
+              >
+                {gt("助手")}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              {assistantUnreadCount > 0 ? (
+                <View
+                  accessibilityLabel={gt("助手有未读回复")}
+                  className="h-2 w-2 rounded-full bg-primary"
+                />
+              ) : null}
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+            </View>
+          </Pressable>
+        ) : null}
+        {props.onOpenFileTransfer ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("文件互传")}
+            onPress={props.onOpenFileTransfer}
+            className="flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+          >
+            <View className="flex-row items-center gap-2">
+              <SymbolView
+                name="arrow.left.arrow.right"
+                size={15}
+                tintColorClassName="accent-primary"
+              />
+              <Text
+                textRole="footnote"
+                numberOfLines={1}
+                className="font-t3-medium text-foreground"
+              >
+                {gt("文件互传")}
+              </Text>
+            </View>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+          </Pressable>
+        ) : null}
+      </View>
+    ) : null;
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&

@@ -1,0 +1,86 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Option from "effect/Option";
+import { useMemo, useState } from "react";
+
+import {
+  FileTransferScreen,
+  type FileTransferEnvironmentOption,
+} from "../../custom/FileTransferScreen";
+import { resolveMobileFileTransferConnection } from "../../custom/fileTransfer";
+import { useEnvironments } from "../../state/environments";
+import { usePreparedConnection } from "../../state/session";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+
+export type FileTransferRouteParams = {
+  readonly environmentId?: string | string[];
+};
+
+function firstParam(value: string | string[] | undefined): string | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return raw !== undefined && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+export function FileTransferRouteScreen({
+  route,
+}: StaticScreenProps<FileTransferRouteParams | undefined>) {
+  const navigation = useNavigation();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { environments } = useEnvironments();
+
+  const routeEnvironmentRaw = firstParam(route.params?.environmentId);
+  const initialEnvironmentId = routeEnvironmentRaw ? EnvironmentId.make(routeEnvironmentRaw) : null;
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
+    () => initialEnvironmentId,
+  );
+
+  const activeEnvironment = useMemo(() => {
+    if (selectedEnvironmentId !== null) {
+      const matched = environments.find((entry) => entry.environmentId === selectedEnvironmentId);
+      if (matched) return matched;
+    }
+    return (
+      environments.find((entry) => entry.connection.phase === "connected") ??
+      environments[0] ??
+      null
+    );
+  }, [environments, selectedEnvironmentId]);
+
+  const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
+  const preparedOption = usePreparedConnection(activeEnvironmentId);
+  const connection = useMemo(
+    () => resolveMobileFileTransferConnection(Option.getOrNull(preparedOption)),
+    [preparedOption],
+  );
+
+  const environmentOptions = useMemo<ReadonlyArray<FileTransferEnvironmentOption>>(
+    () =>
+      environments.map((entry) => ({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        connected: entry.connection.phase === "connected",
+      })),
+    [environments],
+  );
+
+  const handleBack = () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+    } else {
+      navigation.getParent()?.goBack();
+    }
+  };
+
+  return (
+    <FileTransferScreen
+      connection={connection}
+      environmentLabel={environments.length > 1 ? activeEnvironment?.label : undefined}
+      environments={environmentOptions}
+      selectedEnvironmentId={activeEnvironmentId}
+      onSelectEnvironment={setSelectedEnvironmentId}
+      appearance={themeAppearance}
+      isRainyWindow={themeId === "rainy-window"}
+      onBack={handleBack}
+    />
+  );
+}

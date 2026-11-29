@@ -1,0 +1,1091 @@
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+
+import {
+  buildCustomApiUrl,
+  buildCustomRequestHeadersAsync,
+  fetchCustomApi,
+  resolveCustomServerConnectionFromPrepared,
+  type CustomDpopAuthorizationContext,
+  type CustomServerConnection,
+} from "./customHttp";
+
+export const MOBILE_FILE_TRANSFER_BASE_PATH = "/api/custom/file-transfer";
+export const MOBILE_FILE_TRANSFER_ITEMS_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/items`;
+export const MOBILE_FILE_TRANSFER_UPLOAD_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/upload`;
+export const MOBILE_FILE_TRANSFER_TEXT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/text`;
+export const MOBILE_FILE_TRANSFER_CLEAR_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/clear`;
+export const MOBILE_FILE_TRANSFER_WAIT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/wait`;
+
+export const MOBILE_FILE_TRANSFER_MAX_BYTES = 500 * 1024 * 1024;
+export const MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS = 25_000;
+
+export type FileTransferKind = "file" | "text";
+
+export type FileTransferSourceClient =
+  | "windows-desktop"
+  | "web"
+  | "ios"
+  | "android"
+  | "desktop"
+  | "unknown";
+
+export interface FileTransferItem {
+  readonly id: string;
+  readonly kind: FileTransferKind;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly textContent?: string | undefined;
+  readonly textPreview?: string | undefined;
+  readonly isImage: boolean;
+  readonly sourceClient: FileTransferSourceClient;
+  readonly sourceLabel: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface MobileFileTransferProgress {
+  readonly bytesTransferred: number;
+  readonly totalBytes: number;
+  readonly fraction: number | null;
+}
+
+export type MobileFileTransferListResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly retentionDays: number;
+      readonly maxFileBytes: number;
+      readonly items: ReadonlyArray<FileTransferItem>;
+    }
+  | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
+
+export type MobileFileTransferItemResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly item: FileTransferItem;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly aborted?: boolean | undefined;
+      readonly statusCode?: number | undefined;
+    };
+
+export type MobileFileTransferDeleteResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly deletedId: string;
+    }
+  | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
+
+export type MobileFileTransferClearResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly deletedCount: number;
+      readonly remainingCount: number;
+    }
+  | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
+
+export type MobileFileTransferWaitResult =
+  | {
+      readonly ok: true;
+      readonly changed: boolean;
+      readonly version: number;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly aborted?: boolean | undefined;
+      readonly statusCode?: number | undefined;
+    };
+
+export type MobileFileTransferDownloadResult =
+  | {
+      readonly ok: true;
+      readonly localUri: string;
+      readonly fileName: string;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly aborted?: boolean | undefined;
+      readonly statusCode?: number | undefined;
+    };
+
+export interface MobileFileTransferUploadTransportInput {
+  readonly url: string;
+  readonly fileUri: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+}
+
+export interface MobileFileTransferUploadTransportOutput {
+  readonly status: number;
+  readonly body: string;
+}
+
+export type MobileFileTransferUploadTransport = (
+  input: MobileFileTransferUploadTransportInput,
+) => Promise<MobileFileTransferUploadTransportOutput>;
+
+export interface MobileFileTransferDownloadTransportInput {
+  readonly url: string;
+  readonly itemId: string;
+  readonly fileName: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+}
+
+export interface MobileFileTransferDownloadTransportOutput {
+  readonly localUri: string;
+}
+
+export type MobileFileTransferDownloadTransport = (
+  input: MobileFileTransferDownloadTransportInput,
+) => Promise<MobileFileTransferDownloadTransportOutput>;
+
+const VALID_SOURCE_CLIENTS: ReadonlySet<FileTransferSourceClient> = new Set([
+  "windows-desktop",
+  "web",
+  "ios",
+  "android",
+  "desktop",
+  "unknown",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function readFiniteNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "bigint") {
+    return Number(value);
+  }
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "AbortError") return true;
+  return /cancel|abort/iu.test(error.message);
+}
+
+function extractHttpStatusFromError(error: unknown): number | null {
+  if (isRecord(error) && typeof error.status === "number") {
+    return error.status;
+  }
+  if (!(error instanceof Error)) return null;
+  const match = /\bHTTP\s+(\d{3})\b/iu.exec(error.message);
+  if (!match?.[1]) return null;
+  const code = Number.parseInt(match[1], 10);
+  return Number.isFinite(code) ? code : null;
+}
+
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer service intentionally uses concise Chinese status and error copy */
+function readServerErrorMessage(
+  payload: Record<string, unknown> | null,
+  status: number,
+  fallback: string,
+): string {
+  if (payload && typeof payload.error === "string" && payload.error.trim().length > 0) {
+    return payload.error.trim();
+  }
+  if (payload && typeof payload.message === "string" && payload.message.trim().length > 0) {
+    return payload.message.trim();
+  }
+  if (status === 413) {
+    return "文件超过 500 MB 上限，无法上传。";
+  }
+  if (status === 401 || status === 403) {
+    return "鉴权已过期或无权限，请检查主机连接状态。";
+  }
+  return `${fallback}（HTTP ${status}）。`;
+}
+
+export function resolveMobileSourceClient(os?: string): FileTransferSourceClient {
+  if (os === "ios") return "ios";
+  if (os === "android") return "android";
+  return "unknown";
+}
+
+async function resolveDefaultSourceClientAsync(): Promise<FileTransferSourceClient> {
+  if (typeof navigator !== "undefined" && navigator.product === "ReactNative") {
+    try {
+      const { Platform } = await import("react-native");
+      return resolveMobileSourceClient(Platform.OS);
+    } catch {
+      return "unknown";
+    }
+  }
+  return "unknown";
+}
+
+export function formatFileTransferSourceLabel(
+  item: Pick<FileTransferItem, "sourceClient" | "sourceLabel">,
+): string {
+  const explicit = item.sourceLabel.trim();
+  if (explicit.length > 0) return explicit;
+  switch (item.sourceClient) {
+    case "windows-desktop":
+      return "Windows 桌面端";
+    case "web":
+      return "网页端";
+    case "ios":
+      return "iPhone / iPad";
+    case "android":
+      return "Android 手机";
+    case "desktop":
+      return "桌面端";
+    default:
+      return "其他设备";
+  }
+}
+
+export function formatFileTransferSize(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe < 1024) return `${Math.round(safe)} B`;
+  const kb = safe / 1024;
+  if (kb < 1024) return `${kb >= 100 ? kb.toFixed(0) : kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb >= 100 ? mb.toFixed(0) : mb.toFixed(1)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
+}
+
+export function formatFileTransferExpiry(expiresAt: string, nowMs: number = Date.now()): string {
+  const targetMs = Date.parse(expiresAt);
+  if (!Number.isFinite(targetMs)) return "";
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return "已过期";
+  const remainingMinutes = Math.floor(remainingMs / 60_000);
+  if (remainingMinutes < 1) return "剩余不足 1 分钟";
+  if (remainingMinutes < 60) return `剩余 ${remainingMinutes} 分钟`;
+  const remainingHours = Math.floor(remainingMinutes / 60);
+  if (remainingHours < 24) return `剩余 ${remainingHours} 小时`;
+  const remainingDays = Math.ceil(remainingHours / 24);
+  return `剩余 ${remainingDays} 天`;
+}
+
+export function formatFileTransferTime(createdAt: string, nowMs: number = Date.now()): string {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) return "";
+  const diffMs = Math.max(0, nowMs - timestamp);
+  const diffMinutes = Math.floor(diffMs / 60_000);
+  if (diffMinutes < 1) return "刚刚";
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前`;
+
+  const created = new Date(timestamp);
+  const now = new Date(nowMs);
+  const hh = String(created.getHours()).padStart(2, "0");
+  const mm = String(created.getMinutes()).padStart(2, "0");
+  const isSameDay =
+    created.getFullYear() === now.getFullYear() &&
+    created.getMonth() === now.getMonth() &&
+    created.getDate() === now.getDate();
+  if (isSameDay) return `今天 ${hh}:${mm}`;
+
+  const yesterday = new Date(nowMs - 86_400_000);
+  const isYesterday =
+    created.getFullYear() === yesterday.getFullYear() &&
+    created.getMonth() === yesterday.getMonth() &&
+    created.getDate() === yesterday.getDate();
+  if (isYesterday) return `昨天 ${hh}:${mm}`;
+
+  const month = String(created.getMonth() + 1).padStart(2, "0");
+  const day = String(created.getDate()).padStart(2, "0");
+  return `${month}-${day} ${hh}:${mm}`;
+}
+
+export function sanitizeFileTransferLocalName(name: string, fallback = "file"): string {
+  const trimmed = name.trim();
+  const baseName = trimmed.split(/[/\\]/u).pop()?.trim() ?? "";
+  // Android java.net.URI rejects unencoded characters such as `[`, `]`, `|`, `^`, `?`, `#`, `%`.
+  const cleaned = baseName
+    .replaceAll(/[\x00-\x1f\x7f<>:"/\\|?*#%[\]^`]+/gu, "_")
+    .replaceAll(/\s+/gu, " ")
+    .replace(/^\.+/u, "")
+    .trim();
+  if (cleaned.length === 0) return fallback;
+  if (cleaned.length <= 120) return cleaned;
+  const dotIndex = cleaned.lastIndexOf(".");
+  if (dotIndex > 0 && cleaned.length - dotIndex <= 16) {
+    const ext = cleaned.slice(dotIndex);
+    return `${cleaned.slice(0, 120 - ext.length)}${ext}`;
+  }
+  return cleaned.slice(0, 120);
+}
+
+export function parseFileTransferItem(raw: unknown): FileTransferItem | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id).trim();
+  if (id.length === 0) return null;
+  const kind: FileTransferKind = raw.kind === "text" ? "text" : "file";
+  const name = readString(raw.name).trim() || (kind === "text" ? "文本片段" : "未命名文件");
+  const mimeType =
+    readString(raw.mimeType).trim() ||
+    (kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream");
+  const sizeBytes = Math.max(0, readFiniteNumber(raw.sizeBytes, 0));
+  const rawSource = readString(raw.sourceClient, "unknown") as FileTransferSourceClient;
+  const sourceClient: FileTransferSourceClient = VALID_SOURCE_CLIENTS.has(rawSource)
+    ? rawSource
+    : "unknown";
+  const textContent = typeof raw.textContent === "string" ? raw.textContent : undefined;
+  const textPreview =
+    typeof raw.textPreview === "string"
+      ? raw.textPreview
+      : textContent !== undefined
+        ? textContent.slice(0, 200)
+        : undefined;
+  const isImage =
+    raw.isImage === true || (kind === "file" && mimeType.toLowerCase().startsWith("image/"));
+
+  return {
+    id,
+    kind,
+    name,
+    mimeType,
+    sizeBytes,
+    ...(textContent !== undefined ? { textContent } : {}),
+    ...(textPreview !== undefined ? { textPreview } : {}),
+    isImage,
+    sourceClient,
+    sourceLabel: readString(raw.sourceLabel).trim(),
+    createdAt: readString(raw.createdAt),
+    expiresAt: readString(raw.expiresAt),
+  };
+}
+
+export function buildFileTransferUploadPath(input: {
+  readonly name: string;
+  readonly sourceClient?: FileTransferSourceClient | undefined;
+  readonly mimeType?: string | undefined;
+}): string {
+  const safeName = input.name.trim() || "file";
+  const sourceClient = input.sourceClient ?? resolveMobileSourceClient();
+  const params = new URLSearchParams();
+  params.set("name", safeName);
+  params.set("sourceClient", sourceClient);
+  if (input.mimeType && input.mimeType.trim().length > 0) {
+    params.set("mimeType", input.mimeType.trim());
+  }
+  return `${MOBILE_FILE_TRANSFER_UPLOAD_PATH}?${params.toString()}`;
+}
+
+export function buildFileTransferDownloadPath(
+  id: string,
+  options?: { readonly inline?: boolean | undefined },
+): string {
+  const encodedId = encodeURIComponent(id);
+  const query = options?.inline ? "?inline=1" : "";
+  return `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodedId}/download${query}`;
+}
+
+export function buildFileTransferDownloadUrl(
+  connection: Pick<CustomServerConnection, "httpBaseUrl"> | null | undefined,
+  id: string,
+  options?: { readonly inline?: boolean | undefined },
+): string | null {
+  if (!connection) return null;
+  return buildCustomApiUrl(connection.httpBaseUrl, buildFileTransferDownloadPath(id, options));
+}
+
+export async function buildFileTransferImageSourceAsync(
+  connection: CustomServerConnection | null | undefined,
+  id: string,
+): Promise<{
+  readonly uri: string;
+  readonly headers: Record<string, string>;
+  readonly cacheKey: string;
+} | null> {
+  if (!connection) return null;
+  const url = buildFileTransferDownloadUrl(connection, id, { inline: true });
+  if (!url) return null;
+  const headers = await buildCustomRequestHeadersAsync(connection, {
+    method: "GET",
+    url,
+  });
+  headers.Accept = "image/*,*/*;q=0.8";
+  return {
+    uri: url,
+    headers,
+    cacheKey: `glimmer-file-transfer:${id}`,
+  };
+}
+
+// Lazy runtime imports keep Node unit tests free of Expo / Effect mobile runtime side effects.
+async function refreshMobileRuntimeDpopToken(input: {
+  readonly dpop: CustomDpopAuthorizationContext;
+  readonly rejectedAccessToken: string;
+  readonly fallbackHttpBaseUrl: string;
+}): Promise<{ readonly accessToken: string; readonly httpBaseUrl?: string | undefined } | null> {
+  try {
+    if (input.dpop.environmentId !== undefined) {
+      const [{ appAtomRegistry }, { environmentSession }, Option] = await Promise.all([
+        import("../state/atom-registry"),
+        import("../state/session"),
+        import("effect/Option"),
+      ]);
+      const latestPrepared = Option.getOrNull(
+        appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(input.dpop.environmentId),
+        ),
+      );
+      if (
+        latestPrepared?.httpAuthorization?._tag === "Dpop" &&
+        latestPrepared.httpAuthorization.accessToken.trim().length > 0 &&
+        latestPrepared.httpAuthorization.accessToken !== input.rejectedAccessToken
+      ) {
+        return {
+          accessToken: latestPrepared.httpAuthorization.accessToken,
+          httpBaseUrl: latestPrepared.httpBaseUrl,
+        };
+      }
+    }
+
+    const tokenBaseUrl = input.dpop.directConnection?.httpBaseUrl ?? input.fallbackHttpBaseUrl;
+    const tokenEndpointUrl = buildCustomApiUrl(tokenBaseUrl, "/oauth/token");
+    if (!tokenEndpointUrl) return null;
+
+    const [
+      { exchangeRemoteDpopAccessToken },
+      { ManagedRelay },
+      { AuthAccessTokenType },
+      { runtime },
+      Effect,
+    ] = await Promise.all([
+      import("@t3tools/client-runtime/authorization"),
+      import("@t3tools/client-runtime/relay"),
+      import("@t3tools/contracts"),
+      import("../lib/runtime"),
+      import("effect/Effect"),
+    ]);
+
+    const access = await runtime.runPromise(
+      Effect.gen(function* () {
+        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+        const dpopProof = yield* signer.createProof({
+          method: "POST",
+          url: tokenEndpointUrl,
+        });
+        return yield* exchangeRemoteDpopAccessToken({
+          httpBaseUrl: tokenBaseUrl,
+          credential: input.rejectedAccessToken,
+          credentialType: AuthAccessTokenType,
+          dpopProof,
+        });
+      }),
+    );
+
+    if (typeof access.access_token === "string" && access.access_token.trim().length > 0) {
+      return {
+        accessToken: access.access_token.trim(),
+        httpBaseUrl: tokenBaseUrl,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function attachMobileDpopRefresher(
+  connection: CustomServerConnection | null,
+): CustomServerConnection | null {
+  if (!connection) return null;
+  if (!connection.dpop || connection.refreshDpopToken) {
+    return connection;
+  }
+  return {
+    ...connection,
+    refreshDpopToken: (refreshInput) =>
+      refreshMobileRuntimeDpopToken({
+        ...refreshInput,
+        fallbackHttpBaseUrl: connection.httpBaseUrl,
+      }),
+  };
+}
+
+export function resolveMobileFileTransferConnection(
+  prepared:
+    | (Pick<PreparedConnection, "httpBaseUrl" | "httpAuthorization"> &
+        Partial<Pick<PreparedConnection, "environmentId" | "target">>)
+    | null
+    | undefined,
+): CustomServerConnection | null {
+  return attachMobileDpopRefresher(resolveCustomServerConnectionFromPrepared(prepared));
+}
+
+export async function listMobileFileTransferItems(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferListResult> {
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_ITEMS_PATH)
+  ) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: MOBILE_FILE_TRANSFER_ITEMS_PATH,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "读取文件互传列表失败"),
+      };
+    }
+    const items = Array.isArray(payload.items)
+      ? payload.items
+          .map(parseFileTransferItem)
+          .filter((entry): entry is FileTransferItem => entry !== null)
+      : [];
+    return {
+      ok: true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+      retentionDays: Math.max(1, Math.floor(readFiniteNumber(payload.retentionDays, 7))),
+      maxFileBytes: Math.max(
+        1,
+        Math.floor(readFiniteNumber(payload.maxFileBytes, MOBILE_FILE_TRANSFER_MAX_BYTES)),
+      ),
+      items,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "读取文件互传列表失败，请检查网络。",
+    };
+  }
+}
+
+export async function sendMobileFileTransferText(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly text: string;
+  readonly title?: string | undefined;
+  readonly sourceClient?: FileTransferSourceClient | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferItemResult> {
+  if (input.text.trim().length === 0) {
+    return { ok: false, error: "请输入要发送的文字内容。" };
+  }
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_TEXT_PATH)
+  ) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  const resolvedSourceClient = input.sourceClient ?? (await resolveDefaultSourceClientAsync());
+  const body: Record<string, unknown> = {
+    text: input.text,
+    sourceClient: resolvedSourceClient,
+  };
+  if (input.title && input.title.trim().length > 0) {
+    body.title = input.title.trim();
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: MOBILE_FILE_TRANSFER_TEXT_PATH,
+      method: "POST",
+      includeJsonContentType: true,
+      body: JSON.stringify(body),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "发送文字失败"),
+      };
+    }
+    const item = parseFileTransferItem(payload.item);
+    if (!item) {
+      return { ok: false, statusCode: response.status, error: "服务端返回的文字条目格式异常。" };
+    }
+    return {
+      ok: true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+      item,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      aborted: input.signal?.aborted || isAbortLikeError(error),
+      error: error instanceof Error ? error.message : "发送文字失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function deleteMobileFileTransferItem(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly id: string;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferDeleteResult> {
+  const pathname = `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodeURIComponent(input.id)}/delete`;
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "POST",
+      includeJsonContentType: true,
+      body: "{}",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "删除互传记录失败"),
+      };
+    }
+    return {
+      ok: true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+      deletedId: readString(payload.deletedId, input.id),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "删除互传记录失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function clearMobileFileTransferItems(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly scope: "expired" | "all";
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferClearResult> {
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_FILE_TRANSFER_CLEAR_PATH)
+  ) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: MOBILE_FILE_TRANSFER_CLEAR_PATH,
+      method: "POST",
+      includeJsonContentType: true,
+      body: JSON.stringify({ scope: input.scope }),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "清理互传记录失败"),
+      };
+    }
+    return {
+      ok: true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+      deletedCount: Math.max(0, Math.floor(readFiniteNumber(payload.deletedCount, 0))),
+      remainingCount: Math.max(0, Math.floor(readFiniteNumber(payload.remainingCount, 0))),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "清理互传记录失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function waitForMobileFileTransferChange(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly sinceVersion: number;
+  readonly timeoutMs?: number | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferWaitResult> {
+  const sinceVersion = Math.max(0, Math.floor(input.sinceVersion));
+  const timeoutMs = Math.max(
+    1_000,
+    Math.min(60_000, Math.floor(input.timeoutMs ?? MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS)),
+  );
+  const pathname = `${MOBILE_FILE_TRANSFER_WAIT_PATH}?sinceVersion=${sinceVersion}&timeoutMs=${timeoutMs}`;
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "监听互传更新失败"),
+      };
+    }
+    return {
+      ok: true,
+      changed: payload.changed === true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, sinceVersion))),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      aborted: input.signal?.aborted || isAbortLikeError(error),
+      error: error instanceof Error ? error.message : "监听互传更新失败。",
+    };
+  }
+}
+
+function normalizeProgress(
+  transferredRaw: number | bigint,
+  totalRaw: number | bigint,
+): MobileFileTransferProgress {
+  const bytesTransferred = Math.max(0, Number(transferredRaw) || 0);
+  const totalBytes = Number(totalRaw) > 0 ? Number(totalRaw) : 0;
+  const fraction = totalBytes > 0 ? Math.max(0, Math.min(1, bytesTransferred / totalBytes)) : null;
+  return { bytesTransferred, totalBytes, fraction };
+}
+
+async function runNativeFileUpload(
+  input: MobileFileTransferUploadTransportInput,
+): Promise<MobileFileTransferUploadTransportOutput> {
+  const { File, UploadType } = await import("expo-file-system");
+  const file = new File(input.fileUri);
+  const task = file.createUploadTask(input.url, {
+    httpMethod: "POST",
+    uploadType: UploadType.BINARY_CONTENT,
+    headers: { ...input.headers },
+    sessionType: "foreground",
+    signal: input.signal,
+    ...(input.onProgress
+      ? {
+          onProgress: ({ bytesSent, totalBytes }) => {
+            // Native Int64 progress counts can arrive as BigInt through expo-modules-jsi.
+            input.onProgress?.(normalizeProgress(bytesSent, totalBytes));
+          },
+        }
+      : {}),
+  });
+  const result = await task.uploadAsync();
+  task.release();
+  return {
+    status: result.status,
+    body: result.body,
+  };
+}
+
+async function readNativeFileSizeBytes(fileUri: string): Promise<number | null> {
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(fileUri);
+    const size = Number(file.size);
+    return Number.isFinite(size) && size >= 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runNativeFileDownload(
+  input: MobileFileTransferDownloadTransportInput,
+): Promise<MobileFileTransferDownloadTransportOutput> {
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const safeId = sanitizeFileTransferLocalName(input.itemId, "item");
+  const targetDir = new Directory(Paths.cache, "file-transfer", safeId);
+  targetDir.create({ idempotent: true, intermediates: true });
+  const destination = new File(targetDir, input.fileName);
+  if (destination.exists) {
+    destination.delete();
+  }
+  const task = File.createDownloadTask(input.url, destination, {
+    headers: { ...input.headers },
+    sessionType: "foreground",
+    signal: input.signal,
+    ...(input.onProgress
+      ? {
+          onProgress: ({ bytesWritten, totalBytes }) => {
+            input.onProgress?.(normalizeProgress(bytesWritten, totalBytes));
+          },
+        }
+      : {}),
+  });
+  const downloaded = await task.downloadAsync();
+  task.release();
+  if (!downloaded) {
+    throw new Error("下载已暂停或未完成。");
+  }
+  return { localUri: downloaded.uri };
+}
+
+function parseJsonRecord(text: string): Record<string, unknown> | null {
+  if (!text || text.trim().length === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadMobileFileTransferItem(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly fileUri: string;
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+  readonly sizeBytes?: number | null | undefined;
+  readonly maxFileBytes?: number | undefined;
+  readonly sourceClient?: FileTransferSourceClient | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  readonly transport?: MobileFileTransferUploadTransport | undefined;
+}): Promise<MobileFileTransferItemResult> {
+  const maxFileBytes = input.maxFileBytes ?? MOBILE_FILE_TRANSFER_MAX_BYTES;
+  const knownSize =
+    input.sizeBytes !== undefined && input.sizeBytes !== null
+      ? input.sizeBytes
+      : input.transport
+        ? null
+        : await readNativeFileSizeBytes(input.fileUri);
+  if (knownSize !== null && knownSize > maxFileBytes) {
+    return {
+      ok: false,
+      statusCode: 413,
+      error: `文件超过 ${formatFileTransferSize(maxFileBytes)} 上限，无法上传。`,
+    };
+  }
+
+  const resolvedSourceClient = input.sourceClient ?? (await resolveDefaultSourceClientAsync());
+  const pathname = buildFileTransferUploadPath({
+    name: input.name,
+    sourceClient: resolvedSourceClient,
+    mimeType: input.mimeType,
+  });
+  const initialUrl = input.connection
+    ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
+    : null;
+  if (!input.connection || !initialUrl) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  const runTransport = input.transport ?? runNativeFileUpload;
+
+  try {
+    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+      method: "POST",
+      url: initialUrl,
+    });
+    initialHeaders["Content-Type"] = "application/octet-stream";
+
+    let result = await runTransport({
+      url: initialUrl,
+      fileUri: input.fileUri,
+      headers: initialHeaders,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    });
+
+    if (
+      result.status === 401 &&
+      input.connection.dpop &&
+      input.connection.refreshDpopToken &&
+      !input.signal?.aborted
+    ) {
+      const renewed = await input.connection.refreshDpopToken({
+        dpop: input.connection.dpop,
+        rejectedAccessToken: input.connection.dpop.accessToken,
+      });
+      if (renewed && renewed.accessToken.trim().length > 0) {
+        const retryBaseUrl =
+          renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
+            ? renewed.httpBaseUrl
+            : input.connection.httpBaseUrl;
+        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+        const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+          method: "POST",
+          url: retryUrl,
+          accessTokenOverride: renewed.accessToken,
+        });
+        retryHeaders["Content-Type"] = "application/octet-stream";
+        result = await runTransport({
+          url: retryUrl,
+          fileUri: input.fileUri,
+          headers: retryHeaders,
+          signal: input.signal,
+          onProgress: input.onProgress,
+        });
+      }
+    }
+
+    const payload = parseJsonRecord(result.body);
+    if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: result.status,
+        error: readServerErrorMessage(payload, result.status, "文件上传失败"),
+      };
+    }
+
+    const item = parseFileTransferItem(payload.item);
+    if (!item) {
+      return { ok: false, statusCode: result.status, error: "服务端返回的文件条目格式异常。" };
+    }
+    return {
+      ok: true,
+      version: Math.max(0, Math.floor(readFiniteNumber(payload.version, 0))),
+      item,
+    };
+  } catch (error) {
+    const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(error);
+    return {
+      ok: false,
+      aborted,
+      error: aborted
+        ? "已取消上传。"
+        : error instanceof Error
+          ? error.message
+          : "文件上传失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function downloadMobileFileTransferItem(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly item: Pick<FileTransferItem, "id" | "name">;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  readonly transport?: MobileFileTransferDownloadTransport | undefined;
+}): Promise<MobileFileTransferDownloadResult> {
+  const pathname = buildFileTransferDownloadPath(input.item.id);
+  const initialUrl = input.connection
+    ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
+    : null;
+  if (!input.connection || !initialUrl) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  const fileName = sanitizeFileTransferLocalName(input.item.name, `file-${input.item.id}`);
+  const runTransport = input.transport ?? runNativeFileDownload;
+
+  const executeAttempt = async (
+    url: string,
+    accessTokenOverride?: string,
+  ): Promise<MobileFileTransferDownloadTransportOutput> => {
+    const headers = await buildCustomRequestHeadersAsync(input.connection!, {
+      method: "GET",
+      url,
+      ...(accessTokenOverride ? { accessTokenOverride } : {}),
+    });
+    headers.Accept = "*/*";
+    return runTransport({
+      url,
+      itemId: input.item.id,
+      fileName,
+      headers,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    });
+  };
+
+  try {
+    const downloaded = await executeAttempt(initialUrl);
+    return {
+      ok: true,
+      localUri: downloaded.localUri,
+      fileName,
+    };
+  } catch (firstError) {
+    const statusCode = extractHttpStatusFromError(firstError);
+    if (
+      statusCode === 401 &&
+      input.connection.dpop &&
+      input.connection.refreshDpopToken &&
+      !input.signal?.aborted
+    ) {
+      try {
+        const renewed = await input.connection.refreshDpopToken({
+          dpop: input.connection.dpop,
+          rejectedAccessToken: input.connection.dpop.accessToken,
+        });
+        if (renewed && renewed.accessToken.trim().length > 0) {
+          const retryBaseUrl =
+            renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
+              ? renewed.httpBaseUrl
+              : input.connection.httpBaseUrl;
+          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+          const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
+          return {
+            ok: true,
+            localUri: downloaded.localUri,
+            fileName,
+          };
+        }
+      } catch (retryError) {
+        const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(retryError);
+        const retryStatus = extractHttpStatusFromError(retryError) ?? undefined;
+        return {
+          ok: false,
+          aborted,
+          ...(retryStatus !== undefined ? { statusCode: retryStatus } : {}),
+          error: aborted
+            ? "已取消下载。"
+            : retryError instanceof Error
+              ? retryError.message
+              : "文件下载失败，请检查网络连接。",
+        };
+      }
+    }
+
+    const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(firstError);
+    return {
+      ok: false,
+      aborted,
+      ...(statusCode !== null ? { statusCode } : {}),
+      error: aborted
+        ? "已取消下载。"
+        : statusCode === 401 || statusCode === 403
+          ? "鉴权已过期或无权限，请检查主机连接状态。"
+          : statusCode === 404
+            ? "文件已不存在或已过期清理。"
+            : firstError instanceof Error
+              ? firstError.message
+              : "文件下载失败，请检查网络连接。",
+    };
+  }
+}
+/* oxlint-enable t3code/no-untranslated-copy */

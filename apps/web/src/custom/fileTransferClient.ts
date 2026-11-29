@@ -1,0 +1,1333 @@
+import { DpopProof } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
+import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import { readUiLocale, type UiLocale } from "../i18n";
+import { readPrimaryEnvironmentId } from "../state/environments";
+import { readPreparedConnection } from "../state/session";
+import { fileTransferText } from "./i18n/fileTransferText";
+
+export type FileTransferItemKind = "file" | "text";
+
+export type FileTransferSourceClient =
+  | "windows-desktop"
+  | "web"
+  | "ios"
+  | "android"
+  | "desktop"
+  | "unknown";
+
+export interface FileTransferItem {
+  readonly id: string;
+  readonly kind: FileTransferItemKind;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly textContent?: string | undefined;
+  readonly textPreview?: string | undefined;
+  readonly isImage: boolean;
+  readonly sourceClient: FileTransferSourceClient;
+  readonly sourceLabel: string;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
+export interface FileTransferListPayload {
+  readonly version: number;
+  readonly retentionDays: number;
+  readonly maxFileBytes: number;
+  readonly items: readonly FileTransferItem[];
+}
+
+export type FileTransferListResult =
+  | { readonly ok: true; readonly data: FileTransferListPayload }
+  | { readonly ok: false; readonly error: string; readonly aborted?: boolean | undefined };
+
+export interface FileTransferUploadProgress {
+  readonly loaded: number;
+  readonly total: number;
+  readonly percent: number;
+}
+
+export type FileTransferUploadResult =
+  | { readonly ok: true; readonly version: number; readonly item: FileTransferItem }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export interface FileTransferUploadHandle {
+  readonly promise: Promise<FileTransferUploadResult>;
+  readonly cancel: () => void;
+}
+
+export type FileTransferSendTextResult =
+  | { readonly ok: true; readonly version: number; readonly item: FileTransferItem }
+  | { readonly ok: false; readonly error: string };
+
+export type FileTransferDeleteResult =
+  | { readonly ok: true; readonly version: number; readonly deletedId: string }
+  | { readonly ok: false; readonly error: string };
+
+export type FileTransferClearResult =
+  | {
+      readonly ok: true;
+      readonly version: number;
+      readonly deletedCount: number;
+      readonly remainingCount: number;
+    }
+  | { readonly ok: false; readonly error: string };
+
+export type FileTransferRevealResult =
+  | { readonly ok: true; readonly localPath: string }
+  | { readonly ok: false; readonly error: string };
+
+export type FileTransferDownloadResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly suggestReveal?: boolean | undefined;
+    };
+
+export type FileTransferImageSrcResult =
+  | { readonly ok: true; readonly src: string; readonly revoke: (() => void) | null }
+  | { readonly ok: false; readonly aborted?: boolean | undefined };
+
+export interface SseFrame {
+  readonly event: string;
+  readonly data: string;
+  readonly id?: string | undefined;
+}
+
+export interface FileTransferSseEvent {
+  readonly type: "ready" | "change";
+  readonly version?: number | undefined;
+  readonly data: Record<string, unknown> | null;
+}
+
+export type FileTransferConnectionState = "connecting" | "connected" | "reconnecting" | "paused";
+
+export interface ClipboardTransferItemLike {
+  readonly kind: string;
+  readonly type?: string | undefined;
+  readonly getAsFile: () => File | null;
+}
+
+export interface ClipboardDataLike {
+  readonly items?: ArrayLike<ClipboardTransferItemLike> | null | undefined;
+  readonly files?: ArrayLike<File> | null | undefined;
+  readonly getData?: ((format: string) => string) | undefined;
+}
+
+export interface ClipboardTransferPayload {
+  readonly files: readonly File[];
+  readonly text: string;
+}
+
+const FILE_TRANSFER_API_BASE = "/api/custom/file-transfer";
+export const DEFAULT_MAX_FILE_BYTES = 500 * 1024 * 1024;
+const DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES = 50 * 1024 * 1024;
+const DEFAULT_RETENTION_DAYS = 7;
+const SSE_INITIAL_RETRY_MS = 1_000;
+const SSE_MAX_RETRY_MS = 30_000;
+const FOCUS_REFRESH_THROTTLE_MS = 1_500;
+const OBJECT_URL_REVOKE_DELAY_MS = 10_000;
+
+const VALID_SOURCE_CLIENTS = new Set<FileTransferSourceClient>([
+  "windows-desktop",
+  "web",
+  "ios",
+  "android",
+  "desktop",
+  "unknown",
+]);
+
+let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
+
+function readFallbackOrigin(): string {
+  if (typeof window !== "undefined" && window.location?.href) {
+    return window.location.href;
+  }
+  return "http://127.0.0.1";
+}
+
+function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function normalizeSourceClient(value: unknown): FileTransferSourceClient {
+  if (typeof value === "string" && VALID_SOURCE_CLIENTS.has(value as FileTransferSourceClient)) {
+    return value as FileTransferSourceClient;
+  }
+  return "unknown";
+}
+
+function parseFileTransferItem(raw: unknown): FileTransferItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const id = typeof record.id === "string" ? record.id : "";
+  const kind = record.kind === "file" || record.kind === "text" ? record.kind : null;
+  if (!id || !kind) return null;
+
+  return {
+    id,
+    kind,
+    name: typeof record.name === "string" ? record.name : "",
+    mimeType: typeof record.mimeType === "string" ? record.mimeType : "application/octet-stream",
+    sizeBytes:
+      typeof record.sizeBytes === "number" && Number.isFinite(record.sizeBytes)
+        ? Math.max(0, record.sizeBytes)
+        : 0,
+    ...(typeof record.textContent === "string" ? { textContent: record.textContent } : {}),
+    ...(typeof record.textPreview === "string" ? { textPreview: record.textPreview } : {}),
+    isImage: record.isImage === true,
+    sourceClient: normalizeSourceClient(record.sourceClient),
+    sourceLabel: typeof record.sourceLabel === "string" ? record.sourceLabel : "",
+    createdAt: typeof record.createdAt === "string" ? record.createdAt : "",
+    expiresAt: typeof record.expiresAt === "string" ? record.expiresAt : "",
+  };
+}
+
+function readServerErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
+  if (payload) {
+    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
+      return payload.error.trim();
+    }
+    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
+      return payload.message.trim();
+    }
+  }
+  return fallback;
+}
+
+export function detectFileTransferSourceClient(input?: {
+  readonly hasDesktopBridge?: boolean | undefined;
+  readonly desktopPlatform?: string | null | undefined;
+  readonly userAgent?: string | undefined;
+}): FileTransferSourceClient {
+  const hasDesktopBridge =
+    input?.hasDesktopBridge !== undefined
+      ? input.hasDesktopBridge
+      : typeof window !== "undefined" && window.desktopBridge !== undefined;
+  if (!hasDesktopBridge) {
+    return "web";
+  }
+
+  let platform = input?.desktopPlatform;
+  if (platform === undefined && typeof window !== "undefined" && window.desktopBridge) {
+    try {
+      platform = window.desktopBridge.getClientPlatform();
+    } catch {
+      platform = null;
+    }
+  }
+
+  const normalizedPlatform = typeof platform === "string" ? platform.trim().toLowerCase() : "";
+  if (
+    normalizedPlatform === "win32" ||
+    normalizedPlatform === "windows" ||
+    normalizedPlatform.startsWith("win")
+  ) {
+    return "windows-desktop";
+  }
+  if (normalizedPlatform.length === 0) {
+    const userAgent =
+      input?.userAgent !== undefined
+        ? input.userAgent
+        : typeof navigator !== "undefined"
+          ? navigator.userAgent
+          : "";
+    if (/windows/i.test(userAgent)) {
+      return "windows-desktop";
+    }
+  }
+  return "desktop";
+}
+
+export function buildFileTransferUrl(
+  pathname: string,
+  httpBaseUrl?: string | null,
+  fallbackOrigin: string = readFallbackOrigin(),
+): string {
+  if (!httpBaseUrl) return pathname;
+  try {
+    return new URL(pathname, new URL(httpBaseUrl, fallbackOrigin)).toString();
+  } catch {
+    return pathname;
+  }
+}
+
+export function buildFileTransferUploadUrl(input: {
+  readonly fileName: string;
+  readonly mimeType?: string | undefined;
+  readonly sourceClient: FileTransferSourceClient;
+  readonly httpBaseUrl?: string | null | undefined;
+  readonly fallbackOrigin?: string | undefined;
+}): string {
+  const params = new URLSearchParams();
+  params.set("name", input.fileName || "file");
+  params.set("sourceClient", input.sourceClient);
+  params.set("mimeType", input.mimeType?.trim() || "application/octet-stream");
+  const pathname = `${FILE_TRANSFER_API_BASE}/upload?${params.toString()}`;
+  return buildFileTransferUrl(pathname, input.httpBaseUrl, input.fallbackOrigin);
+}
+
+export function buildFileTransferDownloadUrl(
+  id: string,
+  options?: {
+    readonly inline?: boolean | undefined;
+    readonly httpBaseUrl?: string | null | undefined;
+    readonly fallbackOrigin?: string | undefined;
+  },
+): string {
+  const suffix = options?.inline ? "?inline=1" : "";
+  const pathname = `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/download${suffix}`;
+  return buildFileTransferUrl(pathname, options?.httpBaseUrl, options?.fallbackOrigin);
+}
+
+export function formatFileTransferBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"] as const;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  if (unitIndex === 0) {
+    return `${Math.round(value)} B`;
+  }
+  const formatted =
+    value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+  return `${formatted.replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")} ${units[unitIndex]}`;
+}
+
+export function formatFileTransferSourceLabel(
+  sourceClient: FileTransferSourceClient,
+  serverLabel?: string | undefined,
+  locale: UiLocale = readUiLocale(),
+): string {
+  switch (sourceClient) {
+    case "windows-desktop":
+      return fileTransferText("Source windows desktop", undefined, locale);
+    case "desktop":
+      return fileTransferText("Source desktop", undefined, locale);
+    case "web":
+      return fileTransferText("Source web", undefined, locale);
+    case "ios":
+      return fileTransferText("Source ios", undefined, locale);
+    case "android":
+      return fileTransferText("Source android", undefined, locale);
+    case "unknown": {
+      const trimmed = serverLabel?.trim();
+      return trimmed && trimmed.length > 0
+        ? trimmed
+        : fileTransferText("Source unknown", undefined, locale);
+    }
+  }
+}
+
+export function formatFileTransferRemainingExpiry(
+  expiresAt: string,
+  nowMs: number,
+  locale: UiLocale = readUiLocale(),
+): {
+  readonly label: string;
+  readonly expired: boolean;
+  readonly soon: boolean;
+} {
+  const expiresMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return { label: "", expired: false, soon: false };
+  }
+  const diffMs = expiresMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: fileTransferText("Expired", undefined, locale),
+      expired: true,
+      soon: true,
+    };
+  }
+  const minuteMs = 60_000;
+  const hourMs = 60 * minuteMs;
+  const dayMs = 24 * hourMs;
+  if (diffMs < 5 * minuteMs) {
+    return {
+      label: fileTransferText("Expires soon", undefined, locale),
+      expired: false,
+      soon: true,
+    };
+  }
+  if (diffMs < hourMs) {
+    const minutes = Math.max(1, Math.ceil(diffMs / minuteMs));
+    return {
+      label: fileTransferText("Expires in minutes", { count: minutes }, locale),
+      expired: false,
+      soon: true,
+    };
+  }
+  if (diffMs < dayMs) {
+    const hours = Math.max(1, Math.ceil(diffMs / hourMs));
+    return {
+      label: fileTransferText("Expires in hours", { count: hours }, locale),
+      expired: false,
+      soon: true,
+    };
+  }
+  const days = Math.max(1, Math.floor(diffMs / dayMs));
+  return {
+    label: fileTransferText("Expires in days", { count: days }, locale),
+    expired: false,
+    soon: false,
+  };
+}
+
+export function formatFileTransferTime(
+  iso: string,
+  nowMs: number,
+  locale: UiLocale = readUiLocale(),
+): string {
+  const createdMs = Date.parse(iso);
+  if (!Number.isFinite(createdMs)) return "";
+  const diffMs = Math.max(0, nowMs - createdMs);
+  const minuteMs = 60_000;
+  const hourMs = 60 * minuteMs;
+  if (diffMs < minuteMs) {
+    return fileTransferText("Just now", undefined, locale);
+  }
+  if (diffMs < hourMs) {
+    return fileTransferText("{count}m ago", { count: Math.floor(diffMs / minuteMs) }, locale);
+  }
+  if (diffMs < 24 * hourMs) {
+    return fileTransferText("{count}h ago", { count: Math.floor(diffMs / hourMs) }, locale);
+  }
+  const date = new Date(createdMs);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${month}-${day} ${hours}:${minutes}`;
+}
+
+export function parseSseFrames(
+  chunk: string,
+  carry = "",
+): { readonly events: readonly SseFrame[]; readonly rest: string } {
+  const combined = (carry + chunk).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const segments = combined.split("\n\n");
+  const rest = segments.pop() ?? "";
+  const events: SseFrame[] = [];
+
+  for (const rawBlock of segments) {
+    if (!rawBlock.trim()) continue;
+    let eventName = "message";
+    let eventId: string | undefined;
+    const dataLines: string[] = [];
+
+    for (const line of rawBlock.split("\n")) {
+      if (line.length === 0 || line.startsWith(":")) continue;
+      const colonIndex = line.indexOf(":");
+      const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
+      let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
+      if (value.startsWith(" ")) {
+        value = value.slice(1);
+      }
+      if (field === "event") {
+        eventName = value.trim() || "message";
+      } else if (field === "data") {
+        dataLines.push(value);
+      } else if (field === "id") {
+        eventId = value;
+      }
+    }
+
+    if (dataLines.length > 0 || eventName !== "message") {
+      events.push({
+        event: eventName,
+        data: dataLines.join("\n"),
+        ...(eventId !== undefined ? { id: eventId } : {}),
+      });
+    }
+  }
+
+  return { events, rest };
+}
+
+function extensionFromMimeType(mimeType: string): string {
+  const normalized = mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
+  switch (normalized) {
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+    case "image/jpg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/bmp":
+      return "bmp";
+    case "image/svg+xml":
+      return "svg";
+    case "image/heic":
+      return "heic";
+    default:
+      return "bin";
+  }
+}
+
+function buildClipboardTimestampSuffix(nowMs: number): string {
+  const date = new Date(nowMs);
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const seconds = String(date.getSeconds()).padStart(2, "0");
+  return `${year}${month}${day}-${hours}${minutes}${seconds}`;
+}
+
+function normalizeClipboardFile(file: File, index: number, nowMs: number): File {
+  const rawName = file.name.trim();
+  const isGenericImageName =
+    rawName.length === 0 ||
+    /^image\.(png|jpe?g|webp|gif|bmp)$/i.test(rawName) ||
+    rawName.toLowerCase() === "blob";
+  if (!isGenericImageName) {
+    return file;
+  }
+  const mime = file.type || "image/png";
+  const ext = extensionFromMimeType(mime);
+  const prefix = mime.startsWith("image/") ? "screenshot" : "pasted";
+  const indexSuffix = index > 0 ? `-${index + 1}` : "";
+  const nextName = `${prefix}-${buildClipboardTimestampSuffix(nowMs)}${indexSuffix}.${ext}`;
+  try {
+    return new File([file], nextName, {
+      type: mime,
+      lastModified: file.lastModified || nowMs,
+    });
+  } catch {
+    return file;
+  }
+}
+
+export function extractClipboardTransferPayload(
+  clipboardData: ClipboardDataLike | null | undefined,
+  nowMs: number = Date.now(),
+): ClipboardTransferPayload {
+  if (!clipboardData) {
+    return { files: [], text: "" };
+  }
+
+  const rawFiles: File[] = [];
+  const seenKeys = new Set<string>();
+  const addUniqueFile = (candidate: File | null | undefined) => {
+    if (!candidate) return;
+    const key = `${candidate.name}::${candidate.size}::${candidate.type}::${candidate.lastModified}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    rawFiles.push(candidate);
+  };
+
+  if (clipboardData.items) {
+    for (let index = 0; index < clipboardData.items.length; index += 1) {
+      const item = clipboardData.items[index];
+      if (!item || item.kind !== "file") continue;
+      addUniqueFile(item.getAsFile());
+    }
+  }
+  if (clipboardData.files) {
+    for (let index = 0; index < clipboardData.files.length; index += 1) {
+      addUniqueFile(clipboardData.files[index]);
+    }
+  }
+
+  const files = rawFiles.map((file, index) => normalizeClipboardFile(file, index, nowMs));
+  const rawText =
+    typeof clipboardData.getData === "function" ? clipboardData.getData("text/plain") : "";
+  return {
+    files,
+    text: typeof rawText === "string" ? rawText : "",
+  };
+}
+
+interface ResolvedFileTransferRequestConfig {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly credentials: RequestCredentials;
+  readonly hasExplicitAuthHeader: boolean;
+}
+
+async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
+  if (!cachedDpopKeyPromise) {
+    cachedDpopKeyPromise = Effect.runPromise(
+      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
+    ).catch(() => {
+      cachedDpopKeyPromise = null;
+      return null;
+    });
+  }
+  return cachedDpopKeyPromise;
+}
+
+async function createRemoteDpopProofHeader(
+  method: string,
+  absoluteUrl: string,
+  accessToken: string,
+): Promise<string | null> {
+  const key = await loadBrowserDpopKey();
+  if (!key) return null;
+  return Effect.runPromise(
+    DpopProof.createProof({
+      method,
+      url: absoluteUrl,
+      accessToken,
+      key,
+    }).pipe(Effect.provide(dpopLayer)),
+  ).catch(() => null);
+}
+
+async function resolveFileTransferRequestConfig(input: {
+  readonly method: string;
+  readonly pathname: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
+}): Promise<ResolvedFileTransferRequestConfig> {
+  const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
+  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
+  const url = buildFileTransferUrl(input.pathname, connection?.httpBaseUrl);
+  const headers: Record<string, string> = {
+    ...input.extraHeaders,
+  };
+
+  if (connection?.httpAuthorization?._tag === "Bearer") {
+    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
+    return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+  }
+
+  if (connection?.httpAuthorization?._tag === "Dpop") {
+    const accessToken = connection.httpAuthorization.accessToken;
+    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
+    const proof = await createRemoteDpopProofHeader(input.method, absoluteUrl, accessToken);
+    headers.Authorization = `DPoP ${accessToken}`;
+    if (proof) {
+      headers.DPoP = proof;
+    }
+    return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    window.desktopBridge &&
+    (!connection || connection.target._tag === "PrimaryConnectionTarget")
+  ) {
+    const token = await readDesktopPrimaryBearerToken().catch(() => null);
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+    }
+  }
+
+  return { url, headers, credentials: "include", hasExplicitAuthHeader: false };
+}
+
+export async function listFileTransferItems(options?: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<FileTransferListResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname: `${FILE_TRANSFER_API_BASE}/items`,
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.items)) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("List load error")),
+      };
+    }
+    const items: FileTransferItem[] = [];
+    for (const rawItem of payload.items) {
+      const parsed = parseFileTransferItem(rawItem);
+      if (parsed) items.push(parsed);
+    }
+    return {
+      ok: true,
+      data: {
+        version: typeof payload.version === "number" ? payload.version : 0,
+        retentionDays:
+          typeof payload.retentionDays === "number" && payload.retentionDays > 0
+            ? payload.retentionDays
+            : DEFAULT_RETENTION_DAYS,
+        maxFileBytes:
+          typeof payload.maxFileBytes === "number" && payload.maxFileBytes > 0
+            ? payload.maxFileBytes
+            : DEFAULT_MAX_FILE_BYTES,
+        items,
+      },
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("List network error") };
+  }
+}
+
+export function uploadFileTransferFile(
+  file: File,
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly sourceClient?: FileTransferSourceClient | undefined;
+    readonly maxFileBytes?: number | undefined;
+    readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
+  },
+): FileTransferUploadHandle {
+  const maxFileBytes = options?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+  if (file.size > maxFileBytes) {
+    return {
+      promise: Promise.resolve({
+        ok: false,
+        status: 413,
+        error: fileTransferText("File too large", {
+          name: file.name,
+          limit: formatFileTransferBytes(maxFileBytes),
+        }),
+      }),
+      cancel: () => {},
+    };
+  }
+
+  let canceled = false;
+  let activeXhr: XMLHttpRequest | null = null;
+
+  const cancel = () => {
+    canceled = true;
+    if (activeXhr) {
+      activeXhr.abort();
+      activeXhr = null;
+    }
+  };
+
+  const promise = (async (): Promise<FileTransferUploadResult> => {
+    const sourceClient = options?.sourceClient ?? detectFileTransferSourceClient();
+    const pathname = buildFileTransferUploadUrl({
+      fileName: file.name || "file",
+      mimeType: file.type || "application/octet-stream",
+      sourceClient,
+    });
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname,
+      environmentId: options?.environmentId,
+      extraHeaders: {
+        "Content-Type": "application/octet-stream",
+        Accept: "application/json",
+      },
+    });
+    if (canceled) {
+      return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
+    }
+
+    return new Promise<FileTransferUploadResult>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      activeXhr = xhr;
+      let settled = false;
+      const finish = (result: FileTransferUploadResult) => {
+        if (settled) return;
+        settled = true;
+        if (activeXhr === xhr) {
+          activeXhr = null;
+        }
+        resolve(result);
+      };
+
+      xhr.open("POST", config.url, true);
+      xhr.withCredentials = config.credentials === "include";
+      for (const [headerName, headerValue] of Object.entries(config.headers)) {
+        xhr.setRequestHeader(headerName, headerValue);
+      }
+
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+        const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
+        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        options?.onProgress?.({ loaded, total, percent });
+      };
+
+      xhr.onabort = () => {
+        finish({ ok: false, aborted: true, error: fileTransferText("Upload canceled") });
+      };
+
+      xhr.onerror = () => {
+        finish({ ok: false, error: fileTransferText("Upload network error") });
+      };
+
+      xhr.onload = () => {
+        let payload: Record<string, unknown> | null = null;
+        if (xhr.responseText) {
+          try {
+            const parsed = JSON.parse(xhr.responseText) as unknown;
+            if (parsed && typeof parsed === "object") {
+              payload = parsed as Record<string, unknown>;
+            }
+          } catch {
+            payload = null;
+          }
+        }
+
+        if (xhr.status === 413) {
+          finish({
+            ok: false,
+            status: 413,
+            error: readServerErrorMessage(
+              payload,
+              fileTransferText("File too large", {
+                name: file.name,
+                limit: formatFileTransferBytes(maxFileBytes),
+              }),
+            ),
+          });
+          return;
+        }
+
+        if (xhr.status === 401 || xhr.status === 403) {
+          finish({
+            ok: false,
+            status: xhr.status,
+            error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
+          });
+          return;
+        }
+
+        const item = payload ? parseFileTransferItem(payload.item) : null;
+        if (xhr.status >= 200 && xhr.status < 300 && payload?.ok === true && item) {
+          options?.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+          finish({
+            ok: true,
+            version: typeof payload.version === "number" ? payload.version : 0,
+            item,
+          });
+          return;
+        }
+
+        finish({
+          ok: false,
+          status: xhr.status,
+          error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
+        });
+      };
+
+      if (canceled) {
+        xhr.abort();
+        return;
+      }
+
+      // Send File directly so Chromium streams from disk without copying into JS memory.
+      xhr.send(file);
+    });
+  })();
+
+  return { promise, cancel };
+}
+
+export async function sendFileTransferText(input: {
+  readonly text: string;
+  readonly title?: string | undefined;
+  readonly sourceClient?: FileTransferSourceClient | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
+}): Promise<FileTransferSendTextResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname: `${FILE_TRANSFER_API_BASE}/text`,
+      environmentId: input.environmentId,
+      extraHeaders: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    });
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: config.headers,
+      credentials: config.credentials,
+      body: JSON.stringify({
+        text: input.text,
+        ...(input.title ? { title: input.title } : {}),
+        sourceClient: input.sourceClient ?? detectFileTransferSourceClient(),
+      }),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const item = payload ? parseFileTransferItem(payload.item) : null;
+    if (!response.ok || !payload || payload.ok !== true || !item) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Text send error")),
+      };
+    }
+    return {
+      ok: true,
+      version: typeof payload.version === "number" ? payload.version : 0,
+      item,
+    };
+  } catch {
+    return { ok: false, error: fileTransferText("Text send error") };
+  }
+}
+
+export async function deleteFileTransferItem(
+  id: string,
+  options?: { readonly environmentId?: EnvironmentId | null | undefined },
+): Promise<FileTransferDeleteResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname: `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/delete`,
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: config.headers,
+      credentials: config.credentials,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Delete error")),
+      };
+    }
+    return {
+      ok: true,
+      version: typeof payload.version === "number" ? payload.version : 0,
+      deletedId: typeof payload.deletedId === "string" ? payload.deletedId : id,
+    };
+  } catch {
+    return { ok: false, error: fileTransferText("Delete error") };
+  }
+}
+
+export async function clearFileTransferItems(
+  scope: "expired" | "all",
+  options?: { readonly environmentId?: EnvironmentId | null | undefined },
+): Promise<FileTransferClearResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname: `${FILE_TRANSFER_API_BASE}/clear`,
+      environmentId: options?.environmentId,
+      extraHeaders: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    });
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: config.headers,
+      credentials: config.credentials,
+      body: JSON.stringify({ scope }),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Clear error")),
+      };
+    }
+    return {
+      ok: true,
+      version: typeof payload.version === "number" ? payload.version : 0,
+      deletedCount: typeof payload.deletedCount === "number" ? payload.deletedCount : 0,
+      remainingCount: typeof payload.remainingCount === "number" ? payload.remainingCount : 0,
+    };
+  } catch {
+    return { ok: false, error: fileTransferText("Clear error") };
+  }
+}
+
+export async function revealFileTransferItem(
+  id: string,
+  options?: { readonly environmentId?: EnvironmentId | null | undefined },
+): Promise<FileTransferRevealResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname: `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/reveal`,
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: config.headers,
+      credentials: config.credentials,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Reveal failed")),
+      };
+    }
+    return {
+      ok: true,
+      localPath: typeof payload.localPath === "string" ? payload.localPath : "",
+    };
+  } catch {
+    return { ok: false, error: fileTransferText("Reveal failed") };
+  }
+}
+
+function triggerAnchorDownload(href: string, fileName: string): void {
+  if (typeof document === "undefined") return;
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = fileName || "download";
+  anchor.rel = "noopener noreferrer";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+export async function downloadFileTransferItem(
+  item: FileTransferItem,
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<FileTransferDownloadResult> {
+  try {
+    const pathname = buildFileTransferDownloadUrl(item.id);
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname,
+      environmentId: options?.environmentId,
+    });
+
+    if (!config.hasExplicitAuthHeader) {
+      // Cookie-authenticated web clients download directly via anchor so large files stream to disk.
+      triggerAnchorDownload(config.url, item.name);
+      return { ok: true };
+    }
+
+    const isDesktop = typeof window !== "undefined" && window.desktopBridge !== undefined;
+    if (isDesktop && item.sizeBytes > DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES) {
+      return {
+        ok: false,
+        suggestReveal: true,
+        error: fileTransferText("Desktop large file hint", {
+          limit: formatFileTransferBytes(DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES),
+        }),
+      };
+    }
+
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Download failed")),
+      };
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    triggerAnchorDownload(objectUrl, item.name);
+    window.setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+    }, OBJECT_URL_REVOKE_DELAY_MS);
+    return { ok: true };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, error: fileTransferText("Download failed") };
+    }
+    return { ok: false, error: fileTransferText("Download failed") };
+  }
+}
+
+export async function resolveFileTransferImageSrc(
+  id: string,
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<FileTransferImageSrcResult> {
+  try {
+    const pathname = buildFileTransferDownloadUrl(id, { inline: true });
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname,
+      environmentId: options?.environmentId,
+    });
+
+    if (options?.signal?.aborted) {
+      return { ok: false, aborted: true };
+    }
+
+    if (!config.hasExplicitAuthHeader) {
+      return { ok: true, src: config.url, revoke: null };
+    }
+
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    if (!response.ok) {
+      return { ok: false };
+    }
+    const blob = await response.blob();
+    if (options?.signal?.aborted) {
+      return { ok: false, aborted: true };
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    return {
+      ok: true,
+      src: objectUrl,
+      revoke: () => URL.revokeObjectURL(objectUrl),
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, aborted: true };
+    }
+    return { ok: false };
+  }
+}
+
+function parseSseDataRecord(raw: string): Record<string, unknown> | null {
+  if (!raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeFileTransferEvents(input: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly onChange: (event: FileTransferSseEvent) => void;
+  readonly onStateChange?: ((state: FileTransferConnectionState) => void) | undefined;
+  readonly onResumeRefresh?: (() => void) | undefined;
+  readonly onError?: ((message: string) => void) | undefined;
+}): () => void {
+  let disposed = false;
+  let activeController: AbortController | null = null;
+  let retryTimer: number | null = null;
+  let retryDelayMs = SSE_INITIAL_RETRY_MS;
+  let lastFocusRefreshAt = 0;
+  let currentState: FileTransferConnectionState = "connecting";
+
+  const emitState = (next: FileTransferConnectionState) => {
+    if (disposed || currentState === next) return;
+    currentState = next;
+    input.onStateChange?.(next);
+  };
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null && typeof window !== "undefined") {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const abortActiveStream = () => {
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  };
+
+  const isDocumentHidden = () =>
+    typeof document !== "undefined" && document.visibilityState === "hidden";
+
+  const scheduleReconnect = () => {
+    if (disposed || isDocumentHidden()) return;
+    clearRetryTimer();
+    emitState("reconnecting");
+    const delay = retryDelayMs;
+    retryDelayMs = Math.min(SSE_MAX_RETRY_MS, retryDelayMs * 2);
+    if (typeof window !== "undefined") {
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        void connect();
+      }, delay);
+    }
+  };
+
+  const connect = async () => {
+    if (disposed || input.signal?.aborted) return;
+    if (isDocumentHidden()) {
+      emitState("paused");
+      return;
+    }
+
+    clearRetryTimer();
+    abortActiveStream();
+    const controller = new AbortController();
+    activeController = controller;
+    if (currentState !== "reconnecting") {
+      emitState("connecting");
+    }
+
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname: `${FILE_TRANSFER_API_BASE}/events`,
+      environmentId: input.environmentId,
+      extraHeaders: {
+        Accept: "text/event-stream",
+        "Cache-Control": "no-cache",
+      },
+    });
+    if (disposed || controller.signal.aborted) return;
+
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      signal: controller.signal,
+    }).catch((error: unknown) => {
+      if (!disposed && !controller.signal.aborted) {
+        input.onError?.(
+          error instanceof Error ? error.message : fileTransferText("List network error"),
+        );
+      }
+      return null;
+    });
+
+    if (disposed || controller.signal.aborted) return;
+    if (!response || !response.ok || !response.body) {
+      if (response && !response.ok) {
+        input.onError?.(`HTTP ${response.status}`);
+      }
+      scheduleReconnect();
+      return;
+    }
+
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    emitState("connected");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let carry = "";
+
+    const readLoop = async (): Promise<boolean> => {
+      for (;;) {
+        const readResult = await reader.read().catch(() => null);
+        if (disposed || controller.signal.aborted) {
+          return false;
+        }
+        if (readResult === null || readResult.done) {
+          return true;
+        }
+        const textChunk = decoder.decode(readResult.value, { stream: true });
+        const parsed = parseSseFrames(textChunk, carry);
+        carry = parsed.rest;
+        for (const frame of parsed.events) {
+          if (frame.event === "ready" || frame.event === "change") {
+            const data = parseSseDataRecord(frame.data);
+            const version = typeof data?.version === "number" ? data.version : undefined;
+            input.onChange({
+              type: frame.event,
+              ...(version !== undefined ? { version } : {}),
+              data,
+            });
+          }
+        }
+      }
+    };
+
+    const endedUnexpectedly = await readLoop();
+    void reader.cancel().catch(() => {});
+    if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+      scheduleReconnect();
+    }
+  };
+
+  const triggerResumeRefresh = () => {
+    const now = Date.now();
+    if (now - lastFocusRefreshAt < FOCUS_REFRESH_THROTTLE_MS) return;
+    lastFocusRefreshAt = now;
+    input.onResumeRefresh?.();
+  };
+
+  const handleVisibilityChange = () => {
+    if (disposed) return;
+    if (isDocumentHidden()) {
+      clearRetryTimer();
+      abortActiveStream();
+      emitState("paused");
+      return;
+    }
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    triggerResumeRefresh();
+    if (currentState !== "connected" || activeController === null) {
+      void connect();
+    }
+  };
+
+  const handleWindowFocus = () => {
+    if (disposed || isDocumentHidden()) return;
+    triggerResumeRefresh();
+    if (currentState !== "connected" || activeController === null) {
+      retryDelayMs = SSE_INITIAL_RETRY_MS;
+      void connect();
+    }
+  };
+
+  const handleOuterAbort = () => {
+    cleanup();
+  };
+
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    clearRetryTimer();
+    abortActiveStream();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", handleWindowFocus);
+    }
+    input.signal?.removeEventListener("abort", handleOuterAbort);
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", handleWindowFocus);
+  }
+  input.signal?.addEventListener("abort", handleOuterAbort, { once: true });
+
+  if (isDocumentHidden()) {
+    emitState("paused");
+  } else {
+    void connect();
+  }
+
+  return cleanup;
+}

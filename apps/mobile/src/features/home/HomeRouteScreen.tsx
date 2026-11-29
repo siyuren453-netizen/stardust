@@ -154,6 +154,11 @@ export function HomeRouteScreen() {
       "AssistantHub",
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
+  const handleOpenFileTransfer = () =>
+    navigation.navigate(
+      "FileTransfer",
+      selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
+    );
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -172,6 +177,7 @@ export function HomeRouteScreen() {
           accessibilityLabel={gt("T3 Code, Threads")}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
+          onOpenFileTransfer={handleOpenFileTransfer}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -199,6 +205,7 @@ export function HomeRouteScreen() {
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
           onOpenAssistants={handleOpenAssistants}
+          onOpenFileTransfer={handleOpenFileTransfer}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

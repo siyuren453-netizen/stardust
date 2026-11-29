@@ -1,5 +1,5 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { LayoutGridIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
+import { ArrowUpDownIcon, LayoutGridIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -21,6 +21,7 @@ import {
   isAvailableAssistant,
 } from "./assistantHub.logic";
 import { useAssistantText } from "./i18n/assistantText";
+import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
 
 const entryClass =
@@ -29,6 +30,7 @@ const entryClass =
 export function AssistantSidebarEntry() {
   const t = useAssistantText();
   const { t: overview } = useOverviewText();
+  const { t: fileTransfer } = useFileTransferText();
   const { isMobile, setOpenMobile } = useSidebar();
   const primaryId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
@@ -108,6 +110,10 @@ export function AssistantSidebarEntry() {
       <Link to="/overview" onClick={closeSidebar} className={entryClass}>
         <LayoutGridIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
         <span className="truncate">{overview("Panoramic board")}</span>
+      </Link>
+      <Link to="/transfer" onClick={closeSidebar} className={entryClass}>
+        <ArrowUpDownIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+        <span className="truncate">{fileTransfer("File transfer")}</span>
       </Link>
     </div>
   );

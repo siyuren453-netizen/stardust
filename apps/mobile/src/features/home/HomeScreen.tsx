@@ -137,6 +137,7 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenAssistants?: () => void;
+  readonly onOpenFileTransfer?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -253,6 +254,7 @@ function HomeGlassFilterBar(props: {
   readonly selectedProjectKey: string | null;
   readonly showAssistants: boolean;
   readonly onToggleShowAssistants: () => void;
+  readonly onOpenFileTransfer?: () => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly gutter: number;
@@ -393,6 +395,23 @@ function HomeGlassFilterBar(props: {
           appearance={props.appearance}
         />
       </Pressable>
+      {props.onOpenFileTransfer ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("文件互传")}
+          hitSlop={4}
+          onPress={props.onOpenFileTransfer}
+          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+        >
+          <HomeFilterPillLabel
+            label={gt("互传")}
+            icon="arrow.left.arrow.right"
+            active={false}
+            isRainyWindow={props.isRainyWindow}
+            appearance={props.appearance}
+          />
+        </Pressable>
+      ) : null}
       {hasAnyFilter ? (
         <Pressable
           accessibilityRole="button"
@@ -1001,6 +1020,7 @@ export function HomeScreen(props: HomeScreenProps) {
         selectedProjectKey={props.selectedProjectKey}
         showAssistants={showAssistants}
         onToggleShowAssistants={() => setShowAssistants((current) => !current)}
+        onOpenFileTransfer={props.onOpenFileTransfer}
         onEnvironmentChange={props.onEnvironmentChange}
         onProjectChange={props.onProjectChange}
         showDropdownMenus={showDropdownFilterMenus}

@@ -1,0 +1,544 @@
+import * as NodeCrypto from "node:crypto";
+
+import { describe, expect, it, vi } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import { verifyDpopProof } from "@t3tools/shared/dpop";
+import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
+
+import {
+  resolveCustomServerConnectionFromPrepared,
+  type CustomDpopProofGenerator,
+  type CustomServerConnection,
+} from "./customHttp";
+import {
+  MOBILE_FILE_TRANSFER_MAX_BYTES,
+  buildFileTransferDownloadPath,
+  buildFileTransferDownloadUrl,
+  buildFileTransferImageSourceAsync,
+  buildFileTransferUploadPath,
+  clearMobileFileTransferItems,
+  deleteMobileFileTransferItem,
+  downloadMobileFileTransferItem,
+  formatFileTransferExpiry,
+  formatFileTransferSize,
+  formatFileTransferSourceLabel,
+  formatFileTransferTime,
+  listMobileFileTransferItems,
+  parseFileTransferItem,
+  resolveMobileFileTransferConnection,
+  resolveMobileSourceClient,
+  sanitizeFileTransferLocalName,
+  sendMobileFileTransferText,
+  uploadMobileFileTransferItem,
+  waitForMobileFileTransferChange,
+  type MobileFileTransferProgress,
+} from "./fileTransfer";
+
+const ENV_ID = EnvironmentId.make("env-file-transfer-test");
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function createTestDpopSigner(fixedEpochSeconds: number): {
+  readonly createDpopProof: CustomDpopProofGenerator;
+  readonly verify: (input: {
+    readonly proof: string;
+    readonly method: string;
+    readonly url: string;
+    readonly accessToken: string;
+  }) => ReturnType<typeof verifyDpopProof>;
+} {
+  const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const publicJwk = publicKey.export({ format: "jwk" }) as {
+    kty: "EC";
+    crv: "P-256";
+    x: string;
+    y: string;
+  };
+  const encodeB64UrlJson = (value: unknown) =>
+    Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+
+  const createDpopProof: CustomDpopProofGenerator = async ({ method, url, accessToken }) => {
+    const htu = normalizeDpopHtu(url);
+    if (htu === null) {
+      throw new Error("Invalid DPoP URL");
+    }
+    const header = encodeB64UrlJson({
+      typ: "dpop+jwt",
+      alg: "ES256",
+      jwk: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y },
+    });
+    const ath = NodeCrypto.createHash("sha256").update(accessToken, "utf8").digest("base64url");
+    const payload = encodeB64UrlJson({
+      htm: method.toUpperCase(),
+      htu,
+      jti: NodeCrypto.randomUUID(),
+      iat: fixedEpochSeconds,
+      ath,
+    });
+    const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`, "utf8"), {
+      key: privateKey,
+      dsaEncoding: "ieee-p1363",
+    }).toString("base64url");
+    return `${header}.${payload}.${signature}`;
+  };
+
+  const verify = (input: {
+    readonly proof: string;
+    readonly method: string;
+    readonly url: string;
+    readonly accessToken: string;
+  }) =>
+    verifyDpopProof({
+      proof: input.proof,
+      method: input.method,
+      url: input.url,
+      nowEpochSeconds: fixedEpochSeconds,
+      expectedAccessToken: input.accessToken,
+    });
+
+  return { createDpopProof, verify };
+}
+
+describe("fileTransfer helpers", () => {
+  it("formats sizes, expiries, relative times, source labels and local filenames", () => {
+    expect(formatFileTransferSize(0)).toBe("0 B");
+    expect(formatFileTransferSize(512)).toBe("512 B");
+    expect(formatFileTransferSize(1536)).toBe("1.5 KB");
+    expect(formatFileTransferSize(5 * 1024 * 1024)).toBe("5.0 MB");
+    expect(formatFileTransferSize(1.5 * 1024 * 1024 * 1024)).toBe("1.50 GB");
+
+    const nowMs = Date.parse("2026-11-29T12:00:00.000Z");
+    expect(formatFileTransferExpiry("2026-11-29T11:59:00.000Z", nowMs)).toBe("已过期");
+    expect(formatFileTransferExpiry("2026-11-29T12:00:30.000Z", nowMs)).toBe("剩余不足 1 分钟");
+    expect(formatFileTransferExpiry("2026-11-29T12:45:00.000Z", nowMs)).toBe("剩余 45 分钟");
+    expect(formatFileTransferExpiry("2026-11-29T20:00:00.000Z", nowMs)).toBe("剩余 8 小时");
+    expect(formatFileTransferExpiry("2026-12-03T12:00:00.000Z", nowMs)).toBe("剩余 4 天");
+
+    expect(formatFileTransferTime("2026-11-29T11:59:40.000Z", nowMs)).toBe("刚刚");
+    expect(formatFileTransferTime("2026-11-29T11:42:00.000Z", nowMs)).toBe("18 分钟前");
+
+    expect(resolveMobileSourceClient("ios")).toBe("ios");
+    expect(resolveMobileSourceClient("android")).toBe("android");
+    expect(resolveMobileSourceClient("web")).toBe("unknown");
+
+    expect(
+      formatFileTransferSourceLabel({ sourceClient: "windows-desktop", sourceLabel: "" }),
+    ).toBe("Windows 桌面端");
+    expect(
+      formatFileTransferSourceLabel({ sourceClient: "ios", sourceLabel: "思宇的 iPhone" }),
+    ).toBe("思宇的 iPhone");
+
+    expect(sanitizeFileTransferLocalName("../dir/报告 [v2]%#?.pdf")).toBe("报告 _v2_.pdf");
+    expect(sanitizeFileTransferLocalName("   ", "fallback.bin")).toBe("fallback.bin");
+  });
+
+  it("constructs upload and download paths/URLs safely", () => {
+    const uploadPath = buildFileTransferUploadPath({
+      name: "周报 2026.pdf",
+      sourceClient: "ios",
+      mimeType: "application/pdf",
+    });
+    expect(uploadPath).toBe(
+      "/api/custom/file-transfer/upload?name=%E5%91%A8%E6%8A%A5+2026.pdf&sourceClient=ios&mimeType=application%2Fpdf",
+    );
+
+    expect(buildFileTransferDownloadPath("item/1")).toBe(
+      "/api/custom/file-transfer/items/item%2F1/download",
+    );
+    expect(buildFileTransferDownloadPath("item-9", { inline: true })).toBe(
+      "/api/custom/file-transfer/items/item-9/download?inline=1",
+    );
+    expect(
+      buildFileTransferDownloadUrl({ httpBaseUrl: "https://desktop.tail.ts.net/" }, "item-9", {
+        inline: true,
+      }),
+    ).toBe("https://desktop.tail.ts.net/api/custom/file-transfer/items/item-9/download?inline=1");
+  });
+
+  it("parses valid items and attaches a DPoP refresher for prepared DPoP connections", () => {
+    expect(parseFileTransferItem(null)).toBeNull();
+    expect(parseFileTransferItem({ id: "" })).toBeNull();
+
+    const parsed = parseFileTransferItem({
+      id: "ft-1",
+      kind: "file",
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 2048,
+      isImage: true,
+      sourceClient: "windows-desktop",
+      sourceLabel: "Windows 主机",
+      createdAt: "2026-11-29T10:00:00.000Z",
+      expiresAt: "2026-12-06T10:00:00.000Z",
+    });
+    expect(parsed).toMatchObject({
+      id: "ft-1",
+      kind: "file",
+      name: "photo.png",
+      isImage: true,
+      sizeBytes: 2048,
+      sourceClient: "windows-desktop",
+    });
+
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const dpopConn = resolveMobileFileTransferConnection({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "dpop-tok-1",
+        expiresAtEpochMs: fixedEpochMs + 60_000,
+      },
+    });
+    expect(dpopConn?.dpop?.accessToken).toBe("dpop-tok-1");
+    expect(typeof dpopConn?.refreshDpopToken).toBe("function");
+
+    const bearerConn = resolveMobileFileTransferConnection({
+      httpBaseUrl: "http://192.168.1.10:3773",
+      httpAuthorization: { _tag: "Bearer", token: "lan-tok" },
+    });
+    expect(bearerConn).toEqual({
+      httpBaseUrl: "http://192.168.1.10:3773",
+      bearerToken: "lan-tok",
+    });
+  });
+});
+
+describe("fileTransfer API calls & DPoP 401 refresh", () => {
+  it("lists, sends text, deletes, clears, and waits with valid DPoP proofs and 401 retry", async () => {
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const fixedEpochSeconds = Math.floor(fixedEpochMs / 1_000);
+    const signer = createTestDpopSigner(fixedEpochSeconds);
+
+    const prepared = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "expired-dpop-token",
+        expiresAtEpochMs: fixedEpochMs + 60_000,
+      },
+    })!;
+
+    const refreshCalls: string[] = [];
+    const connection: CustomServerConnection = {
+      ...prepared,
+      createDpopProof: signer.createDpopProof,
+      refreshDpopToken: async ({ rejectedAccessToken }) => {
+        refreshCalls.push(rejectedAccessToken);
+        return { accessToken: "fresh-dpop-token" };
+      },
+    };
+
+    const seenRequests: Array<{ method: string; url: string; auth: string; dpop: string }> = [];
+    let listAttempt = 0;
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const auth = headers.get("Authorization") ?? "";
+      const dpop = headers.get("DPoP") ?? "";
+      seenRequests.push({ method, url, auth, dpop });
+
+      const token = auth.replace(/^DPoP\s+/iu, "");
+      const verified = signer.verify({ proof: dpop, method, url, accessToken: token });
+      expect(verified.ok).toBe(true);
+
+      if (url.endsWith("/items")) {
+        listAttempt += 1;
+        if (listAttempt === 1) {
+          return makeJsonResponse({ ok: false, error: "expired" }, 401);
+        }
+        return makeJsonResponse({
+          ok: true,
+          version: 3,
+          retentionDays: 7,
+          maxFileBytes: MOBILE_FILE_TRANSFER_MAX_BYTES,
+          items: [
+            {
+              id: "t-1",
+              kind: "text",
+              name: "短文本",
+              mimeType: "text/plain",
+              sizeBytes: 12,
+              textContent: "hello glimmer",
+              textPreview: "hello glimmer",
+              isImage: false,
+              sourceClient: "windows-desktop",
+              sourceLabel: "Windows 电脑",
+              createdAt: "2026-11-29T09:50:00.000Z",
+              expiresAt: "2026-12-06T09:50:00.000Z",
+            },
+          ],
+        });
+      }
+
+      if (url.endsWith("/text")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        expect(body.text).toBe("同步给电脑");
+        expect(body.sourceClient).toBe("ios");
+        return makeJsonResponse(
+          {
+            ok: true,
+            version: 4,
+            item: {
+              id: "t-2",
+              kind: "text",
+              name: "同步给电脑",
+              mimeType: "text/plain",
+              sizeBytes: 15,
+              textContent: "同步给电脑",
+              textPreview: "同步给电脑",
+              isImage: false,
+              sourceClient: "ios",
+              sourceLabel: "iOS",
+              createdAt: "2026-11-29T10:00:00.000Z",
+              expiresAt: "2026-12-06T10:00:00.000Z",
+            },
+          },
+          201,
+        );
+      }
+
+      if (url.includes("/items/t-2/delete")) {
+        return makeJsonResponse({ ok: true, version: 5, deletedId: "t-2" });
+      }
+
+      if (url.endsWith("/clear")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        expect(body.scope).toBe("expired");
+        return makeJsonResponse({ ok: true, version: 6, deletedCount: 2, remainingCount: 1 });
+      }
+
+      if (url.includes("/wait?")) {
+        expect(url).toContain("sinceVersion=6");
+        expect(url).toContain("timeoutMs=25000");
+        return makeJsonResponse({ ok: true, changed: true, version: 7 });
+      }
+
+      return makeJsonResponse({ ok: false }, 404);
+    }) as unknown as typeof fetch;
+
+    const listResult = await listMobileFileTransferItems({ connection, fetchImpl });
+    expect(listResult.ok).toBe(true);
+    if (listResult.ok) {
+      expect(listResult.version).toBe(3);
+      expect(listResult.items).toHaveLength(1);
+      expect(listResult.items[0]?.textContent).toBe("hello glimmer");
+    }
+    expect(refreshCalls).toEqual(["expired-dpop-token"]);
+    expect(seenRequests[0]?.auth).toBe("DPoP expired-dpop-token");
+    expect(seenRequests[1]?.auth).toBe("DPoP fresh-dpop-token");
+
+    const emptyTextResult = await sendMobileFileTransferText({
+      connection,
+      text: "   ",
+      fetchImpl,
+    });
+    expect(emptyTextResult.ok).toBe(false);
+
+    const textResult = await sendMobileFileTransferText({
+      connection,
+      text: "同步给电脑",
+      sourceClient: "ios",
+      fetchImpl,
+    });
+    expect(textResult.ok).toBe(true);
+    if (textResult.ok) {
+      expect(textResult.version).toBe(4);
+      expect(textResult.item.id).toBe("t-2");
+    }
+
+    const deleteResult = await deleteMobileFileTransferItem({
+      connection,
+      id: "t-2",
+      fetchImpl,
+    });
+    expect(deleteResult).toEqual({ ok: true, version: 5, deletedId: "t-2" });
+
+    const clearResult = await clearMobileFileTransferItems({
+      connection,
+      scope: "expired",
+      fetchImpl,
+    });
+    expect(clearResult).toEqual({ ok: true, version: 6, deletedCount: 2, remainingCount: 1 });
+
+    const waitResult = await waitForMobileFileTransferChange({
+      connection,
+      sinceVersion: 6,
+      fetchImpl,
+    });
+    expect(waitResult).toEqual({ ok: true, changed: true, version: 7 });
+
+    const imageSource = await buildFileTransferImageSourceAsync(connection, "img-1");
+    expect(imageSource).not.toBeNull();
+    expect(imageSource?.uri).toBe(
+      "https://desktop.tail.ts.net/api/custom/file-transfer/items/img-1/download?inline=1",
+    );
+    expect(imageSource?.headers.Accept).toBe("image/*,*/*;q=0.8");
+    const imageProofCheck = signer.verify({
+      proof: imageSource!.headers.DPoP!,
+      method: "GET",
+      url: imageSource!.uri,
+      accessToken: "expired-dpop-token",
+    });
+    expect(imageProofCheck.ok).toBe(true);
+  });
+
+  it("enforces 500 MB upload cap and supports streaming upload with progress and 401 DPoP refresh", async () => {
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const signer = createTestDpopSigner(Math.floor(fixedEpochMs / 1_000));
+
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP stale-token",
+      dpop: { accessToken: "stale-token", environmentId: ENV_ID },
+      createDpopProof: signer.createDpopProof,
+      refreshDpopToken: async ({ rejectedAccessToken }) => {
+        expect(rejectedAccessToken).toBe("stale-token");
+        return { accessToken: "renewed-token" };
+      },
+    };
+
+    const transportMock = vi.fn();
+    const oversizedResult = await uploadMobileFileTransferItem({
+      connection,
+      fileUri: "file:///cache/huge.zip",
+      name: "huge.zip",
+      sizeBytes: MOBILE_FILE_TRANSFER_MAX_BYTES + 1,
+      sourceClient: "android",
+      transport: transportMock,
+    });
+    expect(oversizedResult.ok).toBe(false);
+    if (!oversizedResult.ok) {
+      expect(oversizedResult.statusCode).toBe(413);
+      expect(oversizedResult.error).toContain("500 MB");
+    }
+    expect(transportMock).not.toHaveBeenCalled();
+
+    let attempt = 0;
+    const progressEvents: MobileFileTransferProgress[] = [];
+    const uploadResult = await uploadMobileFileTransferItem({
+      connection,
+      fileUri: "file:///cache/demo.pdf",
+      name: "demo.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1024,
+      sourceClient: "ios",
+      onProgress: (progress) => progressEvents.push(progress),
+      transport: async ({ url, headers, onProgress }) => {
+        attempt += 1;
+        expect(headers["Content-Type"]).toBe("application/octet-stream");
+        const token = (headers.Authorization ?? "").replace(/^DPoP\s+/iu, "");
+        expect(
+          signer.verify({ proof: headers.DPoP ?? "", method: "POST", url, accessToken: token }).ok,
+        ).toBe(true);
+
+        if (attempt === 1) {
+          expect(token).toBe("stale-token");
+          return { status: 401, body: JSON.stringify({ ok: false, error: "unauthorized" }) };
+        }
+        expect(token).toBe("renewed-token");
+        onProgress?.({ bytesTransferred: 512, totalBytes: 1024, fraction: 0.5 });
+        onProgress?.({ bytesTransferred: 1024, totalBytes: 1024, fraction: 1 });
+        return {
+          status: 201,
+          body: JSON.stringify({
+            ok: true,
+            version: 11,
+            item: {
+              id: "file-11",
+              kind: "file",
+              name: "demo.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 1024,
+              isImage: false,
+              sourceClient: "ios",
+              sourceLabel: "iOS",
+              createdAt: "2026-11-29T10:00:00.000Z",
+              expiresAt: "2026-12-06T10:00:00.000Z",
+            },
+          }),
+        };
+      },
+    });
+
+    expect(uploadResult.ok).toBe(true);
+    if (uploadResult.ok) {
+      expect(uploadResult.version).toBe(11);
+      expect(uploadResult.item.id).toBe("file-11");
+    }
+    expect(attempt).toBe(2);
+    expect(progressEvents).toHaveLength(2);
+    expect(progressEvents[1]?.fraction).toBe(1);
+  });
+
+  it("downloads files with progress, cancellation, and 401 DPoP refresh retry", async () => {
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const signer = createTestDpopSigner(Math.floor(fixedEpochMs / 1_000));
+
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP stale-dl-token",
+      dpop: { accessToken: "stale-dl-token", environmentId: ENV_ID },
+      createDpopProof: signer.createDpopProof,
+      refreshDpopToken: async () => ({ accessToken: "fresh-dl-token" }),
+    };
+
+    let attempt = 0;
+    const dlProgress: MobileFileTransferProgress[] = [];
+    const dlResult = await downloadMobileFileTransferItem({
+      connection,
+      item: { id: "f-22", name: "报告 [最终版].docx" },
+      onProgress: (p) => dlProgress.push(p),
+      transport: async ({ url, fileName, headers, onProgress }) => {
+        attempt += 1;
+        expect(fileName).toBe("报告 _最终版_.docx");
+        const token = (headers.Authorization ?? "").replace(/^DPoP\s+/iu, "");
+        expect(
+          signer.verify({ proof: headers.DPoP ?? "", method: "GET", url, accessToken: token }).ok,
+        ).toBe(true);
+        if (attempt === 1) {
+          throw new Error("UnableToDownloadException: server returned HTTP 401");
+        }
+        expect(token).toBe("fresh-dl-token");
+        onProgress?.({ bytesTransferred: 4096, totalBytes: 4096, fraction: 1 });
+        return { localUri: `file:///cache/file-transfer/f-22/${fileName}` };
+      },
+    });
+
+    expect(dlResult).toEqual({
+      ok: true,
+      localUri: "file:///cache/file-transfer/f-22/报告 _最终版_.docx",
+      fileName: "报告 _最终版_.docx",
+    });
+    expect(attempt).toBe(2);
+    expect(dlProgress).toHaveLength(1);
+
+    const abortController = new AbortController();
+    abortController.abort();
+    const abortedResult = await downloadMobileFileTransferItem({
+      connection,
+      item: { id: "f-23", name: "video.mp4" },
+      signal: abortController.signal,
+      transport: async () => {
+        const err = new Error("Download cancelled");
+        err.name = "AbortError";
+        throw err;
+      },
+    });
+    expect(abortedResult.ok).toBe(false);
+    if (!abortedResult.ok) {
+      expect(abortedResult.aborted).toBe(true);
+    }
+  });
+});

@@ -1,0 +1,257 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  DEFAULT_MAX_FILE_BYTES,
+  buildFileTransferDownloadUrl,
+  buildFileTransferUploadUrl,
+  buildFileTransferUrl,
+  detectFileTransferSourceClient,
+  extractClipboardTransferPayload,
+  formatFileTransferBytes,
+  formatFileTransferRemainingExpiry,
+  formatFileTransferSourceLabel,
+  formatFileTransferTime,
+  parseSseFrames,
+  uploadFileTransferFile,
+} from "./fileTransferClient";
+
+const FIXED_NOW_MS = Date.parse("2026-11-29T12:00:00.000Z");
+
+describe("fileTransferClient pure logic", () => {
+  describe("detectFileTransferSourceClient", () => {
+    it("identifies Windows desktop via desktopBridge platform", () => {
+      expect(
+        detectFileTransferSourceClient({
+          hasDesktopBridge: true,
+          desktopPlatform: "win32",
+        }),
+      ).toBe("windows-desktop");
+    });
+
+    it("falls back to userAgent when desktop platform is empty", () => {
+      expect(
+        detectFileTransferSourceClient({
+          hasDesktopBridge: true,
+          desktopPlatform: "",
+          userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Electron/34.0",
+        }),
+      ).toBe("windows-desktop");
+    });
+
+    it("identifies non-Windows desktop clients", () => {
+      expect(
+        detectFileTransferSourceClient({
+          hasDesktopBridge: true,
+          desktopPlatform: "darwin",
+        }),
+      ).toBe("desktop");
+      expect(
+        detectFileTransferSourceClient({
+          hasDesktopBridge: true,
+          desktopPlatform: "linux",
+        }),
+      ).toBe("desktop");
+    });
+
+    it("identifies browser clients when desktopBridge is absent", () => {
+      expect(
+        detectFileTransferSourceClient({
+          hasDesktopBridge: false,
+          desktopPlatform: "win32",
+        }),
+      ).toBe("web");
+    });
+  });
+
+  describe("formatFileTransferBytes", () => {
+    it("formats byte counts across units cleanly", () => {
+      expect(formatFileTransferBytes(0)).toBe("0 B");
+      expect(formatFileTransferBytes(-12)).toBe("0 B");
+      expect(formatFileTransferBytes(512)).toBe("512 B");
+      expect(formatFileTransferBytes(1536)).toBe("1.5 KB");
+      expect(formatFileTransferBytes(12.5 * 1024 * 1024)).toBe("12.5 MB");
+      expect(formatFileTransferBytes(DEFAULT_MAX_FILE_BYTES)).toBe("500 MB");
+      expect(formatFileTransferBytes(1.25 * 1024 * 1024 * 1024)).toBe("1.25 GB");
+    });
+  });
+
+  describe("formatFileTransferRemainingExpiry", () => {
+    it("formats expired, soon, hourly, and multi-day labels in zh-CN and en", () => {
+      expect(
+        formatFileTransferRemainingExpiry("2026-11-29T11:59:00.000Z", FIXED_NOW_MS, "zh-CN"),
+      ).toEqual({
+        label: "已过期",
+        expired: true,
+        soon: true,
+      });
+
+      expect(
+        formatFileTransferRemainingExpiry("2026-11-29T12:03:00.000Z", FIXED_NOW_MS, "zh-CN"),
+      ).toEqual({
+        label: "即将自动清理",
+        expired: false,
+        soon: true,
+      });
+
+      expect(
+        formatFileTransferRemainingExpiry("2026-11-29T12:25:00.000Z", FIXED_NOW_MS, "zh-CN"),
+      ).toEqual({
+        label: "约 25 分钟后自动清理",
+        expired: false,
+        soon: true,
+      });
+
+      expect(
+        formatFileTransferRemainingExpiry("2026-11-29T17:30:00.000Z", FIXED_NOW_MS, "zh-CN"),
+      ).toEqual({
+        label: "约 6 小时后自动清理",
+        expired: false,
+        soon: true,
+      });
+
+      expect(
+        formatFileTransferRemainingExpiry("2026-12-05T15:00:00.000Z", FIXED_NOW_MS, "zh-CN"),
+      ).toEqual({
+        label: "6 天后自动清理",
+        expired: false,
+        soon: false,
+      });
+
+      expect(
+        formatFileTransferRemainingExpiry("2026-12-05T15:00:00.000Z", FIXED_NOW_MS, "en"),
+      ).toEqual({
+        label: "Expires in 6d",
+        expired: false,
+        soon: false,
+      });
+
+      expect(formatFileTransferRemainingExpiry("not-a-date", FIXED_NOW_MS, "zh-CN")).toEqual({
+        label: "",
+        expired: false,
+        soon: false,
+      });
+    });
+  });
+
+  describe("formatFileTransferTime & formatFileTransferSourceLabel", () => {
+    it("formats relative times and source labels", () => {
+      expect(formatFileTransferTime("2026-11-29T11:59:40.000Z", FIXED_NOW_MS, "zh-CN")).toBe(
+        "刚刚",
+      );
+      expect(formatFileTransferTime("2026-11-29T11:42:00.000Z", FIXED_NOW_MS, "zh-CN")).toBe(
+        "18 分钟前",
+      );
+      expect(formatFileTransferTime("2026-11-29T08:00:00.000Z", FIXED_NOW_MS, "zh-CN")).toBe(
+        "4 小时前",
+      );
+      expect(formatFileTransferTime("2026-11-27T08:00:00.000Z", FIXED_NOW_MS, "zh-CN")).toMatch(
+        /^\d{2}-\d{2} \d{2}:\d{2}$/,
+      );
+
+      expect(formatFileTransferSourceLabel("windows-desktop", "", "zh-CN")).toBe("Windows 桌面");
+      expect(formatFileTransferSourceLabel("web", "", "zh-CN")).toBe("网页端");
+      expect(formatFileTransferSourceLabel("ios", "", "zh-CN")).toBe("iPhone");
+      expect(formatFileTransferSourceLabel("android", "", "zh-CN")).toBe("Android");
+      expect(formatFileTransferSourceLabel("unknown", "iPad Safari", "zh-CN")).toBe("iPad Safari");
+      expect(formatFileTransferSourceLabel("unknown", "", "zh-CN")).toBe("其他设备");
+    });
+  });
+
+  describe("URL builders", () => {
+    it("builds upload and download URLs with encoded parameters and base URL resolution", () => {
+      expect(buildFileTransferUrl("/api/custom/file-transfer/items", "http://127.0.0.1:3773")).toBe(
+        "http://127.0.0.1:3773/api/custom/file-transfer/items",
+      );
+
+      const uploadUrl = buildFileTransferUploadUrl({
+        fileName: "测试 报告#1.pdf",
+        mimeType: "application/pdf",
+        sourceClient: "windows-desktop",
+        httpBaseUrl: "https://example.test:8443/prefix/",
+      });
+      const parsed = new URL(uploadUrl);
+      expect(parsed.origin).toBe("https://example.test:8443");
+      expect(parsed.pathname).toBe("/api/custom/file-transfer/upload");
+      expect(parsed.searchParams.get("name")).toBe("测试 报告#1.pdf");
+      expect(parsed.searchParams.get("sourceClient")).toBe("windows-desktop");
+      expect(parsed.searchParams.get("mimeType")).toBe("application/pdf");
+
+      expect(buildFileTransferDownloadUrl("item/1", { inline: true })).toBe(
+        "/api/custom/file-transfer/items/item%2F1/download?inline=1",
+      );
+      expect(buildFileTransferDownloadUrl("item-2", { httpBaseUrl: "http://127.0.0.1:3773" })).toBe(
+        "http://127.0.0.1:3773/api/custom/file-transfer/items/item-2/download",
+      );
+    });
+  });
+
+  describe("parseSseFrames", () => {
+    it("parses complete frames, ignores comments, joins multi-line data, and preserves partial carry", () => {
+      const first = parseSseFrames(
+        ': keep-alive\r\n\r\nevent: ready\r\ndata: {"version":3}\r\n\r\nevent: change\nid: 4\ndata: {"version":',
+      );
+      expect(first.events).toEqual([{ event: "ready", data: '{"version":3}' }]);
+      expect(first.rest).toBe('event: change\nid: 4\ndata: {"version":');
+
+      const second = parseSseFrames("4}\ndata: extra\n\n", first.rest);
+      expect(second.events).toEqual([
+        {
+          event: "change",
+          id: "4",
+          data: '{"version":4}\nextra',
+        },
+      ]);
+      expect(second.rest).toBe("");
+    });
+  });
+
+  describe("extractClipboardTransferPayload", () => {
+    it("deduplicates clipboard files, renames generic screenshots, and reads plain text", () => {
+      const screenshot = new File(["png-bytes"], "image.png", {
+        type: "image/png",
+        lastModified: FIXED_NOW_MS,
+      });
+      const documentFile = new File(["hello"], "notes.txt", {
+        type: "text/plain",
+        lastModified: FIXED_NOW_MS,
+      });
+
+      const payload = extractClipboardTransferPayload(
+        {
+          items: [
+            { kind: "file", type: "image/png", getAsFile: () => screenshot },
+            { kind: "string", type: "text/plain", getAsFile: () => null },
+          ],
+          files: [screenshot, documentFile],
+          getData: (format) => (format === "text/plain" ? "copied snippet" : ""),
+        },
+        FIXED_NOW_MS,
+      );
+
+      expect(payload.text).toBe("copied snippet");
+      expect(payload.files).toHaveLength(2);
+      expect(payload.files[0]?.name).toMatch(/^screenshot-\d{8}-\d{6}\.png$/);
+      expect(payload.files[1]?.name).toBe("notes.txt");
+    });
+
+    it("handles null clipboard data safely", () => {
+      expect(extractClipboardTransferPayload(null, FIXED_NOW_MS)).toEqual({
+        files: [],
+        text: "",
+      });
+    });
+  });
+
+  describe("uploadFileTransferFile pre-flight size check", () => {
+    it("rejects files larger than maxFileBytes before making any network request", async () => {
+      const oversized = new File(["1234567890"], "huge.bin", { type: "application/octet-stream" });
+      const handle = uploadFileTransferFile(oversized, { maxFileBytes: 5 });
+      const result = await handle.promise;
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.status).toBe(413);
+        expect(result.error).toContain("huge.bin");
+      }
+    });
+  });
+});
