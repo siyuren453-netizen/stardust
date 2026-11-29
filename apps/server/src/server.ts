@@ -893,7 +893,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 );
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
-  Layer.provideMerge(Layer.provideMerge(UsageService.layerWarmUp, layerUsage)),
+  // Load usage caches on demand instead of pulling full 30-day history into heap 45 s after boot.
+  Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),

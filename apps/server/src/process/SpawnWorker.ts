@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- Idle worker eviction timers run outside Effect fibers.
 // @effect-diagnostics nodeBuiltinImport:off - worker threads and Node streams implement the platform spawner boundary.
 import * as NodeEvents from "node:events";
 import type * as NodeChildProcess from "node:child_process";
@@ -15,6 +16,7 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 // stalls. Workers own the children, so only the worker waits.
 const MAX_WORKERS = 4;
 const MAX_IDLE_WORKERS = 1;
+const IDLE_WORKER_TIMEOUT_MS = 45_000;
 
 type ToWorker =
   | {
@@ -315,6 +317,7 @@ class SpawnWorker {
   /** Launches sent but not yet answered; the worker is inside CreateProcess for one of them. */
   launching = 0;
   closed = false;
+  #idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(pool: SpawnWorkerPool) {
     this.pool = pool;
@@ -354,6 +357,7 @@ class SpawnWorker {
       }
     }
     this.children.set(id, child);
+    this.clearIdleTimer();
     this.launching++;
     this.syncRef();
     this.post({
@@ -448,9 +452,29 @@ class SpawnWorker {
     this.children.clear();
   }
 
+  clearIdleTimer(): void {
+    if (this.#idleTimer !== undefined) {
+      clearTimeout(this.#idleTimer);
+      this.#idleTimer = undefined;
+    }
+  }
+
+  scheduleIdleClose(timeoutMs = IDLE_WORKER_TIMEOUT_MS): void {
+    this.clearIdleTimer();
+    if (this.closed || this.children.size > 0 || this.launching > 0) return;
+    this.#idleTimer = setTimeout(() => {
+      this.#idleTimer = undefined;
+      if (!this.closed && this.children.size === 0 && this.launching === 0) {
+        this.close();
+      }
+    }, timeoutMs);
+    this.#idleTimer.unref?.();
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.clearIdleTimer();
     this.pool.workers.delete(this);
     void this.worker.terminate().then(() => {
       // The thread may have died holding the lock, or between its unlock and notify, or after
@@ -529,7 +553,11 @@ class SpawnWorkerPool {
     const idle = [...this.workers].filter(
       (candidate) => candidate.children.size === 0 && candidate.launching === 0,
     );
-    if (idle.length > MAX_IDLE_WORKERS) worker.close();
+    if (idle.length > MAX_IDLE_WORKERS) {
+      worker.close();
+      return;
+    }
+    worker.scheduleIdleClose();
   }
 
   close(): void {

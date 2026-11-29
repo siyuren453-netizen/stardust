@@ -1,26 +1,51 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
 import {
+  DEFAULT_MODEL_FALLBACK_CHAINS,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ServerSettings,
+  ServerSettingsPatch,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type ServerProvider,
+  type ServerProviderModel,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
   attemptedFallbackInstanceIds,
+  attemptedFallbackTargets,
   codexQuotaPoolMembers,
   codexQuotaPoolStartCandidates,
+  fallbackTargetKey,
+  formatProviderFallbackNoticeMessage,
+  isModelCapacityFailure,
+  isModelFallbackTriggerFailure,
+  modelFallbackCandidates,
+  modelFallbackModelSelection,
+  planFallbackCandidates,
   providerFallbackCandidates,
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
 } from "./providerFallback.ts";
 
 const id = ProviderInstanceId.make;
-const run = (instance: string, ordinal: number, previous?: OrchestrationV2Run) =>
+const decodeServerSettings = Schema.decodeSync(ServerSettings);
+const decodeServerSettingsPatch = Schema.decodeSync(ServerSettingsPatch);
+const run = (
+  instance: string,
+  ordinal: number,
+  previous?: OrchestrationV2Run,
+  model = "gpt-6.2-sol",
+) =>
   ({
     id: RunId.make(`run:${ordinal}`),
     providerInstanceId: id(instance),
+    modelSelection: {
+      instanceId: id(instance),
+      model,
+    },
     ...(previous ? { providerFallbackOfRunId: previous.id } : {}),
   }) as OrchestrationV2Run;
 
@@ -616,5 +641,300 @@ describe("Codex quota pool", () => {
         now,
       }),
     ).toEqual([healthy.instanceId]);
+  });
+});
+
+function makeFailure(
+  overrides: Partial<OrchestrationV2ProviderFailure> &
+    Pick<OrchestrationV2ProviderFailure, "class" | "message">,
+): OrchestrationV2ProviderFailure {
+  return {
+    code: null,
+    retryable: true,
+    ...overrides,
+  };
+}
+
+function makeModel(
+  slug: string,
+  capabilities: ServerProviderModel["capabilities"] = null,
+): ServerProviderModel {
+  return {
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities,
+  };
+}
+
+describe("model-level fallback", () => {
+  it("decodes legacy settings.json without modelFallbackChains and accepts patches", () => {
+    const legacy = decodeServerSettings({});
+    expect(legacy.providerFallbackEnabled).toBe(false);
+    expect(legacy.modelFallbackChains).toEqual({});
+    expect(DEFAULT_MODEL_FALLBACK_CHAINS["gpt-6.2-sol"]).toEqual(["gpt-6.1-terra"]);
+
+    const patched = decodeServerSettingsPatch({
+      modelFallbackChains: {
+        "gpt-6.2-sol": ["gpt-6.1-terra", "gpt-6.2-astra"],
+      },
+    });
+    expect(patched.modelFallbackChains).toEqual({
+      "gpt-6.2-sol": ["gpt-6.1-terra", "gpt-6.2-astra"],
+    });
+  });
+
+  it("classifies model capacity/overload/rate-limit/cooldown failures separately from plain quota exhaustion", () => {
+    const capacityCases: ReadonlyArray<OrchestrationV2ProviderFailure> = [
+      makeFailure({ class: "provider_error", message: "Selected model is at capacity" }),
+      makeFailure({ class: "usage_limit", message: "The server is temporarily unavailable" }),
+      makeFailure({ class: "provider_error", message: "Model overloaded, please retry later" }),
+      makeFailure({ class: "transport_error", message: "HTTP 429 Too Many Requests" }),
+      makeFailure({ class: "provider_error", message: "Rate limit exceeded for gpt-6.2-sol" }),
+      makeFailure({
+        class: "provider_error",
+        message: "Upstream error",
+        code: "model_cooldown",
+      }),
+      makeFailure({ class: "unknown", message: "当前满载，请稍后再试" }),
+    ];
+    for (const failure of capacityCases) {
+      expect(isModelCapacityFailure(failure)).toBe(true);
+      expect(isModelFallbackTriggerFailure(failure)).toBe(true);
+    }
+
+    const quotaExhausted = makeFailure({
+      class: "usage_limit",
+      message: "Test quota exhausted",
+      code: "insufficient_quota",
+    });
+    expect(isModelCapacityFailure(quotaExhausted)).toBe(false);
+    expect(isModelFallbackTriggerFailure(quotaExhausted)).toBe(true);
+
+    const nonTriggerCases: ReadonlyArray<OrchestrationV2ProviderFailure> = [
+      makeFailure({ class: "provider_error", message: "Invalid JSON payload" }),
+      makeFailure({ class: "permission_error", message: "Capacity check denied" }),
+      makeFailure({ class: "validation_error", message: "capacity must be > 0" }),
+    ];
+    for (const failure of nonTriggerCases) {
+      expect(isModelCapacityFailure(failure)).toBe(false);
+      expect(isModelFallbackTriggerFailure(failure)).toBe(false);
+    }
+    expect(isModelCapacityFailure(null)).toBe(false);
+    expect(isModelFallbackTriggerFailure(undefined)).toBe(false);
+  });
+
+  it("resolves model fallback chains in BFS order, prevents cycles, honors overrides, and filters by catalog", () => {
+    const first = run("codex-a", 1, undefined, "gpt-6.2-sol");
+    const second = run("codex-a", 2, first, "gpt-6.1-terra");
+    const third = run("codex-a", 3, second, "gpt-6-astra");
+
+    // Disabled switch returns nothing.
+    expect(
+      modelFallbackCandidates({ providerFallbackEnabled: false, modelFallbackChains: {} }, first, [
+        first,
+      ]),
+    ).toEqual([]);
+
+    // Built-in default maps gpt-6.2-sol -> gpt-6.1-terra when not explicitly overridden.
+    expect(
+      modelFallbackCandidates({ providerFallbackEnabled: true, modelFallbackChains: {} }, first, [
+        first,
+      ]),
+    ).toEqual(["gpt-6.1-terra"]);
+
+    // Explicit empty chain disables the built-in default for that source model.
+    expect(
+      modelFallbackCandidates(
+        { providerFallbackEnabled: true, modelFallbackChains: { "gpt-6.2-sol": [] } },
+        first,
+        [first],
+      ),
+    ).toEqual([]);
+
+    // Cyclic multi-hop chain visits each model once and skips attempted (instance, model) pairs.
+    const cyclicSettings = {
+      providerFallbackEnabled: true,
+      modelFallbackChains: {
+        "gpt-6.2-sol": ["gpt-6.1-terra", "gpt-6-astra"],
+        "gpt-6.1-terra": ["gpt-6.2-sol", "gpt-6-luna"],
+        "gpt-6-astra": ["gpt-6.1-terra"],
+      },
+    };
+    expect(modelFallbackCandidates(cyclicSettings, first, [first])).toEqual([
+      "gpt-6.1-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+    ]);
+    expect(modelFallbackCandidates(cyclicSettings, second, [first, second])).toEqual([
+      "gpt-6-astra",
+      "gpt-6-luna",
+    ]);
+    expect(modelFallbackCandidates(cyclicSettings, third, [first, second, third])).toEqual([
+      "gpt-6-luna",
+    ]);
+
+    // Catalog filtering skips unavailable intermediate models while keeping reachable available ones.
+    const availableCatalog = [makeModel("gpt-6.2-sol"), makeModel("gpt-6-luna")];
+    expect(modelFallbackCandidates(cyclicSettings, first, [first], availableCatalog)).toEqual([
+      "gpt-6-luna",
+    ]);
+
+    const targets = attemptedFallbackTargets(second, [first, second]);
+    expect(targets.attemptedTargets.has(fallbackTargetKey(id("codex-a"), "gpt-6.2-sol"))).toBe(
+      true,
+    );
+    expect(targets.attemptedTargets.has(fallbackTargetKey(id("codex-a"), "gpt-6.1-terra"))).toBe(
+      true,
+    );
+  });
+
+  it("prefers same-account model fallback on capacity errors and cross-account fallback on quota exhaustion", () => {
+    const first = run("codex-a", 1, undefined, "gpt-6.2-sol");
+    const capacityFailure = makeFailure({
+      class: "provider_error",
+      message: "Selected model is at capacity",
+    });
+    const quotaFailure = makeFailure({
+      class: "usage_limit",
+      message: "Test quota exhausted",
+    });
+
+    expect(
+      planFallbackCandidates({
+        failure: capacityFailure,
+        source: first,
+        runs: [first],
+        modelCandidates: ["gpt-6.1-terra", "gpt-6-astra"],
+        providerCandidates: [id("codex-b"), id("codex-c")],
+      }),
+    ).toEqual([
+      { kind: "model", instanceId: id("codex-a"), model: "gpt-6.1-terra" },
+      { kind: "model", instanceId: id("codex-a"), model: "gpt-6-astra" },
+      { kind: "provider", instanceId: id("codex-b") },
+      { kind: "provider", instanceId: id("codex-c") },
+    ]);
+
+    expect(
+      planFallbackCandidates({
+        failure: quotaFailure,
+        source: first,
+        runs: [first],
+        modelCandidates: ["gpt-6.1-terra"],
+        providerCandidates: [id("codex-b")],
+      }),
+    ).toEqual([
+      { kind: "provider", instanceId: id("codex-b") },
+      { kind: "model", instanceId: id("codex-a"), model: "gpt-6.1-terra" },
+    ]);
+
+    // Once same-account models are exhausted, capacity failure falls back to alternate providers.
+    const second = run("codex-a", 2, first, "gpt-6.1-terra");
+    expect(
+      planFallbackCandidates({
+        failure: capacityFailure,
+        source: second,
+        runs: [first, second],
+        modelCandidates: ["gpt-6.1-terra"],
+        providerCandidates: [id("codex-b")],
+      }),
+    ).toEqual([{ kind: "provider", instanceId: id("codex-b") }]);
+  });
+
+  it("preserves compatible model options such as reasoning effort and drops unsupported ones", () => {
+    const source = {
+      instanceId: id("codex-a"),
+      model: "gpt-6.2-sol",
+      options: [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+        { id: "unsupportedOpt", value: "x" },
+      ],
+    };
+
+    // Unknown catalog preserves original options on same-account model switch.
+    expect(modelFallbackModelSelection(id("codex-a"), source, "gpt-6.1-terra", undefined)).toEqual({
+      instanceId: id("codex-a"),
+      model: "gpt-6.1-terra",
+      options: source.options,
+    });
+
+    // Known catalog keeps only options supported by the target model.
+    const catalog = [
+      makeModel("gpt-6.1-terra", {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning Effort",
+            type: "select",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+          },
+          {
+            id: "fastMode",
+            label: "Fast Mode",
+            type: "boolean",
+          },
+        ],
+      }),
+    ];
+    expect(modelFallbackModelSelection(id("codex-a"), source, "gpt-6.1-terra", catalog)).toEqual({
+      instanceId: id("codex-a"),
+      model: "gpt-6.1-terra",
+      options: [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+      ],
+    });
+  });
+
+  it("formats clear Chinese system_notice messages for model-only, cross-account, and combined fallbacks", () => {
+    expect(
+      formatProviderFallbackNoticeMessage({
+        fromInstanceId: id("codex-a"),
+        toInstanceId: id("codex-a"),
+        fromLabel: "Codex 主号",
+        toLabel: "Codex 主号",
+        fromModel: "gpt-6.2-sol",
+        toModel: "gpt-6.1-terra",
+        isFailureFallback: true,
+      }),
+    ).toBe("gpt-6.2-sol 当前满载或限流，已从 gpt-6.2-sol 自动切换到 gpt-6.1-terra");
+
+    expect(
+      formatProviderFallbackNoticeMessage({
+        fromInstanceId: id("codex-a"),
+        toInstanceId: id("claude-b"),
+        fromLabel: "Codex 主号",
+        toLabel: "Claude 备用",
+        fromModel: "gpt-6.2-sol",
+        toModel: "claude-opus-5-5",
+        isFailureFallback: true,
+      }),
+    ).toBe("已从 Codex 主号（gpt-6.2-sol）自动切换到 Claude 备用（claude-opus-5-5）");
+
+    expect(
+      formatProviderFallbackNoticeMessage({
+        fromInstanceId: id("codex-a"),
+        toInstanceId: id("codex-b"),
+        fromLabel: "Codex 主号",
+        toLabel: "Codex 备用",
+        fromModel: "gpt-6.2-sol",
+        toModel: "gpt-6.2-sol",
+        isFailureFallback: true,
+      }),
+    ).toBe("Codex 主号 额度已用完或触发限流，已自动切到 Codex 备用");
+
+    expect(
+      formatProviderFallbackNoticeMessage({
+        fromInstanceId: id("codex-a"),
+        toInstanceId: id("codex-b"),
+        fromLabel: "Codex 主号",
+        toLabel: "Codex 备用",
+        isFailureFallback: false,
+      }),
+    ).toBe("已从 Codex 主号 自动切换到 Codex 备用");
   });
 });

@@ -13,7 +13,7 @@ export function startGlobalShiftShortcutProcess(
 ): Promise<() => void> {
   const worker = NodeChildProcess.fork(workerPath, [modifier], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    execArgv: [],
+    execArgv: ["--max-old-space-size=64"],
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
 

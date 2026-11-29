@@ -696,6 +696,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./failureDiagnostics": {
+      "types": "./src/failureDiagnostics.ts",
+      "import": "./src/failureDiagnostics.ts"
     }
   },
   "scripts": {

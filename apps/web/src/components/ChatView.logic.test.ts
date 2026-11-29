@@ -66,6 +66,7 @@ import {
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
+  MAX_REMEMBERED_THREAD_TIMELINES,
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
@@ -556,6 +557,20 @@ describe("resolveThreadSwitchTimeline", () => {
         nextEntries: [],
       }),
     ).toEqual([]);
+  });
+
+  it("evicts the oldest remembered timelines once capacity is exceeded", () => {
+    for (let index = 0; index < MAX_REMEMBERED_THREAD_TIMELINES + 2; index += 1) {
+      rememberReadyThreadTimeline({
+        threadKey: `env-1:thread-${index}`,
+        entries: [`entry-${index}`],
+      });
+    }
+    expect(peekRememberedThreadTimeline<string[]>("env-1:thread-0")).toBeNull();
+    expect(peekRememberedThreadTimeline<string[]>("env-1:thread-1")).toBeNull();
+    expect(
+      peekRememberedThreadTimeline<string[]>(`env-1:thread-${MAX_REMEMBERED_THREAD_TIMELINES + 1}`),
+    ).toEqual([`entry-${MAX_REMEMBERED_THREAD_TIMELINES + 1}`]);
   });
 
   it("does not remember a timeline that still has handoff blob previews", () => {

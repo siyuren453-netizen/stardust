@@ -1,0 +1,437 @@
+name: Build signed Glimmer Android APK
+
+on:
+  push:
+    tags:
+      - "android-apk-*"
+  workflow_dispatch:
+    inputs:
+      package_id:
+        description: Android package name (applicationId)
+        required: false
+        default: com.siyu.glimmer
+        type: string
+      app_version:
+        description: App version, or leave blank for the project default
+        required: false
+        default: ""
+        type: string
+      abi:
+        description: Target Android ABI (arm64-v8a is smaller and faster for modern phones; universal builds arm64-v8a + armeabi-v7a)
+        required: false
+        default: arm64-v8a
+        type: choice
+        options:
+          - arm64-v8a
+          - universal
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    name: Build signed Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APP_VARIANT: production
+      T3CODE_ANDROID_CUSTOM_PACKAGE_ID: ${{ inputs.package_id || 'com.siyu.glimmer' }}
+      EXPO_NO_GIT_STATUS: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Resolve build inputs
+        env:
+          REQUESTED_VERSION: ${{ inputs.app_version }}
+          REQUESTED_ABI: ${{ inputs.abi || 'arm64-v8a' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$ ]]; then
+            echo "::error::Invalid Android package_id '$T3CODE_ANDROID_CUSTOM_PACKAGE_ID'. Use a reverse-DNS Java package name such as com.siyu.glimmer."
+            exit 1
+          fi
+          case "$REQUESTED_ABI" in
+            arm64-v8a)
+              android_abis="arm64-v8a"
+              ;;
+            universal)
+              android_abis="armeabi-v7a,arm64-v8a"
+              ;;
+            *)
+              echo "::error::Unsupported abi input '$REQUESTED_ABI'. Expected arm64-v8a or universal."
+              exit 1
+              ;;
+          esac
+          {
+            echo "SELECTED_ABI=$REQUESTED_ABI"
+            echo "ANDROID_ABIS=$android_abis"
+            echo "ORG_GRADLE_PROJECT_reactNativeArchitectures=$android_abis"
+          } >> "$GITHUB_ENV"
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            echo "T3CODE_MOBILE_VERSION=$REQUESTED_VERSION" >> "$GITHUB_ENV"
+          fi
+          echo "Target package: $T3CODE_ANDROID_CUSTOM_PACKAGE_ID"
+          echo "Target ABIs: $android_abis ($REQUESTED_ABI)"
+          node -v
+          java -version
+
+      - name: Generate the Android project
+        working-directory: apps/mobile
+        shell: bash
+        run: |
+          set -euo pipefail
+          vp exec expo prebuild --clean --platform android --no-install
+          echo "--- Generated strings.xml ---"
+          cat android/app/src/main/res/values/strings.xml
+
+      - name: Ensure Android SDK, NDK, and CMake components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK directory not found at $sdk_root"
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+          } >> "$GITHUB_ENV"
+          printf 'sdk.dir=%s\n' "$sdk_root" > apps/mobile/android/local.properties
+
+          sdkmanager=""
+          for candidate in \
+            "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
+            "$sdk_root/cmdline-tools/bin/sdkmanager" \
+            "$sdk_root/tools/bin/sdkmanager"; do
+            if [[ -x "$candidate" ]]; then
+              sdkmanager="$candidate"
+              break
+            fi
+          done
+
+          if [[ -n "$sdkmanager" ]]; then
+            (yes || true) | "$sdkmanager" --sdk_root="$sdk_root" --licenses >/dev/null || true
+          fi
+
+          missing_packages="$(node --input-type=module - "$sdk_root" <<'NODE'
+          import { existsSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const sdkRoot = process.argv[2];
+          const gradle = readFileSync("apps/mobile/android/build.gradle", "utf8");
+          const pick = (pattern) => {
+            const match = gradle.match(pattern);
+            return match?.[1] ?? match?.[2];
+          };
+
+          const compileSdk = pick(/compileSdkVersion\s*=\s*(?:Integer\.parseInt\([^)]*\?:\s*['"](\d+)['"]\)|(\d+))/);
+          const buildTools = pick(/buildToolsVersion\s*=\s*(?:findProperty\([^)]*\)\s*\?:\s*)?['"]([0-9.]+)['"]/);
+          const ndkVersion = pick(/ndkVersion\s*=\s*(?:findProperty\([^)]*\)\s*\?:\s*)?['"]([0-9.]+)['"]/);
+
+          console.error(JSON.stringify({ compileSdk, buildTools, ndkVersion }));
+
+          const needed = [];
+          if (!existsSync(join(sdkRoot, "cmake", "3.22.1"))) {
+            needed.push("cmake;3.22.1");
+          }
+          if (compileSdk && !existsSync(join(sdkRoot, "platforms", `android-${compileSdk}`))) {
+            needed.push(`platforms;android-${compileSdk}`);
+          }
+          if (buildTools && !existsSync(join(sdkRoot, "build-tools", buildTools))) {
+            needed.push(`build-tools;${buildTools}`);
+          }
+          if (ndkVersion && !existsSync(join(sdkRoot, "ndk", ndkVersion))) {
+            needed.push(`ndk;${ndkVersion}`);
+          }
+          process.stdout.write(needed.join("\n"));
+          NODE
+          )"
+
+          if [[ -n "$missing_packages" ]]; then
+            if [[ -z "$sdkmanager" ]]; then
+              echo "::error::Missing Android SDK packages ($missing_packages) and sdkmanager is unavailable."
+              exit 1
+            fi
+            mapfile -t pkgs <<< "$missing_packages"
+            echo "Installing missing Android SDK packages: ${pkgs[*]}"
+            "$sdkmanager" --sdk_root="$sdk_root" "${pkgs[@]}"
+          fi
+
+          echo "Installed build-tools: $(ls "$sdk_root/build-tools" 2>/dev/null | tr '\n' ' ')"
+          echo "Installed cmake: $(ls "$sdk_root/cmake" 2>/dev/null | tr '\n' ' ')"
+          echo "Installed ndk: $(ls "$sdk_root/ndk" 2>/dev/null | tr '\n' ' ')"
+
+      - name: Configure ccache environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          mkdir -p "$HOME/.cache/glimmer-android-ccache"
+          {
+            echo "CCACHE_DIR=$HOME/.cache/glimmer-android-ccache"
+            echo "CCACHE_MAXSIZE=2G"
+            echo "CCACHE_COMPILERCHECK=%compiler% -v"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-v1-${{ hashFiles('apps/mobile/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/android/build.gradle', 'apps/mobile/package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-v1-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/glimmer-android-ccache
+          key: ${{ runner.os }}-ccache-v1-${{ env.SELECTED_ABI }}-${{ hashFiles('apps/mobile/package.json', 'pnpm-lock.yaml', 'apps/mobile/modules/**/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-v1-${{ env.SELECTED_ABI }}-
+
+      - name: Build the Release APK
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+        shell: bash
+        run: |
+          set -euo pipefail
+          ccache --zero-stats
+          chmod +x ./gradlew
+          set +e
+          ./gradlew :app:assembleRelease \
+            -x lintVitalAnalyzeRelease \
+            -x lintVitalRelease \
+            -PreactNativeArchitectures="$ANDROID_ABIS" \
+            --no-daemon \
+            --stacktrace \
+            2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          gradle_status=${PIPESTATUS[0]}
+          set -e
+          if [[ $gradle_status -ne 0 ]]; then
+            echo "::error::Gradle :app:assembleRelease failed (rc=$gradle_status, package=$T3CODE_ANDROID_CUSTOM_PACKAGE_ID, abis=$ANDROID_ABIS)"
+            grep -nE "(^FAILURE:|^\* What went wrong:|^[[:space:]]*> |error:|ERROR:|fatal error:|Caused by:|Execution failed for task)" "$RUNNER_TEMP/gradle.log" | tail -n 25 | while IFS= read -r line; do
+              echo "::error::${line:0:400}"
+            done
+            exit "$gradle_status"
+          fi
+          ccache --show-stats || true
+
+      - name: Sign and verify the Release APK
+        env:
+          GLIMMER_ANDROID_KEYSTORE_BASE64: ${{ secrets.GLIMMER_ANDROID_KEYSTORE_BASE64 }}
+          GLIMMER_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.GLIMMER_ANDROID_KEYSTORE_PASSWORD }}
+          GLIMMER_ANDROID_KEY_ALIAS: ${{ secrets.GLIMMER_ANDROID_KEY_ALIAS }}
+          GLIMMER_ANDROID_KEY_PASSWORD: ${{ secrets.GLIMMER_ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_dir="$GITHUB_WORKSPACE/apps/mobile/android/app/build/outputs/apk/release"
+          raw_apk=""
+          for candidate in "$apk_dir/app-release.apk" "$apk_dir/app-release-unsigned.apk"; do
+            if [[ -f "$candidate" ]]; then
+              raw_apk="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$raw_apk" ]]; then
+            raw_apk="$(find "$apk_dir" -maxdepth 2 -type f -name '*.apk' | sort | head -n 1 || true)"
+          fi
+          if [[ -z "$raw_apk" || ! -s "$raw_apk" ]]; then
+            echo "::error::No Release APK was found in $apk_dir"
+            ls -la "$apk_dir" || true
+            exit 1
+          fi
+          echo "Built APK: $raw_apk ($(stat -c%s "$raw_apk") bytes)"
+
+          build_tools_dir="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [[ -z "$build_tools_dir" || ! -x "$build_tools_dir/zipalign" || ! -x "$build_tools_dir/apksigner" ]]; then
+            echo "::error::Could not locate zipalign and apksigner under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          zipalign_bin="$build_tools_dir/zipalign"
+          apksigner_bin="$build_tools_dir/apksigner"
+          aapt2_bin="$build_tools_dir/aapt2"
+          echo "Using build-tools: $build_tools_dir"
+
+          unsigned_apk="$RUNNER_TEMP/glimmer-unsigned.apk"
+          aligned_apk="$RUNNER_TEMP/glimmer-aligned.apk"
+          keystore_path="$RUNNER_TEMP/glimmer-release.keystore"
+          output_apk="$GITHUB_WORKSPACE/Glimmer-Android.apk"
+          trap 'rm -f "$keystore_path" "$unsigned_apk" "$aligned_apk"' EXIT
+
+          cp "$raw_apk" "$unsigned_apk"
+          sig_entries=()
+          while IFS= read -r entry; do
+            sig_entries+=("$entry")
+          done < <(unzip -Z1 "$unsigned_apk" | grep -E '^META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)$' || true)
+          if (( ${#sig_entries[@]} > 0 )); then
+            zip -qd "$unsigned_apk" "${sig_entries[@]}"
+          fi
+
+          if ("$zipalign_bin" 2>&1 || true) | grep -q -- '-P <pagesize_kb>'; then
+            "$zipalign_bin" -f -P 16 4 "$unsigned_apk" "$aligned_apk"
+            "$zipalign_bin" -c -P 16 4 "$aligned_apk"
+          else
+            "$zipalign_bin" -f -p 4 "$unsigned_apk" "$aligned_apk"
+            "$zipalign_bin" -c -p 4 "$aligned_apk"
+          fi
+
+          secret_count=0
+          missing_secrets=()
+          for secret_name in \
+            GLIMMER_ANDROID_KEYSTORE_BASE64 \
+            GLIMMER_ANDROID_KEYSTORE_PASSWORD \
+            GLIMMER_ANDROID_KEY_ALIAS \
+            GLIMMER_ANDROID_KEY_PASSWORD; do
+            if [[ -n "${!secret_name:-}" ]]; then
+              secret_count=$((secret_count + 1))
+            else
+              missing_secrets+=("$secret_name")
+            fi
+          done
+
+          if (( secret_count == 4 )); then
+            signing_mode="repository-secret"
+            printf '%s' "$GLIMMER_ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$keystore_path"
+            sign_key_alias="$GLIMMER_ANDROID_KEY_ALIAS"
+            export SIGN_KEYSTORE_PASSWORD="$GLIMMER_ANDROID_KEYSTORE_PASSWORD"
+            export SIGN_KEY_PASSWORD="$GLIMMER_ANDROID_KEY_PASSWORD"
+            echo "Signing APK with repository release keystore (alias: $sign_key_alias)"
+          elif (( secret_count > 0 )); then
+            echo "::error::Incomplete Android signing secrets. Missing: ${missing_secrets[*]}"
+            exit 1
+          else
+            signing_mode="ephemeral"
+            ephemeral_pass="$(openssl rand -hex 24)"
+            echo "::add-mask::$ephemeral_pass"
+            sign_key_alias="glimmer"
+            export SIGN_KEYSTORE_PASSWORD="$ephemeral_pass"
+            export SIGN_KEY_PASSWORD="$ephemeral_pass"
+            keytool -genkeypair \
+              -storetype PKCS12 \
+              -keystore "$keystore_path" \
+              -alias "$sign_key_alias" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass:env SIGN_KEYSTORE_PASSWORD \
+              -keypass:env SIGN_KEY_PASSWORD \
+              -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN"
+            echo "Signing APK with auto-generated release certificate (no repository keystore secrets configured)"
+          fi
+
+          rm -f "$output_apk"
+          "$apksigner_bin" sign \
+            --ks "$keystore_path" \
+            --ks-key-alias "$sign_key_alias" \
+            --ks-pass env:SIGN_KEYSTORE_PASSWORD \
+            --key-pass env:SIGN_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$output_apk" \
+            "$aligned_apk"
+
+          if [[ ! -s "$output_apk" ]]; then
+            echo "::error::Signed APK $output_apk is missing or empty"
+            exit 1
+          fi
+
+          if ! unzip -Z1 "$output_apk" | grep -qx 'assets/index.android.bundle'; then
+            echo "::error::Signed APK does not contain assets/index.android.bundle"
+            exit 1
+          fi
+
+          actual_abis="$(unzip -Z1 "$output_apk" | sed -n 's|^lib/\([^/]*\)/.*|\1|p' | sort -u | paste -sd, -)"
+          expected_abis="$(printf '%s\n' "$ANDROID_ABIS" | tr ',' '\n' | sort -u | paste -sd, -)"
+          echo "Verified APK native ABIs: $actual_abis (expected: $expected_abis)"
+          if [[ "$actual_abis" != "$expected_abis" ]]; then
+            echo "::error::APK ABI mismatch: found '$actual_abis', expected '$expected_abis'"
+            exit 1
+          fi
+
+          "$apksigner_bin" verify --verbose --print-certs "$output_apk" | tee "$RUNNER_TEMP/apksigner-verify.txt"
+          if ! grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/apksigner-verify.txt"; then
+            echo "::error::APK Signature Scheme v2 verification failed"
+            exit 1
+          fi
+          if ! grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/apksigner-verify.txt"; then
+            echo "::error::APK Signature Scheme v3 verification failed"
+            exit 1
+          fi
+
+          app_version_resolved="${T3CODE_MOBILE_VERSION:-default}"
+          app_label="微光"
+          if [[ -x "$aapt2_bin" ]]; then
+            badging="$("$aapt2_bin" dump badging "$output_apk")"
+            actual_pkg="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
+            parsed_ver="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+            parsed_label="$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\([^']*\)'.*/\1/p" | head -n 1)"
+            if [[ -n "$actual_pkg" && "$actual_pkg" != "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" ]]; then
+              echo "::error::APK package name mismatch: found '$actual_pkg', expected '$T3CODE_ANDROID_CUSTOM_PACKAGE_ID'"
+              exit 1
+            fi
+            if [[ -n "$parsed_ver" ]]; then
+              app_version_resolved="$parsed_ver"
+            fi
+            if [[ -n "$parsed_label" ]]; then
+              app_label="$parsed_label"
+            fi
+          fi
+
+          apk_size_mb="$(awk -v bytes="$(stat -c%s "$output_apk")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
+          cert_sha256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner-verify.txt" | head -n 1)"
+
+          if [[ "$signing_mode" == "repository-secret" ]]; then
+            signing_note="使用仓库固定正式密钥完成 v1/v2/v3 签名，下载即可直接安装或无缝覆盖升级旧版本。"
+          else
+            signing_note="本次未配置仓库固定签名密钥，已自动生成临时正式证书完成 v1/v2/v3 签名，下载即可直接安装到安卓手机。后续如希望新版本直接无缝覆盖升级（无需先卸载旧版），建议在仓库 Settings → Secrets and variables → Actions 中配置一次固定密钥：\`GLIMMER_ANDROID_KEYSTORE_BASE64\`、\`GLIMMER_ANDROID_KEYSTORE_PASSWORD\`、\`GLIMMER_ANDROID_KEY_ALIAS\`、\`GLIMMER_ANDROID_KEY_PASSWORD\`。"
+          fi
+
+          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
+          ### 已生成已签名微光 Android 安装包
+          - 产物文件：\`Glimmer-Android.apk\`（${apk_size_mb}）
+          - 应用名称：\`${app_label}\`
+          - 安卓包名：\`${T3CODE_ANDROID_CUSTOM_PACKAGE_ID}\`
+          - 版本号：\`${app_version_resolved}\`
+          - 目标架构：\`${actual_abis}\`（模式：\`${SELECTED_ABI}\`）
+          - 签名状态：已通过 \`apksigner verify\`（v1 / v2 / v3），证书 SHA-256：\`${cert_sha256}\`
+          - 说明：${signing_note}
+          EOF
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Glimmer-Android-apk
+          path: Glimmer-Android.apk
+          if-no-files-found: error
+          retention-days: 14

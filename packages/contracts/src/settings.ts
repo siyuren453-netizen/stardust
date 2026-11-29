@@ -480,6 +480,15 @@ export const DEFAULT_SIDEBAR_CATEGORY_SETTINGS: SidebarCategorySettings = {
   editedCategories: {},
 };
 
+export const DEFAULT_MODEL_FALLBACK_CHAINS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "gpt-6.2-sol": ["gpt-6.1-terra"],
+};
+export const ModelFallbackChains = Schema.Record(
+  TrimmedNonEmptyString,
+  Schema.Array(TrimmedNonEmptyString),
+);
+export type ModelFallbackChains = typeof ModelFallbackChains.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   sidebarCategories: SidebarCategorySettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_CATEGORY_SETTINGS)),
@@ -1713,6 +1722,7 @@ export const ServerSettings = Schema.Struct({
   providerFallbackChains: Schema.Record(ProviderInstanceId, Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  modelFallbackChains: ModelFallbackChains.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2195,6 +2205,7 @@ export const ServerSettingsPatch = Schema.Struct({
   providerFallbackChains: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.Array(ProviderInstanceId)),
   ),
+  modelFallbackChains: Schema.optionalKey(ModelFallbackChains),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

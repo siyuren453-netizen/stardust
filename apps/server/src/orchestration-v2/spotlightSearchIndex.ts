@@ -41,10 +41,15 @@ function nearName(a: string, b: string): boolean {
   }
   return errors + (i < a.length || j < b.length ? 1 : 0) <= 1;
 }
+const MAX_PINYIN_CACHE_ENTRIES = 4_000;
 const pinyinCache = new Map<string, { full: string; initials: string }>();
 function namePinyin(name: string) {
   let cached = pinyinCache.get(name);
-  if (cached) return cached;
+  if (cached) {
+    pinyinCache.delete(name);
+    pinyinCache.set(name, cached);
+    return cached;
+  }
   const syllables = pinyin(name, { toneType: "none", type: "array", v: true })
     .map((s) => s.replace(/[^a-z0-9]/gi, ""))
     .filter(Boolean);
@@ -55,6 +60,10 @@ function namePinyin(name: string) {
       .join("")
       .toLowerCase(),
   };
+  if (pinyinCache.size >= MAX_PINYIN_CACHE_ENTRIES) {
+    const oldest = pinyinCache.keys().next().value;
+    if (oldest !== undefined) pinyinCache.delete(oldest);
+  }
   pinyinCache.set(name, cached);
   return cached;
 }

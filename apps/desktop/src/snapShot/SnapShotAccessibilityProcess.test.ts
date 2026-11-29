@@ -84,3 +84,20 @@ it("replaces a warm helper that exits before capture", async () => {
   assert.deepEqual(captureWorker.send.mock.calls[0]?.[0], request);
   pool.close();
 });
+
+it("cools an idle standby accessibility helper after the idle timeout", () => {
+  vi.useFakeTimers();
+  try {
+    const standbyWorker = makeWorker();
+    forkMock.mockReset().mockReturnValueOnce(standbyWorker);
+    const pool = makeSnapShotAccessibilityProcessPool("accessibility.cjs", 1_000);
+    pool.warm();
+    assert.lengthOf(standbyWorker.kill.mock.calls, 0);
+
+    vi.advanceTimersByTime(1_000);
+    assert.lengthOf(standbyWorker.kill.mock.calls, 1);
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});

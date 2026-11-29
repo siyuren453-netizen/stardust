@@ -507,21 +507,23 @@ it.effect("serves another read while a read-only transaction is open", () =>
 it.effect("gives a queued read the first reader that frees up", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
-      const holders = yield* Effect.forEach([0, 1, 2, 3], () =>
-        Effect.gen(function* () {
-          const held = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
-          const fiber = yield* sql
-            .withTransaction(
-              countEntries(sql).pipe(
-                Effect.andThen(Deferred.succeed(held, undefined)),
-                Effect.andThen(Deferred.await(release)),
-              ),
-            )
-            .pipe(SqliteClient.readOnly, Effect.forkChild);
-          yield* Deferred.await(held);
-          return { fiber, release };
-        }),
+      const holders = yield* Effect.forEach(
+        Array.from({ length: SqliteClient.READER_POOL_SIZE }, (_, index) => index),
+        () =>
+          Effect.gen(function* () {
+            const held = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const fiber = yield* sql
+              .withTransaction(
+                countEntries(sql).pipe(
+                  Effect.andThen(Deferred.succeed(held, undefined)),
+                  Effect.andThen(Deferred.await(release)),
+                ),
+              )
+              .pipe(SqliteClient.readOnly, Effect.forkChild);
+            yield* Deferred.await(held);
+            return { fiber, release };
+          }),
       );
       const cancelled = yield* Effect.uninterruptibleMask((restore) =>
         SqliteClient.readOnly(restore(sql.withTransaction(countEntries(sql)))),
@@ -568,7 +570,7 @@ it.effect("gives a queued read the first reader that frees up", () =>
       // Pinned to the first reader it saw, this read would wait for that reader's transaction.
       assert.equal(yield* Fiber.join(queued), 1);
       assert.equal((yield* Deferred.await(queuedSpan)).attributes.get("db.lock_wait_ms"), 1000);
-      for (const { fiber, release } of [holders[0]!, holders[2]!, holders[3]!]) {
+      for (const { fiber, release } of holders.filter((_, index) => index !== 1)) {
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(fiber);
       }

@@ -15,7 +15,6 @@ import {
   type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
-  UsageDay,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1472,34 +1471,3 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
 /** Pure usage tests supply a fake HTTP transport for remote pricing scenarios. */
 export const make = makeUsageService(true);
 export const layer = Layer.effect(UsageService, makeUsageService(false));
-
-const WARM_UP_DELAY_MS = 45_000;
-const WARM_UP_DAYS = 30;
-
-/**
- * The first read after launch pays for cold caches (transcript index, Antigravity databases,
- * SQLite pages), several seconds on a large history. Read the default 30-day window once in the
- * background shortly after start, so opening the usage page later finds them warm.
- */
-export const layerWarmUp = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const service = yield* UsageService;
-    yield* Effect.gen(function* () {
-      yield* Effect.sleep(WARM_UP_DELAY_MS);
-      const nowMs = yield* Clock.currentTimeMillis;
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-      const day = (ms: number) =>
-        new Intl.DateTimeFormat("en-CA", {
-          timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(ms);
-      yield* service.readSummary({
-        sinceDay: UsageDay.make(day(nowMs - (WARM_UP_DAYS - 1) * 24 * 60 * 60 * 1000)),
-        untilDay: UsageDay.make(day(nowMs)),
-        timeZone,
-      });
-    }).pipe(Effect.ignoreCause, Effect.withSpan("UsageService.warmUp"), Effect.forkScoped);
-  }),
-);

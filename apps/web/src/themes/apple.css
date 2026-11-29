@@ -67,8 +67,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     box-shadow:
       0 0 0 0.5px var(--border),
       0 8px 24px rgba(0, 0, 0, 0.08);
-    -webkit-backdrop-filter: blur(40px) saturate(1.8);
-    backdrop-filter: blur(40px) saturate(1.8);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
   }
   [data-sidebar-cap],
   [data-sidebar="group-label"] {
@@ -519,10 +519,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
      * a 28px backdrop blur re-rasterized the glass every frame and dropped frames on open/close.
      * V9 timings (360ms spring in, 210ms exit) are unchanged.
      */
-    will-change: transform, opacity;
     transition:
       transform 360ms var(--apple-spring),
       opacity 220ms ease;
+  }
+  [data-liquid-quota-popup]:is([data-closed], [hidden]) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
   [data-liquid-quota-popup]::before {
     display: none;
@@ -561,7 +564,8 @@ html:not(:is([data-theme-id="apple"], [data-theme-id="stardust"])) [data-layout-
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-panel-layout-controls],
+  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+    [data-panel-layout-controls],
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-quota-topbar] {
     background: rgba(28, 28, 30, 0.96);
   }
@@ -569,7 +573,8 @@ html:not(:is([data-theme-id="apple"], [data-theme-id="stardust"])) [data-layout-
 
 /* The floating 100px control capsule sits 7px beyond the chat header edge. */
 @media (min-width: 768px) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-liquid-chat-header][data-right-panel-open="false"] {
+  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+    [data-liquid-chat-header][data-right-panel-open="false"] {
     padding-right: calc(100px + 8px - 7px);
   }
 }
@@ -587,8 +592,12 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-slot="co
   container-name: composer-card;
 }
 @container composer-card (max-width: 460px) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-leading] [data-composer-control-label],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-leading] span:not(:has(svg)) {
+  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+    [data-composer-leading]
+    [data-composer-control-label],
+  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+    [data-composer-leading]
+    span:not(:has(svg)) {
     display: none;
   }
 }
@@ -598,7 +607,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-session-
   position: relative;
   padding-top: 4px;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-session-stats-dock]::before {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-session-stats-dock]::before {
   content: "";
   position: absolute;
   inset: -20px -16px -8px -16px;
@@ -621,11 +631,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-session-
     transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 160ms ease;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-session-stats-popup][data-starting-style] {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-session-stats-popup][data-starting-style] {
   opacity: 0;
   transform: translateY(6px) scale(0.94);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-session-stats-popup][data-ending-style] {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-session-stats-popup][data-ending-style] {
   opacity: 0;
   transform: translateY(6px) scale(0.94);
   transition:
@@ -641,28 +653,33 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer
   color: #0066d6;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #007aff 28%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="auto"]:hover {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="auto"]:hover {
   background: color-mix(in srgb, #007aff 18%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="approval-required"] {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="approval-required"] {
   border-radius: 999px;
   padding-inline: 9px;
   background: color-mix(in srgb, #ff9500 13%, transparent);
   color: #b86200;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #ff9500 32%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="approval-required"]:hover {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="approval-required"]:hover {
   background: color-mix(in srgb, #ff9500 20%, transparent);
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] svg {
   color: currentColor;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-composer-perm-mode="auto"] {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="auto"] {
   background: color-mix(in srgb, #0a84ff 18%, transparent);
   color: #64b5ff;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #0a84ff 34%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-composer-perm-mode="approval-required"] {
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="approval-required"] {
   background: color-mix(in srgb, #ff9f0a 16%, transparent);
   color: #ffb340;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #ff9f0a 34%, transparent);

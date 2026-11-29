@@ -16,7 +16,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -44,7 +44,6 @@ import {
 } from "../../lib/reserved-regions";
 import type {
   EnvironmentId,
-  MessageId,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
@@ -76,7 +75,23 @@ import {
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
+  DEFAULT_MODEL_FALLBACK_CHAINS,
+  MessageId,
+  isProviderNativeSubagentThread,
+  type ModelSelection,
+} from "@t3tools/contracts";
+import type { ThreadFailureActionKind } from "@t3tools/shared/failureDiagnostics";
+import {
+  CHATGPT_USAGE_LIMIT_CODE,
+  CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
+} from "@t3tools/shared/usageLimits";
+import { uuidv4 } from "../../lib/uuid";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -225,6 +240,9 @@ import {
   deriveMobileContextLiquidState,
   deriveMobilePetSessionStatus,
   extractConversationOutlineItems,
+  extractMobileThreadFailure,
+  FailureDiagnosticCard,
+  ModelFallbackBanner,
   PixelPetStage,
   PixelPetTogglePill,
   QuickPromptsSheet,
@@ -590,6 +608,14 @@ function ThreadDetailBody(
   );
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const terminalReadDenied = useEnvironmentScopeDenied(props.environmentId, AuthTerminalReadScope);
+  const terminalOperateDenied = useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthTerminalOperateScope,
+  );
+  const canOpenTerminalLogs =
+    !props.draftMode && props.threadCwd !== null && (!terminalReadDenied || !terminalOperateDenied);
   const anyRunStop = useAtomValue(
     props.selectedThreadDetailRef === null
       ? NO_RUN_STOP_ATOM
@@ -1500,6 +1526,200 @@ function ThreadDetailBody(
   const [outlineOpen, setOutlineOpen] = useState(false);
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const contextLiquidState = deriveMobileContextLiquidState(quietThreadStructure?.projection);
+  const [dismissedFailureKey, setDismissedFailureKey] = useState<string | null>(null);
+  const [diagnosticBusyAction, setDiagnosticBusyAction] = useState<ThreadFailureActionKind | null>(
+    null,
+  );
+  const mobileUsageLimitCode = props.selectedThread.runtime?.lastErrorCode;
+  const mobileChatGptLimit =
+    mobileUsageLimitCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE ||
+    mobileUsageLimitCode === CHATGPT_USAGE_LIMIT_CODE;
+  const usageLimitCardActive =
+    props.selectedThread.runtime?.status === "failed" &&
+    (props.selectedThread.runtime.lastErrorClass === "usage_limit" || mobileChatGptLimit) &&
+    Boolean(props.selectedThread.latestRun?.runId);
+  const activeMobileFailure =
+    props.draftMode || usageLimitCardActive
+      ? null
+      : extractMobileThreadFailure({
+          runtime: props.selectedThread.runtime,
+        });
+  const activeMobileFailureKey =
+    activeMobileFailure === null
+      ? null
+      : `${selectedThreadKey}:${props.selectedThread.latestRun?.runId ?? ""}:${activeMobileFailure.errorMessage}`;
+  const showFailureDiagnosticCard =
+    activeMobileFailure !== null && activeMobileFailureKey !== dismissedFailureKey;
+  const fallbackModelCandidate = (() => {
+    const current = props.selectedThread.modelSelection;
+    const providers = props.serverConfig?.providers ?? [];
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === current.instanceId,
+    );
+    if (!currentProvider) return null;
+    const buildSelection = (
+      targetModel: (typeof currentProvider.models)[number],
+    ): ModelSelection => {
+      const descriptors = targetModel.capabilities?.optionDescriptors;
+      if (!current.options || current.options.length === 0) {
+        return { instanceId: current.instanceId, model: targetModel.slug };
+      }
+      if (!descriptors) {
+        return {
+          instanceId: current.instanceId,
+          model: targetModel.slug,
+          options: [...current.options],
+        };
+      }
+      const byId = new Map(descriptors.map((descriptor) => [descriptor.id, descriptor]));
+      const compatible = current.options.filter((option) => {
+        const descriptor = byId.get(option.id);
+        if (!descriptor) return false;
+        if (descriptor.type === "boolean") return typeof option.value === "boolean";
+        return (
+          typeof option.value === "string" &&
+          descriptor.options.some((choice) => choice.id === option.value)
+        );
+      });
+      return compatible.length > 0
+        ? { instanceId: current.instanceId, model: targetModel.slug, options: compatible }
+        : { instanceId: current.instanceId, model: targetModel.slug };
+    };
+    const configured = props.serverConfig?.settings?.modelFallbackChains;
+    const chain =
+      configured && Object.hasOwn(configured, current.model)
+        ? (configured[current.model] ?? [])
+        : (DEFAULT_MODEL_FALLBACK_CHAINS[current.model] ?? []);
+    for (const slug of chain) {
+      if (slug === current.model) continue;
+      const found = currentProvider.models.find((model) => model.slug === slug);
+      if (found) {
+        return {
+          selection: buildSelection(found),
+          label: found.name.trim() || found.slug,
+        };
+      }
+    }
+    const alternative = currentProvider.models.find((model) => model.slug !== current.model);
+    if (!alternative) return null;
+    return {
+      selection: buildSelection(alternative),
+      label: alternative.name.trim() || alternative.slug,
+    };
+  })();
+  const lastFailedTurnPrompt = (() => {
+    for (let i = selectedThreadFeed.length - 1; i >= 0; i--) {
+      const entry = selectedThreadFeed[i];
+      if (entry?.type === "message" && entry.message.role === "user") {
+        const trimmed = entry.message.text.trim();
+        if (trimmed.length > 0) return trimmed;
+      }
+    }
+    return null;
+  })();
+  const handleSwitchBackFallbackModel = (fromSelection: ModelSelection) => {
+    if (!props.canOperateThread) return;
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        ...(props.composerDraftKey ? { draftKey: props.composerDraftKey } : {}),
+      },
+      fromSelection,
+    );
+  };
+  const handleSwitchFallbackAndRetry = async () => {
+    if (!props.canOperateThread || !fallbackModelCandidate || diagnosticBusyAction !== null) return;
+    setDiagnosticBusyAction("switch_fallback_model");
+    selectThreadModel(
+      {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        ...(props.composerDraftKey ? { draftKey: props.composerDraftKey } : {}),
+      },
+      fallbackModelCandidate.selection,
+    );
+    const result = await startThreadTurn({
+      environmentId: props.environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: props.selectedThread.id,
+        modelSelection: fallbackModelCandidate.selection,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          role: "user",
+          text: lastFailedTurnPrompt ?? gt("Retry the previous step."),
+          attachments: [],
+        },
+        runtimeMode: props.selectedThread.runtimeMode,
+        interactionMode: props.selectedThread.interactionMode,
+        dispatchMode: "start",
+      },
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
+    }
+  };
+  const handleRetryFailedTurn = async () => {
+    if (!props.canOperateThread || diagnosticBusyAction !== null) return;
+    setDiagnosticBusyAction("retry");
+    if (props.onResumeQueue) {
+      // No `finally`: React Compiler cannot lower it.
+      try {
+        await props.onResumeQueue();
+      } catch (error) {
+        Dialog.alert(
+          gt("Could not retry thread"),
+          error instanceof Error ? error.message : gt("Try again."),
+        );
+      }
+      setDiagnosticBusyAction(null);
+      return;
+    }
+    const result = await startThreadTurn({
+      environmentId: props.environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: props.selectedThread.id,
+        modelSelection: props.selectedThread.modelSelection,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          role: "user",
+          text: lastFailedTurnPrompt ?? gt("Retry the previous step."),
+          attachments: [],
+        },
+        runtimeMode: props.selectedThread.runtimeMode,
+        interactionMode: props.selectedThread.interactionMode,
+        dispatchMode: "start",
+      },
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
+    }
+  };
+  const handleOpenFailurePermissions = () => {
+    if (!props.canOperateThread) return;
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("ThreadSettingsSheet", {
+        environmentId: props.environmentId,
+        threadId: props.selectedThread.id,
+        draftKey: props.composerDraftKey ?? selectedThreadKey,
+      } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
+  const handleOpenFailureTerminalLogs = () => {
+    if (!canOpenTerminalLogs) return;
+    Keyboard.dismiss();
+    navigation.navigate("ThreadTerminal", {
+      environmentId: String(props.environmentId),
+      threadId: String(props.selectedThread.id),
+    });
+  };
   const outlineItems = props.draftMode ? [] : extractConversationOutlineItems(selectedThreadFeed);
   const handleSelectQuickPrompt = (promptContent: string) => {
     const currentDraft =
@@ -1845,6 +2065,50 @@ function ThreadDetailBody(
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
                     />
+                    {props.draftMode ? null : (
+                      <ModelFallbackBanner
+                        runs={quietThreadStructure?.projection?.runs}
+                        turnItems={quietThreadStructure?.projection?.turnItems}
+                        currentModelSelection={props.selectedThread.modelSelection}
+                        providers={props.serverConfig?.providers}
+                        appearance={themeAppearance}
+                        onSwitchBack={handleSwitchBackFallbackModel}
+                      />
+                    )}
+                    {showFailureDiagnosticCard && activeMobileFailure ? (
+                      <Animated.View
+                        className="shrink-0"
+                        entering={FadeInDown.duration(180)}
+                        exiting={FadeOut.duration(120)}
+                      >
+                        <FailureDiagnosticCard
+                          failure={activeMobileFailure}
+                          fallbackModelLabel={fallbackModelCandidate?.label ?? null}
+                          busyAction={diagnosticBusyAction}
+                          onSwitchFallbackModel={
+                            props.canOperateThread && fallbackModelCandidate
+                              ? () => void handleSwitchFallbackAndRetry()
+                              : undefined
+                          }
+                          onRetry={
+                            props.canOperateThread && !props.activeThreadBusy
+                              ? () => void handleRetryFailedTurn()
+                              : undefined
+                          }
+                          onAdjustPermissions={
+                            props.canOperateThread ? handleOpenFailurePermissions : undefined
+                          }
+                          onOpenLogs={
+                            canOpenTerminalLogs ? handleOpenFailureTerminalLogs : undefined
+                          }
+                          onDismiss={
+                            activeMobileFailureKey
+                              ? () => setDismissedFailureKey(activeMobileFailureKey)
+                              : undefined
+                          }
+                        />
+                      </Animated.View>
+                    ) : null}
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}

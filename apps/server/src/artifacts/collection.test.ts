@@ -13,7 +13,9 @@ import {
   artifactParentRoots,
   dedupeCandidates,
   excludedArtifactPath,
+  extractThreadArtifactHints,
   referencedPaths,
+  resolveArtifactCandidatesFromHints,
   resolveArtifactReference,
   type ArtifactRecord,
 } from "./collection.ts";
@@ -431,5 +433,26 @@ describe("path reference creation-time gate", () => {
         dir,
       ).map((candidate) => candidate.source),
     ).toEqual(["path_reference", "path_reference"]);
+  });
+  it("extractThreadArtifactHints retains only lightweight path references without raw payloads", async () => {
+    const hugeBody = "x".repeat(50_000);
+    const expectedPath = NodePath.resolve("/fiction/sub", "report.pdf");
+    const hints = extractThreadArtifactHints(
+      [
+        row({
+          type: "command_execution",
+          input: "cd /fiction/sub && echo done",
+          output: `${hugeBody} Saved report.pdf`,
+        }),
+      ],
+      dir,
+      "/fiction",
+    );
+    expect(JSON.stringify(hints)).not.toContain(hugeBody);
+    const resolved = await resolveArtifactCandidatesFromHints([hints], {
+      homeDir: "/fiction",
+      isFile: async (path) => path === expectedPath,
+    });
+    expect(resolved.map((item) => item.path)).toEqual([expectedPath]);
   });
 });

@@ -6841,6 +6841,7 @@ describe("AcpAdapterV2", () => {
             ],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+              { name: "NODE_OPTIONS", value: "--max-old-space-size=64" },
               { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
               { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
             ],

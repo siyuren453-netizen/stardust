@@ -1,8 +1,15 @@
 import { isProviderCommand } from "./runOutput.ts";
 import {
   attemptedFallbackInstanceIds,
+  attemptedFallbackTargets,
   codexQuotaPoolMembers,
   codexQuotaPoolStartCandidates,
+  fallbackTargetKey,
+  formatProviderFallbackNoticeMessage,
+  isModelFallbackTriggerFailure,
+  modelFallbackCandidates,
+  modelFallbackModelSelection,
+  planFallbackCandidates,
   providerFallbackCandidates,
   providerFallbackModelSelection,
   rankCodexFallbackCandidates,
@@ -64,6 +71,7 @@ import {
   type OrchestrationV2DelegatedCompletionDelivery,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -2665,6 +2673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: OrchestrationV2ThreadProjection,
     source: OrchestrationV2Run,
     message: OrchestrationV2ConversationMessage,
+    includeCodexQuotaPool = true,
   ) {
     const manualCandidates =
       message.notification === undefined && message.idleCompaction === undefined
@@ -2681,6 +2690,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sourceInstanceId: source.providerInstanceId,
       candidates: manualCandidates.filter((id) => !context.blockedInstanceIds.has(id)),
     });
+    if (!includeCodexQuotaPool) {
+      return manual;
+    }
     const { attempted, root } = attemptedFallbackInstanceIds(source, projection.runs);
     const automatic =
       root === null
@@ -2694,11 +2706,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return [...new Set([...manual, ...automatic])];
   });
 
+  const fallbackPlanForRun = Effect.fn("Orchestrator.fallbackPlanForRun")(function* (
+    settings: ServerSettingsValue,
+    projection: OrchestrationV2ThreadProjection,
+    source: OrchestrationV2Run,
+    message: OrchestrationV2ConversationMessage,
+    failure: OrchestrationV2ProviderFailure | null,
+  ) {
+    if (!isModelFallbackTriggerFailure(failure)) return [];
+    const allowManualFallback =
+      settings.providerFallbackEnabled &&
+      message.notification === undefined &&
+      message.idleCompaction === undefined;
+    const isUsageLimit = failure?.class === "usage_limit";
+    if (!isUsageLimit && !allowManualFallback) return [];
+    const sourceModels =
+      allowManualFallback && providerAdapters.getMetadata !== undefined
+        ? (yield* providerAdapters
+            .getMetadata(source.providerInstanceId)
+            .pipe(Effect.orElseSucceed(() => undefined)))?.models
+        : undefined;
+    const modelCandidates = allowManualFallback
+      ? modelFallbackCandidates(settings, source, projection.runs, sourceModels)
+      : [];
+    const providerCandidates =
+      isUsageLimit || allowManualFallback
+        ? yield* fallbackCandidatesForRun(settings, projection, source, message, isUsageLimit)
+        : [];
+    return planFallbackCandidates({
+      failure,
+      source,
+      runs: projection.runs,
+      modelCandidates,
+      providerCandidates,
+    });
+  });
+
   const providerFallbackNotice = (
     run: OrchestrationV2Run,
     from: ProviderInstanceId,
     settings: ServerSettingsValue,
     now: DateTime.Utc,
+    fromModel?: string,
   ) => {
     const label = (id: ProviderInstanceId) => settings.providerInstances[id]?.displayName ?? id;
     return {
@@ -2724,10 +2773,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
         type: "system_notice",
-        message:
-          run.providerFallbackOfRunId === undefined
-            ? `已从 ${label(from)} 自动切换到 ${label(run.providerInstanceId)}`
-            : `${label(from)} 额度已用完或触发限流，已自动切到 ${label(run.providerInstanceId)}`,
+        message: formatProviderFallbackNoticeMessage({
+          fromInstanceId: from,
+          toInstanceId: run.providerInstanceId,
+          fromLabel: label(from),
+          toLabel: label(run.providerInstanceId),
+          fromModel,
+          toModel: run.modelSelection.model,
+          isFailureFallback: run.providerFallbackOfRunId !== undefined,
+        }),
       },
     } satisfies Omit<Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>, "id">;
   };
@@ -7660,12 +7714,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (message) => message.id === source?.userMessageId,
       );
       const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const sourceFailure =
+        source === undefined ? null : latestRootProviderFailure(source, projection.turnItems);
+      const fallbackPlan =
+        source === undefined || sourceMessage === undefined
+          ? []
+          : yield* fallbackPlanForRun(
+              settings,
+              projection,
+              source,
+              sourceMessage,
+              sourceFailure,
+            ).pipe(mapDispatchError(command));
+      const attemptedTargets =
+        source === undefined
+          ? null
+          : attemptedFallbackTargets(source, projection.runs).attemptedTargets;
+      const selection = command.modelSelection;
+      const selectionEligible =
+        selection !== undefined &&
+        attemptedTargets !== null &&
+        !attemptedTargets.has(fallbackTargetKey(selection.instanceId, selection.model)) &&
+        fallbackPlan.some((entry) =>
+          entry.kind === "model"
+            ? entry.instanceId === selection.instanceId && entry.model === selection.model
+            : entry.instanceId === selection.instanceId,
+        );
       if (
         source === undefined ||
         sourceMessage === undefined ||
         source.status !== "failed" ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
-        latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+        !isModelFallbackTriggerFailure(sourceFailure) ||
         !fallbackMatchesThreadSelection(projection.thread, source) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -7673,15 +7753,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         projection.runs.some(isActiveRun) ||
         command.dispatchMode.type !== "start_immediately" ||
-        command.modelSelection === undefined ||
+        selection === undefined ||
         !resolveProjectProviderInstanceEnabled(
           settings,
           projection.thread.projectId,
-          command.modelSelection.instanceId,
+          selection.instanceId,
         ) ||
-        !(yield* fallbackCandidatesForRun(settings, projection, source, sourceMessage).pipe(
-          mapDispatchError(command),
-        )).includes(command.modelSelection.instanceId) ||
+        !selectionEligible ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       )
         return yield* new OrchestratorDispatchError({
@@ -8988,12 +9066,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(codexQuotaPoolFromInstanceId === undefined ? {} : { codexQuotaPoolFromInstanceId }),
     };
     const switchFrom = fallbackSource?.providerInstanceId ?? codexQuotaPoolFromInstanceId;
+    const switchFromModel = fallbackSource?.modelSelection.model;
     const recordProviderFallbackNotice = Effect.fn("Orchestrator.recordProviderFallbackNotice")(
       function* (run: OrchestrationV2Run, now: DateTime.Utc) {
         if (switchFrom === undefined) return;
+        if (
+          switchFrom === run.providerInstanceId &&
+          (switchFromModel === undefined || switchFromModel === run.modelSelection.model)
+        ) {
+          return;
+        }
         const settings =
           quotaPoolSettings ?? (yield* serverSettings.getSettings.pipe(mapDispatchError(command)));
-        yield* emit(events, command)(providerFallbackNotice(run, switchFrom, settings, now));
+        yield* emit(
+          events,
+          command,
+        )(providerFallbackNotice(run, switchFrom, settings, now, switchFromModel));
       },
     );
     // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
@@ -17524,10 +17612,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const projection = yield* readCommandProjection(threadId);
     if (projection.runs.some((run) => run.providerFallbackOfRunId === sourceRunId)) return true;
     const source = projection.runs.find((run) => run.id === sourceRunId);
+    const sourceFailure =
+      source === undefined ? null : latestRootProviderFailure(source, projection.turnItems);
     if (
       source?.status !== "failed" ||
       latestExecutedRun(projection.runs)?.id !== source.id ||
-      latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+      !isModelFallbackTriggerFailure(sourceFailure) ||
       !fallbackMatchesThreadSelection(projection.thread, source) ||
       projection.thread.archivedAt !== null ||
       projection.thread.deletedAt !== null ||
@@ -17538,28 +17628,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const message = projection.messages.find((message) => message.id === source.userMessageId);
     if (message === undefined) return false;
-    const rankedCandidates = yield* fallbackCandidatesForRun(settings, projection, source, message);
-    if (rankedCandidates.length === 0) return false;
+    const fallbackPlan = yield* fallbackPlanForRun(
+      settings,
+      projection,
+      source,
+      message,
+      sourceFailure,
+    );
+    if (fallbackPlan.length === 0) return false;
+    const { attemptedTargets } = attemptedFallbackTargets(source, projection.runs);
     const sourceAdapter = yield* providerAdapters.get(source.providerInstanceId);
-    for (const instanceId of rankedCandidates) {
-      if (!resolveProjectProviderInstanceEnabled(settings, projection.thread.projectId, instanceId))
+    for (const target of fallbackPlan) {
+      if (
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          projection.thread.projectId,
+          target.instanceId,
+        )
+      )
         continue;
       const metadata =
         providerAdapters.getMetadata === undefined
           ? undefined
           : yield* providerAdapters
-              .getMetadata(instanceId)
+              .getMetadata(target.instanceId)
               .pipe(Effect.orElseSucceed(() => undefined));
       if (metadata?.enabled === false) continue;
-      const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
+      const adapter =
+        target.instanceId === source.providerInstanceId
+          ? Option.some(sourceAdapter)
+          : yield* providerAdapters.get(target.instanceId).pipe(Effect.option);
       if (Option.isNone(adapter)) continue;
-      const modelSelection = providerFallbackModelSelection(
-        instanceId,
-        source.modelSelection,
-        sourceAdapter.driver === adapter.value.driver,
-        metadata?.models,
-      );
+      const modelSelection =
+        target.kind === "model"
+          ? modelFallbackModelSelection(
+              target.instanceId,
+              source.modelSelection,
+              target.model,
+              metadata?.models,
+            )
+          : providerFallbackModelSelection(
+              target.instanceId,
+              source.modelSelection,
+              sourceAdapter.driver === adapter.value.driver,
+              metadata?.models,
+            );
       if (modelSelection === null) continue;
+      if (
+        attemptedTargets.has(fallbackTargetKey(modelSelection.instanceId, modelSelection.model))
+      ) {
+        continue;
+      }
       const result = yield* dispatchWithReceiptEffect({
         type: "message.dispatch",
         commandId: CommandId.make(`command:provider-fallback:${source.id}`),

@@ -78,6 +78,11 @@ export const make = Effect.gen(function* () {
     const linux =
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
+    DesktopEarlyElectronStartup.applyDesktopMemoryCommandLineSwitches({
+      platform,
+      commandLine: Electron.app.commandLine,
+    });
+
     if (linux !== null) {
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,

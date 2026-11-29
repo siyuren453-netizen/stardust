@@ -32,6 +32,7 @@ import {
   startRelativeTime,
 } from "./stardustStartModel";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+const MAX_RECENT_SKILL_THREADS = 3;
 const recentMessages = Atom.family((key: string) =>
   Atom.make((get) => {
     const refs = JSON.parse(key) as ScopedThreadRef[];
@@ -41,7 +42,7 @@ const recentMessages = Atom.family((key: string) =>
           ?.projection.messages.filter((m) => m.role === "user")
           .map((m) => ({ role: m.role, text: m.text })) ?? [],
     );
-  }),
+  }).pipe(Atom.setIdleTTL(0)),
 );
 function ResumeTile({
   thread,
@@ -152,7 +153,7 @@ export function StardustStart({
       ),
   );
   const projectThreads = recentProjectThreads(threads, project);
-  const recent = projectThreads.slice(0, 12);
+  const recent = projectThreads.slice(0, MAX_RECENT_SKILL_THREADS);
   const candidates = projectThreads
     .flatMap((thread) => {
       const status = startThreadStatus(thread, boards, requests, threads);

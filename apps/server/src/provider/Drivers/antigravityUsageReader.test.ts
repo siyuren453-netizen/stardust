@@ -13,7 +13,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
-import { makeAntigravityUsageCache, readAntigravityUsage } from "./antigravityUsageReader.ts";
+import {
+  makeAntigravityUsageCache,
+  readAntigravityUsage,
+  setBoundedAntigravityUsageCacheEntry,
+} from "./antigravityUsageReader.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
   const context = yield* Layer.build(NodeSqliteClient.layer({ filename }));
@@ -745,4 +749,14 @@ describe("readAntigravityUsage", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("evicts the least recently used entries from the Antigravity usage cache when bounded", () => {
+    const cache = makeAntigravityUsageCache();
+    const empty = { fingerprint: "fp", data: null };
+    setBoundedAntigravityUsageCacheEntry(cache, "a.db", empty, 2);
+    setBoundedAntigravityUsageCacheEntry(cache, "b.db", empty, 2);
+    setBoundedAntigravityUsageCacheEntry(cache, "a.db", empty, 2);
+    setBoundedAntigravityUsageCacheEntry(cache, "c.db", empty, 2);
+    assert.deepStrictEqual([...cache.keys()], ["a.db", "c.db"]);
+  });
 });

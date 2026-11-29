@@ -241,7 +241,9 @@ describe("DesktopBackendConfiguration", () => {
         const second = yield* configuration.resolvePrimary;
 
         assert.equal(first.executablePath, process.execPath);
-        assert.deepEqual(first.args.slice(0, 3), [
+        assert.deepEqual(first.args.slice(0, 5), [
+          `--max-old-space-size=${DesktopBackendConfiguration.PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB}`,
+          `--max-semi-space-size=${DesktopBackendConfiguration.PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB}`,
           "--require",
           environment.compileCachePath,
           environment.backendEntryPath,
@@ -1107,7 +1109,9 @@ describe("DesktopBackendConfiguration", () => {
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslServerTree.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
-          Layer.provideMerge(layerEnvironment("/tmp/t3-primary-label-changes", { platform: "win32" })),
+          Layer.provideMerge(
+            layerEnvironment("/tmp/t3-primary-label-changes", { platform: "win32" }),
+          ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
@@ -1184,4 +1188,38 @@ describe("DesktopBackendConfiguration", () => {
       );
     },
   );
+
+  it("resolvePrimaryBackendNodeArgs bounds server V8 heap unless overridden by NODE_OPTIONS", () => {
+    assert.deepEqual(
+      DesktopBackendConfiguration.resolvePrimaryBackendNodeArgs({
+        isPackaged: true,
+        compileCachePath: "/app/compileCache.cjs",
+        backendEntryPath: "/app/bin.mjs",
+      }),
+      [
+        `--max-old-space-size=${DesktopBackendConfiguration.PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB}`,
+        `--max-semi-space-size=${DesktopBackendConfiguration.PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB}`,
+        "--require",
+        "/app/compileCache.cjs",
+        "/app/bin.mjs",
+        "--bootstrap-fd",
+        "3",
+      ],
+    );
+
+    assert.deepEqual(
+      DesktopBackendConfiguration.resolvePrimaryBackendNodeArgs({
+        isPackaged: false,
+        compileCachePath: "/app/compileCache.cjs",
+        backendEntryPath: "/app/bin.mjs",
+        nodeOptions: "--max-old-space-size=1024 --trace-warnings",
+      }),
+      [
+        `--max-semi-space-size=${DesktopBackendConfiguration.PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB}`,
+        "/app/bin.mjs",
+        "--bootstrap-fd",
+        "3",
+      ],
+    );
+  });
 });

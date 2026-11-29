@@ -610,6 +610,7 @@ export class GhosttyTerminalSurface {
   private scrollbarPointerOffset = 0;
   private disposed = false;
   private resizeNotifyTimer: number | null = null;
+  private hiddenCanvasReleaseTimer: number | null = null;
   private originY = CONTENT_PADDING;
   private mountHeight = 0;
   private selectionEnd: { x: number; y: number } | null = null;
@@ -806,12 +807,25 @@ export class GhosttyTerminalSurface {
     this.cursorOn = true;
     this.forceFullRender = true;
     this.scrollbarDirty = true;
+    if (this.hiddenCanvasReleaseTimer !== null) {
+      window.clearTimeout(this.hiddenCanvasReleaseTimer);
+      this.hiddenCanvasReleaseTimer = null;
+    }
     if (!visible) {
       this.linkActivationRequestId += 1;
       this.clearHoveredLink();
       this.linkRowStability = [];
       this.cancelRender();
       this.setSelectionAutoscroll(0);
+      // Release the offscreen bitmap backing store when a terminal stays hidden; fit() reallocates on show.
+      this.hiddenCanvasReleaseTimer = window.setTimeout(() => {
+        this.hiddenCanvasReleaseTimer = null;
+        if (this.disposed || this.visible) return;
+        this.canvas.width = 0;
+        this.canvas.height = 0;
+        this.canvasConfigured = false;
+        this.pendingCanvasConfiguration = null;
+      }, 10_000);
       return;
     }
     this.fit();
@@ -1130,6 +1144,10 @@ export class GhosttyTerminalSurface {
       this.resizeNotifyTimer = null;
       this.options.onResize(this.measuredCols, this.measuredRows);
     }
+    if (this.hiddenCanvasReleaseTimer !== null) {
+      window.clearTimeout(this.hiddenCanvasReleaseTimer);
+      this.hiddenCanvasReleaseTimer = null;
+    }
     this.cancelRender();
     if (this.compositionSuppressionTimer !== null) {
       window.clearTimeout(this.compositionSuppressionTimer);
@@ -1204,7 +1222,7 @@ export class GhosttyTerminalSurface {
         document.execCommand("copy");
       } else {
         // Clear after plain non-mac Ctrl+C so the next press sends SIGINT.
-        this.clearSelectionAfterCopy = !event.shiftKey && !isMacPlatform(navigator.platform);
+        this.clearSelectionAfterCopy = !event.shiftKey && !mac;
         const clipboard = navigator.clipboard;
         if (typeof clipboard?.writeText === "function") {
           // Defer fallback writes until native copy can claim the token; browsers may omit copy events.

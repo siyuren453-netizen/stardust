@@ -13,6 +13,8 @@ vi.mock("../../scripts/lib/public-config.ts", () => ({
     APP_VARIANT: process.env.APP_VARIANT,
     T3CODE_IOS_PERSONAL_TEAM: process.env.T3CODE_IOS_PERSONAL_TEAM,
     T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: process.env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID,
+    T3CODE_ANDROID_CUSTOM_PACKAGE_ID: process.env.T3CODE_ANDROID_CUSTOM_PACKAGE_ID,
+    T3CODE_ANDROID_PACKAGE_ID: process.env.T3CODE_ANDROID_PACKAGE_ID,
   }),
 }));
 
@@ -24,11 +26,15 @@ async function loadConfig(env: {
   readonly APP_VARIANT?: string | undefined;
   readonly T3CODE_IOS_PERSONAL_TEAM?: string | undefined;
   readonly T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?: string | undefined;
+  readonly T3CODE_ANDROID_CUSTOM_PACKAGE_ID?: string | undefined;
+  readonly T3CODE_ANDROID_PACKAGE_ID?: string | undefined;
 }): Promise<ExpoConfig> {
   vi.resetModules();
   vi.stubEnv("APP_VARIANT", env.APP_VARIANT);
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", env.T3CODE_IOS_PERSONAL_TEAM);
   vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID);
+  vi.stubEnv("T3CODE_ANDROID_CUSTOM_PACKAGE_ID", env.T3CODE_ANDROID_CUSTOM_PACKAGE_ID);
+  vi.stubEnv("T3CODE_ANDROID_PACKAGE_ID", env.T3CODE_ANDROID_PACKAGE_ID);
   return (await import("./app.config.ts")).default;
 }
 
@@ -81,13 +87,22 @@ it.each([
       expect(typeof config.ios?.icon).toBe("string");
       expect(config.icon).toMatch(/\.png$/);
       expect(config.ios?.icon).toBe(config.icon);
+      expect(config.android?.icon).toBe(config.icon);
+      expect(config.android?.adaptiveIcon?.foregroundImage).toBe(config.icon);
+      expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();
       expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
       const splash = findPluginEntry(config.plugins, "expo-splash-screen");
       const splashOptions = Array.isArray(splash)
-        ? (splash[1] as { image?: string; dark?: { image?: string } })
+        ? (splash[1] as {
+            image?: string;
+            dark?: { image?: string };
+            android?: { image?: string; dark?: { image?: string } };
+          })
         : undefined;
       expect(splashOptions?.image).toBe(config.icon);
       expect(splashOptions?.dark?.image).toBe(config.icon);
+      expect(splashOptions?.android?.image).toBe(config.icon);
+      expect(splashOptions?.android?.dark?.image).toBe(config.icon);
     }
   },
 );
@@ -174,4 +189,126 @@ it("strips paid iOS entitlements via withoutIosPersonalTeamCapabilities", async 
   expect(result.modResults).toEqual({
     "keychain-access-groups": ["$(AppIdentifierPrefix)com.siyu.glimmer"],
   });
+});
+
+it.each(["", "   ", "glimmer", "com.siyu.my-app", "123.siyu.glimmer"])(
+  "rejects invalid T3CODE_ANDROID_CUSTOM_PACKAGE_ID=%j",
+  async (packageId) => {
+    await expect(
+      loadConfig({
+        APP_VARIANT: "production",
+        T3CODE_ANDROID_CUSTOM_PACKAGE_ID: packageId,
+      }),
+    ).rejects.toThrow(
+      "T3CODE_ANDROID_CUSTOM_PACKAGE_ID must be a valid reverse-DNS Android package name such as com.siyu.glimmer.",
+    );
+  },
+);
+
+it.each(["production", "development"] as const)(
+  "configures Glimmer Android branding and custom package ID for APP_VARIANT=%s",
+  async (variant) => {
+    const config = (await loadConfig({
+      APP_VARIANT: variant,
+      T3CODE_ANDROID_CUSTOM_PACKAGE_ID: "com.siyu.glimmer",
+    })) as ExpoConfig & {
+      mods?: {
+        android?: {
+          strings?: (config: {
+            modRequest: { nextMod: (value: unknown) => unknown };
+            modResults: {
+              resources: {
+                string?: Array<{ $: Record<string, string>; _: string }>;
+              };
+            };
+          }) => Promise<{
+            modResults: {
+              resources: {
+                string?: Array<{ $: Record<string, string>; _: string }>;
+              };
+            };
+          }>;
+        };
+      };
+    };
+
+    expect(config.name).toBe("Glimmer");
+    expect(config.scheme).toBe("glimmer");
+    expect(config.android?.package).toBe("com.siyu.glimmer");
+    expect(config.extra?.androidCustomPackageBuild).toBe(true);
+    expect(typeof config.icon).toBe("string");
+    expect(config.icon).toMatch(/\.png$/);
+    expect(config.android?.icon).toBe(config.icon);
+    expect(config.android?.adaptiveIcon?.foregroundImage).toBe(config.icon);
+    expect(config.android?.adaptiveIcon?.backgroundColor).toBe("#1a1734");
+    expect(config.android?.adaptiveIcon?.backgroundImage).toBeUndefined();
+    expect(config.android?.adaptiveIcon?.monochromeImage).toBeUndefined();
+    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, config.icon!))).toBe(true);
+
+    const splash = findPluginEntry(config.plugins, "expo-splash-screen");
+    const splashOptions = Array.isArray(splash)
+      ? (splash[1] as {
+          image?: string;
+          dark?: { image?: string };
+          android?: { image?: string; dark?: { image?: string } };
+        })
+      : undefined;
+    expect(splashOptions?.image).toBe(config.icon);
+    expect(splashOptions?.dark?.image).toBe(config.icon);
+    expect(splashOptions?.android?.image).toBe(config.icon);
+    expect(splashOptions?.android?.dark?.image).toBe(config.icon);
+
+    const quickActions = findPluginEntry(config.plugins, "expo-quick-actions");
+    const shortcutIcon = Array.isArray(quickActions)
+      ? (
+          quickActions[1] as {
+            androidIcons?: {
+              shortcut_icon?: {
+                foregroundImage?: string;
+                backgroundColor?: string;
+                backgroundImage?: string;
+              };
+            };
+          }
+        ).androidIcons?.shortcut_icon
+      : undefined;
+    expect(shortcutIcon?.foregroundImage).toBe(config.icon);
+    expect(shortcutIcon?.backgroundColor).toBe("#1a1734");
+    expect(shortcutIcon?.backgroundImage).toBeUndefined();
+
+    // Android custom package builds keep widgets and sharing enabled.
+    expect(findPluginEntry(config.plugins, "expo-widgets")).toBeDefined();
+    expect(findPluginEntry(config.plugins, "expo-sharing")).toBeDefined();
+
+    const stringsMod = config.mods?.android?.strings;
+    expect(typeof stringsMod).toBe("function");
+    const stringsResult = await stringsMod!({
+      modRequest: { nextMod: (value) => value },
+      modResults: {
+        resources: {
+          string: [{ $: { name: "app_name" }, _: "Glimmer" }],
+        },
+      },
+    });
+    expect(stringsResult.modResults.resources.string).toContainEqual({
+      $: { name: "app_name", translatable: "false" },
+      _: "微光",
+    });
+  },
+);
+
+it("supports T3CODE_ANDROID_PACKAGE_ID as a fallback and prioritizes T3CODE_ANDROID_CUSTOM_PACKAGE_ID", async () => {
+  const fallbackConfig = await loadConfig({
+    APP_VARIANT: "production",
+    T3CODE_ANDROID_PACKAGE_ID: "com.siyu.glimmer.alt",
+  });
+  expect(fallbackConfig.android?.package).toBe("com.siyu.glimmer.alt");
+  expect(fallbackConfig.extra?.androidCustomPackageBuild).toBe(true);
+
+  const overrideConfig = await loadConfig({
+    APP_VARIANT: "production",
+    T3CODE_ANDROID_PACKAGE_ID: "com.siyu.glimmer.alt",
+    T3CODE_ANDROID_CUSTOM_PACKAGE_ID: "com.siyu.glimmer",
+  });
+  expect(overrideConfig.android?.package).toBe("com.siyu.glimmer");
 });

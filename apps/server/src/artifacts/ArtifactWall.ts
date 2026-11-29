@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { WallArtifact, WallArtifactVerification } from "@t3tools/contracts";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Option from "effect/Option";
 import * as Context from "effect/Context";
@@ -18,10 +19,12 @@ import { openMediaFile, readMediaFileHeader } from "../assets/MediaFile.ts";
 import {
   artifactKind,
   artifactReferenceIsFresh,
-  resolveArtifactCandidates,
   dedupeCandidates,
   excludedArtifactPath,
+  extractThreadArtifactHints,
+  resolveArtifactCandidatesFromHints,
   type ArtifactRecord,
+  type ExtractedThreadArtifactHints,
 } from "./collection.ts";
 import {
   artifactRevision,
@@ -86,14 +89,17 @@ export class ArtifactWall extends Context.Service<
     >;
   }
 >()("t3/artifacts/ArtifactWall") {}
+const MAX_THREAD_ARTIFACT_HINTS_CACHE = 256;
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const config = yield* ServerConfig.ServerConfig;
   const allowed = new Map<string, AllowedFile>();
   const keys = new Map<string, string>();
-  const threadRecordCache = new Map<
+  // Cache only lightweight extracted path references per thread, never raw message/tool payloads.
+  const threadHintsCache = new Map<
     string,
-    { readonly fingerprint: string; readonly records: readonly ArtifactRecord[] }
+    { readonly fingerprint: string; readonly hints: ExtractedThreadArtifactHints }
   >();
   const extraRoots = (yield* Config.String("T3CODE_ARTIFACT_EXCLUDE_DIRS").pipe(
     Config.withDefault(""),
@@ -105,71 +111,82 @@ const make = Effect.gen(function* () {
     threadId: string,
     scope: "thread" | "project",
   ) {
-    const threads = yield* sql<{ thread_id: string; cwd: string; created_at: string }>`
-      SELECT t.thread_id, t.created_at, COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
-      FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
-      WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND
-        ((${scope}='thread' AND t.thread_id=${threadId}) OR
-         (${scope}='project' AND t.archived_at IS NULL AND t.project_id=(
-           SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL)))`;
-    const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-    const records: ArtifactRecord[] = [];
-    // Read only the requested real project; skip re-parsing threads whose message/turn-item counts and rowids did not change.
-    for (const thread of threads) {
-      const [msgSummary, itemSummary] = yield* Effect.all([
-        sql<{ cnt: number; max_row: number | null }>`
-          SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_messages
-          WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')`,
-        sql<{ cnt: number; max_row: number | null }>`
-          SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_turn_items
-          WHERE thread_id=${thread.thread_id}
-          AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')`,
-      ]);
-      const msgCount = Number(msgSummary[0]?.cnt ?? 0);
-      const itemCount = Number(itemSummary[0]?.cnt ?? 0);
-      if (msgCount === 0 && itemCount === 0) {
-        threadRecordCache.delete(thread.thread_id);
-        continue;
-      }
-      const fingerprint = `${thread.cwd ?? ""}|${msgCount}:${msgSummary[0]?.max_row ?? 0}|${itemCount}:${itemSummary[0]?.max_row ?? 0}`;
-      const cached = threadRecordCache.get(thread.thread_id);
-      if (cached !== undefined && cached.fingerprint === fingerprint) {
-        for (const rec of cached.records) records.push(rec);
-        continue;
-      }
-      const rows = yield* sql<{ payload_json: string; created_at: string }>`
-        SELECT payload_json, created_at FROM orchestration_v2_projection_messages
-          WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')
-        UNION ALL SELECT payload_json, COALESCE(json_extract(payload_json,'$.startedAt'), updated_at) AS created_at
-          FROM orchestration_v2_projection_turn_items WHERE thread_id=${thread.thread_id}
-          AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')`;
-      const threadRecords: ArtifactRecord[] = [];
-      for (const row of rows) {
-        const payload = decodePayload(row.payload_json);
-        if (
-          Option.isSome(payload) &&
-          typeof payload.value === "object" &&
-          payload.value !== null &&
-          !Array.isArray(payload.value)
-        )
-          threadRecords.push({
-            threadId: thread.thread_id,
-            cwd: thread.cwd ?? "",
-            createdAt: row.created_at,
-            payload: payload.value as Record<string, unknown>,
-          });
-      }
-      if (threadRecordCache.size >= 1500) {
-        const oldestKey = threadRecordCache.keys().next().value;
-        if (oldestKey !== undefined) threadRecordCache.delete(oldestKey);
-      }
-      threadRecordCache.set(thread.thread_id, { fingerprint, records: threadRecords });
-      for (const rec of threadRecords) records.push(rec);
-    }
+    const homeDir = NodeOS.homedir();
+    const { threads, hintsList } = yield* NodeSqliteClient.readOnly(
+      Effect.gen(function* () {
+        const threads = yield* sql<{ thread_id: string; cwd: string; created_at: string }>`
+          SELECT t.thread_id, t.created_at, COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
+          FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
+          WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND
+            ((${scope}='thread' AND t.thread_id=${threadId}) OR
+             (${scope}='project' AND t.archived_at IS NULL AND t.project_id=(
+               SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL)))`;
+        const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+        const hintsList: ExtractedThreadArtifactHints[] = [];
+        // Read only the requested real project; skip re-parsing threads whose message/turn-item counts and rowids did not change.
+        for (const thread of threads) {
+          const [msgSummary, itemSummary] = yield* Effect.all([
+            sql<{ cnt: number; max_row: number | null }>`
+              SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_messages
+              WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')`,
+            sql<{ cnt: number; max_row: number | null }>`
+              SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_turn_items
+              WHERE thread_id=${thread.thread_id}
+              AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')`,
+          ]);
+          const msgCount = Number(msgSummary[0]?.cnt ?? 0);
+          const itemCount = Number(itemSummary[0]?.cnt ?? 0);
+          if (msgCount === 0 && itemCount === 0) {
+            threadHintsCache.delete(thread.thread_id);
+            continue;
+          }
+          const fingerprint = `${thread.cwd ?? ""}|${msgCount}:${msgSummary[0]?.max_row ?? 0}|${itemCount}:${itemSummary[0]?.max_row ?? 0}`;
+          const cached = threadHintsCache.get(thread.thread_id);
+          if (cached !== undefined && cached.fingerprint === fingerprint) {
+            threadHintsCache.delete(thread.thread_id);
+            threadHintsCache.set(thread.thread_id, cached);
+            hintsList.push(cached.hints);
+            continue;
+          }
+          const rows = yield* sql<{ payload_json: string; created_at: string }>`
+            SELECT payload_json, created_at FROM orchestration_v2_projection_messages
+              WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')
+            UNION ALL SELECT payload_json, COALESCE(json_extract(payload_json,'$.startedAt'), updated_at) AS created_at
+              FROM orchestration_v2_projection_turn_items WHERE thread_id=${thread.thread_id}
+              AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')`;
+          const threadRecords: ArtifactRecord[] = [];
+          for (const row of rows) {
+            const payload = decodePayload(row.payload_json);
+            if (
+              Option.isSome(payload) &&
+              typeof payload.value === "object" &&
+              payload.value !== null &&
+              !Array.isArray(payload.value)
+            )
+              threadRecords.push({
+                threadId: thread.thread_id,
+                cwd: thread.cwd ?? "",
+                createdAt: row.created_at,
+                payload: payload.value as Record<string, unknown>,
+              });
+          }
+          const hints = extractThreadArtifactHints(threadRecords, config.attachmentsDir, homeDir);
+          threadHintsCache.delete(thread.thread_id);
+          while (threadHintsCache.size >= MAX_THREAD_ARTIFACT_HINTS_CACHE) {
+            const oldestKey = threadHintsCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            threadHintsCache.delete(oldestKey);
+          }
+          threadHintsCache.set(thread.thread_id, { fingerprint, hints });
+          hintsList.push(hints);
+        }
+        return { threads, hintsList };
+      }),
+    );
     const candidates = yield* Effect.tryPromise({
       try: () =>
-        resolveArtifactCandidates(records, config.attachmentsDir, {
-          homeDir: NodeOS.homedir(),
+        resolveArtifactCandidatesFromHints(hintsList, {
+          homeDir,
           isFile: async (path) => {
             if (excludedArtifactPath(path, extraRoots)) return false;
             try {

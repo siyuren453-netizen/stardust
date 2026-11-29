@@ -7,6 +7,8 @@ import * as Electron from "electron";
 import type { ActiveWindow } from "./ActiveWindow.ts";
 
 const CAPTURE_TIMEOUT_MS = 15_000;
+const STANDBY_IDLE_COOL_MS = 60_000;
+const SNAPSHOT_HELPER_EXEC_ARGV = ["--max-old-space-size=64"];
 
 export type RegionSnapShotRequest = { readonly region: Electron.Rectangle };
 export type RegionSnapShotResult =
@@ -33,7 +35,7 @@ export type RegionSnapShotChild = {
 function forkRegionSnapShotChild(workerPath: string): RegionSnapShotChild {
   const child = NodeChildProcess.fork(workerPath, [], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-    execArgv: [],
+    execArgv: SNAPSHOT_HELPER_EXEC_ARGV,
     stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   return {
@@ -134,17 +136,37 @@ export type RegionSnapShotPool = {
 export function makeRegionSnapShotPool(
   workerPath: string,
   start: (workerPath: string) => RegionSnapShotProcess = startRegionSnapShotProcess,
+  idleCoolMs = STANDBY_IDLE_COOL_MS,
 ): RegionSnapShotPool {
   let standby: RegionSnapShotProcess | undefined;
   let inFlight: RegionSnapShotProcess | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+  const cool = () => {
+    clearIdleTimer();
+    standby?.close();
+    standby = undefined;
+  };
+  const scheduleIdleCool = () => {
+    clearIdleTimer();
+    if (idleCoolMs <= 0) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (inFlight?.alive) return;
+      cool();
+    }, idleCoolMs);
+    idleTimer.unref?.();
+  };
   const warm = () => {
     if (closed || standby?.alive) return;
     standby = start(workerPath);
-  };
-  const cool = () => {
-    standby?.close();
-    standby = undefined;
+    scheduleIdleCool();
   };
   return {
     warm,
@@ -154,6 +176,7 @@ export function makeRegionSnapShotPool(
       if (inFlight?.alive) {
         throw new Error("Windows window capture is still in progress. Try again.");
       }
+      clearIdleTimer();
       const current = standby?.alive ? standby : start(workerPath);
       standby = undefined;
       inFlight = current;

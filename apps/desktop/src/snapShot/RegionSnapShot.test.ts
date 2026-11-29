@@ -131,3 +131,28 @@ it("closes the standby and the in-flight child", async () => {
   await expect(pool.capture(region)).rejects.toThrow(/unavailable/);
   assert.lengthOf(processes, 2);
 });
+
+it("cools an idle standby helper after the idle timeout", () => {
+  vi.useFakeTimers();
+  try {
+    const processes: Array<ReturnType<typeof fakeProcess>> = [];
+    const pool = makeRegionSnapShotPool(
+      "worker.cjs",
+      () => {
+        const proc = fakeProcess();
+        processes.push(proc);
+        return proc.process;
+      },
+      1_000,
+    );
+    pool.warm();
+    assert.lengthOf(processes, 1);
+    assert.lengthOf(processes[0]!.close.mock.calls, 0);
+
+    vi.advanceTimersByTime(1_000);
+    assert.lengthOf(processes[0]!.close.mock.calls, 1);
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});

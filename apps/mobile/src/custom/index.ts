@@ -280,3 +280,37 @@ export {
   type BuildPanoramicBoardInput,
   type PanoramicBoardResult,
 } from "./panoramicBoard";
+
+// 7. 手机端模型自动切换提示横幅与可操作失败诊断卡片
+export {
+  ModelFallbackBanner,
+  extractLatestModelFallbackNotice,
+  formatMobileModelFallbackCopy,
+  isModelFallbackBannerActive,
+  parseModelFallbackNoticeMessage,
+  resolveMobileModelDisplayName,
+  type ExtractLatestModelFallbackInput,
+  type ModelFallbackBannerProps,
+  type ModelFallbackMessageLike,
+  type ModelFallbackNotice,
+  type ModelFallbackReason,
+  type ModelFallbackRunLike,
+  type ModelFallbackTurnItemLike,
+  type ParsedModelFallbackNoticeMessage,
+} from "./ModelFallbackBanner";
+
+export {
+  FailureDiagnosticCard,
+  extractMobileThreadFailure,
+  resolveMobileFailureActionCallback,
+  resolveMobileFailureActionIcon,
+  resolveMobileFailureCardViewModel,
+  resolveMobileFailureSymbol,
+  type ExtractedMobileThreadFailure,
+  type FailureDiagnosticCardProps,
+  type MobileFailureActionButtonModel,
+  type MobileFailureActionCallbacks,
+  type MobileFailureCardViewModel,
+  type MobileThreadFailureSourceInput,
+  type MobileThreadRuntimeFailureLike,
+} from "./FailureDiagnosticCard";

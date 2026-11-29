@@ -151,7 +151,7 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       readOnly: false,
       requireWal: false,
       allowExtension: false,
-      prepareCacheSize: 200,
+      prepareCacheSize: NodeSqliteClient.WORKER_PREPARE_CACHE_SIZE,
     });
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),

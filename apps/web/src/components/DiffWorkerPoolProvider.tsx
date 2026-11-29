@@ -7,6 +7,11 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
+import {
+  DIFF_WORKER_AST_LRU_CACHE_SIZE,
+  DIFF_WORKER_IDLE_TTL_MS,
+  resolveDiffWorkerPoolSize,
+} from "./diffWorkerPoolSizing";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
   operation: Schema.Literals(["create-worker", "get-render-options", "set-render-options"]),
@@ -18,12 +23,6 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
   }
 }
 
-const DIFF_WORKER_IDLE_TTL_MS = 30_000;
-function resolveDiffWorkerPoolSize() {
-  const cores =
-    typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
-  return Math.max(2, Math.min(6, Math.floor(cores / 2)));
-}
 let sharedWorkerPool:
   | {
       readonly pool: WorkerPoolManager;
@@ -62,7 +61,7 @@ function createDiffWorkerPool(poolSize: number) {
         }
       },
       poolSize,
-      totalASTLRUCacheSize: 240,
+      totalASTLRUCacheSize: DIFF_WORKER_AST_LRU_CACHE_SIZE,
     },
     {
       theme: themeName,

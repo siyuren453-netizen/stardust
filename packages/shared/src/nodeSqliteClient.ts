@@ -214,6 +214,9 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  if (workerData.cacheSizeKiB !== undefined) {
+    next.exec("PRAGMA cache_size = -" + String(workerData.cacheSizeKiB) + ";");
+  }
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -226,6 +229,17 @@ try {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
 const statements = new Map();
+let shrinkTimer;
+const scheduleShrink = () => {
+  if (shrinkTimer !== undefined) clearTimeout(shrinkTimer);
+  shrinkTimer = setTimeout(() => {
+    shrinkTimer = undefined;
+    try {
+      if (db !== undefined) db.exec("PRAGMA shrink_memory;");
+    } catch {}
+  }, 30000);
+  shrinkTimer.unref?.();
+};
 const prepare = (sql, cached) => {
   if (!cached) return db.prepare(sql);
   let statement = statements.get(sql);
@@ -240,6 +254,7 @@ const prepare = (sql, cached) => {
 };
 parentPort.on("message", (request) => {
   if (request.type === "close") {
+    if (shrinkTimer !== undefined) clearTimeout(shrinkTimer);
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
     try {
       if (db !== undefined) db.close();
@@ -291,6 +306,7 @@ parentPort.on("message", (request) => {
       const result = statement.run(...params);
       parentPort.postMessage({ id, rows: raw ? result : [] });
     }
+    scheduleShrink();
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
     try {
@@ -351,8 +367,11 @@ const failedWith = (
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
 
-// WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
-const READER_POOL_SIZE = 4;
+// WAL readers run concurrently; two workers cover desktop reads without keeping extra V8 isolates idle.
+export const READER_POOL_SIZE = 2;
+export const WORKER_PREPARE_CACHE_SIZE = 64;
+const READER_CACHE_SIZE_KIB = 2_000;
+const CHECKPOINT_CACHE_SIZE_KIB = 512;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -387,7 +406,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readOnly,
         requireWal: options.role === "reader",
         allowExtension: false,
-        prepareCacheSize: 200,
+        prepareCacheSize: WORKER_PREPARE_CACHE_SIZE,
+        ...(options.role === "reader" ? { cacheSizeKiB: READER_CACHE_SIZE_KIB } : {}),
       },
     });
     let announce: (startup: WorkerStartup) => void = () => {};
@@ -684,6 +704,7 @@ const check = (force) => {
   if (db === undefined) {
     db = new DatabaseSync(workerData.filename);
     db.exec("PRAGMA busy_timeout = 5000;");
+    db.exec("PRAGMA cache_size = -" + String(workerData.cacheSizeKiB) + ";");
     // macOS requires F_FULLFSYNC to flush the drive cache.
     db.exec("PRAGMA checkpoint_fullfsync = ON;");
     frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
@@ -700,6 +721,10 @@ const check = (force) => {
   const progressed = !force || state.checkpointed > before.checkpointed;
   if (state.log > state.checkpointed && progressed) {
     idle = setTimeout(() => run(true), workerData.idleMs);
+  } else {
+    try {
+      db.exec("PRAGMA shrink_memory;");
+    } catch {}
   }
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
 };
@@ -740,7 +765,12 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     () =>
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
-        workerData: { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS },
+        workerData: {
+          filename,
+          frames: CHECKPOINT_FRAMES,
+          idleMs: CHECKPOINT_IDLE_MS,
+          cacheSizeKiB: CHECKPOINT_CACHE_SIZE_KIB,
+        },
       }),
   );
   if (Result.isFailure(started)) {

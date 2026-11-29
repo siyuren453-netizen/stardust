@@ -663,9 +663,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 .panoramic-card-running {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--success) 16%, transparent);
-  animation: panoramic-card-glow 2.6s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--success) 56%, var(--border));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--success) 20%, transparent),
+    0 0 12px -4px color-mix(in srgb, var(--success) 24%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3684,6 +3685,11 @@ html[data-stardust-perf="quiet"]
 html[data-window-blurred="true"]
   :is(
     .surface-glass,
+    .plan-card,
+    .scroll-end-button,
+    [data-slot="sidebar-inner"],
+    [data-slot="sheet-popup"][data-sidebar="sidebar"],
+    [data-liquid-quota-popup],
     [data-user-message-bubble],
     [data-message-role="assistant"] .chat-markdown,
     [data-slot="composer-host"],

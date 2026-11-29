@@ -547,6 +547,33 @@ const buildObservabilityFragment = (observabilitySettings: BackendObservabilityS
   }),
 });
 
+export const PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB = 512;
+export const PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB = 8;
+
+/** Bound the desktop server's V8 heap unless the host environment already sets those flags. */
+export function resolvePrimaryBackendNodeArgs(input: {
+  readonly isPackaged: boolean;
+  readonly compileCachePath: string;
+  readonly backendEntryPath: string;
+  readonly nodeOptions?: string | undefined;
+}): ReadonlyArray<string> {
+  const nodeOptions = input.nodeOptions ?? "";
+  const v8Flags: string[] = [];
+  if (!/(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(nodeOptions)) {
+    v8Flags.push(`--max-old-space-size=${PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB}`);
+  }
+  if (!/(?:^|\s)--max-semi-space-size(?:=|\s|$)/.test(nodeOptions)) {
+    v8Flags.push(`--max-semi-space-size=${PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB}`);
+  }
+  return [
+    ...v8Flags,
+    ...(input.isPackaged ? ["--require", input.compileCachePath] : []),
+    input.backendEntryPath,
+    "--bootstrap-fd",
+    "3",
+  ];
+}
+
 const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolvePrimary")(
   function* (
     input: SharedBootstrapInput & {
@@ -600,12 +627,12 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     return {
       executablePath: process.execPath,
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
-      args: [
-        ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
-        environment.backendEntryPath,
-        "--bootstrap-fd",
-        "3",
-      ],
+      args: resolvePrimaryBackendNodeArgs({
+        isPackaged: environment.isPackaged,
+        compileCachePath: environment.compileCachePath,
+        backendEntryPath: environment.backendEntryPath,
+        nodeOptions: hostEnv.NODE_OPTIONS,
+      }),
       entryPath: environment.backendEntryPath,
       cwd: environment.backendCwd,
       env: {

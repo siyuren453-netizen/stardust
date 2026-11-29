@@ -1,5 +1,10 @@
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
+import {
+  buildModelFallbackBannerStackItem,
+  extractLatestModelFallbackNotice,
+  isModelFallbackBannerActive,
+} from "../custom/ModelFallbackBanner";
 import { ThreadSwarmBoardDrawer } from "../custom/ThreadSwarmBoardDrawer";
 import { StardustParticles } from "./chat/StardustParticles";
 import { uiText } from "~/i18n";
@@ -21,7 +26,8 @@ import { taskProgressSnapshot } from "../taskProgress";
 import { onToggleThreadPanelRequest, onOpenThreadPanelRequest } from "../threadPanelBus";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import type { ThreadFailureActionKind } from "@t3tools/shared/failureDiagnostics";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -97,6 +103,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  DEFAULT_MODEL_FALLBACK_CHAINS,
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
@@ -505,6 +512,7 @@ const ignoreComposerFocus = () => {};
 
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
+  const locale = useLocale();
   const messages = useMessages();
   const {
     environmentId,
@@ -2821,7 +2829,41 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
+  const [dismissedRuntimeFallbackNoticeId, setDismissedRuntimeFallbackNoticeId] = useState<
+    string | null
+  >(null);
+  const [diagnosticBusyAction, setDiagnosticBusyAction] = useState<ThreadFailureActionKind | null>(
+    null,
+  );
+  const activeRuntimeModelSelection =
+    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+    activeThread?.modelSelection ??
+    null;
+  const runtimeModelFallbackNotice = isServerThread
+    ? extractLatestModelFallbackNotice({
+        runs: serverProjection?.runs,
+        turnItems: serverProjection?.turnItems,
+        currentModelSelection: activeRuntimeModelSelection,
+      })
+    : null;
   const composerBannerItems = (() => {
+    const runtimeModelFallbackItems: ComposerBannerStackItem[] = isModelFallbackBannerActive(
+      runtimeModelFallbackNotice,
+      activeRuntimeModelSelection,
+      dismissedRuntimeFallbackNoticeId,
+    )
+      ? [
+          buildModelFallbackBannerStackItem({
+            notice: runtimeModelFallbackNotice,
+            locale,
+            providers: providerStatuses,
+            onSwitchBack: (fromSelection) => {
+              onProviderModelSelectStable(fromSelection.instanceId, fromSelection.model);
+            },
+            onDismiss: (noticeId) => setDismissedRuntimeFallbackNoticeId(noticeId),
+          }),
+        ]
+      : [];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
@@ -2893,6 +2935,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
+        ...runtimeModelFallbackItems,
         ...fallbackItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
@@ -2905,6 +2948,7 @@ export default function ChatView(props: ChatViewProps) {
     }
     return [
       ...feedbackBannerItems,
+      ...runtimeModelFallbackItems,
       ...fallbackItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
@@ -3324,6 +3368,216 @@ export default function ChatView(props: ChatViewProps) {
     }
   });
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
+  const webFallbackModelCandidate = (() => {
+    const current = activeRuntimeModelSelection;
+    if (!current) return null;
+    const currentProvider = providerStatuses.find(
+      (provider) => provider.instanceId === current.instanceId,
+    );
+    if (!currentProvider) return null;
+    const buildSelection = (
+      targetModel: (typeof currentProvider.models)[number],
+    ): ModelSelection => {
+      const descriptors = targetModel.capabilities?.optionDescriptors;
+      if (!current.options || current.options.length === 0) {
+        return { instanceId: current.instanceId, model: targetModel.slug };
+      }
+      if (!descriptors) {
+        return {
+          instanceId: current.instanceId,
+          model: targetModel.slug,
+          options: [...current.options],
+        };
+      }
+      const byId = new Map(descriptors.map((descriptor) => [descriptor.id, descriptor]));
+      const compatible = current.options.filter((option) => {
+        const descriptor = byId.get(option.id);
+        if (!descriptor) return false;
+        if (descriptor.type === "boolean") return typeof option.value === "boolean";
+        return (
+          typeof option.value === "string" &&
+          descriptor.options.some((choice) => choice.id === option.value)
+        );
+      });
+      return compatible.length > 0
+        ? { instanceId: current.instanceId, model: targetModel.slug, options: compatible }
+        : { instanceId: current.instanceId, model: targetModel.slug };
+    };
+    const configured = settings.modelFallbackChains;
+    const chain =
+      configured && Object.hasOwn(configured, current.model)
+        ? (configured[current.model] ?? [])
+        : (DEFAULT_MODEL_FALLBACK_CHAINS[current.model] ?? []);
+    for (const slug of chain) {
+      if (slug === current.model) continue;
+      const found = currentProvider.models.find((model) => model.slug === slug);
+      if (found) {
+        return {
+          selection: buildSelection(found),
+          label: found.name.trim() || found.slug,
+        };
+      }
+    }
+    const alternative = currentProvider.models.find((model) => model.slug !== current.model);
+    if (!alternative) return null;
+    return {
+      selection: buildSelection(alternative),
+      label: alternative.name.trim() || alternative.slug,
+    };
+  })();
+  const latestUserMessageForRetry = (() => {
+    for (let i = timelineMessages.length - 1; i >= 0; i--) {
+      const message = timelineMessages[i];
+      if (message?.role === "user") {
+        return message;
+      }
+    }
+    return null;
+  })();
+  const latestUserPromptForRetry = (() => {
+    const trimmed = latestUserMessageForRetry?.text.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : null;
+  })();
+  const latestAvailableRevertTurnCount = (() => {
+    if (!supportsConversationRollback || availableRevertTurnCounts.size === 0) return null;
+    let latest = -1;
+    for (const count of availableRevertTurnCounts) {
+      if (count > latest) latest = count;
+    }
+    return latest > 0 ? latest : null;
+  })();
+  const nextPermissiveRuntimeMode = (() => {
+    if (!canOperateThread || runtimeMode === "full-access") return null;
+    const supported = activeProviderStatus?.supportedRuntimeModes;
+    if (!supported || supported.length === 0 || supported.includes("full-access")) {
+      return "full-access" as const;
+    }
+    if (runtimeMode !== "auto" && supported.includes("auto")) {
+      return "auto" as const;
+    }
+    if (runtimeMode !== "auto-accept-edits" && supported.includes("auto-accept-edits")) {
+      return "auto-accept-edits" as const;
+    }
+    return null;
+  })();
+  const handleSwitchFallbackModelAndRetry = async () => {
+    if (
+      !canOperateThread ||
+      !isServerThread ||
+      activeThreadId === null ||
+      !webFallbackModelCandidate ||
+      diagnosticBusyAction !== null ||
+      isSendBusy ||
+      isResuming
+    ) {
+      return;
+    }
+    setDiagnosticBusyAction("switch_fallback_model");
+    onProviderModelSelectStable(
+      webFallbackModelCandidate.selection.instanceId,
+      webFallbackModelCandidate.selection.model,
+    );
+    setThreadError(activeThreadId, null);
+    const result = await startThreadTurn({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        ...(canResume && resumableRunId !== null
+          ? { manualContinuationOfRunId: resumableRunId }
+          : {}),
+        modelSelection: webFallbackModelCandidate.selection,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text:
+            canResume && resumableRunId !== null
+              ? ""
+              : (latestUserPromptForRetry ?? gt("Retry the previous step.")),
+          attachments: [],
+        },
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        dispatchMode: "start",
+      },
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setThreadError(
+        activeThreadId,
+        thrownErrorMessage(error, m) ?? gt("Failed to retry with fallback model."),
+      );
+    }
+  };
+  const handleRetryFailedThread = async () => {
+    if (
+      !canOperateThread ||
+      !isServerThread ||
+      activeThreadId === null ||
+      diagnosticBusyAction !== null ||
+      isSendBusy ||
+      isResuming
+    ) {
+      return;
+    }
+    setDiagnosticBusyAction("retry");
+    if (canResume) {
+      await onResume();
+      setDiagnosticBusyAction(null);
+      return;
+    }
+    setThreadError(activeThreadId, null);
+    const result = await startThreadTurn({
+      environmentId,
+      input: {
+        threadId: activeThreadId,
+        ...(activeRuntimeModelSelection ? { modelSelection: activeRuntimeModelSelection } : {}),
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: latestUserPromptForRetry ?? gt("Retry the previous step."),
+          attachments: [],
+        },
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        dispatchMode: "start",
+      },
+    });
+    setDiagnosticBusyAction(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setThreadError(
+        activeThreadId,
+        thrownErrorMessage(error, m) ?? gt("Failed to retry the turn."),
+      );
+    }
+  };
+  const handleSwitchFallbackModelAndRetryStable = useStableCallback(() => {
+    void handleSwitchFallbackModelAndRetry();
+  });
+  const handleRetryFailedThreadStable = useStableCallback(() => {
+    void handleRetryFailedThread();
+  });
+  const handleRestoreLatestCheckpointStable = useStableCallback(() => {
+    if (
+      latestAvailableRevertTurnCount === null ||
+      latestUserMessageForRetry === null ||
+      isRevertingCheckpoint
+    ) {
+      return;
+    }
+    onRevertTimelineTurnStable(latestAvailableRevertTurnCount, latestUserMessageForRetry.id);
+  });
+  const handleAdjustFailurePermissionsStable = useStableCallback(() => {
+    if (nextPermissiveRuntimeMode === null) return;
+    handleRuntimeModeChangeStable(nextPermissiveRuntimeMode);
+  });
+  const handleOpenFailureLogsStable = useStableCallback(() => {
+    if (activeProject === null || !canOperateTerminal) return;
+    if (!terminalUiState.terminalOpen) {
+      toggleTerminalVisibilityStable();
+    }
+  });
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
     serverProjection?.thread.guestShare?.messages.flatMap((message) =>
@@ -3913,6 +4167,35 @@ export default function ChatView(props: ChatViewProps) {
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
+              fallbackModelLabel={webFallbackModelCandidate?.label ?? null}
+              diagnosticBusyAction={diagnosticBusyAction}
+              onSwitchFallbackModel={
+                canOperateThread && isServerThread && webFallbackModelCandidate !== null
+                  ? handleSwitchFallbackModelAndRetryStable
+                  : undefined
+              }
+              onRetryFailure={
+                canOperateThread && isServerThread && !isWorking
+                  ? handleRetryFailedThreadStable
+                  : undefined
+              }
+              onRestoreCheckpoint={
+                latestAvailableRevertTurnCount !== null &&
+                latestUserMessageForRetry !== null &&
+                !isRevertingCheckpoint
+                  ? handleRestoreLatestCheckpointStable
+                  : undefined
+              }
+              onOpenLogs={
+                activeProject !== null && canOperateTerminal
+                  ? handleOpenFailureLogsStable
+                  : undefined
+              }
+              onAdjustPermissions={
+                nextPermissiveRuntimeMode !== null
+                  ? handleAdjustFailurePermissionsStable
+                  : undefined
+              }
             />
             <div
               {...conversationArea}

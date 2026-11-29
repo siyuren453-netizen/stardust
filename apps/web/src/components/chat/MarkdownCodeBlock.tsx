@@ -37,8 +37,8 @@ import {
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
-const MAX_HIGHLIGHT_CACHE_ENTRIES = 500;
-const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 50 * 1024 * 1024;
+const MAX_HIGHLIGHT_CACHE_ENTRIES = 160;
+const MAX_HIGHLIGHT_CACHE_MEMORY_BYTES = 12 * 1024 * 1024;
 const LONG_CODE_BLOCK_COLLAPSE_THRESHOLD = 48;
 const COLLAPSED_CODE_BLOCK_PREVIEW_LINES = 12;
 const MAX_COLLAPSED_STATE_ENTRIES = 200;

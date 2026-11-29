@@ -1,6 +1,8 @@
 import {
+  DEFAULT_MODEL_FALLBACK_CHAINS,
   isProviderAvailable,
   type ModelSelection,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type ProviderInstanceId,
   type ServerProvider,
@@ -12,6 +14,68 @@ import {
 const CODEX_SAFETY_THRESHOLD_PERCENT = 90;
 const CODEX_BOTTLENECK_TIE_BAND_PERCENT = 5;
 
+const MODEL_CAPACITY_FAILURE_PATTERN =
+  /selected\s+model\s+is\s+at\s+capacity|(?:^|[^a-z0-9])(?:at\s+capacity|capacity(?:[\s_-]+(?:exceeded|exhausted|limit|reached|full))?|insufficient[\s_-]*capacity|model[\s_-]*capacity|overloaded(?:[\s_-]*error)?|overload|temporarily[\s_-]+unavailable|(?:service|model)[\s_-]+unavailable|rate[\s_-]*limit(?:ed|s|\s+exceeded)?|too[\s_-]+many[\s_-]+requests|resource[\s_-]+exhausted|(?:http\s*)?(?:429|503|529)|cooldown|cooling[\s_-]+down|high[\s_-]+(?:demand|load)|(?:model|server)[\s_-]+is[\s_-]+busy)(?:$|[^a-z0-9])|模型满载|当前满载|容量已满|服务过载|过载|冷却中/i;
+
+export function isModelCapacityFailure(
+  failure: OrchestrationV2ProviderFailure | null | undefined,
+): boolean {
+  if (!failure) return false;
+  if (failure.class === "permission_error" || failure.class === "validation_error") return false;
+  return (
+    MODEL_CAPACITY_FAILURE_PATTERN.test(failure.message) ||
+    (failure.code !== null && MODEL_CAPACITY_FAILURE_PATTERN.test(failure.code))
+  );
+}
+
+export function isModelFallbackTriggerFailure(
+  failure: OrchestrationV2ProviderFailure | null | undefined,
+): boolean {
+  if (!failure) return false;
+  return failure.class === "usage_limit" || isModelCapacityFailure(failure);
+}
+
+export function fallbackTargetKey(instanceId: ProviderInstanceId, model: string): string {
+  return `${instanceId}\0${model}`;
+}
+
+export function attemptedFallbackTargets(
+  source: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): {
+  readonly attemptedInstances: ReadonlySet<ProviderInstanceId>;
+  readonly attemptedTargets: ReadonlySet<string>;
+  readonly attemptedModelsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlySet<string>>;
+  readonly root: OrchestrationV2Run | null;
+} {
+  const attemptedInstances = new Set<ProviderInstanceId>();
+  const attemptedTargets = new Set<string>();
+  const attemptedModelsByInstance = new Map<ProviderInstanceId, Set<string>>();
+  const seenRuns = new Set<string>();
+  let root = source;
+  while (!seenRuns.has(root.id)) {
+    seenRuns.add(root.id);
+    attemptedInstances.add(root.providerInstanceId);
+    const model = root.modelSelection?.model;
+    if (model) {
+      attemptedTargets.add(fallbackTargetKey(root.providerInstanceId, model));
+      let models = attemptedModelsByInstance.get(root.providerInstanceId);
+      if (models === undefined) {
+        models = new Set<string>();
+        attemptedModelsByInstance.set(root.providerInstanceId, models);
+      }
+      models.add(model);
+    }
+    if (root.providerFallbackOfRunId === undefined) break;
+    const previous = runs.find((run) => run.id === root.providerFallbackOfRunId);
+    if (previous === undefined) {
+      return { attemptedInstances, attemptedTargets, attemptedModelsByInstance, root: null };
+    }
+    root = previous;
+  }
+  return { attemptedInstances, attemptedTargets, attemptedModelsByInstance, root };
+}
+
 export function attemptedFallbackInstanceIds(
   source: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -19,18 +83,137 @@ export function attemptedFallbackInstanceIds(
   readonly attempted: ReadonlySet<ProviderInstanceId>;
   readonly root: OrchestrationV2Run | null;
 } {
-  const attempted = new Set<ProviderInstanceId>();
-  const seenRuns = new Set<string>();
-  let root = source;
-  while (!seenRuns.has(root.id)) {
-    seenRuns.add(root.id);
-    attempted.add(root.providerInstanceId);
-    if (root.providerFallbackOfRunId === undefined) break;
-    const previous = runs.find((run) => run.id === root.providerFallbackOfRunId);
-    if (previous === undefined) return { attempted, root: null };
-    root = previous;
+  const { attemptedInstances, root } = attemptedFallbackTargets(source, runs);
+  return { attempted: attemptedInstances, root };
+}
+
+function effectiveModelFallbackChain(
+  configured: Readonly<Record<string, ReadonlyArray<string>>> | undefined,
+  sourceModel: string,
+): ReadonlyArray<string> {
+  if (configured !== undefined && Object.hasOwn(configured, sourceModel)) {
+    return configured[sourceModel] ?? [];
   }
-  return { attempted, root };
+  return DEFAULT_MODEL_FALLBACK_CHAINS[sourceModel] ?? [];
+}
+
+export function modelFallbackCandidates(
+  settings: Pick<ServerSettings, "providerFallbackEnabled" | "modelFallbackChains">,
+  source: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  availableModels?: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<string> {
+  if (!settings.providerFallbackEnabled) return [];
+  const { attemptedModelsByInstance, root } = attemptedFallbackTargets(source, runs);
+  if (root === null) return [];
+  const sourceModel = source.modelSelection?.model;
+  if (!sourceModel) return [];
+
+  const attemptedOnInstance =
+    attemptedModelsByInstance.get(source.providerInstanceId) ?? new Set<string>([sourceModel]);
+  const rootModel = root.modelSelection?.model;
+  const startModels =
+    root.providerInstanceId === source.providerInstanceId && rootModel && rootModel !== sourceModel
+      ? [rootModel, sourceModel]
+      : [sourceModel];
+
+  const availableSlugs =
+    availableModels !== undefined && availableModels.length > 0
+      ? new Set(availableModels.map((model) => model.slug))
+      : null;
+
+  const visited = new Set<string>(startModels);
+  const pending: string[] = [];
+  for (const start of startModels) {
+    pending.push(...effectiveModelFallbackChain(settings.modelFallbackChains, start));
+  }
+
+  const candidates: string[] = [];
+  for (let i = 0; i < pending.length; i++) {
+    const rawCandidate = pending[i];
+    const candidate = rawCandidate?.trim();
+    if (!candidate || visited.has(candidate)) continue;
+    visited.add(candidate);
+    if (
+      !attemptedOnInstance.has(candidate) &&
+      (availableSlugs === null || availableSlugs.has(candidate))
+    ) {
+      candidates.push(candidate);
+    }
+    pending.push(...effectiveModelFallbackChain(settings.modelFallbackChains, candidate));
+  }
+  return candidates;
+}
+
+export type FallbackPlanEntry =
+  | {
+      readonly kind: "model";
+      readonly instanceId: ProviderInstanceId;
+      readonly model: string;
+    }
+  | {
+      readonly kind: "provider";
+      readonly instanceId: ProviderInstanceId;
+    };
+
+export function planFallbackCandidates(input: {
+  readonly failure: OrchestrationV2ProviderFailure | null | undefined;
+  readonly source: OrchestrationV2Run;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly modelCandidates: ReadonlyArray<string>;
+  readonly providerCandidates: ReadonlyArray<ProviderInstanceId>;
+}): ReadonlyArray<FallbackPlanEntry> {
+  const { attemptedTargets } = attemptedFallbackTargets(input.source, input.runs);
+  const modelEntries: FallbackPlanEntry[] = [];
+  const seenModels = new Set<string>();
+  for (const model of input.modelCandidates) {
+    const key = fallbackTargetKey(input.source.providerInstanceId, model);
+    if (seenModels.has(model) || attemptedTargets.has(key)) continue;
+    seenModels.add(model);
+    modelEntries.push({
+      kind: "model",
+      instanceId: input.source.providerInstanceId,
+      model,
+    });
+  }
+
+  const providerEntries: FallbackPlanEntry[] = [];
+  const seenProviders = new Set<ProviderInstanceId>([input.source.providerInstanceId]);
+  for (const instanceId of input.providerCandidates) {
+    if (seenProviders.has(instanceId)) continue;
+    seenProviders.add(instanceId);
+    providerEntries.push({ kind: "provider", instanceId });
+  }
+
+  // Capacity/overloaded failures hit the same model across accounts, so switch models first.
+  return isModelCapacityFailure(input.failure)
+    ? [...modelEntries, ...providerEntries]
+    : [...providerEntries, ...modelEntries];
+}
+
+export function formatProviderFallbackNoticeMessage(input: {
+  readonly fromInstanceId: ProviderInstanceId;
+  readonly toInstanceId: ProviderInstanceId;
+  readonly fromLabel: string;
+  readonly toLabel: string;
+  readonly fromModel?: string | undefined;
+  readonly toModel?: string | undefined;
+  readonly isFailureFallback: boolean;
+}): string {
+  const modelChanged =
+    input.fromModel !== undefined &&
+    input.toModel !== undefined &&
+    input.fromModel !== input.toModel;
+  const sameInstance = input.fromInstanceId === input.toInstanceId;
+  if (sameInstance && modelChanged) {
+    return `${input.fromModel} 当前满载或限流，已从 ${input.fromModel} 自动切换到 ${input.toModel}`;
+  }
+  if (!sameInstance && modelChanged) {
+    return `已从 ${input.fromLabel}（${input.fromModel}）自动切换到 ${input.toLabel}（${input.toModel}）`;
+  }
+  return input.isFailureFallback
+    ? `${input.fromLabel} 额度已用完或触发限流，已自动切到 ${input.toLabel}`
+    : `已从 ${input.fromLabel} 自动切换到 ${input.toLabel}`;
 }
 
 export function providerFallbackCandidates(
@@ -355,6 +538,35 @@ export function codexQuotaPoolStartCandidates(
     return (alternative.bottleneckRemainingPercent ?? -1) > remaining;
   });
   return rankCodexFallbackCandidates({ ...input, candidates });
+}
+
+export function modelFallbackModelSelection(
+  instanceId: ProviderInstanceId,
+  source: ModelSelection,
+  targetModelSlug: string,
+  models: ReadonlyArray<ServerProviderModel> | undefined,
+): ModelSelection {
+  if (source.options === undefined || source.options.length === 0) {
+    return { instanceId, model: targetModelSlug };
+  }
+  const targetModel = models?.find((model) => model.slug === targetModelSlug);
+  const descriptors = targetModel?.capabilities?.optionDescriptors;
+  if (descriptors === undefined) {
+    return { instanceId, model: targetModelSlug, options: [...source.options] };
+  }
+  const descriptorById = new Map(descriptors.map((descriptor) => [descriptor.id, descriptor]));
+  const compatibleOptions = source.options.filter((selection) => {
+    const descriptor = descriptorById.get(selection.id);
+    if (descriptor === undefined) return false;
+    if (descriptor.type === "boolean") return typeof selection.value === "boolean";
+    return (
+      typeof selection.value === "string" &&
+      descriptor.options.some((choice) => choice.id === selection.value)
+    );
+  });
+  return compatibleOptions.length > 0
+    ? { instanceId, model: targetModelSlug, options: compatibleOptions }
+    : { instanceId, model: targetModelSlug };
 }
 
 export function providerFallbackModelSelection(

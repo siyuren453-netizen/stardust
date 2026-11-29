@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as Schema from "effect/Schema";
+import { useErgonomicsPreferences } from "../../custom/ergonomicsPreferences";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
@@ -12,9 +13,11 @@ export function useStardustMotionPreference() {
 
 export function StardustParticles({ busy }: { busy: boolean }) {
   const [enabled] = useStardustMotionPreference();
+  const { performancePreset } = useErgonomicsPreferences();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const isMobile = useMediaQuery("max-md");
   const { theme, themeHalves, resolvedTheme } = useTheme();
+  const particlesAllowed = performancePreset === "full";
   const darkStardust =
     resolvedTheme === "dark" &&
     getThemeDefinition(resolveThemeHalf(theme, themeHalves, resolvedTheme))?.id === "stardust";
@@ -24,7 +27,14 @@ export function StardustParticles({ busy }: { busy: boolean }) {
   // Subscribe before querying so an AC transition cannot be lost during startup.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflects Electron power events into the backdrop
   useEffect(() => {
-    if (!enabled || reducedMotion || isMobile || !darkStardust || !bridge?.getOnBatteryPower)
+    if (
+      !enabled ||
+      !particlesAllowed ||
+      reducedMotion ||
+      isMobile ||
+      !darkStardust ||
+      !bridge?.getOnBatteryPower
+    )
       return;
     let receivedEvent = false;
     let active = true;
@@ -44,9 +54,9 @@ export function StardustParticles({ busy }: { busy: boolean }) {
       active = false;
       unsubscribe?.();
     };
-  }, [bridge, darkStardust, enabled, isMobile, reducedMotion]);
+  }, [bridge, darkStardust, enabled, isMobile, particlesAllowed, reducedMotion]);
 
-  if (!enabled || reducedMotion || isMobile || !darkStardust) return null;
+  if (!enabled || !particlesAllowed || reducedMotion || isMobile || !darkStardust) return null;
   return <ParticleCanvas paused={busy || (bridge !== undefined && onBattery !== false)} />;
 }
 

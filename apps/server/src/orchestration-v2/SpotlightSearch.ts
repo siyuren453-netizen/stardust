@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- Idle worker shutdown runs at the child-process callback boundary.
 // @effect-diagnostics nodeBuiltinImport:off - the persistent SQLite worker stays outside the server event loop.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
@@ -25,6 +26,15 @@ export class SpotlightSearch extends Context.Service<
 const decodeResult = Schema.decodeUnknownEffect(OrchestrationSearchThreadsResult);
 const encodeWorkerOptions = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isSpotlightSearchError = Schema.is(SpotlightSearchError);
+const SPOTLIGHT_WORKER_IDLE_MS = 3 * 60_000;
+const SPOTLIGHT_WORKER_MAX_OLD_SPACE_SIZE_MB = 96;
+
+function appendWorkerHeapOption(existingNodeOptions: string | undefined): string {
+  const trimmed = existingNodeOptions?.trim() ?? "";
+  if (/(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(trimmed)) return trimmed;
+  const flag = `--max-old-space-size=${SPOTLIGHT_WORKER_MAX_OLD_SPACE_SIZE_MB}`;
+  return trimmed.length === 0 ? flag : `${trimmed} ${flag}`;
+}
 export const layer = Layer.effect(
   SpotlightSearch,
   Effect.gen(function* () {
@@ -50,17 +60,36 @@ export const layer = Layer.effect(
       aliasesPath: path.join(config.stateDir, "search-aliases.json"),
     }).pipe(Effect.orDie);
     let worker: NodeChildProcess.ChildProcessWithoutNullStreams | undefined;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let serial = 0;
     const pending = new Map<
       number,
       { resolve: (value: unknown) => void; reject: (error: Error) => void }
     >();
+    const clearIdleTimer = () => {
+      if (idleTimer !== undefined) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+    };
     const stop = (current: NodeChildProcess.ChildProcessWithoutNullStreams, message: string) => {
       if (worker !== current) return;
+      clearIdleTimer();
       worker = undefined;
       for (const request of pending.values()) request.reject(new SpotlightSearchError({ message }));
       pending.clear();
       current.kill();
+    };
+    const scheduleIdleStop = (current: NodeChildProcess.ChildProcessWithoutNullStreams) => {
+      clearIdleTimer();
+      if (worker !== current || pending.size > 0) return;
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined;
+        if (worker === current && pending.size === 0) {
+          stop(current, "Search worker stopped after idle timeout");
+        }
+      }, SPOTLIGHT_WORKER_IDLE_MS);
+      idleTimer.unref?.();
     };
     yield* Effect.addFinalizer(() =>
       Effect.promise(
@@ -81,7 +110,11 @@ export const layer = Layer.effect(
             new Promise<unknown>((resolve, reject) => {
               if (!worker) {
                 const current = NodeChildProcess.spawn(executable, [...args, options], {
-                  env: { ...environment, ELECTRON_RUN_AS_NODE: "1" },
+                  env: {
+                    ...environment,
+                    ELECTRON_RUN_AS_NODE: "1",
+                    NODE_OPTIONS: appendWorkerHeapOption(environment.NODE_OPTIONS),
+                  },
                   stdio: "pipe",
                 });
                 worker = current;
@@ -100,6 +133,7 @@ export const layer = Layer.effect(
                     if (message.error)
                       request.reject(new SpotlightSearchError({ message: message.error }));
                     else request.resolve({ matches: message.matches });
+                    if (pending.size === 0) scheduleIdleStop(current);
                   } catch {
                     stop(current, "Invalid search response");
                   }
@@ -112,9 +146,12 @@ export const layer = Layer.effect(
                   stop(current, "本地搜索已停止");
                 });
               }
+              clearIdleTimer();
+              const activeWorker = worker;
               const id = ++serial;
               const abort = () => {
                 pending.delete(id);
+                if (pending.size === 0) scheduleIdleStop(activeWorker);
                 reject(new SpotlightSearchError({ message: "Search cancelled" }));
               };
               signal.addEventListener("abort", abort, { once: true });

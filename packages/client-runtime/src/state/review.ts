@@ -43,6 +43,7 @@ export function createReviewEnvironmentAtoms<R, E>(
     label: "environment-data:review:diff-preview",
     tag: WS_METHODS.reviewGetDiffPreview,
     staleTimeMs: 5_000,
+    idleTtlMs: 60_000,
     execute: Effect.fn("review.diffPreview")(function* (
       input: ReviewDiffPreviewInput,
       emit: (value: ReviewDiffPreviewResult) => Effect.Effect<void>,
@@ -120,6 +121,7 @@ export function createReviewEnvironmentAtoms<R, E>(
     diffFilePatch: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:review:diff-file-patch",
       staleTimeMs: 5 * 60_000,
+      idleTtlMs: 60_000,
       refreshTrigger: ({ environmentId, input }, patch) =>
         input.preview === undefined
           ? undefined

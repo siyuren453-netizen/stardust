@@ -103,6 +103,7 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
+const MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS = 30_000;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -508,7 +509,6 @@ export const make = Effect.gen(function* () {
     DesktopWindowError
   > {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
-    yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
@@ -932,7 +932,38 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
+    let hiddenCacheTrimFiber: Fiber.Fiber<void, never> | undefined;
+    const cancelHiddenCacheTrim = () => {
+      if (hiddenCacheTrimFiber === undefined) return;
+      const fiber = hiddenCacheTrimFiber;
+      hiddenCacheTrimFiber = undefined;
+      runFork(Fiber.interrupt(fiber));
+    };
+    const scheduleHiddenCacheTrim = () => {
+      cancelHiddenCacheTrim();
+      hiddenCacheTrimFiber = runFork(
+        Effect.sleep(MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              hiddenCacheTrimFiber = undefined;
+              if (window.isDestroyed()) return;
+              if (!window.isMinimized() && window.isVisible()) return;
+              const clearCache = window.webContents.session?.clearCache;
+              if (typeof clearCache === "function") {
+                void clearCache.call(window.webContents.session).catch(() => undefined);
+              }
+            }),
+          ),
+        ),
+      );
+    };
+    window.on("minimize", scheduleHiddenCacheTrim);
+    window.on("hide", scheduleHiddenCacheTrim);
+    window.on("restore", cancelHiddenCacheTrim);
+    window.on("show", cancelHiddenCacheTrim);
+    window.on("focus", cancelHiddenCacheTrim);
     window.on("close", () => {
+      cancelHiddenCacheTrim();
       runFork(flushBoundsPersist);
     });
 
@@ -1140,6 +1171,7 @@ export const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
+      cancelHiddenCacheTrim();
       if (remoteRequestHeaderOwner === window) {
         remoteRequestHeaderOwner = null;
         detachRemoteRequestHeaders();

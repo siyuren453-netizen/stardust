@@ -46,7 +46,11 @@ import {
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import {
+  createThreadResumeCacheEvictor,
+  THREAD_SNAPSHOT_IDLE_TTL_MS,
+  type ThreadResumeCacheEvictor,
+} from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -248,7 +252,31 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  evictor?: { readonly key: string; readonly controller: ThreadResumeCacheEvictor },
 ) {
+  if (evictor !== undefined) {
+    evictor.controller.markActive(evictor.key);
+    if (resumeCache !== undefined) {
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (resumeCache.snapshot === undefined) {
+            evictor.controller.forget(evictor.key);
+            return;
+          }
+          // Expanded history windows can retain hundreds of older rows; drop them on unmount
+          // so reopening returns to the bounded window instead of pinning large arrays in memory.
+          if (resumeCache.snapshot.state.history.expanded) {
+            resumeCache.snapshot = undefined;
+            evictor.controller.forget(evictor.key);
+            return;
+          }
+          evictor.controller.markInactive(evictor.key, () => {
+            resumeCache.snapshot = undefined;
+          });
+        }),
+      );
+    }
+  }
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
@@ -1266,11 +1294,14 @@ function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  evictor?: { readonly key: string; readonly controller: ThreadResumeCacheEvictor },
 ) {
   return followStreamInEnvironment(
     environmentId,
     Stream.unwrap(
-      makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
+      makeEnvironmentThreadState(threadId, resumeCache, evictor).pipe(
+        Effect.map(SubscriptionRef.changes),
+      ),
     ),
   );
 }
@@ -1284,6 +1315,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     E
   >,
 ) {
+  const resumeEvictor = createThreadResumeCacheEvictor();
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
@@ -1303,7 +1335,10 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume);
+          const live = threadStateChanges(environmentId, threadId, resume, {
+            key,
+            controller: resumeEvictor,
+          });
           return resume.snapshot === undefined
             ? live
             : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);

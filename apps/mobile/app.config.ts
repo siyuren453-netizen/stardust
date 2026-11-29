@@ -1,4 +1,5 @@
 import type { ExpoConfig } from "expo/config";
+import { AndroidConfig, withStringsXml } from "expo/config-plugins";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -18,11 +19,20 @@ const runtimeVersionPolicy =
 
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const ANDROID_PACKAGE_IDENTIFIER_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/;
+const rawCustomAndroidPackage =
+  repoEnv.T3CODE_ANDROID_CUSTOM_PACKAGE_ID !== undefined
+    ? repoEnv.T3CODE_ANDROID_CUSTOM_PACKAGE_ID
+    : repoEnv.T3CODE_ANDROID_PACKAGE_ID;
+const customAndroidPackage = rawCustomAndroidPackage?.trim();
+const isAndroidCustomPackageBuild = rawCustomAndroidPackage !== undefined;
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 const glimmerIcon = fromRepoRoot(BRAND_ASSET_PATHS.productionLinuxIconPng);
-const isGlimmerBrand = isIosPersonalTeamBuild || APP_VARIANT === "production";
+const GLIMMER_ADAPTIVE_ICON_BACKGROUND = "#1a1734";
+const isGlimmerBrand =
+  isIosPersonalTeamBuild || isAndroidCustomPackageBuild || APP_VARIANT === "production";
 
 if (
   isIosPersonalTeamBuild &&
@@ -31,6 +41,15 @@ if (
 ) {
   throw new Error(
     "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.t3code when T3CODE_IOS_PERSONAL_TEAM=1.",
+  );
+}
+
+if (
+  isAndroidCustomPackageBuild &&
+  (!customAndroidPackage || !ANDROID_PACKAGE_IDENTIFIER_PATTERN.test(customAndroidPackage))
+) {
+  throw new Error(
+    "T3CODE_ANDROID_CUSTOM_PACKAGE_ID must be a valid reverse-DNS Android package name such as com.siyu.glimmer.",
   );
 }
 
@@ -64,11 +83,11 @@ const RELEASE_ASSETS = {
   appIcon: glimmerIcon,
   iosIcon: glimmerIcon,
   splashIcon: glimmerIcon,
-  androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#000000",
+  androidAdaptiveForeground: glimmerIcon,
+  androidAdaptiveBackgroundColor: GLIMMER_ADAPTIVE_ICON_BACKGROUND,
   androidAdaptiveBackgroundImage: undefined,
-  androidSplashIcon: "./assets/android-splash-icon-prod.png",
-  androidMonochromeIcon: "./assets/android-icon-mark.png",
+  androidSplashIcon: glimmerIcon,
+  androidMonochromeIcon: undefined,
   androidNotificationIcon: "./assets/android-notification-icon.png",
   androidNotificationColor: "#FFFFFF",
 } as const;
@@ -111,9 +130,11 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
+const assets = isGlimmerBrand ? RELEASE_ASSETS : variant.assets;
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
+const androidPackage = isAndroidCustomPackageBuild ? customAndroidPackage! : variant.androidPackage;
 
 const dmSansFonts = {
   regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
@@ -236,11 +257,11 @@ const config: ExpoConfig = {
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  icon: isGlimmerBrand ? glimmerIcon : variant.assets.appIcon,
+  icon: assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: { enabled: false, checkAutomatically: "NEVER" },
   ios: {
-    icon: isGlimmerBrand ? glimmerIcon : variant.assets.iosIcon,
+    icon: assets.iosIcon,
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
@@ -285,18 +306,18 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
-    package: variant.androidPackage,
+    icon: assets.appIcon,
+    package: androidPackage,
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      ...(variant.assets.androidAdaptiveBackgroundImage
-        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+      backgroundColor: assets.androidAdaptiveBackgroundColor,
+      ...(assets.androidAdaptiveBackgroundImage
+        ? { backgroundImage: assets.androidAdaptiveBackgroundImage }
         : {}),
-      foregroundImage: variant.assets.androidAdaptiveForeground,
-      monochromeImage: variant.assets.androidMonochromeIcon,
+      foregroundImage: assets.androidAdaptiveForeground,
+      ...(assets.androidMonochromeIcon ? { monochromeImage: assets.androidMonochromeIcon } : {}),
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
@@ -304,7 +325,7 @@ const config: ExpoConfig = {
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
   },
   web: {
-    favicon: isGlimmerBrand ? glimmerIcon : variant.assets.appIcon,
+    favicon: assets.appIcon,
   },
   plugins: [
     "expo-asset",
@@ -345,8 +366,8 @@ const config: ExpoConfig = {
     [
       "expo-notifications",
       {
-        icon: variant.assets.androidNotificationIcon,
-        color: variant.assets.androidNotificationColor,
+        icon: assets.androidNotificationIcon,
+        color: assets.androidNotificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
         enableRemoteNotifications: !isIosPersonalTeamBuild,
       },
@@ -359,10 +380,10 @@ const config: ExpoConfig = {
       {
         androidIcons: {
           shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
+            foregroundImage: assets.androidAdaptiveForeground,
+            backgroundColor: assets.androidAdaptiveBackgroundColor,
+            ...(assets.androidAdaptiveBackgroundImage
+              ? { backgroundImage: assets.androidAdaptiveBackgroundImage }
               : {}),
           },
         },
@@ -397,19 +418,19 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: isGlimmerBrand ? glimmerIcon : variant.assets.splashIcon,
+        image: assets.splashIcon,
         resizeMode: "contain",
         backgroundColor: "#ffffff",
         imageWidth: 220,
         dark: {
-          image: isGlimmerBrand ? glimmerIcon : variant.assets.splashIcon,
+          image: assets.splashIcon,
           backgroundColor: "#0a0a0a",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: variant.assets.androidSplashIcon,
-          imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          image: assets.androidSplashIcon,
+          imageWidth: isGlimmerBrand ? 192 : 288,
+          dark: { image: assets.androidSplashIcon },
         },
       },
     ],
@@ -453,6 +474,7 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    androidCustomPackageBuild: isAndroidCustomPackageBuild,
   },
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
@@ -460,4 +482,14 @@ const config: ExpoConfig = {
   },
 };
 
-export default config;
+const exportedConfig: ExpoConfig = isGlimmerBrand
+  ? withStringsXml(config, (modConfig) => {
+      modConfig.modResults = AndroidConfig.Strings.setStringItem(
+        [{ $: { name: "app_name", translatable: "false" }, _: "微光" }],
+        modConfig.modResults,
+      );
+      return modConfig;
+    })
+  : config;
+
+export default exportedConfig;

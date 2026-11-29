@@ -429,8 +429,25 @@ interface CachedDatabase {
   readonly data: Effect.Success<ReturnType<typeof readDatabase>>;
 }
 
+const MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES = 128;
+
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = () => new Map<string, CachedDatabase>();
+
+export function setBoundedAntigravityUsageCacheEntry(
+  cache: Map<string, CachedDatabase>,
+  key: string,
+  value: CachedDatabase,
+  maxEntries = MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES,
+): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* (
   conversationsDirectories: string | readonly string[],
@@ -528,11 +545,18 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     const wal = yield* fingerprintOf(`${path}-wal`).pipe(Effect.option);
     const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
     const cached = cache?.get(canonical);
-    if (cached?.fingerprint === fingerprint) return cached.data;
+    if (cached?.fingerprint === fingerprint) {
+      if (cache !== undefined) {
+        setBoundedAntigravityUsageCacheEntry(cache, canonical, cached);
+      }
+      return cached.data;
+    }
     const data = yield* readDatabase(path, pathService.basename(path, ".db"), stat.mtimeMs).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })),
     );
-    cache?.set(canonical, { fingerprint, data });
+    if (cache !== undefined) {
+      setBoundedAntigravityUsageCacheEntry(cache, canonical, { fingerprint, data });
+    }
     return data;
   });
   const walk = Effect.fn("antigravityUsageReader.walk")(function* (

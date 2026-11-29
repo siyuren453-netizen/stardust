@@ -89,9 +89,68 @@ export function resolveEarlyLinuxPasswordStorePreference(
 }
 
 const WAYLAND_COLOR_MANAGER_FEATURE = "WaylandWpColorManagerV1";
+const SKIA_GRAPHITE_FEATURE = "SkiaGraphite";
+
+export const DESKTOP_DISK_CACHE_SIZE_BYTES = 52_428_800;
+export const DESKTOP_MEDIA_CACHE_SIZE_BYTES = 16_777_216;
+export const DESKTOP_RENDERER_MAX_OLD_SPACE_SIZE_MB = 512;
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
+
+export interface EarlyCommandLineLike {
+  readonly hasSwitch: (name: string) => boolean;
+  readonly getSwitchValue: (name: string) => string;
+  readonly appendSwitch: (name: string, value: string) => void;
+}
+
+const readSwitchValue = (commandLine: EarlyCommandLineLike, name: string): string | null => {
+  if (!commandLine.hasSwitch(name)) return null;
+  const value = commandLine.getSwitchValue(name).trim();
+  return value.length > 0 ? value : null;
+};
+
+const mergeFeatureSwitch = (existing: string | null, feature: string): string =>
+  existing === null ? feature : `${existing},${feature}`;
+
+/** Bound Chromium caches, renderer V8 heap, and Electron 44 Dawn/Graphite GPU commit on Windows. */
+export function applyDesktopMemoryCommandLineSwitches(input: {
+  readonly platform: NodeJS.Platform;
+  readonly commandLine: EarlyCommandLineLike;
+}): void {
+  const { commandLine, platform } = input;
+  if (!commandLine.hasSwitch("disk-cache-size")) {
+    commandLine.appendSwitch("disk-cache-size", String(DESKTOP_DISK_CACHE_SIZE_BYTES));
+  }
+  if (!commandLine.hasSwitch("media-cache-size")) {
+    commandLine.appendSwitch("media-cache-size", String(DESKTOP_MEDIA_CACHE_SIZE_BYTES));
+  }
+
+  const existingJsFlags = readSwitchValue(commandLine, "js-flags");
+  if (existingJsFlags === null || !/(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(existingJsFlags)) {
+    const heapFlag = `--max-old-space-size=${DESKTOP_RENDERER_MAX_OLD_SPACE_SIZE_MB}`;
+    commandLine.appendSwitch(
+      "js-flags",
+      existingJsFlags === null ? heapFlag : `${existingJsFlags} ${heapFlag}`,
+    );
+  }
+
+  // Electron 44 enables SkiaGraphite (Dawn/D3D12) on Windows, which increases gpu-process private commit
+  // substantially over ANGLE D3D11/Ganesh without visual gain; keep explicit user overrides intact.
+  if (platform === "win32") {
+    const enableFeatures = readSwitchValue(commandLine, "enable-features");
+    const disableFeatures = readSwitchValue(commandLine, "disable-features");
+    if (
+      !featureListNames(enableFeatures).includes(SKIA_GRAPHITE_FEATURE) &&
+      !featureListNames(disableFeatures).includes(SKIA_GRAPHITE_FEATURE)
+    ) {
+      commandLine.appendSwitch(
+        "disable-features",
+        mergeFeatureSwitch(disableFeatures, SKIA_GRAPHITE_FEATURE),
+      );
+    }
+  }
+}
 
 // HYPRLAND_INSTANCE_SIGNATURE can be stale; trust only the session's desktop names.
 const isHyprlandSession = (env: NodeJS.ProcessEnv): boolean =>

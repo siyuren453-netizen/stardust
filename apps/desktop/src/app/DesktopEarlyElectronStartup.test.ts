@@ -3,6 +3,10 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  applyDesktopMemoryCommandLineSwitches,
+  DESKTOP_DISK_CACHE_SIZE_BYTES,
+  DESKTOP_MEDIA_CACHE_SIZE_BYTES,
+  DESKTOP_RENDERER_MAX_OLD_SPACE_SIZE_MB,
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
@@ -235,5 +239,67 @@ describe("Linux device scale persistence failures", () => {
     assert.deepEqual(writes, ["1"]);
     assert.deepEqual(reads, []);
     assert.deepEqual(applied, []);
+  });
+});
+
+describe("applyDesktopMemoryCommandLineSwitches", () => {
+  const makeCommandLine = (initial: Readonly<Record<string, string>> = {}) => {
+    const switches = new Map<string, string>(Object.entries(initial));
+    const applied: Array<[string, string]> = [];
+    return {
+      applied,
+      switches,
+      commandLine: {
+        hasSwitch: (name: string) => switches.has(name),
+        getSwitchValue: (name: string) => switches.get(name) ?? "",
+        appendSwitch: (name: string, value: string) => {
+          switches.set(name, value);
+          applied.push([name, value]);
+        },
+      },
+    };
+  };
+
+  it("applies bounded cache, V8 heap, and Windows SkiaGraphite disable switches by default", () => {
+    const { commandLine, applied } = makeCommandLine();
+    applyDesktopMemoryCommandLineSwitches({ platform: "win32", commandLine });
+    assert.deepEqual(applied, [
+      ["disk-cache-size", String(DESKTOP_DISK_CACHE_SIZE_BYTES)],
+      ["media-cache-size", String(DESKTOP_MEDIA_CACHE_SIZE_BYTES)],
+      ["js-flags", `--max-old-space-size=${DESKTOP_RENDERER_MAX_OLD_SPACE_SIZE_MB}`],
+      ["disable-features", "SkiaGraphite"],
+    ]);
+  });
+
+  it("preserves explicit user cache, js-flags, and Windows SkiaGraphite overrides", () => {
+    const { commandLine, applied } = makeCommandLine({
+      "disk-cache-size": "1048576",
+      "js-flags": "--expose-gc",
+      "enable-features": "SkiaGraphite",
+    });
+    applyDesktopMemoryCommandLineSwitches({ platform: "win32", commandLine });
+    assert.deepEqual(applied, [
+      ["media-cache-size", String(DESKTOP_MEDIA_CACHE_SIZE_BYTES)],
+      ["js-flags", `--expose-gc --max-old-space-size=${DESKTOP_RENDERER_MAX_OLD_SPACE_SIZE_MB}`],
+    ]);
+  });
+
+  it("does not override an explicit --max-old-space-size in js-flags and merges disable-features", () => {
+    const { commandLine, applied } = makeCommandLine({
+      "js-flags": "--max-old-space-size=1024",
+      "disable-features": "HardwareMediaKeyHandling",
+    });
+    applyDesktopMemoryCommandLineSwitches({ platform: "win32", commandLine });
+    assert.deepEqual(applied, [
+      ["disk-cache-size", String(DESKTOP_DISK_CACHE_SIZE_BYTES)],
+      ["media-cache-size", String(DESKTOP_MEDIA_CACHE_SIZE_BYTES)],
+      ["disable-features", "HardwareMediaKeyHandling,SkiaGraphite"],
+    ]);
+  });
+
+  it("does not disable SkiaGraphite on non-Windows platforms", () => {
+    const { commandLine, switches } = makeCommandLine();
+    applyDesktopMemoryCommandLineSwitches({ platform: "darwin", commandLine });
+    assert.isFalse(switches.has("disable-features"));
   });
 });
