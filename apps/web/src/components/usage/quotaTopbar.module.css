@@ -1162,6 +1162,27 @@
     padding: 0 10px;
   }
 }
+@media (max-width: 639px) {
+  .quota-chips {
+    display: none;
+  }
+  .quota-topbar,
+  :global(html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]))
+    .quota-topbar[data-quota-topbar] {
+    padding: 2px 4px 2px 9px;
+    gap: 2px;
+  }
+  .quota-summary,
+  :global(html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])) .quota-summary {
+    display: inline-flex;
+    align-items: center;
+  }
+  :global(html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]))
+    .quota-topbar[data-has-chips]
+    > button[data-slot="popover-trigger"] {
+    display: inline-flex;
+  }
+}
 @container quota-header (max-width: 280px) {
   :global(html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]))
     .quota-topbar[data-quota-topbar] {

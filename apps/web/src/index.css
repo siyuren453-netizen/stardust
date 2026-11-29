@@ -1984,6 +1984,14 @@ body {
   overscroll-behavior: none;
 }
 
+@media (display-mode: standalone) {
+  html,
+  body {
+    height: 100dvh;
+    min-height: 100dvh;
+  }
+}
+
 body {
   height: 100%;
   overflow: hidden;
@@ -1999,6 +2007,17 @@ body {
   overscroll-behavior-y: none;
   padding-top: max(env(safe-area-inset-top), 0px);
   padding-right: var(--desktop-window-right-resize-inset);
+}
+
+/* #root reserves safe-area-inset-top via padding-top; keep full-viewport shell
+   wrappers constrained to #root's inner box so mobile PWA headers and composers
+   never overflow off-screen by safe-area-inset-top. */
+#root [data-slot="sidebar-wrapper"],
+#root [data-slot="split-workbench-host"],
+#root [data-slot="sidebar-inset"] {
+  height: 100% !important;
+  max-height: 100%;
+  min-height: 0 !important;
 }
 
 .electron-windows {
@@ -3008,6 +3027,19 @@ html:not([data-theme-id])
   :root:not(.wco) {
     --workspace-controls-top: max(env(safe-area-inset-top), 0px);
     --workspace-topbar-height: 48px;
+    --workspace-titlebar-scroll-fade-height: 0px;
+  }
+  @media (display-mode: standalone) {
+    #root {
+      padding-top: calc(max(env(safe-area-inset-top), 0px) + 4px);
+    }
+    :root:not(.wco) {
+      --workspace-controls-top: calc(max(env(safe-area-inset-top), 0px) + 4px);
+    }
+  }
+  [data-chat-header],
+  [data-liquid-workspace-header] {
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   }
   html:root:not(.wco):is([data-theme-id="apple"], [data-theme-id="stardust"])
     [data-panel-layout-controls] {

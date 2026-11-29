@@ -315,6 +315,18 @@ describe("quota topbar interactions", () => {
       expect(usage).toHaveBeenCalledOnce();
     },
   );
+  it("collapses quota chips into a compact pill on 390px phones so chat titles keep room", async () => {
+    using _theme = quotaTheme(null);
+    await page.viewport(390, 844);
+    await using screen = await render(<Harness />);
+    const chips = screen.container.querySelector<HTMLElement>('[class*="quota-chips"]')!;
+    const topbar = screen.container.querySelector<HTMLElement>("[data-quota-topbar]")!;
+    expect(getComputedStyle(chips).display).toBe("none");
+    expect(topbar.getBoundingClientRect().width).toBeLessThanOrEqual(96);
+    await expect.element(screen.getByRole("button", { name: "Quota", exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "View quotas" }).click();
+    await expect.element(page.getByText("Remaining · resets")).toBeVisible();
+  });
 });
 
 it("uses remaining quota arcs and the Apple 30 percent threshold without changing other themes", async () => {
