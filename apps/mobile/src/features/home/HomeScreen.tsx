@@ -138,6 +138,7 @@ interface HomeScreenProps {
   readonly onAddConnection: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenFileTransfer?: () => void;
+  readonly onOpenSystemMetrics?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -255,6 +256,7 @@ function HomeGlassFilterBar(props: {
   readonly showAssistants: boolean;
   readonly onToggleShowAssistants: () => void;
   readonly onOpenFileTransfer?: () => void;
+  readonly onOpenSystemMetrics?: () => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly gutter: number;
@@ -406,6 +408,23 @@ function HomeGlassFilterBar(props: {
           <HomeFilterPillLabel
             label={gt("互传")}
             icon="arrow.left.arrow.right"
+            active={false}
+            isRainyWindow={props.isRainyWindow}
+            appearance={props.appearance}
+          />
+        </Pressable>
+      ) : null}
+      {props.onOpenSystemMetrics ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("电脑性能")}
+          hitSlop={4}
+          onPress={props.onOpenSystemMetrics}
+          style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+        >
+          <HomeFilterPillLabel
+            label={gt("性能")}
+            icon="chart.bar.xaxis"
             active={false}
             isRainyWindow={props.isRainyWindow}
             appearance={props.appearance}
@@ -1021,6 +1040,7 @@ export function HomeScreen(props: HomeScreenProps) {
         showAssistants={showAssistants}
         onToggleShowAssistants={() => setShowAssistants((current) => !current)}
         onOpenFileTransfer={props.onOpenFileTransfer}
+        onOpenSystemMetrics={props.onOpenSystemMetrics}
         onEnvironmentChange={props.onEnvironmentChange}
         onProjectChange={props.onProjectChange}
         showDropdownMenus={showDropdownFilterMenus}

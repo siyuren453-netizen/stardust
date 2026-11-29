@@ -51,6 +51,7 @@ import {
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
+import { SystemMetricsRouteScreen } from "./features/metrics/SystemMetricsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
@@ -104,6 +105,7 @@ import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppea
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsQuotaPoolRouteScreen } from "./features/settings/SettingsQuotaPoolRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
@@ -210,6 +212,8 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   ComponentCatalog: msg("UI components"),
   AssistantHub: msg("助手"),
   FileTransfer: msg("文件互传"),
+  SystemMetrics: msg("电脑性能"),
+  SettingsQuotaPool: msg("智能额度池与回退"),
   NewTaskProject: msg("Choose project"),
   NewTaskEnvironment: msg("Environment"),
   NewTaskBranch: msg("Branch"),
@@ -292,6 +296,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsQuotaPool: createNativeStackScreen({
+    screen: SettingsQuotaPoolRouteScreen,
+    linking: "settings/quota-pool",
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
@@ -674,6 +683,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     FileTransfer: createNativeStackScreen({
       screen: FileTransferRouteScreen,
       linking: "file-transfer",
+      options: pageRoute(),
+    }),
+    SystemMetrics: createNativeStackScreen({
+      screen: SystemMetricsRouteScreen,
+      linking: "system-metrics",
       options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({

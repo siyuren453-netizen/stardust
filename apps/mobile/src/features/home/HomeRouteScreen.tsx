@@ -2,7 +2,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { useNavigation } from "@react-navigation/native";
+import { CommonActions, useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
@@ -159,6 +159,15 @@ export function HomeRouteScreen() {
       "FileTransfer",
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
+  const handleOpenSystemMetrics = () =>
+    navigation.dispatch(
+      CommonActions.navigate({
+        name: "SystemMetrics",
+        params: selectedEnvironmentId
+          ? { environmentId: String(selectedEnvironmentId) }
+          : undefined,
+      }),
+    );
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -178,6 +187,7 @@ export function HomeRouteScreen() {
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
           onOpenFileTransfer={handleOpenFileTransfer}
+          onOpenSystemMetrics={handleOpenSystemMetrics}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -206,6 +216,7 @@ export function HomeRouteScreen() {
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
           onOpenAssistants={handleOpenAssistants}
           onOpenFileTransfer={handleOpenFileTransfer}
+          onOpenSystemMetrics={handleOpenSystemMetrics}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

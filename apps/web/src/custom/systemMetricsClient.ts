@@ -1,0 +1,760 @@
+import { DpopProof } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
+import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import { readUiLocale, type UiLocale } from "../i18n";
+import { readPrimaryEnvironmentId } from "../state/environments";
+import { readPreparedConnection } from "../state/session";
+import { parseSseFrames } from "./fileTransferClient";
+import { systemMetricsText } from "./i18n/systemMetricsText";
+
+export interface SystemCpuMetrics {
+  readonly model: string;
+  readonly logicalCores: number;
+  readonly physicalCores: number | null;
+  readonly usagePercent: number;
+}
+
+export interface SystemMemoryMetrics {
+  readonly totalBytes: number;
+  readonly usedBytes: number;
+  readonly freeBytes: number;
+  readonly usagePercent: number;
+  readonly glimmerBytes: number;
+  readonly glimmerProcessCount: number;
+}
+
+export interface SystemGpuMetrics {
+  readonly name: string;
+  readonly utilizationPercent: number;
+  readonly memoryUsedBytes: number;
+  readonly memoryTotalBytes: number;
+  readonly memoryUsagePercent: number;
+  readonly temperatureC: number | null;
+}
+
+export interface SystemDiskMetrics {
+  readonly mount: string;
+  readonly label: string;
+  readonly totalBytes: number;
+  readonly usedBytes: number;
+  readonly freeBytes: number;
+  readonly usagePercent: number;
+}
+
+export interface SystemNetworkMetrics {
+  readonly rxBytesPerSec: number;
+  readonly txBytesPerSec: number;
+  readonly totalRxBytes: number;
+  readonly totalTxBytes: number;
+}
+
+export interface SystemProcessMetrics {
+  readonly pid: number;
+  readonly name: string;
+  readonly cpuPercent: number;
+  readonly memoryBytes: number;
+  readonly isGlimmer: boolean;
+}
+
+export interface SystemMetricsSnapshot {
+  readonly sampledAt: string;
+  readonly hostname: string;
+  readonly platform: string;
+  readonly uptimeSec: number;
+  readonly cpu: SystemCpuMetrics;
+  readonly memory: SystemMemoryMetrics;
+  readonly gpu: SystemGpuMetrics | null;
+  readonly disks: readonly SystemDiskMetrics[];
+  readonly network: SystemNetworkMetrics;
+  readonly topProcesses: readonly SystemProcessMetrics[];
+}
+
+export interface SystemMetricsHistoryPoint {
+  readonly ts: number;
+  readonly cpuPercent: number;
+  readonly memoryPercent: number;
+  readonly gpuPercent: number | null;
+  readonly rxBytesPerSec: number;
+  readonly txBytesPerSec: number;
+}
+
+export interface SystemMetricsPayload {
+  readonly snapshot: SystemMetricsSnapshot;
+  readonly history: readonly SystemMetricsHistoryPoint[];
+}
+
+export type SystemMetricsFetchResult =
+  | { readonly ok: true; readonly data: SystemMetricsPayload }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export type SystemMetricsConnectionState =
+  | "connecting"
+  | "live"
+  | "polling"
+  | "reconnecting"
+  | "paused"
+  | "hidden";
+
+export type DiskSeverity = "normal" | "warning" | "critical";
+
+export interface SparklineGeometry {
+  readonly linePath: string;
+  readonly areaPath: string;
+  readonly lastPoint: { readonly x: number; readonly y: number } | null;
+}
+
+const SYSTEM_METRICS_API_BASE = "/api/custom/system-metrics";
+const FALLBACK_POLL_INTERVAL_MS = 2_000;
+const SSE_RETRY_FROM_POLLING_MS = 10_000;
+const SSE_INITIAL_RETRY_MS = 1_500;
+const SSE_MAX_RETRY_MS = 20_000;
+
+let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
+
+function readFallbackOrigin(): string {
+  if (typeof window !== "undefined" && window.location?.href) {
+    return window.location.href;
+  }
+  return "http://127.0.0.1";
+}
+
+function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readNum(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function readStr(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+export function buildSystemMetricsUrl(
+  pathname: string,
+  httpBaseUrl?: string | null,
+  fallbackOrigin: string = readFallbackOrigin(),
+): string {
+  if (!httpBaseUrl) return pathname;
+  try {
+    return new URL(pathname, new URL(httpBaseUrl, fallbackOrigin)).toString();
+  } catch {
+    return pathname;
+  }
+}
+
+export function parseSystemMetricsPayload(raw: unknown): SystemMetricsPayload | null {
+  if (!isRecord(raw) || !isRecord(raw.snapshot)) return null;
+  const s = raw.snapshot;
+  const cpuRaw = isRecord(s.cpu) ? s.cpu : null;
+  const memRaw = isRecord(s.memory) ? s.memory : null;
+  const netRaw = isRecord(s.network) ? s.network : null;
+  if (!cpuRaw || !memRaw || !netRaw) return null;
+
+  const gpuRaw = isRecord(s.gpu) ? s.gpu : null;
+  const gpu: SystemGpuMetrics | null = gpuRaw
+    ? {
+        name: readStr(gpuRaw.name),
+        utilizationPercent: Math.max(0, Math.min(100, readNum(gpuRaw.utilizationPercent))),
+        memoryUsedBytes: Math.max(0, readNum(gpuRaw.memoryUsedBytes)),
+        memoryTotalBytes: Math.max(0, readNum(gpuRaw.memoryTotalBytes)),
+        memoryUsagePercent: Math.max(0, Math.min(100, readNum(gpuRaw.memoryUsagePercent))),
+        temperatureC:
+          typeof gpuRaw.temperatureC === "number" && Number.isFinite(gpuRaw.temperatureC)
+            ? gpuRaw.temperatureC
+            : null,
+      }
+    : null;
+
+  const disks: SystemDiskMetrics[] = [];
+  if (Array.isArray(s.disks)) {
+    for (const item of s.disks) {
+      if (!isRecord(item)) continue;
+      const mount = readStr(item.mount).trim();
+      if (!mount) continue;
+      disks.push({
+        mount,
+        label: readStr(item.label).trim(),
+        totalBytes: Math.max(0, readNum(item.totalBytes)),
+        usedBytes: Math.max(0, readNum(item.usedBytes)),
+        freeBytes: Math.max(0, readNum(item.freeBytes)),
+        usagePercent: Math.max(0, Math.min(100, readNum(item.usagePercent))),
+      });
+    }
+  }
+
+  const topProcesses: SystemProcessMetrics[] = [];
+  if (Array.isArray(s.topProcesses)) {
+    for (const item of s.topProcesses) {
+      if (!isRecord(item)) continue;
+      const name = readStr(item.name).trim();
+      if (!name) continue;
+      topProcesses.push({
+        pid: Math.max(0, Math.trunc(readNum(item.pid))),
+        name,
+        cpuPercent: Math.max(0, Math.min(100, readNum(item.cpuPercent))),
+        memoryBytes: Math.max(0, readNum(item.memoryBytes)),
+        isGlimmer: item.isGlimmer === true,
+      });
+    }
+  }
+
+  const history: SystemMetricsHistoryPoint[] = [];
+  if (Array.isArray(raw.history)) {
+    for (const item of raw.history) {
+      if (!isRecord(item)) continue;
+      history.push({
+        ts: readNum(item.ts),
+        cpuPercent: Math.max(0, Math.min(100, readNum(item.cpuPercent))),
+        memoryPercent: Math.max(0, Math.min(100, readNum(item.memoryPercent))),
+        gpuPercent:
+          typeof item.gpuPercent === "number" && Number.isFinite(item.gpuPercent)
+            ? Math.max(0, Math.min(100, item.gpuPercent))
+            : null,
+        rxBytesPerSec: Math.max(0, readNum(item.rxBytesPerSec)),
+        txBytesPerSec: Math.max(0, readNum(item.txBytesPerSec)),
+      });
+    }
+  }
+
+  return {
+    snapshot: {
+      sampledAt: readStr(s.sampledAt),
+      hostname: readStr(s.hostname),
+      platform: readStr(s.platform),
+      uptimeSec: Math.max(0, Math.floor(readNum(s.uptimeSec))),
+      cpu: {
+        model: readStr(cpuRaw.model, "Unknown CPU"),
+        logicalCores: Math.max(1, Math.trunc(readNum(cpuRaw.logicalCores, 1))),
+        physicalCores:
+          typeof cpuRaw.physicalCores === "number" &&
+          Number.isFinite(cpuRaw.physicalCores) &&
+          cpuRaw.physicalCores > 0
+            ? Math.trunc(cpuRaw.physicalCores)
+            : null,
+        usagePercent: Math.max(0, Math.min(100, readNum(cpuRaw.usagePercent))),
+      },
+      memory: {
+        totalBytes: Math.max(0, readNum(memRaw.totalBytes)),
+        usedBytes: Math.max(0, readNum(memRaw.usedBytes)),
+        freeBytes: Math.max(0, readNum(memRaw.freeBytes)),
+        usagePercent: Math.max(0, Math.min(100, readNum(memRaw.usagePercent))),
+        glimmerBytes: Math.max(0, readNum(memRaw.glimmerBytes)),
+        glimmerProcessCount: Math.max(0, Math.trunc(readNum(memRaw.glimmerProcessCount))),
+      },
+      gpu,
+      disks,
+      network: {
+        rxBytesPerSec: Math.max(0, readNum(netRaw.rxBytesPerSec)),
+        txBytesPerSec: Math.max(0, readNum(netRaw.txBytesPerSec)),
+        totalRxBytes: Math.max(0, readNum(netRaw.totalRxBytes)),
+        totalTxBytes: Math.max(0, readNum(netRaw.totalTxBytes)),
+      },
+      topProcesses,
+    },
+    history,
+  };
+}
+
+export function formatMetricBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"] as const;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  if (unitIndex === 0) return `${Math.round(value)} B`;
+  const formatted =
+    value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+  return `${formatted.replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1")} ${units[unitIndex]}`;
+}
+
+export function formatNetworkSpeed(bytesPerSec: number): string {
+  return `${formatMetricBytes(bytesPerSec)}/s`;
+}
+
+export function formatPercent(value: number): string {
+  if (!Number.isFinite(value)) return "0%";
+  const clamped = Math.max(0, Math.min(100, value));
+  if (clamped === 0) return "0%";
+  if (clamped >= 99.95) return "100%";
+  return `${clamped.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+export function formatHostUptime(uptimeSec: number, locale: UiLocale = readUiLocale()): string {
+  const safe = Number.isFinite(uptimeSec) && uptimeSec > 0 ? Math.floor(uptimeSec) : 0;
+  const totalMinutes = Math.floor(safe / 60);
+  if (totalMinutes < 1) {
+    return systemMetricsText("Uptime under minute", undefined, locale);
+  }
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return systemMetricsText("Uptime days hours", { days, hours }, locale);
+  }
+  if (hours > 0) {
+    return systemMetricsText("Uptime hours minutes", { hours, minutes }, locale);
+  }
+  return systemMetricsText("Uptime minutes", { minutes }, locale);
+}
+
+export function formatPlatformLabel(platform: string, locale: UiLocale = readUiLocale()): string {
+  switch (platform) {
+    case "win32":
+      return "Windows";
+    case "darwin":
+      return "macOS";
+    case "linux":
+      return "Linux";
+    default:
+      return platform || systemMetricsText("Host fallback", undefined, locale);
+  }
+}
+
+export function formatSampleClockTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function resolveDiskSeverity(usagePercent: number): DiskSeverity {
+  if (usagePercent > 92) return "critical";
+  if (usagePercent > 85) return "warning";
+  return "normal";
+}
+
+export function buildSparklinePaths(input: {
+  readonly values: readonly (number | null)[];
+  readonly width: number;
+  readonly height: number;
+  readonly padding?: number | undefined;
+  readonly maxValue?: number | undefined;
+}): SparklineGeometry {
+  const padding = input.padding ?? 4;
+  const innerWidth = Math.max(1, input.width - padding * 2);
+  const innerHeight = Math.max(1, input.height - padding * 2);
+  const maxVal = Math.max(1, input.maxValue ?? 100);
+  const baselineY = Number((padding + innerHeight).toFixed(1));
+
+  const count = input.values.length;
+  if (count === 0) {
+    return { linePath: "", areaPath: "", lastPoint: null };
+  }
+
+  const points: Array<{ readonly x: number; readonly y: number; readonly index: number }> = [];
+  for (let index = 0; index < count; index += 1) {
+    const raw = input.values[index];
+    if (raw === null || raw === undefined || !Number.isFinite(raw)) continue;
+    const clamped = Math.max(0, Math.min(maxVal, raw));
+    const ratioX = count === 1 ? 1 : index / (count - 1);
+    const x = Number((padding + ratioX * innerWidth).toFixed(1));
+    const y = Number((padding + (1 - clamped / maxVal) * innerHeight).toFixed(1));
+    points.push({ x, y, index });
+  }
+
+  if (points.length === 0) {
+    return { linePath: "", areaPath: "", lastPoint: null };
+  }
+
+  if (points.length === 1) {
+    const only = points[0]!;
+    const startX = Number(padding.toFixed(1));
+    return {
+      linePath: `M ${startX} ${only.y} L ${only.x} ${only.y}`,
+      areaPath: `M ${startX} ${baselineY} L ${startX} ${only.y} L ${only.x} ${only.y} L ${only.x} ${baselineY} Z`,
+      lastPoint: { x: only.x, y: only.y },
+    };
+  }
+
+  const lineParts: string[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const pt = points[i]!;
+    lineParts.push(`${i === 0 ? "M" : "L"} ${pt.x} ${pt.y}`);
+  }
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  const linePath = lineParts.join(" ");
+  const areaPath = `${linePath} L ${last.x} ${baselineY} L ${first.x} ${baselineY} Z`;
+
+  return {
+    linePath,
+    areaPath,
+    lastPoint: { x: last.x, y: last.y },
+  };
+}
+
+interface ResolvedRequestConfig {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly credentials: RequestCredentials;
+}
+
+async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
+  if (!cachedDpopKeyPromise) {
+    cachedDpopKeyPromise = Effect.runPromise(
+      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
+    ).catch(() => {
+      cachedDpopKeyPromise = null;
+      return null;
+    });
+  }
+  return cachedDpopKeyPromise;
+}
+
+async function createRemoteDpopProofHeader(
+  method: string,
+  absoluteUrl: string,
+  accessToken: string,
+): Promise<string | null> {
+  const key = await loadBrowserDpopKey();
+  if (!key) return null;
+  return Effect.runPromise(
+    DpopProof.createProof({
+      method,
+      url: absoluteUrl,
+      accessToken,
+      key,
+    }).pipe(Effect.provide(dpopLayer)),
+  ).catch(() => null);
+}
+
+async function resolveSystemMetricsRequestConfig(input: {
+  readonly method: string;
+  readonly pathname: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
+}): Promise<ResolvedRequestConfig> {
+  const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
+  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
+  const url = buildSystemMetricsUrl(input.pathname, connection?.httpBaseUrl);
+  const headers: Record<string, string> = {
+    ...input.extraHeaders,
+  };
+
+  if (connection?.httpAuthorization?._tag === "Bearer") {
+    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
+    return { url, headers, credentials: "omit" };
+  }
+
+  if (connection?.httpAuthorization?._tag === "Dpop") {
+    const accessToken = connection.httpAuthorization.accessToken;
+    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
+    const proof = await createRemoteDpopProofHeader(input.method, absoluteUrl, accessToken);
+    headers.Authorization = `DPoP ${accessToken}`;
+    if (proof) {
+      headers.DPoP = proof;
+    }
+    return { url, headers, credentials: "omit" };
+  }
+
+  if (
+    typeof window !== "undefined" &&
+    window.desktopBridge &&
+    (!connection || connection.target._tag === "PrimaryConnectionTarget")
+  ) {
+    const token = await readDesktopPrimaryBearerToken().catch(() => null);
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      return { url, headers, credentials: "omit" };
+    }
+  }
+
+  return { url, headers, credentials: "include" };
+}
+
+function readServerError(payload: Record<string, unknown> | null, status: number): string {
+  if (payload) {
+    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
+      return payload.error.trim();
+    }
+    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
+      return payload.message.trim();
+    }
+  }
+  if (status === 401 || status === 403) {
+    return systemMetricsText("Auth error");
+  }
+  return systemMetricsText("Load error");
+}
+
+export async function fetchSystemMetrics(options?: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly forceRefresh?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<SystemMetricsFetchResult> {
+  try {
+    const pathname = options?.forceRefresh
+      ? `${SYSTEM_METRICS_API_BASE}?refresh=1`
+      : SYSTEM_METRICS_API_BASE;
+    const config = await resolveSystemMetricsRequestConfig({
+      method: "GET",
+      pathname,
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !raw || raw.ok !== true) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerError(raw, response.status),
+      };
+    }
+    const parsed = parseSystemMetricsPayload(raw);
+    if (!parsed) {
+      return {
+        ok: false,
+        status: response.status,
+        error: systemMetricsText("Load error"),
+      };
+    }
+    return { ok: true, data: parsed };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: systemMetricsText("Network error") };
+  }
+}
+
+export function subscribeSystemMetrics(input: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly onSnapshot: (payload: SystemMetricsPayload) => void;
+  readonly onStateChange?: ((state: SystemMetricsConnectionState) => void) | undefined;
+  readonly onError?: ((message: string) => void) | undefined;
+}): () => void {
+  let disposed = false;
+  let activeController: AbortController | null = null;
+  let retryTimer: number | null = null;
+  let pollTimer: number | null = null;
+  let pollController: AbortController | null = null;
+  let retryDelayMs = SSE_INITIAL_RETRY_MS;
+  let currentState: SystemMetricsConnectionState = "connecting";
+
+  const emitState = (next: SystemMetricsConnectionState) => {
+    if (currentState === next) return;
+    currentState = next;
+    input.onStateChange?.(next);
+  };
+
+  const clearTimers = () => {
+    if (typeof window === "undefined") return;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (pollTimer !== null) {
+      window.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const abortStreams = () => {
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+    if (pollController) {
+      pollController.abort();
+      pollController = null;
+    }
+  };
+
+  const isDocumentHidden = () =>
+    typeof document !== "undefined" && document.visibilityState === "hidden";
+
+  const startPollingFallback = () => {
+    if (disposed || isDocumentHidden()) return;
+    emitState("polling");
+
+    const scheduleNextPoll = () => {
+      if (disposed || isDocumentHidden() || typeof window === "undefined") return;
+      pollTimer = window.setTimeout(() => {
+        pollTimer = null;
+        void runPoll();
+      }, FALLBACK_POLL_INTERVAL_MS);
+    };
+
+    const runPoll = async () => {
+      if (disposed || isDocumentHidden()) return;
+      pollController?.abort();
+      const controller = new AbortController();
+      pollController = controller;
+      const res = await fetchSystemMetrics({
+        environmentId: input.environmentId,
+        signal: controller.signal,
+      });
+      if (disposed || controller.signal.aborted) return;
+      if (res.ok) {
+        input.onSnapshot(res.data);
+      } else if (!res.aborted) {
+        input.onError?.(res.error);
+      }
+      scheduleNextPoll();
+    };
+
+    void runPoll();
+
+    if (retryTimer === null && typeof window !== "undefined") {
+      const delay = Math.max(SSE_RETRY_FROM_POLLING_MS, retryDelayMs);
+      retryDelayMs = Math.min(SSE_MAX_RETRY_MS, Math.round(retryDelayMs * 1.5));
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!disposed && !isDocumentHidden()) {
+          void connectSse();
+        }
+      }, delay);
+    }
+  };
+
+  const connectSse = async () => {
+    if (disposed) return;
+    if (isDocumentHidden()) {
+      clearTimers();
+      abortStreams();
+      emitState("hidden");
+      return;
+    }
+
+    clearTimers();
+    abortStreams();
+    const controller = new AbortController();
+    activeController = controller;
+    if (currentState !== "polling") {
+      emitState("connecting");
+    }
+
+    const config = await resolveSystemMetricsRequestConfig({
+      method: "GET",
+      pathname: `${SYSTEM_METRICS_API_BASE}/events`,
+      environmentId: input.environmentId,
+      extraHeaders: {
+        Accept: "text/event-stream",
+        "Cache-Control": "no-cache",
+      },
+    });
+    if (disposed || controller.signal.aborted) return;
+
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      signal: controller.signal,
+    }).catch((error: unknown) => {
+      if (!disposed && !controller.signal.aborted) {
+        input.onError?.(
+          error instanceof Error ? error.message : systemMetricsText("Network error"),
+        );
+      }
+      return null;
+    });
+
+    if (disposed || controller.signal.aborted) return;
+    if (!response || !response.ok || !response.body) {
+      if (response && (response.status === 401 || response.status === 403)) {
+        input.onError?.(systemMetricsText("Auth error"));
+      }
+      startPollingFallback();
+      return;
+    }
+
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    emitState("live");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let carry = "";
+
+    const readLoop = async (): Promise<boolean> => {
+      for (;;) {
+        const chunk = await reader.read().catch(() => null);
+        if (disposed || controller.signal.aborted) {
+          return false;
+        }
+        if (chunk === null || chunk.done) {
+          return true;
+        }
+        const text = decoder.decode(chunk.value, { stream: true });
+        const parsedFrames = parseSseFrames(text, carry);
+        carry = parsedFrames.rest;
+        for (const frame of parsedFrames.events) {
+          if (frame.event !== "snapshot") continue;
+          try {
+            const parsedJson = JSON.parse(frame.data) as unknown;
+            const payload = parseSystemMetricsPayload(parsedJson);
+            if (payload) {
+              input.onSnapshot(payload);
+            }
+          } catch {
+            // Skip malformed SSE frames safely.
+          }
+        }
+      }
+    };
+
+    const endedUnexpectedly = await readLoop();
+    void reader.cancel().catch(() => {});
+    if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+      emitState("reconnecting");
+      startPollingFallback();
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (disposed) return;
+    if (isDocumentHidden()) {
+      clearTimers();
+      abortStreams();
+      emitState("hidden");
+      return;
+    }
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    void connectSse();
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+
+  if (isDocumentHidden()) {
+    emitState("hidden");
+  } else {
+    void connectSse();
+  }
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    clearTimers();
+    abortStreams();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+  };
+}

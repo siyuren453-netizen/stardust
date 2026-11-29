@@ -1,8 +1,9 @@
-import type {
-  AssistantPreset,
-  AssistantProfile,
-  EnvironmentId,
-  ScopedThreadRef,
+import {
+  ThreadId,
+  type AssistantPreset,
+  type AssistantProfile,
+  type EnvironmentId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 
 export const ALL_ASSISTANT_PRESETS = [
@@ -339,11 +340,19 @@ export interface MobileAssistantThread {
     | undefined;
   readonly hasPendingApprovals?: boolean | undefined;
   readonly hasPendingUserInput?: boolean | undefined;
+  readonly pendingSubagentRequest?: "approval" | "user_input" | null | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
   readonly runtime?:
     | { readonly status?: string | null | undefined; readonly lastError?: unknown }
     | null
     | undefined;
-  readonly latestRun?: { readonly status?: string | null | undefined } | null | undefined;
+  readonly latestRun?:
+    | {
+        readonly status?: string | null | undefined;
+        readonly completedAt?: string | null | undefined;
+      }
+    | null
+    | undefined;
 }
 
 export function assistantThreadKey(
@@ -366,6 +375,24 @@ export function isAvailableAssistant(
   );
 }
 
+function maxIsoTimestamp(left?: string | null, right?: string | null): string {
+  const a = left ?? "";
+  const b = right ?? "";
+  return a >= b ? a : b;
+}
+
+export function recordMobileLocalVisit(
+  visits: Readonly<Record<string, string>>,
+  key: string,
+  visitedAt: string,
+): Record<string, string> {
+  const previous = visits[key];
+  if (previous !== undefined && previous >= visitedAt) {
+    return { ...visits };
+  }
+  return { ...visits, [key]: visitedAt };
+}
+
 export function hasUnreadAssistantReply(
   thread: Pick<MobileAssistantThread, "assistantReply" | "lastVisitedAt">,
   localVisit?: string | undefined,
@@ -376,6 +403,33 @@ export function hasUnreadAssistantReply(
     updatedAt > (thread.lastVisitedAt ?? "") &&
     updatedAt > (localVisit ?? "")
   );
+}
+
+export function hasUnreadDelegatedTask(
+  thread: Pick<
+    MobileAssistantThread,
+    | "assistantReply"
+    | "lastVisitedAt"
+    | "deletedAt"
+    | "archivedAt"
+    | "settledOverride"
+    | "latestRun"
+  >,
+  localVisit?: string | undefined,
+): boolean {
+  if (thread.deletedAt != null || thread.archivedAt != null) return false;
+  if (thread.settledOverride === "settled") return false;
+  if (hasUnreadAssistantReply(thread, localVisit)) return true;
+  const runStatus = thread.latestRun?.status ?? null;
+  const completedAt = thread.latestRun?.completedAt ?? null;
+  if (
+    (runStatus === "completed" || runStatus === "failed") &&
+    typeof completedAt === "string" &&
+    completedAt.length > 0
+  ) {
+    return completedAt > maxIsoTimestamp(thread.lastVisitedAt, localVisit);
+  }
+  return false;
 }
 
 export function latestAssistantReplyPreview(
@@ -400,32 +454,66 @@ function activityAt(thread: MobileAssistantThread): string {
   return userAt && userAt > replyAt ? userAt : replyAt;
 }
 
+function classifyThreadWorkState(
+  thread: MobileAssistantThread,
+): "waiting" | "error" | "running" | "done" {
+  const runtimeStatus = thread.runtime?.status ?? null;
+  const runStatus = thread.latestRun?.status ?? null;
+  if (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest === "approval" ||
+    thread.pendingSubagentRequest === "user_input" ||
+    runtimeStatus === "waiting"
+  ) {
+    return "waiting";
+  }
+  if (
+    runtimeStatus === "running" ||
+    runtimeStatus === "starting" ||
+    runtimeStatus === "preparing" ||
+    runtimeStatus === "queued" ||
+    runStatus === "running" ||
+    runStatus === "starting" ||
+    runStatus === "preparing" ||
+    runStatus === "queued"
+  ) {
+    return "running";
+  }
+  if (
+    thread.settledOverride !== "settled" &&
+    runStatus !== "completed" &&
+    runStatus !== "interrupted" &&
+    runStatus !== "cancelled" &&
+    runStatus !== "rolled_back" &&
+    (runtimeStatus === "failed" || runStatus === "failed" || thread.runtime?.lastError != null)
+  ) {
+    return "error";
+  }
+  return "done";
+}
+
 export function deriveAssistantMood(
   history: ReadonlyArray<MobileAssistantThread>,
   unread: boolean,
+  delegatedTasks: ReadonlyArray<MobileAssistantThread> = [],
 ): AssistantMood {
   let hasWaiting = false;
   let hasError = false;
-  for (const thread of history) {
-    const runtimeStatus = thread.runtime?.status ?? null;
-    const runStatus = thread.latestRun?.status ?? null;
-    if (
-      runtimeStatus === "running" ||
-      runtimeStatus === "starting" ||
-      runStatus === "running" ||
-      runStatus === "starting"
-    ) {
-      return "working";
-    }
-    if (thread.hasPendingApprovals || thread.hasPendingUserInput || runtimeStatus === "waiting") {
-      hasWaiting = true;
-    }
-    if (runtimeStatus === "failed" || runStatus === "failed" || thread.runtime?.lastError != null) {
-      hasError = true;
-    }
+  let hasRunning = false;
+  const seen = new Set<string>();
+  for (const thread of [...history, ...delegatedTasks]) {
+    const key = assistantThreadKey(thread);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const state = classifyThreadWorkState(thread);
+    if (state === "waiting") hasWaiting = true;
+    else if (state === "error") hasError = true;
+    else if (state === "running") hasRunning = true;
   }
   if (hasWaiting) return "waiting";
   if (hasError) return "error";
+  if (hasRunning) return "working";
   if (unread) return "unread";
   return "idle";
 }
@@ -482,33 +570,24 @@ export interface DelegatedAssistantTaskItem<
   readonly thread: T;
   readonly assistant: T;
   readonly status: "running" | "waiting" | "error" | "done";
+  readonly unread: boolean;
 }
 
-function classifyDelegatedStatus(
-  thread: MobileAssistantThread,
-): "running" | "waiting" | "error" | "done" {
-  const runtimeStatus = thread.runtime?.status ?? null;
-  const runStatus = thread.latestRun?.status ?? null;
-  if (
-    runtimeStatus === "running" ||
-    runtimeStatus === "starting" ||
-    runStatus === "running" ||
-    runStatus === "starting"
-  ) {
-    return "running";
-  }
-  if (thread.hasPendingApprovals || thread.hasPendingUserInput || runtimeStatus === "waiting") {
-    return "waiting";
-  }
-  if (runtimeStatus === "failed" || runStatus === "failed" || thread.runtime?.lastError != null) {
-    return "error";
-  }
-  return "done";
+export type MobileAssistantHubBadgeKind = "waiting" | "error" | "working" | "unread" | "none";
+
+export interface MobileAssistantHubStatusSummary {
+  readonly runningCount: number;
+  readonly waitingCount: number;
+  readonly errorCount: number;
+  readonly unreadCount: number;
+  readonly delegatedCount: number;
+  readonly badgeKind: MobileAssistantHubBadgeKind;
 }
 
 export function listDelegatedAssistantTasks<T extends MobileAssistantThread>(
   threads: ReadonlyArray<T>,
   groups: ReadonlyArray<AssistantGroup<T>>,
+  localVisitsByKey?: Readonly<Record<string, string>> | undefined,
 ): readonly DelegatedAssistantTaskItem<T>[] {
   const children = new Map<string, T[]>();
   for (const thread of threads) {
@@ -539,7 +618,8 @@ export function listDelegatedAssistantTasks<T extends MobileAssistantThread>(
           key,
           thread,
           assistant,
-          status: classifyDelegatedStatus(thread),
+          status: classifyThreadWorkState(thread),
+          unread: hasUnreadDelegatedTask(thread, localVisitsByKey?.[key]),
         });
         queue.push(key);
       }
@@ -560,6 +640,12 @@ export type AssistantHubCardItem<T extends MobileAssistantThread = MobileAssista
       readonly modelLabel?: string | undefined;
       readonly mood: AssistantMood;
       readonly unread: boolean;
+      readonly unreadCount: number;
+      readonly runningCount: number;
+      readonly waitingCount: number;
+      readonly errorCount: number;
+      readonly delegatedCount: number;
+      readonly delegatedTasks: readonly DelegatedAssistantTaskItem<T>[];
       readonly latestActivityAt: string;
       readonly conversationCount: number;
       readonly thread: T;
@@ -578,6 +664,35 @@ export type AssistantHubCardItem<T extends MobileAssistantThread = MobileAssista
       readonly profile: AssistantProfile;
     };
 
+export function collectMobileAssistantFamilyRoots<T extends MobileAssistantThread>(
+  groups: ReadonlyArray<AssistantGroup<T>>,
+  maxRoots = 24,
+): ScopedThreadRef[] {
+  const roots: ScopedThreadRef[] = [];
+  const seen = new Set<string>();
+  const add = (thread: T) => {
+    if (roots.length >= maxRoots) return;
+    const key = assistantThreadKey(thread);
+    if (seen.has(key)) return;
+    seen.add(key);
+    roots.push({
+      environmentId: thread.environmentId,
+      threadId: ThreadId.make(thread.id),
+    });
+  };
+  for (const { assistant, history } of groups) {
+    add(assistant);
+    if (history[0]) add(history[0]);
+  }
+  for (const { history } of groups) {
+    for (const thread of history) {
+      if (roots.length >= maxRoots) break;
+      add(thread);
+    }
+  }
+  return roots;
+}
+
 export function buildMobileAssistantCards<T extends MobileAssistantThread>(input: {
   readonly threads: ReadonlyArray<T>;
   readonly environmentId: EnvironmentId | null;
@@ -588,34 +703,84 @@ export function buildMobileAssistantCards<T extends MobileAssistantThread>(input
   readonly presets: readonly Extract<AssistantHubCardItem<T>, { readonly kind: "preset" }>[];
   readonly groups: readonly AssistantGroup<T>[];
   readonly tasks: readonly DelegatedAssistantTaskItem<T>[];
+  readonly summary: MobileAssistantHubStatusSummary;
 } {
   const groups = buildAssistantGroups(input.threads, input.environmentId);
+  const tasks = listDelegatedAssistantTasks(input.threads, groups, input.localVisitsByKey);
+  const tasksByAssistantKey = new Map<string, DelegatedAssistantTaskItem<T>[]>();
+  for (const task of tasks) {
+    const key = assistantThreadKey(task.assistant);
+    const list = tasksByAssistantKey.get(key);
+    if (list) list.push(task);
+    else tasksByAssistantKey.set(key, [task]);
+  }
+
   const installedPresets = new Set<AssistantPreset>();
   let hasButler = false;
+  let totalRunning = 0;
+  let totalWaiting = 0;
+  let totalError = 0;
+  let totalUnread = 0;
 
   const configured = groups.map((group) => {
     const { assistant, history, latestActivityAt } = group;
+    const key = assistantThreadKey(assistant);
     const isButler = assistant.assistantProfile?.kind === "butler";
     if (isButler) hasButler = true;
     const preset = isButler ? "butler" : assistant.assistantProfile?.preset;
     if (preset) installedPresets.add(preset);
 
-    const unread = history.some((thread) =>
-      hasUnreadAssistantReply(thread, input.localVisitsByKey?.[assistantThreadKey(thread)]),
-    );
+    const assistantTasks = tasksByAssistantKey.get(key) ?? [];
+    let runningCount = 0;
+    let waitingCount = 0;
+    let errorCount = 0;
+    let unreadCount = 0;
+
+    for (const thread of history) {
+      const state = classifyThreadWorkState(thread);
+      if (state === "waiting") waitingCount += 1;
+      else if (state === "error") errorCount += 1;
+      else if (state === "running") runningCount += 1;
+      if (hasUnreadAssistantReply(thread, input.localVisitsByKey?.[assistantThreadKey(thread)])) {
+        unreadCount += 1;
+      }
+    }
+    for (const task of assistantTasks) {
+      if (task.status === "waiting") waitingCount += 1;
+      else if (task.status === "error") errorCount += 1;
+      else if (task.status === "running") runningCount += 1;
+      if (task.unread) unreadCount += 1;
+    }
+
+    totalRunning += runningCount;
+    totalWaiting += waitingCount;
+    totalError += errorCount;
+    totalUnread += unreadCount;
+
+    const unread = unreadCount > 0;
     const preview = latestAssistantReplyPreview(history);
     const role = assistant.assistantProfile?.role ?? "";
     return {
       kind: "existing" as const,
-      key: assistantThreadKey(assistant),
+      key,
       isButler,
       preset,
       name: assistant.title,
       role,
       subtitle: preview ?? role,
       modelLabel: assistant.modelSelection?.model,
-      mood: deriveAssistantMood(history, unread),
+      mood: deriveAssistantMood(
+        history,
+        unread,
+        assistantTasks.map((task) => task.thread),
+      ),
       unread,
+      unreadCount,
+      runningCount,
+      waitingCount,
+      errorCount,
+      delegatedCount: assistantTasks.length,
+      delegatedTasks: assistantTasks,
       latestActivityAt,
       conversationCount: history.length,
       thread: assistant,
@@ -645,8 +810,40 @@ export function buildMobileAssistantCards<T extends MobileAssistantThread>(input
       })
     : [];
 
-  const tasks = listDelegatedAssistantTasks(input.threads, groups);
-  return { configured, presets, groups, tasks };
+  const badgeKind: MobileAssistantHubBadgeKind =
+    totalWaiting > 0
+      ? "waiting"
+      : totalError > 0
+        ? "error"
+        : totalRunning > 0
+          ? "working"
+          : totalUnread > 0
+            ? "unread"
+            : "none";
+
+  const summary: MobileAssistantHubStatusSummary = {
+    runningCount: totalRunning,
+    waitingCount: totalWaiting,
+    errorCount: totalError,
+    unreadCount: totalUnread,
+    delegatedCount: tasks.length,
+    badgeKind,
+  };
+
+  return { configured, presets, groups, tasks, summary };
+}
+
+export function summarizeMobileAssistantHubStatus<T extends MobileAssistantThread>(input: {
+  readonly threads: ReadonlyArray<T>;
+  readonly environmentId: EnvironmentId | null;
+  readonly localVisitsByKey?: Readonly<Record<string, string>> | undefined;
+}): MobileAssistantHubStatusSummary {
+  return buildMobileAssistantCards({
+    threads: input.threads,
+    environmentId: input.environmentId,
+    localVisitsByKey: input.localVisitsByKey,
+    includeUninstalledPresets: false,
+  }).summary;
 }
 
 function normalizeSearch(text: string): string {

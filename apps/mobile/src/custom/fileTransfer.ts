@@ -16,8 +16,73 @@ export const MOBILE_FILE_TRANSFER_TEXT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}
 export const MOBILE_FILE_TRANSFER_CLEAR_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/clear`;
 export const MOBILE_FILE_TRANSFER_WAIT_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/wait`;
 
+export const MOBILE_HOST_FS_BASE_PATH = `${MOBILE_FILE_TRANSFER_BASE_PATH}/host-fs`;
+export const MOBILE_HOST_FS_ROOTS_PATH = `${MOBILE_HOST_FS_BASE_PATH}/roots`;
+export const MOBILE_HOST_FS_LIST_PATH = `${MOBILE_HOST_FS_BASE_PATH}/list`;
+export const MOBILE_HOST_FS_DOWNLOAD_PATH = `${MOBILE_HOST_FS_BASE_PATH}/download`;
+export const MOBILE_HOST_FS_UPLOAD_PATH = `${MOBILE_HOST_FS_BASE_PATH}/upload`;
+
 export const MOBILE_FILE_TRANSFER_MAX_BYTES = 500 * 1024 * 1024;
+export const MOBILE_HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 export const MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS = 25_000;
+
+export type HostFsRootKind = "shortcut" | "drive";
+export type HostFsEntryKind = "directory" | "file";
+export type HostFsSort = "mtime" | "name";
+
+export interface HostFsRoot {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  readonly kind: HostFsRootKind;
+}
+
+export interface HostFsBreadcrumb {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface HostFsEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: HostFsEntryKind;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly isImage: boolean;
+}
+
+export type MobileHostFsRootsResult =
+  | {
+      readonly ok: true;
+      readonly roots: ReadonlyArray<HostFsRoot>;
+      readonly defaultPath: string;
+    }
+  | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
+
+export type MobileHostFsListResult =
+  | {
+      readonly ok: true;
+      readonly path: string;
+      readonly parentPath: string | null;
+      readonly breadcrumbs: ReadonlyArray<HostFsBreadcrumb>;
+      readonly entries: ReadonlyArray<HostFsEntry>;
+      readonly totalCount: number;
+      readonly skippedCount: number;
+    }
+  | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
+
+export type MobileHostFsUploadResult =
+  | {
+      readonly ok: true;
+      readonly entry: HostFsEntry;
+      readonly renamedFrom?: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly aborted?: boolean | undefined;
+      readonly statusCode?: number | undefined;
+    };
 
 export type FileTransferKind = "file" | "text";
 
@@ -1085,6 +1150,425 @@ export async function downloadMobileFileTransferItem(input: {
             : firstError instanceof Error
               ? firstError.message
               : "文件下载失败，请检查网络连接。",
+    };
+  }
+}
+
+export function parseHostFsRoot(raw: unknown): HostFsRoot | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id).trim();
+  const label = readString(raw.label).trim();
+  const path = readString(raw.path);
+  const kind = raw.kind === "shortcut" || raw.kind === "drive" ? raw.kind : null;
+  if (!id || !label || !path || !kind) return null;
+  return { id, label, path, kind };
+}
+
+export function parseHostFsBreadcrumb(raw: unknown): HostFsBreadcrumb | null {
+  if (!isRecord(raw)) return null;
+  const name = readString(raw.name);
+  const path = readString(raw.path);
+  if (!name || !path) return null;
+  return { name, path };
+}
+
+export function parseHostFsEntry(raw: unknown): HostFsEntry | null {
+  if (!isRecord(raw)) return null;
+  const name = readString(raw.name);
+  const path = readString(raw.path);
+  const kind = raw.kind === "directory" || raw.kind === "file" ? raw.kind : null;
+  if (!name || !path || !kind) return null;
+  return {
+    name,
+    path,
+    kind,
+    size: Math.max(0, readFiniteNumber(raw.size, 0)),
+    mtimeMs: Math.max(0, readFiniteNumber(raw.mtimeMs, 0)),
+    isImage: raw.isImage === true,
+  };
+}
+
+export function buildHostFsListPath(input: {
+  readonly path: string;
+  readonly q?: string | undefined;
+  readonly sort?: HostFsSort | undefined;
+}): string {
+  const params = new URLSearchParams();
+  params.set("path", input.path);
+  const trimmedQuery = input.q?.trim() ?? "";
+  if (trimmedQuery.length > 0) {
+    params.set("q", trimmedQuery);
+  }
+  if (input.sort) {
+    params.set("sort", input.sort);
+  }
+  return `${MOBILE_HOST_FS_LIST_PATH}?${params.toString()}`;
+}
+
+export function buildHostFsDownloadPath(
+  filePath: string,
+  options?: { readonly inline?: boolean | undefined },
+): string {
+  const params = new URLSearchParams();
+  params.set("path", filePath);
+  if (options?.inline) {
+    params.set("inline", "1");
+  }
+  return `${MOBILE_HOST_FS_DOWNLOAD_PATH}?${params.toString()}`;
+}
+
+export function buildHostFsUploadPath(input: {
+  readonly dir: string;
+  readonly name: string;
+}): string {
+  const params = new URLSearchParams();
+  params.set("dir", input.dir);
+  params.set("name", input.name.trim() || "file");
+  return `${MOBILE_HOST_FS_UPLOAD_PATH}?${params.toString()}`;
+}
+
+export function formatHostFsModifiedTime(mtimeMs: number, nowMs: number = Date.now()): string {
+  if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return "";
+  return formatFileTransferTime(new Date(mtimeMs).toISOString(), nowMs);
+}
+
+function hashHostFsCacheKey(filePath: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < filePath.length; index += 1) {
+    hash ^= filePath.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export async function fetchMobileHostFsRoots(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileHostFsRootsResult> {
+  if (
+    !input.connection ||
+    !buildCustomApiUrl(input.connection.httpBaseUrl, MOBILE_HOST_FS_ROOTS_PATH)
+  ) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname: MOBILE_HOST_FS_ROOTS_PATH,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.roots)) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "读取电脑快捷目录失败"),
+      };
+    }
+    const roots = payload.roots
+      .map(parseHostFsRoot)
+      .filter((entry): entry is HostFsRoot => entry !== null);
+    const defaultPath = readString(payload.defaultPath) || (roots[0]?.path ?? "");
+    return {
+      ok: true,
+      roots,
+      defaultPath,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "读取电脑快捷目录失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function listMobileHostFsDirectory(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly path: string;
+  readonly q?: string | undefined;
+  readonly sort?: HostFsSort | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileHostFsListResult> {
+  const pathname = buildHostFsListPath({
+    path: input.path,
+    q: input.q,
+    sort: input.sort,
+  });
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(payload, response.status, "读取电脑目录失败"),
+      };
+    }
+    const breadcrumbs = Array.isArray(payload.breadcrumbs)
+      ? payload.breadcrumbs
+          .map(parseHostFsBreadcrumb)
+          .filter((entry): entry is HostFsBreadcrumb => entry !== null)
+      : [];
+    const entries = payload.entries
+      .map(parseHostFsEntry)
+      .filter((entry): entry is HostFsEntry => entry !== null);
+    return {
+      ok: true,
+      path: readString(payload.path, input.path),
+      parentPath: typeof payload.parentPath === "string" ? payload.parentPath : null,
+      breadcrumbs,
+      entries,
+      totalCount: Math.max(0, Math.floor(readFiniteNumber(payload.totalCount, entries.length))),
+      skippedCount: Math.max(0, Math.floor(readFiniteNumber(payload.skippedCount, 0))),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "读取电脑目录失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function downloadMobileHostFsFile(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly filePath: string;
+  readonly fileName: string;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  readonly transport?: MobileFileTransferDownloadTransport | undefined;
+}): Promise<MobileFileTransferDownloadResult> {
+  const pathname = buildHostFsDownloadPath(input.filePath);
+  const initialUrl = input.connection
+    ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
+    : null;
+  if (!input.connection || !initialUrl) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  const safeFileName = sanitizeFileTransferLocalName(input.fileName, "file");
+  const cacheBucketId = `host-${hashHostFsCacheKey(input.filePath)}`;
+  const runTransport = input.transport ?? runNativeFileDownload;
+
+  const executeAttempt = async (
+    url: string,
+    accessTokenOverride?: string,
+  ): Promise<MobileFileTransferDownloadTransportOutput> => {
+    const headers = await buildCustomRequestHeadersAsync(input.connection!, {
+      method: "GET",
+      url,
+      ...(accessTokenOverride ? { accessTokenOverride } : {}),
+    });
+    headers.Accept = "*/*";
+    return runTransport({
+      url,
+      itemId: cacheBucketId,
+      fileName: safeFileName,
+      headers,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    });
+  };
+
+  try {
+    const downloaded = await executeAttempt(initialUrl);
+    return {
+      ok: true,
+      localUri: downloaded.localUri,
+      fileName: safeFileName,
+    };
+  } catch (firstError) {
+    const statusCode = extractHttpStatusFromError(firstError);
+    if (
+      statusCode === 401 &&
+      input.connection.dpop &&
+      input.connection.refreshDpopToken &&
+      !input.signal?.aborted
+    ) {
+      try {
+        const renewed = await input.connection.refreshDpopToken({
+          dpop: input.connection.dpop,
+          rejectedAccessToken: input.connection.dpop.accessToken,
+        });
+        if (renewed && renewed.accessToken.trim().length > 0) {
+          const retryBaseUrl =
+            renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
+              ? renewed.httpBaseUrl
+              : input.connection.httpBaseUrl;
+          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+          const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
+          return {
+            ok: true,
+            localUri: downloaded.localUri,
+            fileName: safeFileName,
+          };
+        }
+      } catch (retryError) {
+        const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(retryError);
+        const retryStatus = extractHttpStatusFromError(retryError) ?? undefined;
+        return {
+          ok: false,
+          aborted,
+          ...(retryStatus !== undefined ? { statusCode: retryStatus } : {}),
+          error: aborted
+            ? "已取消下载。"
+            : retryError instanceof Error
+              ? retryError.message
+              : "文件下载失败，请检查网络连接。",
+        };
+      }
+    }
+
+    const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(firstError);
+    return {
+      ok: false,
+      aborted,
+      ...(statusCode !== null ? { statusCode } : {}),
+      error: aborted
+        ? "已取消下载。"
+        : statusCode === 401 || statusCode === 403
+          ? "没有权限下载该文件，或鉴权已过期。"
+          : statusCode === 404
+            ? "电脑端文件已不存在或已被移动。"
+            : firstError instanceof Error
+              ? firstError.message
+              : "文件下载失败，请检查网络连接。",
+    };
+  }
+}
+
+export async function uploadMobileHostFsFile(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly dir: string;
+  readonly fileUri: string;
+  readonly name: string;
+  readonly sizeBytes?: number | null | undefined;
+  readonly maxFileBytes?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly onProgress?: ((progress: MobileFileTransferProgress) => void) | undefined;
+  readonly transport?: MobileFileTransferUploadTransport | undefined;
+}): Promise<MobileHostFsUploadResult> {
+  const maxFileBytes = input.maxFileBytes ?? MOBILE_HOST_FS_MAX_UPLOAD_BYTES;
+  const knownSize =
+    input.sizeBytes !== undefined && input.sizeBytes !== null
+      ? input.sizeBytes
+      : input.transport
+        ? null
+        : await readNativeFileSizeBytes(input.fileUri);
+  if (knownSize !== null && knownSize > maxFileBytes) {
+    return {
+      ok: false,
+      statusCode: 413,
+      error: `文件超过 ${formatFileTransferSize(maxFileBytes)} 上限，无法上传。`,
+    };
+  }
+
+  const pathname = buildHostFsUploadPath({
+    dir: input.dir,
+    name: input.name,
+  });
+  const initialUrl = input.connection
+    ? buildCustomApiUrl(input.connection.httpBaseUrl, pathname)
+    : null;
+  if (!input.connection || !initialUrl) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  const runTransport = input.transport ?? runNativeFileUpload;
+
+  try {
+    const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+      method: "POST",
+      url: initialUrl,
+    });
+    initialHeaders["Content-Type"] = "application/octet-stream";
+
+    let result = await runTransport({
+      url: initialUrl,
+      fileUri: input.fileUri,
+      headers: initialHeaders,
+      signal: input.signal,
+      onProgress: input.onProgress,
+    });
+
+    if (
+      result.status === 401 &&
+      input.connection.dpop &&
+      input.connection.refreshDpopToken &&
+      !input.signal?.aborted
+    ) {
+      const renewed = await input.connection.refreshDpopToken({
+        dpop: input.connection.dpop,
+        rejectedAccessToken: input.connection.dpop.accessToken,
+      });
+      if (renewed && renewed.accessToken.trim().length > 0) {
+        const retryBaseUrl =
+          renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
+            ? renewed.httpBaseUrl
+            : input.connection.httpBaseUrl;
+        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+        const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
+          method: "POST",
+          url: retryUrl,
+          accessTokenOverride: renewed.accessToken,
+        });
+        retryHeaders["Content-Type"] = "application/octet-stream";
+        result = await runTransport({
+          url: retryUrl,
+          fileUri: input.fileUri,
+          headers: retryHeaders,
+          signal: input.signal,
+          onProgress: input.onProgress,
+        });
+      }
+    }
+
+    const payload = parseJsonRecord(result.body);
+    if (result.status < 200 || result.status >= 300 || !payload || payload.ok !== true) {
+      return {
+        ok: false,
+        statusCode: result.status,
+        error: readServerErrorMessage(payload, result.status, "上传到电脑目录失败"),
+      };
+    }
+
+    const entry = parseHostFsEntry(payload.entry);
+    if (!entry) {
+      return { ok: false, statusCode: result.status, error: "服务端返回的文件信息格式异常。" };
+    }
+    const renamedFrom =
+      typeof payload.renamedFrom === "string" && payload.renamedFrom.length > 0
+        ? payload.renamedFrom
+        : undefined;
+    return {
+      ok: true,
+      entry,
+      ...(renamedFrom !== undefined ? { renamedFrom } : {}),
+    };
+  } catch (error) {
+    const aborted = Boolean(input.signal?.aborted) || isAbortLikeError(error);
+    return {
+      ok: false,
+      aborted,
+      error: aborted
+        ? "已取消上传。"
+        : error instanceof Error
+          ? error.message
+          : "上传到电脑目录失败，请检查网络连接。",
     };
   }
 }

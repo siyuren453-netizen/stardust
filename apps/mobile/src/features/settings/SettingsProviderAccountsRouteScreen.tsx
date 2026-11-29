@@ -37,6 +37,8 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { CustomApiAccountsSection } from "./CustomApiAccounts";
+import { CUSTOM_API_DRIVER_KIND } from "../../custom/customApiClient";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -59,28 +61,44 @@ export function SettingsProviderAccountsRouteScreen() {
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt(
-                      "This session can view {environment}''s providers but can't change their settings.",
-                      { environment: environment.label },
-                    )}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
-          ))
+          selectedTargets.map((environment) => {
+            const permitted = permittedEnvironments.has(environment.environmentId);
+            const envProviders = managedProviders(environment, providersByEnvironment);
+            const canManageCustomApi =
+              permitted &&
+              isManagedDriverAllowed(
+                environment.serverConfig.managedPolicy,
+                CUSTOM_API_DRIVER_KIND,
+              );
+            return (
+              <View key={environment.environmentId} className="gap-6">
+                <SettingsSection title={environment.label}>
+                  {!permitted ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">
+                        <T>Limited permissions</T>
+                      </Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt(
+                          "This session can view {environment}''s providers but can't change their settings.",
+                          { environment: environment.label },
+                        )}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders environment={environment} providers={envProviders} />
+                  )}
+                </SettingsSection>
+                {canManageCustomApi ? (
+                  <CustomApiAccountsSection
+                    environment={environment}
+                    providers={envProviders}
+                    showEnvironmentLabel={selectedTargets.length > 1}
+                  />
+                ) : null}
+              </View>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>

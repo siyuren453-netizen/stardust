@@ -60,6 +60,7 @@ export function WorkspaceThreadSidebar() {
       onOpenSettings={() => openWorkspaceTab("settings")}
       onOpenAssistants={() => navigation.navigate("AssistantHub")}
       onOpenFileTransfer={() => navigation.navigate("FileTransfer")}
+      onOpenSystemMetrics={() => navigation.navigate("SystemMetrics")}
       onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
       onNewThreadInProject={(project: EnvironmentProject) =>
         selectThreadRoute({

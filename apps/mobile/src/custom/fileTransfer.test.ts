@@ -12,24 +12,33 @@ import {
 } from "./customHttp";
 import {
   MOBILE_FILE_TRANSFER_MAX_BYTES,
+  MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
   buildFileTransferDownloadPath,
   buildFileTransferDownloadUrl,
   buildFileTransferImageSourceAsync,
   buildFileTransferUploadPath,
+  buildHostFsDownloadPath,
+  buildHostFsListPath,
+  buildHostFsUploadPath,
   clearMobileFileTransferItems,
   deleteMobileFileTransferItem,
   downloadMobileFileTransferItem,
+  downloadMobileHostFsFile,
+  fetchMobileHostFsRoots,
   formatFileTransferExpiry,
   formatFileTransferSize,
   formatFileTransferSourceLabel,
   formatFileTransferTime,
+  formatHostFsModifiedTime,
   listMobileFileTransferItems,
+  listMobileHostFsDirectory,
   parseFileTransferItem,
   resolveMobileFileTransferConnection,
   resolveMobileSourceClient,
   sanitizeFileTransferLocalName,
   sendMobileFileTransferText,
   uploadMobileFileTransferItem,
+  uploadMobileHostFsFile,
   waitForMobileFileTransferChange,
   type MobileFileTransferProgress,
 } from "./fileTransfer";
@@ -539,6 +548,186 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
     expect(abortedResult.ok).toBe(false);
     if (!abortedResult.ok) {
       expect(abortedResult.aborted).toBe(true);
+    }
+  });
+
+  it("browses host-fs roots/directories, streams downloads, and uploads with DPoP 401 refresh and rename notice", async () => {
+    const fixedEpochMs = Date.parse("2026-11-29T10:00:00.000Z");
+    const signer = createTestDpopSigner(Math.floor(fixedEpochMs / 1_000));
+
+    expect(buildHostFsListPath({ path: "C:\\Users\\HP\\Downloads", q: "ipa", sort: "mtime" })).toBe(
+      "/api/custom/file-transfer/host-fs/list?path=C%3A%5CUsers%5CHP%5CDownloads&q=ipa&sort=mtime",
+    );
+    expect(buildHostFsDownloadPath("C:\\Users\\HP\\Downloads\\app.ipa")).toBe(
+      "/api/custom/file-transfer/host-fs/download?path=C%3A%5CUsers%5CHP%5CDownloads%5Capp.ipa",
+    );
+    expect(buildHostFsUploadPath({ dir: "D:\\文档", name: "报告.pdf" })).toBe(
+      "/api/custom/file-transfer/host-fs/upload?dir=D%3A%5C%E6%96%87%E6%A1%A3&name=%E6%8A%A5%E5%91%8A.pdf",
+    );
+    expect(formatHostFsModifiedTime(fixedEpochMs - 15_000, fixedEpochMs)).toBe("刚刚");
+    expect(MOBILE_HOST_FS_MAX_UPLOAD_BYTES).toBe(2 * 1024 * 1024 * 1024);
+
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP stale-host-token",
+      dpop: { accessToken: "stale-host-token", environmentId: ENV_ID },
+      createDpopProof: signer.createDpopProof,
+      refreshDpopToken: async () => ({ accessToken: "fresh-host-token" }),
+    };
+
+    let rootsAttempt = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const token = (headers.get("Authorization") ?? "").replace(/^DPoP\s+/iu, "");
+      expect(
+        signer.verify({ proof: headers.get("DPoP") ?? "", method, url, accessToken: token }).ok,
+      ).toBe(true);
+
+      if (url.endsWith("/host-fs/roots")) {
+        rootsAttempt += 1;
+        if (rootsAttempt === 1) {
+          return makeJsonResponse({ ok: false, error: "expired" }, 401);
+        }
+        return makeJsonResponse({
+          ok: true,
+          defaultPath: "C:\\Users\\HP\\Downloads",
+          roots: [
+            { id: "downloads", label: "下载", path: "C:\\Users\\HP\\Downloads", kind: "shortcut" },
+            { id: "drive-c", label: "C:", path: "C:\\", kind: "drive" },
+          ],
+        });
+      }
+
+      if (url.includes("/host-fs/list?")) {
+        return makeJsonResponse({
+          ok: true,
+          path: "C:\\Users\\HP\\Downloads",
+          parentPath: "C:\\Users\\HP",
+          breadcrumbs: [
+            { name: "C:", path: "C:\\" },
+            { name: "Downloads", path: "C:\\Users\\HP\\Downloads" },
+          ],
+          entries: [
+            {
+              name: "T3Code.ipa",
+              path: "C:\\Users\\HP\\Downloads\\T3Code.ipa",
+              kind: "file",
+              size: 42_000_000,
+              mtimeMs: fixedEpochMs - 10_000,
+              isImage: false,
+            },
+          ],
+          totalCount: 1,
+          skippedCount: 0,
+        });
+      }
+
+      return makeJsonResponse({ ok: false }, 404);
+    }) as unknown as typeof fetch;
+
+    const rootsRes = await fetchMobileHostFsRoots({ connection, fetchImpl });
+    expect(rootsRes.ok).toBe(true);
+    if (rootsRes.ok) {
+      expect(rootsRes.defaultPath).toBe("C:\\Users\\HP\\Downloads");
+      expect(rootsRes.roots).toHaveLength(2);
+    }
+    expect(rootsAttempt).toBe(2);
+
+    const listRes = await listMobileHostFsDirectory({
+      connection,
+      path: "C:\\Users\\HP\\Downloads",
+      sort: "mtime",
+      fetchImpl,
+    });
+    expect(listRes.ok).toBe(true);
+    if (listRes.ok) {
+      expect(listRes.entries[0]?.name).toBe("T3Code.ipa");
+      expect(listRes.parentPath).toBe("C:\\Users\\HP");
+    }
+
+    // Download with 401 DPoP retry.
+    let dlAttempt = 0;
+    const dlRes = await downloadMobileHostFsFile({
+      connection,
+      filePath: "C:\\Users\\HP\\Downloads\\T3Code.ipa",
+      fileName: "T3Code.ipa",
+      transport: async ({ url, fileName, headers, onProgress }) => {
+        dlAttempt += 1;
+        const token = (headers.Authorization ?? "").replace(/^DPoP\s+/iu, "");
+        expect(
+          signer.verify({ proof: headers.DPoP ?? "", method: "GET", url, accessToken: token }).ok,
+        ).toBe(true);
+        if (dlAttempt === 1) {
+          throw new Error("Server returned HTTP 401");
+        }
+        onProgress?.({ bytesTransferred: 1024, totalBytes: 1024, fraction: 1 });
+        return { localUri: `file:///cache/file-transfer/host/${fileName}` };
+      },
+    });
+    expect(dlRes).toEqual({
+      ok: true,
+      localUri: "file:///cache/file-transfer/host/T3Code.ipa",
+      fileName: "T3Code.ipa",
+    });
+    expect(dlAttempt).toBe(2);
+
+    // Upload with 401 DPoP retry and renamedFrom response.
+    let ulAttempt = 0;
+    const ulRes = await uploadMobileHostFsFile({
+      connection,
+      dir: "C:\\Users\\HP\\Downloads",
+      fileUri: "file:///cache/report.pdf",
+      name: "report.pdf",
+      sizeBytes: 2048,
+      transport: async ({ url, headers, onProgress }) => {
+        ulAttempt += 1;
+        const token = (headers.Authorization ?? "").replace(/^DPoP\s+/iu, "");
+        expect(
+          signer.verify({ proof: headers.DPoP ?? "", method: "POST", url, accessToken: token }).ok,
+        ).toBe(true);
+        if (ulAttempt === 1) {
+          return { status: 401, body: JSON.stringify({ ok: false, error: "unauthorized" }) };
+        }
+        onProgress?.({ bytesTransferred: 2048, totalBytes: 2048, fraction: 1 });
+        return {
+          status: 201,
+          body: JSON.stringify({
+            ok: true,
+            renamedFrom: "report.pdf",
+            entry: {
+              name: "report (1).pdf",
+              path: "C:\\Users\\HP\\Downloads\\report (1).pdf",
+              kind: "file",
+              size: 2048,
+              mtimeMs: fixedEpochMs,
+              isImage: false,
+            },
+          }),
+        };
+      },
+    });
+    expect(ulRes.ok).toBe(true);
+    if (ulRes.ok) {
+      expect(ulRes.entry.name).toBe("report (1).pdf");
+      expect(ulRes.renamedFrom).toBe("report.pdf");
+    }
+    expect(ulAttempt).toBe(2);
+
+    // Enforces 2 GB max upload cap before touching transport.
+    const capRes = await uploadMobileHostFsFile({
+      connection,
+      dir: "C:\\Users\\HP\\Downloads",
+      fileUri: "file:///cache/giant.iso",
+      name: "giant.iso",
+      sizeBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES + 1,
+      transport: vi.fn(),
+    });
+    expect(capRes.ok).toBe(false);
+    if (!capRes.ok) {
+      expect(capRes.statusCode).toBe(413);
     }
   });
 });

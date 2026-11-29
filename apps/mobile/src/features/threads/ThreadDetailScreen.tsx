@@ -233,6 +233,8 @@ import { RainyWindowBackground } from "./RainyWindowBackground";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
+import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
+import { HeavyLoadQueueBanner } from "../../custom/HeavyLoadQueueBanner";
 import {
   appendQuickPromptToDraft,
   ContextUsagePill,
@@ -2066,14 +2068,28 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                     />
                     {props.draftMode ? null : (
-                      <ModelFallbackBanner
-                        runs={quietThreadStructure?.projection?.runs}
-                        turnItems={quietThreadStructure?.projection?.turnItems}
-                        currentModelSelection={props.selectedThread.modelSelection}
-                        providers={props.serverConfig?.providers}
-                        appearance={themeAppearance}
-                        onSwitchBack={handleSwitchBackFallbackModel}
-                      />
+                      <>
+                        <ModelFallbackBanner
+                          runs={quietThreadStructure?.projection?.runs}
+                          turnItems={quietThreadStructure?.projection?.turnItems}
+                          currentModelSelection={props.selectedThread.modelSelection}
+                          providers={props.serverConfig?.providers}
+                          appearance={themeAppearance}
+                          onSwitchBack={handleSwitchBackFallbackModel}
+                        />
+                        <CodexQuotaSwitchNoticeBanner
+                          runs={quietThreadStructure?.projection?.runs}
+                          turnItems={quietThreadStructure?.projection?.turnItems}
+                          currentModelSelection={props.selectedThread.modelSelection}
+                          providers={props.serverConfig?.providers}
+                          appearance={themeAppearance}
+                        />
+                        <HeavyLoadQueueBanner
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                          appearance={themeAppearance}
+                        />
+                      </>
                     )}
                     {showFailureDiagnosticCard && activeMobileFailure ? (
                       <Animated.View
@@ -2170,6 +2186,9 @@ function ThreadDetailBody(
                         <ComposerUsageLimits
                           report={usageLimitsReport}
                           environmentId={props.environmentId}
+                          providers={props.serverConfig?.providers}
+                          settings={props.serverConfig?.settings}
+                          activeInstanceId={props.selectedThread.modelSelection.instanceId}
                           maxHeight={usageLimitsMaxHeight}
                           onClose={dismissUsageLimits}
                         />

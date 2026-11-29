@@ -134,6 +134,7 @@ function ConfiguredSettingsRouteScreen() {
         },
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
         fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
+        systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -154,6 +155,7 @@ function LocalSettingsRouteScreen() {
       connections={[
         environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
         fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
+        systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
         {
           id: "SettingsNotifications",
           icon: "bell.badge",
@@ -180,6 +182,15 @@ function fileTransferRow(label: string, onPress: () => void): SettingsListRow {
   return {
     id: "FileTransfer",
     icon: "arrow.left.arrow.right",
+    label,
+    onPress,
+  };
+}
+
+function systemMetricsRow(label: string, onPress: () => void): SettingsListRow {
+  return {
+    id: "SystemMetrics",
+    icon: "chart.bar.xaxis",
     label,
     onPress,
   };
@@ -291,6 +302,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt("Agents"),
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
+        serverPage("SettingsQuotaPool", "bolt.horizontal.circle", gt("智能额度池与回退")),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
       ],

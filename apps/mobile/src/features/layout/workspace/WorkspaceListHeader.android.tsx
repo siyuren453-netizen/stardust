@@ -77,6 +77,15 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           },
         ]
       : []),
+    ...(props.onOpenSystemMetrics
+      ? [
+          {
+            icon: "chart.bar.xaxis" as const,
+            accessibilityLabel: gt("电脑性能"),
+            onPress: props.onOpenSystemMetrics,
+          },
+        ]
+      : []),
   ];
 
   return (

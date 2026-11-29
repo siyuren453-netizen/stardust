@@ -56,6 +56,15 @@ const chinese = {
   Save: "保存",
   "Poke assistant": "戳一下助手",
   "Hi, I'm {name}. Here's what I can help with: {role}": "你好，我是{name}。我会负责{role}。",
+  Running: "运行中",
+  Waiting: "待确认",
+  Error: "报错",
+  Unread: "未读",
+  "{count} unread": "{count} 条未读",
+  "{count} delegated": "{count} 项交办",
+  "{count} running": "{count} 运行中",
+  "{count} waiting": "{count} 待确认",
+  "{count} failed": "{count} 报错",
 } as const;
 
 const presets = {

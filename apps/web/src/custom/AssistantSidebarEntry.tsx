@@ -1,28 +1,37 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { ArrowUpDownIcon, LayoutGridIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowUpDownIcon,
+  LayoutGridIcon,
+  MessageSquareIcon,
+  PlusIcon,
+} from "lucide-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { useEffect } from "react";
+
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { useSidebar } from "../components/ui/sidebar";
-import { useQuietThreadShells } from "../state/entities";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironment,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
+import { threadFamilies } from "../state/threads";
 import { useUiStateStore } from "../uiStateStore";
-import {
-  assistantThreadKey,
-  hasUnreadAssistantReply,
-  isAvailableAssistant,
-} from "./assistantHub.logic";
+import { collectAssistantFamilyRoots, summarizeAssistantHubStatus } from "./assistantHub.logic";
 import { useAssistantText } from "./i18n/assistantText";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
+import { useSystemMetricsText } from "./i18n/systemMetricsText";
 
 const entryClass =
   "flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[status=active]:bg-sidebar-row-selected";
@@ -31,6 +40,7 @@ export function AssistantSidebarEntry() {
   const t = useAssistantText();
   const { t: overview } = useOverviewText();
   const { t: fileTransfer } = useFileTransferText();
+  const { t: systemMetrics } = useSystemMetricsText();
   const { isMobile, setOpenMobile } = useSidebar();
   const primaryId = usePrimaryEnvironmentId();
   const connected = useConnectedEnvironmentIds();
@@ -46,27 +56,29 @@ export function AssistantSidebarEntry() {
     canOperate &&
     environment?.connection.phase === "connected" &&
     environment.serverConfig?.environment.capabilities.assistants === true;
-  const threads = useQuietThreadShells();
-  const assistantIds = new Set(
-    threads.filter((thread) => isAvailableAssistant(thread, environmentId)).map(({ id }) => id),
-  );
-  const unread = useUiStateStore(
-    (state) =>
-      canRead &&
-      threads.some(
-        (thread) =>
-          thread.environmentId === environmentId &&
-          thread.deletedAt === null &&
-          thread.archivedAt === null &&
-          (assistantIds.has(thread.id) ||
-            (thread.assistantConversationOf !== undefined &&
-              assistantIds.has(thread.assistantConversationOf))) &&
-          hasUnreadAssistantReply(
-            thread,
-            state.threadLastVisitedAtById[assistantThreadKey(thread)],
-          ),
-      ),
-  );
+  const threads = useThreadShells();
+  const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const hubStatus = summarizeAssistantHubStatus({
+    threads,
+    environmentId: canRead ? environmentId : null,
+    localVisitsByKey,
+  });
+  const familyRoots = canRead ? collectAssistantFamilyRoots(hubStatus.groups, 16) : [];
+  const familyRootsKey = JSON.stringify(familyRoots);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps assistant delegated child families hydrated in the thread family registry for real-time sidebar badges
+  useEffect(() => {
+    const roots = JSON.parse(familyRootsKey) as ScopedThreadRef[];
+    if (roots.length === 0) return;
+    const releases = roots.map((ref) =>
+      threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [familyRootsKey]);
+
+  const unreadLabel = hubStatus.unreadCount > 99 ? "99+" : String(hubStatus.unreadCount);
   const closeSidebar = () => {
     if (isMobile) setOpenMobile(false);
   };
@@ -82,13 +94,38 @@ export function AssistantSidebarEntry() {
         >
           <MessageSquareIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
           <span className="truncate">{t("Assistant messages")}</span>
-          {unread && (
+          {hubStatus.badgeKind === "waiting" ? (
+            <Badge size="sm" variant="warning" className="ml-auto shrink-0">
+              {hubStatus.waitingCount > 1
+                ? t("{count} waiting", { count: String(hubStatus.waitingCount) })
+                : t("Waiting")}
+            </Badge>
+          ) : hubStatus.badgeKind === "error" ? (
+            <Badge size="sm" variant="error" className="ml-auto shrink-0">
+              {hubStatus.errorCount > 1
+                ? t("{count} failed", { count: String(hubStatus.errorCount) })
+                : t("Error")}
+            </Badge>
+          ) : hubStatus.badgeKind === "working" ? (
+            <Badge
+              size="sm"
+              variant="success"
+              className="ml-auto shrink-0"
+              aria-label={t("Running")}
+            >
+              <span className="size-1.5 rounded-full bg-success" aria-hidden />
+              {hubStatus.runningCount > 1
+                ? t("{count} running", { count: String(hubStatus.runningCount) })
+                : t("Running")}
+            </Badge>
+          ) : hubStatus.badgeKind === "unread" ? (
             <span
-              className="ml-auto size-2 shrink-0 rounded-full bg-primary"
-              role="img"
-              aria-label={t("Unread reply")}
-            />
-          )}
+              className="ml-auto inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-2xs font-semibold leading-none tabular-nums text-primary-foreground"
+              aria-label={t("{count} unread", { count: String(hubStatus.unreadCount) })}
+            >
+              {unreadLabel}
+            </span>
+          ) : null}
         </Link>
         {canCreate && (
           <Button
@@ -114,6 +151,10 @@ export function AssistantSidebarEntry() {
       <Link to="/transfer" onClick={closeSidebar} className={entryClass}>
         <ArrowUpDownIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
         <span className="truncate">{fileTransfer("File transfer")}</span>
+      </Link>
+      <Link to="/metrics" onClick={closeSidebar} className={entryClass}>
+        <ActivityIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" aria-hidden />
+        <span className="truncate">{systemMetrics("System metrics")}</span>
       </Link>
     </div>
   );

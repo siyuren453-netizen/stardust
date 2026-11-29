@@ -162,7 +162,7 @@ export function makeCustomApiDriver(driverOptions?: {
         const lastScanError = yield* Ref.get(lastScanErrorRef);
         const models = mergeCustomApiModels(scanned, currentSettings);
         const checkedAt = DateTime.formatIso(yield* DateTime.now);
-        const validation = validateCustomApiBaseUrl(effectiveBaseUrl);
+        const validation = validateCustomApiBaseUrl(effectiveBaseUrl, currentSettings.protocol);
 
         let status: "ready" | "warning" | "error" = "ready";
         let authStatus: "authenticated" | "unauthenticated" | "unknown" = "unknown";

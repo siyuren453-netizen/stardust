@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
-import { hasUnreadAssistantReply, isAvailableAssistant } from "../../custom";
+import { summarizeMobileAssistantHubStatus } from "../../custom/assistantProfiles";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
@@ -100,6 +100,7 @@ interface ThreadNavigationSidebarProps {
   readonly onOpenSettings: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenFileTransfer?: () => void;
+  readonly onOpenSystemMetrics?: () => void;
   readonly onOpenEnvironmentSettings: () => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
@@ -545,6 +546,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       onOpenSettings={props.onOpenSettings}
       onOpenAssistants={props.onOpenAssistants}
       onOpenFileTransfer={props.onOpenFileTransfer}
+      onOpenSystemMetrics={props.onOpenSystemMetrics}
       search={{
         value: props.searchQuery,
         onChangeText: props.onSearchQueryChange,
@@ -572,13 +574,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
-  const assistantUnreadCount = threads.filter(
-    (thread) =>
-      isAvailableAssistant(thread, options.selectedEnvironmentId) &&
-      hasUnreadAssistantReply(thread),
-  ).length;
+  const assistantHubStatus = summarizeMobileAssistantHubStatus({
+    threads,
+    environmentId: options.selectedEnvironmentId,
+  });
   const sidebarAssistantHeader =
-    props.onOpenAssistants || props.onOpenFileTransfer ? (
+    props.onOpenAssistants || props.onOpenFileTransfer || props.onOpenSystemMetrics ? (
       <View
         className={
           Platform.OS === "android"
@@ -604,10 +605,26 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               </Text>
             </View>
             <View className="flex-row items-center gap-1.5">
-              {assistantUnreadCount > 0 ? (
+              {assistantHubStatus.badgeKind !== "none" ? (
                 <View
-                  accessibilityLabel={gt("助手有未读回复")}
-                  className="h-2 w-2 rounded-full bg-primary"
+                  accessibilityLabel={
+                    assistantHubStatus.badgeKind === "waiting"
+                      ? gt("助手待确认")
+                      : assistantHubStatus.badgeKind === "error"
+                        ? gt("助手有异常")
+                        : assistantHubStatus.badgeKind === "working"
+                          ? gt("助手运行中")
+                          : gt("助手有未读回复")
+                  }
+                  className={
+                    assistantHubStatus.badgeKind === "waiting"
+                      ? "h-2 w-2 rounded-full bg-amber-500"
+                      : assistantHubStatus.badgeKind === "error"
+                        ? "h-2 w-2 rounded-full bg-red-500"
+                        : assistantHubStatus.badgeKind === "working"
+                          ? "h-2 w-2 rounded-full bg-emerald-500"
+                          : "h-2 w-2 rounded-full bg-primary"
+                  }
                 />
               ) : null}
               <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
@@ -636,6 +653,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               </Text>
             </View>
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+          </Pressable>
+        ) : null}
+        {props.onOpenSystemMetrics ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("电脑性能")}
+            onPress={props.onOpenSystemMetrics}
+            className="flex-row items-center justify-center rounded-xl border border-border-subtle bg-card px-2.5 py-2 active:opacity-75"
+          >
+            <SymbolView name="chart.bar.xaxis" size={15} tintColorClassName="accent-primary" />
           </Pressable>
         ) : null}
       </View>

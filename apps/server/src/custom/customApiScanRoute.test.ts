@@ -388,4 +388,86 @@ describe("POST /api/custom/scan-models", () => {
     expect(resolveSecret).toHaveBeenCalledTimes(1);
     expect(spyFetch).toHaveBeenCalledTimes(1);
   });
+
+  it("reuses saved redacted API keys when normalized Base URL matches and normalizes pasted relay paths", async () => {
+    const relayInstance = ProviderInstanceId.make("custom_relay_cn");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [relayInstance]: {
+          driver: ProviderDriverKind.make("customApi"),
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://relay.example.com/v1/",
+            apiKey: "sk-saved-relay-key-999",
+          },
+        },
+      },
+    };
+
+    const spyFetch = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe("https://relay.example.com/v1/models");
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.authorization).toBe("Bearer sk-saved-relay-key-999");
+      return Response.json({
+        data: [{ id: "deepseek-r1" }, { id: "claude-3-7-sonnet" }],
+      });
+    });
+
+    const res = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "  https://relay.example.com/v1/v1/chat/completions/  ",
+        instanceId: relayInstance,
+        apiKey: SECRET_REDACTED,
+      },
+      settings,
+      fetchImpl: spyFetch,
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.json.baseUrl).toBe("https://relay.example.com/v1");
+    expect((res.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "deepseek-r1",
+      "claude-3-7-sonnet",
+    ]);
+    expect(spyFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps upstream timeouts to 504 and HTML 502 errors to clear Chinese diagnostics", async () => {
+    const timeoutRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://slow.example.com/v1",
+        apiKey: "sk-test",
+      },
+      fetchImpl: async () => {
+        const err = new Error("The operation timed out");
+        err.name = "TimeoutError";
+        throw err;
+      },
+    });
+    expect(timeoutRes.status).toBe(504);
+    expect(timeoutRes.json.code).toBe("timeout");
+    expect(String(timeoutRes.json.error)).toContain("超时");
+
+    const htmlRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://relay.example.com/v1/messages",
+        apiKey: "sk-ant",
+      },
+      fetchImpl: async () =>
+        new Response("<html><body><h1>502 Bad Gateway</h1></body></html>", { status: 502 }),
+    });
+    expect(htmlRes.status).toBe(502);
+    expect(htmlRes.json.upstreamStatus).toBe(502);
+    expect(String(htmlRes.json.error)).toContain("HTTP 502");
+    expect(String(htmlRes.json.error)).not.toContain("<html>");
+  });
 });

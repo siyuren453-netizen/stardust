@@ -22,7 +22,19 @@ const SETTINGS_SEARCH_TERMS = {
     msg("remote", { $context: "settings search keyword" }),
     "tailscale",
   ],
-  FileTransfer: ["文件互传", "互传", "传文件", "transfer", "file", "clipboard"],
+  FileTransfer: ["文件互传", "互传", "传文件", "电脑文件", "下载", "transfer", "file", "clipboard"],
+  SystemMetrics: [
+    "电脑性能",
+    "性能",
+    "监控",
+    "cpu",
+    "gpu",
+    "内存",
+    "磁盘",
+    "网速",
+    "metrics",
+    "monitor",
+  ],
   SettingsNotifications: [
     msg("push", { $context: "settings search keyword" }),
     msg("alerts", { $context: "settings search keyword" }),
@@ -135,9 +147,26 @@ const SETTINGS_SEARCH_TERMS = {
     "claude",
     "cursor",
     "opencode",
+    "ollama",
+    "custom api",
+    "第三方",
+    "中转",
+    "接口",
     msg("sign in", { $context: "settings search keyword" }),
     msg("login", { $context: "settings search keyword" }),
     msg("auth", { $context: "settings search keyword" }),
+  ],
+  SettingsQuotaPool: [
+    "codex",
+    "智能额度池",
+    "额度池",
+    "自动切号",
+    "切号阈值",
+    "模型回退",
+    "回退链",
+    "满载",
+    "fallback",
+    "quota pool",
   ],
   SettingsEnvironmentSourceControl: [
     "git",
@@ -180,7 +209,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg("terms", { $context: "settings search keyword" }),
     msg("open source licenses", { $context: "settings search keyword" }),
   ],
-} satisfies Partial<Record<SettingsPageTarget | "account" | "FileTransfer", readonly string[]>>;
+} satisfies Partial<
+  Record<SettingsPageTarget | "account" | "FileTransfer" | "SystemMetrics", readonly string[]>
+>;
 const termsById: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
 );

@@ -1,0 +1,790 @@
+import type { ModelSelection, RunId, ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+
+export const DEFAULT_MAX_HEAVY_CONCURRENT = 2;
+const MIN_HEAVY_CONCURRENT = 1;
+const MAX_HEAVY_CONCURRENT = 8;
+const DEFAULT_HEAVY_SLOT_TTL_MS = 30 * 60 * 1_000;
+
+export type HeavyLoadReason = "high_effort" | "flagship_model" | "extended_thinking";
+
+export interface ClassifyHeavyLoadRunInput {
+  readonly modelSelection: Pick<ModelSelection, "model"> & {
+    readonly instanceId?: string | undefined;
+    readonly options?:
+      | ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>
+      | undefined;
+  };
+}
+
+export interface HeavyLoadClassification {
+  readonly isHeavy: boolean;
+  readonly reason: HeavyLoadReason | null;
+  readonly effort: string | null;
+  readonly model: string;
+}
+
+export interface HeavyLoadQueueActiveItem {
+  readonly queueId: string;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly title: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly reason: HeavyLoadReason;
+  readonly startedAt: string;
+  readonly startedAtMs: number;
+  readonly bypassed: boolean;
+}
+
+export interface HeavyLoadQueueWaitingItem {
+  readonly queueId: string;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly title: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly reason: HeavyLoadReason;
+  readonly position: number;
+  readonly enqueuedAt: string;
+  readonly enqueuedAtMs: number;
+  readonly activeCountAhead: number;
+}
+
+export interface HeavyLoadQueueSnapshot {
+  readonly version: number;
+  readonly maxConcurrent: number;
+  readonly active: ReadonlyArray<HeavyLoadQueueActiveItem>;
+  readonly queued: ReadonlyArray<HeavyLoadQueueWaitingItem>;
+  readonly updatedAt: string;
+}
+
+export interface HeavyLoadAcquireInput {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly title: string;
+  readonly modelSelection: ClassifyHeavyLoadRunInput["modelSelection"];
+  readonly ancestorThreadIds?: ReadonlyArray<ThreadId> | undefined;
+  readonly watchAbort?: Effect.Effect<void> | undefined;
+}
+
+export type HeavyLoadAcquireResult =
+  | {
+      readonly status: "bypassed";
+      readonly ticketId: null;
+      readonly classification: HeavyLoadClassification;
+    }
+  | {
+      readonly status: "acquired";
+      readonly ticketId: string;
+      readonly bypassed: boolean;
+      readonly classification: HeavyLoadClassification;
+    }
+  | {
+      readonly status: "cancelled";
+      readonly ticketId: null;
+      readonly classification: HeavyLoadClassification;
+    };
+
+export interface HeavyLoadTargetSelector {
+  readonly queueId?: string | undefined;
+  readonly threadId?: ThreadId | string | undefined;
+}
+
+export interface HeavyLoadReleaseSelector {
+  readonly ticketId?: string | undefined;
+  readonly runId?: RunId | string | undefined;
+  readonly threadId?: ThreadId | string | undefined;
+}
+
+export interface HeavyLoadPrioritizeResult {
+  readonly found: boolean;
+  readonly queueId?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
+  readonly snapshot: HeavyLoadQueueSnapshot;
+}
+
+export interface HeavyLoadCancelResult {
+  readonly cancelledCount: number;
+  readonly snapshot: HeavyLoadQueueSnapshot;
+}
+
+export interface MakeHeavyLoadQueueServiceOptions {
+  readonly maxConcurrent?: number | undefined;
+  readonly slotTtlMs?: number | undefined;
+}
+
+const EFFORT_OPTION_ID_RE =
+  /^(?:reasoning[_-]?effort|effort|thinking[_-]?level|thought[_-]?level|reasoning)$/i;
+const EXTENDED_THINKING_OPTION_ID_RE =
+  /^(?:extended[_-]?thinking|thinking|thinking[_-]?budget|reasoning[_-]?budget|budget[_-]?tokens)$/i;
+
+const HIGH_EFFORT_VALUES: ReadonlySet<string> = new Set([
+  "high",
+  "xhigh",
+  "extra",
+  "extra_high",
+  "max",
+  "maximum",
+  "medium_high",
+  "very_high",
+  "deep",
+]);
+
+const LOW_EFFORT_VALUES: ReadonlySet<string> = new Set([
+  "none",
+  "off",
+  "minimal",
+  "low",
+  "fast",
+  "instant",
+  "quick",
+  "disabled",
+  "false",
+]);
+
+const MOCK_OR_REPLAY_MODEL_RE = /(?:^|[-_/.:])(replay|mock|test-model)(?:$|[-_/.:])/i;
+const LIGHTWEIGHT_MODEL_RE =
+  /(?:^|[-_/.:])(haiku|mini|nano|flash|lite|fast|instant|small|spark)(?:$|[-_/.:\d])/i;
+const FLAGSHIP_MODEL_RE =
+  /(?:^|[-_/.:])(opus|astra|o1|o3|pro)(?:$|[-_/.:\d])|(?:^|[-_/.:])gpt[-_.]?[56](?:[._-]\d+)?(?:$|[-_/.:])/i;
+
+const EXTENDED_THINKING_MIN_BUDGET_TOKENS = 8_000;
+
+function normalizeOptionValue(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/gu, "_");
+}
+
+export function parseMaxHeavyConcurrent(rawValue?: string | undefined): number {
+  if (rawValue === undefined) {
+    return DEFAULT_MAX_HEAVY_CONCURRENT;
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0 || !/^\d+$/u.test(trimmed)) {
+    return DEFAULT_MAX_HEAVY_CONCURRENT;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_MAX_HEAVY_CONCURRENT;
+  }
+  return Math.max(MIN_HEAVY_CONCURRENT, Math.min(MAX_HEAVY_CONCURRENT, parsed));
+}
+
+export function classifyHeavyLoadRun(input: ClassifyHeavyLoadRunInput): HeavyLoadClassification {
+  const model = input.modelSelection.model.trim();
+  const options = input.modelSelection.options ?? [];
+
+  if (model.length === 0 || MOCK_OR_REPLAY_MODEL_RE.test(model)) {
+    return { isHeavy: false, reason: null, effort: null, model };
+  }
+
+  let effort: string | null = null;
+  let normalizedEffort: string | null = null;
+  let hasExtendedThinking = false;
+
+  for (const option of options) {
+    const id = option.id.trim();
+    if (EFFORT_OPTION_ID_RE.test(id) && typeof option.value === "string") {
+      const trimmedValue = option.value.trim();
+      if (trimmedValue.length > 0) {
+        effort = trimmedValue;
+        normalizedEffort = normalizeOptionValue(trimmedValue);
+      }
+    }
+    if (EXTENDED_THINKING_OPTION_ID_RE.test(id)) {
+      if (option.value === true) {
+        hasExtendedThinking = true;
+      } else if (typeof option.value === "string") {
+        const normalized = normalizeOptionValue(option.value);
+        const numericBudget = Number.parseInt(normalized, 10);
+        if (
+          normalized === "enabled" ||
+          normalized === "on" ||
+          normalized === "true" ||
+          normalized === "high" ||
+          normalized === "max" ||
+          (Number.isFinite(numericBudget) && numericBudget >= EXTENDED_THINKING_MIN_BUDGET_TOKENS)
+        ) {
+          hasExtendedThinking = true;
+        }
+      }
+    }
+  }
+
+  if (normalizedEffort !== null && HIGH_EFFORT_VALUES.has(normalizedEffort)) {
+    return { isHeavy: true, reason: "high_effort", effort, model };
+  }
+
+  if (hasExtendedThinking) {
+    return { isHeavy: true, reason: "extended_thinking", effort, model };
+  }
+
+  if (normalizedEffort !== null && LOW_EFFORT_VALUES.has(normalizedEffort)) {
+    return { isHeavy: false, reason: null, effort, model };
+  }
+
+  if (LIGHTWEIGHT_MODEL_RE.test(model)) {
+    return { isHeavy: false, reason: null, effort, model };
+  }
+
+  if (FLAGSHIP_MODEL_RE.test(model)) {
+    return { isHeavy: true, reason: "flagship_model", effort, model };
+  }
+
+  return { isHeavy: false, reason: null, effort, model };
+}
+
+type QueueWaitOutcome =
+  | { readonly status: "acquired"; readonly ticketId: string; readonly bypassed: boolean }
+  | { readonly status: "cancelled" };
+
+interface ActiveSlotRecord {
+  readonly queueId: string;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly title: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly reason: HeavyLoadReason;
+  readonly startedAtMs: number;
+  readonly expiresAtMs: number;
+  readonly bypassed: boolean;
+  readonly ancestorBypassed: boolean;
+  ttlFiber: Fiber.Fiber<void> | null;
+}
+
+interface QueuedEntryRecord {
+  readonly queueId: string;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly title: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly reason: HeavyLoadReason;
+  readonly enqueuedAtMs: number;
+  readonly deferred: Deferred.Deferred<QueueWaitOutcome>;
+}
+
+export class HeavyLoadQueueService extends Context.Service<
+  HeavyLoadQueueService,
+  {
+    readonly acquire: (
+      input: HeavyLoadAcquireInput,
+    ) => Effect.Effect<HeavyLoadAcquireResult, never>;
+    readonly release: (selector: HeavyLoadReleaseSelector) => Effect.Effect<boolean, never>;
+    readonly prioritize: (
+      selector: HeavyLoadTargetSelector,
+    ) => Effect.Effect<HeavyLoadPrioritizeResult, never>;
+    readonly cancel: (
+      selector: HeavyLoadTargetSelector,
+    ) => Effect.Effect<HeavyLoadCancelResult, never>;
+    readonly getStatus: Effect.Effect<HeavyLoadQueueSnapshot, never>;
+    readonly getStatusSync: () => HeavyLoadQueueSnapshot;
+    readonly subscribe: (listener: (snapshot: HeavyLoadQueueSnapshot) => void) => () => void;
+  }
+>()("t3/custom/heavyLoadQueueService") {}
+
+function formatIsoSafe(epochMs: number): string {
+  return DateTime.formatIso(DateTime.makeUnsafe(epochMs));
+}
+
+function clampMaxConcurrent(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return parseMaxHeavyConcurrent(process.env.T3CODE_MAX_HEAVY_CONCURRENT);
+  }
+  return Math.max(MIN_HEAVY_CONCURRENT, Math.min(MAX_HEAVY_CONCURRENT, Math.trunc(value)));
+}
+
+function clampSlotTtlMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
+    return DEFAULT_HEAVY_SLOT_TTL_MS;
+  }
+  return Math.max(1_000, Math.trunc(value));
+}
+
+export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")(function* (
+  options?: MakeHeavyLoadQueueServiceOptions,
+): Effect.fn.Return<HeavyLoadQueueService["Service"], never, Scope.Scope> {
+  const scope = yield* Effect.scope;
+  const maxConcurrent = clampMaxConcurrent(options?.maxConcurrent);
+  const slotTtlMs = clampSlotTtlMs(options?.slotTtlMs);
+
+  const activeById = new Map<string, ActiveSlotRecord>();
+  const ancestorBypassedById = new Map<string, ActiveSlotRecord>();
+  const queued: QueuedEntryRecord[] = [];
+  const listeners = new Set<(snapshot: HeavyLoadQueueSnapshot) => void>();
+
+  let version = 0;
+  let sequence = 0;
+  let lastUpdatedAtMs = yield* Clock.currentTimeMillis;
+
+  const nextQueueId = () => {
+    sequence += 1;
+    return `hlq_${sequence}`;
+  };
+
+  const buildSnapshot = (nowMs: number): HeavyLoadQueueSnapshot => {
+    const activeItems: HeavyLoadQueueActiveItem[] = [...activeById.values()]
+      .toSorted((left, right) => left.startedAtMs - right.startedAtMs)
+      .map((slot) => ({
+        queueId: slot.queueId,
+        threadId: slot.threadId,
+        runId: slot.runId,
+        title: slot.title,
+        model: slot.model,
+        effort: slot.effort,
+        reason: slot.reason,
+        startedAt: formatIsoSafe(slot.startedAtMs),
+        startedAtMs: slot.startedAtMs,
+        bypassed: slot.bypassed,
+      }));
+    const queuedItems: HeavyLoadQueueWaitingItem[] = queued.map((entry, index) => ({
+      queueId: entry.queueId,
+      threadId: entry.threadId,
+      runId: entry.runId,
+      title: entry.title,
+      model: entry.model,
+      effort: entry.effort,
+      reason: entry.reason,
+      position: index + 1,
+      enqueuedAt: formatIsoSafe(entry.enqueuedAtMs),
+      enqueuedAtMs: entry.enqueuedAtMs,
+      activeCountAhead: activeItems.length,
+    }));
+    return {
+      version,
+      maxConcurrent,
+      active: activeItems,
+      queued: queuedItems,
+      updatedAt: formatIsoSafe(Math.max(lastUpdatedAtMs, nowMs)),
+    };
+  };
+
+  const notifyListeners = (nowMs: number) => {
+    version += 1;
+    lastUpdatedAtMs = nowMs;
+    if (listeners.size === 0) return;
+    const snapshot = buildSnapshot(nowMs);
+    for (const listener of Array.from(listeners)) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Subscriber failures must never affect queue transitions.
+      }
+    }
+  };
+
+  const cancelTtlFiber = (slot: ActiveSlotRecord): Effect.Effect<void> => {
+    const fiber = slot.ttlFiber;
+    slot.ttlFiber = null;
+    return fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.asVoid);
+  };
+
+  const armSlotTtl = (slot: ActiveSlotRecord): Effect.Effect<void> =>
+    Effect.sleep(Duration.millis(slotTtlMs)).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          slot.ttlFiber = null;
+          return releaseInternal({ ticketId: slot.queueId });
+        }),
+      ),
+      Effect.asVoid,
+      Effect.forkIn(scope),
+      Effect.tap((fiber) =>
+        Effect.sync(() => {
+          if (activeById.has(slot.queueId) || ancestorBypassedById.has(slot.queueId)) {
+            slot.ttlFiber = fiber;
+          }
+        }),
+      ),
+      Effect.asVoid,
+    );
+
+  // Internal queue transition helpers share the enclosing service operation span.
+  const promoteFromQueue = Effect.fnUntraced(function* (nowMs: number) {
+    let promoted = false;
+    while (activeById.size < maxConcurrent && queued.length > 0) {
+      const next = queued.shift();
+      if (next === undefined) break;
+      const slot: ActiveSlotRecord = {
+        queueId: next.queueId,
+        threadId: next.threadId,
+        runId: next.runId,
+        title: next.title,
+        model: next.model,
+        effort: next.effort,
+        reason: next.reason,
+        startedAtMs: nowMs,
+        expiresAtMs: nowMs + slotTtlMs,
+        bypassed: false,
+        ancestorBypassed: false,
+        ttlFiber: null,
+      };
+      activeById.set(slot.queueId, slot);
+      yield* armSlotTtl(slot);
+      const resolved = yield* Deferred.succeed(next.deferred, {
+        status: "acquired",
+        ticketId: slot.queueId,
+        bypassed: false,
+      });
+      if (!resolved) {
+        activeById.delete(slot.queueId);
+        yield* cancelTtlFiber(slot);
+        continue;
+      }
+      promoted = true;
+    }
+    return promoted;
+  });
+
+  const sweepExpired = Effect.fnUntraced(function* (nowMs: number) {
+    const expired: ActiveSlotRecord[] = [];
+    for (const [id, slot] of activeById) {
+      if (nowMs >= slot.expiresAtMs) {
+        activeById.delete(id);
+        expired.push(slot);
+      }
+    }
+    for (const [id, slot] of ancestorBypassedById) {
+      if (nowMs >= slot.expiresAtMs) {
+        ancestorBypassedById.delete(id);
+        expired.push(slot);
+      }
+    }
+    if (expired.length === 0) return false;
+    for (const slot of expired) {
+      yield* cancelTtlFiber(slot);
+    }
+    yield* promoteFromQueue(nowMs);
+    notifyListeners(nowMs);
+    return true;
+  });
+
+  const hasActiveAncestor = (
+    threadId: ThreadId,
+    ancestorThreadIds: ReadonlyArray<ThreadId> | undefined,
+  ): boolean => {
+    if (!ancestorThreadIds || ancestorThreadIds.length === 0) return false;
+    const ancestors = new Set<string>();
+    for (const id of ancestorThreadIds) {
+      if (id && id !== threadId) {
+        ancestors.add(String(id));
+      }
+    }
+    if (ancestors.size === 0) return false;
+    for (const slot of activeById.values()) {
+      if (ancestors.has(String(slot.threadId))) return true;
+    }
+    for (const slot of ancestorBypassedById.values()) {
+      if (ancestors.has(String(slot.threadId))) return true;
+    }
+    return false;
+  };
+
+  const findExistingActiveByRun = (runId: RunId): ActiveSlotRecord | undefined => {
+    for (const slot of activeById.values()) {
+      if (slot.runId === runId) return slot;
+    }
+    for (const slot of ancestorBypassedById.values()) {
+      if (slot.runId === runId) return slot;
+    }
+    return undefined;
+  };
+
+  const matchesReleaseSelector = (
+    slot: ActiveSlotRecord,
+    selector: HeavyLoadReleaseSelector,
+  ): boolean => {
+    if (selector.ticketId !== undefined) {
+      return slot.queueId === selector.ticketId;
+    }
+    if (selector.runId !== undefined) {
+      return String(slot.runId) === String(selector.runId);
+    }
+    if (selector.threadId !== undefined) {
+      return String(slot.threadId) === String(selector.threadId);
+    }
+    return false;
+  };
+
+  const releaseInternal = Effect.fn("HeavyLoadQueueService.release")(function* (
+    selector: HeavyLoadReleaseSelector,
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const removed: ActiveSlotRecord[] = [];
+    for (const [id, slot] of activeById) {
+      if (matchesReleaseSelector(slot, selector)) {
+        activeById.delete(id);
+        removed.push(slot);
+      }
+    }
+    for (const [id, slot] of ancestorBypassedById) {
+      if (matchesReleaseSelector(slot, selector)) {
+        ancestorBypassedById.delete(id);
+        removed.push(slot);
+      }
+    }
+    if (removed.length === 0) {
+      return false;
+    }
+    for (const slot of removed) {
+      yield* cancelTtlFiber(slot);
+    }
+    yield* promoteFromQueue(nowMs);
+    notifyListeners(nowMs);
+    return true;
+  });
+
+  const removeQueuedEntry = (queueId: string): QueuedEntryRecord | null => {
+    const index = queued.findIndex((entry) => entry.queueId === queueId);
+    if (index === -1) return null;
+    const [removed] = queued.splice(index, 1);
+    return removed ?? null;
+  };
+
+  const acquire = Effect.fn("HeavyLoadQueueService.acquire")(function* (
+    input: HeavyLoadAcquireInput,
+  ): Effect.fn.Return<HeavyLoadAcquireResult, never> {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* sweepExpired(nowMs);
+
+    const classification = classifyHeavyLoadRun({ modelSelection: input.modelSelection });
+    if (!classification.isHeavy || classification.reason === null) {
+      return { status: "bypassed", ticketId: null, classification };
+    }
+    const reason = classification.reason;
+
+    const existing = findExistingActiveByRun(input.runId);
+    if (existing !== undefined) {
+      return {
+        status: "acquired",
+        ticketId: existing.queueId,
+        bypassed: existing.bypassed,
+        classification,
+      };
+    }
+
+    if (hasActiveAncestor(input.threadId, input.ancestorThreadIds)) {
+      const ticketId = nextQueueId();
+      const slot: ActiveSlotRecord = {
+        queueId: ticketId,
+        threadId: input.threadId,
+        runId: input.runId,
+        title: input.title,
+        model: classification.model,
+        effort: classification.effort,
+        reason,
+        startedAtMs: nowMs,
+        expiresAtMs: nowMs + slotTtlMs,
+        bypassed: true,
+        ancestorBypassed: true,
+        ttlFiber: null,
+      };
+      ancestorBypassedById.set(ticketId, slot);
+      yield* armSlotTtl(slot);
+      return { status: "acquired", ticketId, bypassed: true, classification };
+    }
+
+    if (activeById.size < maxConcurrent && queued.length === 0) {
+      const ticketId = nextQueueId();
+      const slot: ActiveSlotRecord = {
+        queueId: ticketId,
+        threadId: input.threadId,
+        runId: input.runId,
+        title: input.title,
+        model: classification.model,
+        effort: classification.effort,
+        reason,
+        startedAtMs: nowMs,
+        expiresAtMs: nowMs + slotTtlMs,
+        bypassed: false,
+        ancestorBypassed: false,
+        ttlFiber: null,
+      };
+      activeById.set(ticketId, slot);
+      yield* armSlotTtl(slot);
+      notifyListeners(nowMs);
+      return { status: "acquired", ticketId, bypassed: false, classification };
+    }
+
+    const deferred = yield* Deferred.make<QueueWaitOutcome>();
+    const entry: QueuedEntryRecord = {
+      queueId: nextQueueId(),
+      threadId: input.threadId,
+      runId: input.runId,
+      title: input.title,
+      model: classification.model,
+      effort: classification.effort,
+      reason,
+      enqueuedAtMs: nowMs,
+      deferred,
+    };
+    queued.push(entry);
+    notifyListeners(nowMs);
+
+    const cleanupIfStillPendingOrGranted = Effect.gen(function* () {
+      const removed = removeQueuedEntry(entry.queueId);
+      if (removed !== null) {
+        yield* Deferred.succeed(removed.deferred, { status: "cancelled" });
+        const cleanupNowMs = yield* Clock.currentTimeMillis;
+        notifyListeners(cleanupNowMs);
+        return;
+      }
+      yield* releaseInternal({ ticketId: entry.queueId });
+    });
+
+    const waitEffect: Effect.Effect<QueueWaitOutcome | { readonly status: "aborted" }> =
+      input.watchAbort === undefined
+        ? Deferred.await(entry.deferred)
+        : Effect.raceFirst(
+            Deferred.await(entry.deferred),
+            input.watchAbort.pipe(Effect.as({ status: "aborted" as const })),
+          );
+
+    const outcome = yield* waitEffect.pipe(
+      Effect.onInterrupt(() => cleanupIfStillPendingOrGranted),
+    );
+
+    if (outcome.status === "aborted") {
+      yield* cleanupIfStillPendingOrGranted;
+      return { status: "cancelled", ticketId: null, classification };
+    }
+    if (outcome.status === "cancelled") {
+      return { status: "cancelled", ticketId: null, classification };
+    }
+    return {
+      status: "acquired",
+      ticketId: outcome.ticketId,
+      bypassed: outcome.bypassed,
+      classification,
+    };
+  });
+
+  const matchesTarget = (entry: QueuedEntryRecord, selector: HeavyLoadTargetSelector): boolean => {
+    if (selector.queueId !== undefined && selector.queueId.trim().length > 0) {
+      return entry.queueId === selector.queueId.trim();
+    }
+    if (selector.threadId !== undefined && String(selector.threadId).trim().length > 0) {
+      return String(entry.threadId) === String(selector.threadId).trim();
+    }
+    return false;
+  };
+
+  const prioritize = Effect.fn("HeavyLoadQueueService.prioritize")(function* (
+    selector: HeavyLoadTargetSelector,
+  ): Effect.fn.Return<HeavyLoadPrioritizeResult, never> {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* sweepExpired(nowMs);
+
+    const index = queued.findIndex((entry) => matchesTarget(entry, selector));
+    if (index === -1) {
+      return { found: false, snapshot: buildSnapshot(nowMs) };
+    }
+    const [entry] = queued.splice(index, 1);
+    if (entry === undefined) {
+      return { found: false, snapshot: buildSnapshot(nowMs) };
+    }
+
+    const slot: ActiveSlotRecord = {
+      queueId: entry.queueId,
+      threadId: entry.threadId,
+      runId: entry.runId,
+      title: entry.title,
+      model: entry.model,
+      effort: entry.effort,
+      reason: entry.reason,
+      startedAtMs: nowMs,
+      expiresAtMs: nowMs + slotTtlMs,
+      bypassed: true,
+      ancestorBypassed: false,
+      ttlFiber: null,
+    };
+    activeById.set(slot.queueId, slot);
+    yield* armSlotTtl(slot);
+    const resolved = yield* Deferred.succeed(entry.deferred, {
+      status: "acquired",
+      ticketId: slot.queueId,
+      bypassed: true,
+    });
+    if (!resolved) {
+      activeById.delete(slot.queueId);
+      yield* cancelTtlFiber(slot);
+      return { found: false, snapshot: buildSnapshot(nowMs) };
+    }
+    notifyListeners(nowMs);
+    return {
+      found: true,
+      queueId: entry.queueId,
+      threadId: entry.threadId,
+      snapshot: buildSnapshot(nowMs),
+    };
+  });
+
+  const cancel = Effect.fn("HeavyLoadQueueService.cancel")(function* (
+    selector: HeavyLoadTargetSelector,
+  ): Effect.fn.Return<HeavyLoadCancelResult, never> {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* sweepExpired(nowMs);
+
+    const cancelled: QueuedEntryRecord[] = [];
+    for (let index = queued.length - 1; index >= 0; index -= 1) {
+      const entry = queued[index];
+      if (entry !== undefined && matchesTarget(entry, selector)) {
+        queued.splice(index, 1);
+        cancelled.push(entry);
+      }
+    }
+    if (cancelled.length === 0) {
+      return { cancelledCount: 0, snapshot: buildSnapshot(nowMs) };
+    }
+    for (const entry of cancelled) {
+      yield* Deferred.succeed(entry.deferred, { status: "cancelled" });
+    }
+    notifyListeners(nowMs);
+    return {
+      cancelledCount: cancelled.length,
+      snapshot: buildSnapshot(nowMs),
+    };
+  });
+
+  const getStatus = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    yield* sweepExpired(nowMs);
+    return buildSnapshot(nowMs);
+  }).pipe(Effect.withSpan("HeavyLoadQueueService.getStatus"));
+
+  const getStatusSync = (): HeavyLoadQueueSnapshot => buildSnapshot(lastUpdatedAtMs);
+
+  const subscribe = (listener: (snapshot: HeavyLoadQueueSnapshot) => void): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  return HeavyLoadQueueService.of({
+    acquire,
+    release: releaseInternal,
+    prioritize,
+    cancel,
+    getStatus,
+    getStatusSync,
+    subscribe,
+  });
+});
+
+export const layer: Layer.Layer<HeavyLoadQueueService> = Layer.effect(
+  HeavyLoadQueueService,
+  makeHeavyLoadQueueService(),
+);

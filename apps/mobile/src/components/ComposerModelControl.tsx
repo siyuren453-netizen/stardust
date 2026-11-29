@@ -1,14 +1,22 @@
 import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
+import { View } from "react-native";
 import {
   buildTraitsTriggerDisplay,
   getPromptControlledTraits,
 } from "@t3tools/client-runtime/model-traits";
+import { useCodexQuotaPoolText } from "../custom/codexQuotaPool";
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
+import { SymbolView } from "./ui/AppSymbol";
 import { AppText as Text } from "./ui/AppText";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
+
+export interface ComposerCodexQuotaPoolInfo {
+  readonly accountCount: number;
+  readonly remainingPercent?: number | null | undefined;
+}
 
 export function ComposerModelControl(props: {
   readonly modelOption: ModelOption | null;
@@ -17,6 +25,7 @@ export function ComposerModelControl(props: {
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
   readonly surfaceColor: string;
+  readonly codexQuotaPool?: ComposerCodexQuotaPoolInfo | null | undefined;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
@@ -24,6 +33,7 @@ export function ComposerModelControl(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const tPool = useCodexQuotaPoolText();
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,
@@ -41,7 +51,11 @@ export function ComposerModelControl(props: {
         m,
       ).label
     : "";
-  const badge = props.modelOption?.providerBadge;
+  const isPooledCodex =
+    props.codexQuotaPool != null &&
+    props.codexQuotaPool.accountCount >= 2 &&
+    (props.provider === "codex" || props.modelOption?.providerDriver === "codex");
+  const badge = isPooledCodex ? undefined : props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt("Choose model");
   const providerNameLabel = badge
     ? providerInstanceNameLabel({
@@ -52,12 +66,19 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const poolBadgeText = isPooledCodex ? tPool("Smart pool") : null;
+  const textClassName =
+    props.size === "large" ? "text-sm text-foreground-muted" : "text-xs text-foreground-muted";
   return (
     <ComposerInlineControl
       accessibilityLabel={[
         gt("Model and reasoning settings"),
         label,
-        badge?.showBadge ? badge.displayName : null,
+        isPooledCodex
+          ? tPool("Codex Smart Quota Pool")
+          : badge?.showBadge
+            ? badge.displayName
+            : null,
         summary,
       ]
         .filter(Boolean)
@@ -90,26 +111,31 @@ export function ComposerModelControl(props: {
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
+          <Text className={textClassName} numberOfLines={1}>
             {shortLabel}
             {summary ? ` · ${summary}` : ""}
           </Text>
+        ) : isPooledCodex ? (
+          <View className="flex-row items-center gap-1">
+            {summary ? (
+              <Text className={textClassName} numberOfLines={1}>
+                {summary}
+              </Text>
+            ) : null}
+            <View className="shrink-0 flex-row items-center gap-0.5 rounded-full bg-subtle px-1.5 py-0.5">
+              <SymbolView
+                name="arrow.left.arrow.right"
+                size={9}
+                tintColorClassName="accent-primary"
+                type="monochrome"
+              />
+              <Text className="text-3xs font-t3-medium text-foreground-muted" numberOfLines={1}>
+                {poolBadgeText}
+              </Text>
+            </View>
+          </View>
         ) : summary ? (
-          <Text
-            className={
-              props.size === "large"
-                ? "text-sm text-foreground-muted"
-                : "text-xs text-foreground-muted"
-            }
-            numberOfLines={1}
-          >
+          <Text className={textClassName} numberOfLines={1}>
             {summary}
           </Text>
         ) : undefined

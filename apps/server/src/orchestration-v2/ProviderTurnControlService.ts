@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HeavyLoadQueueService from "../custom/heavyLoadQueueService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -125,6 +126,28 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const heavyLoadQueueFromLayer = Option.getOrUndefined(
+      yield* Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+    );
+    const resolveHeavyLoadQueue = () =>
+      heavyLoadQueueFromLayer !== undefined
+        ? Effect.succeed(heavyLoadQueueFromLayer)
+        : Effect.map(
+            Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+            Option.getOrUndefined,
+          );
+    const cancelQueuedHeavyLoad = (threadId: ThreadId) =>
+      resolveHeavyLoadQueue().pipe(
+        Effect.flatMap((queue) =>
+          queue === undefined ? Effect.void : queue.cancel({ threadId }).pipe(Effect.asVoid),
+        ),
+      );
+    const releaseActiveHeavyLoad = (threadId: ThreadId) =>
+      resolveHeavyLoadQueue().pipe(
+        Effect.flatMap((queue) =>
+          queue === undefined ? Effect.void : queue.release({ threadId }).pipe(Effect.asVoid),
+        ),
+      );
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -277,6 +300,9 @@ export const layer: Layer.Layer<
       }),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {
+          if (input.subagent === undefined) {
+            yield* cancelQueuedHeavyLoad(input.threadId);
+          }
           const loaded = yield* load({ ...input, operation: "interrupt" });
           const session = Option.isSome(loaded.session)
             ? loaded.session
@@ -290,6 +316,7 @@ export const layer: Layer.Layer<
                 cause: "No live provider session can confirm this subagent's outcome.",
               });
             }
+            yield* releaseActiveHeavyLoad(input.threadId);
             return;
           }
           if (input.subagent !== undefined) {
@@ -339,6 +366,7 @@ export const layer: Layer.Layer<
               ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
             }).pipe(Effect.timeoutOption("2 seconds"));
           }
+          yield* releaseActiveHeavyLoad(input.threadId);
         },
         (effect, input) =>
           effect.pipe(
@@ -356,6 +384,7 @@ export const layer: Layer.Layer<
       ),
       interruptAndAwaitTerminal: Effect.fn("ProviderTurnControlService.interruptAndAwaitTerminal")(
         function* (input) {
+          yield* cancelQueuedHeavyLoad(input.threadId);
           const loaded = yield* load({ ...input, operation: "restart" });
           if (Option.isNone(loaded.session)) {
             // Without a live adapter, no terminal event can arrive; proceed to detach/start without polling.
@@ -369,6 +398,7 @@ export const layer: Layer.Layer<
                 },
               );
             }
+            yield* releaseActiveHeavyLoad(input.threadId);
             return;
           }
 
@@ -406,6 +436,7 @@ export const layer: Layer.Layer<
               attempt !== undefined &&
               attempt.status !== "running"
             ) {
+              yield* releaseActiveHeavyLoad(input.threadId);
               return;
             }
             // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.

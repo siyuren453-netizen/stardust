@@ -555,6 +555,293 @@ describe("CustomApiClient security & protocol parsing", () => {
         err.message.includes("目标地址尝试重定向，出于安全已拦截"),
     );
   });
+
+  it("normalizes common Chinese relay/proxy Base URLs while preserving valid custom paths", async () => {
+    expect(
+      validateCustomApiBaseUrl(
+        "  https://relay.example.com/v1/v1/chat/completions/  ",
+        "openai-compatible",
+      ),
+    ).toMatchObject({ ok: true, normalizedUrl: "https://relay.example.com/v1" });
+    expect(
+      validateCustomApiBaseUrl("https://relay.example.com/chat/completions", "openai-compatible"),
+    ).toMatchObject({ ok: true, normalizedUrl: "https://relay.example.com" });
+    expect(
+      validateCustomApiBaseUrl(
+        "https://dashscope.aliyuncs.com/compatible-mode/v1/",
+        "openai-compatible",
+      ),
+    ).toMatchObject({
+      ok: true,
+      normalizedUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    });
+    expect(
+      validateCustomApiBaseUrl(
+        "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "openai-compatible",
+      ),
+    ).toMatchObject({
+      ok: true,
+      normalizedUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    });
+    expect(
+      validateCustomApiBaseUrl(
+        "https://relay.example.com/claude/v1/v1/messages/",
+        "anthropic-compatible",
+      ),
+    ).toMatchObject({ ok: true, normalizedUrl: "https://relay.example.com/claude/v1" });
+    expect(validateCustomApiBaseUrl("http://127.0.0.1:11434/api/chat/", "ollama")).toMatchObject({
+      ok: true,
+      normalizedUrl: "http://127.0.0.1:11434",
+    });
+    expect(
+      validateCustomApiBaseUrl("https://ollama.example.com/proxy/api/chat", "ollama"),
+    ).toMatchObject({ ok: true, normalizedUrl: "https://ollama.example.com/proxy" });
+
+    const seenUrls: string[] = [];
+    await scanCustomApiModels({
+      protocol: "openai-compatible",
+      baseUrl: " https://relay.example.com/v1/v1/chat/completions ",
+      apiKey: "sk-relay",
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async (url) => {
+        seenUrls.push(String(url));
+        return Response.json({ data: [{ id: "deepseek-chat" }] });
+      },
+    });
+    await streamCustomApiChat({
+      protocol: "openai-compatible",
+      baseUrl: "https://relay.example.com/v1/v1/chat/completions/",
+      apiKey: "sk-relay",
+      model: "deepseek-chat",
+      messages: [{ role: "user", content: "ping" }],
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async (url) => {
+        seenUrls.push(String(url));
+        return makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"pong"}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      },
+    });
+    await streamCustomApiChat({
+      protocol: "anthropic-compatible",
+      baseUrl: "https://relay.example.com/claude/v1/messages",
+      apiKey: "sk-ant",
+      model: "claude-sonnet",
+      messages: [{ role: "user", content: "ping" }],
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async (url) => {
+        seenUrls.push(String(url));
+        return makeSseResponse([
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+        ]);
+      },
+    });
+    await streamCustomApiChat({
+      protocol: "ollama",
+      baseUrl: "http://127.0.0.1:11434/api/chat",
+      model: "qwen2.5:7b",
+      messages: [{ role: "user", content: "ping" }],
+      fetchImpl: async (url) => {
+        seenUrls.push(String(url));
+        return makeNdjsonResponse([
+          JSON.stringify({ message: { role: "assistant", content: "ok" }, done: true }),
+        ]);
+      },
+    });
+
+    expect(seenUrls).toEqual([
+      "https://relay.example.com/v1/models",
+      "https://relay.example.com/v1/chat/completions",
+      "https://relay.example.com/claude/v1/messages",
+      "http://127.0.0.1:11434/api/chat",
+    ]);
+  });
+
+  it("handles SSE edge cases: split UTF-8 bytes, data: without space, parallel tool index gaps, Anthropic tool fragments, and stream cancel cleanup", async () => {
+    const encoder = new TextEncoder();
+    const chineseEvent = encoder.encode(
+      'event: message\n: heartbeat\ndata:\ndata:{"choices":[{"delta":{"content":"你好星尘"}}]}\n\n' +
+        'data:{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\\"path\\":\\"a"}}]}}]}\n\n' +
+        'data:{"choices":[{"delta":{"tool_calls":[{"index":2,"id":"call_b","function":{"name":"list_files","arguments":"{\\"path\\":\\"."}}]}}]}\n\n' +
+        'data:{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read_file","arguments":".ts\\"}"}},{"index":2,"function":{"arguments":"\\"}"}}]}}]}\n\n' +
+        "data:[DONE]\n\n" +
+        'data:{"choices":[{"delta":{"content":"trailing-ignored"}}]}\n\n',
+    );
+    let streamCancelled = false;
+    // Slice right in the middle of a multi-byte UTF-8 Chinese character to prove streaming UTF-8 safety.
+    const splitAt = chineseEvent.indexOf(0xe4) + 1;
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chineseEvent.subarray(0, splitAt));
+        controller.enqueue(chineseEvent.subarray(splitAt));
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+
+    const openAiRes = await streamCustomApiChat({
+      protocol: "openai-compatible",
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-test",
+      messages: [{ role: "user", content: "check" }],
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async () =>
+        new Response(chunkedStream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        }),
+    });
+
+    expect(openAiRes.text).toBe("你好星尘");
+    expect(openAiRes.text).not.toContain("\uFFFD");
+    expect(streamCancelled).toBe(true);
+    expect(openAiRes.toolCalls).toEqual([
+      {
+        id: "call_a",
+        name: "read_file",
+        arguments: { path: "a.ts" },
+        rawArguments: '{"path":"a.ts"}',
+      },
+      {
+        id: "call_b",
+        name: "list_files",
+        arguments: { path: "." },
+        rawArguments: '{"path":"."}',
+      },
+    ]);
+
+    // Anthropic tool_use JSON fragments + inline input fallback + no-space data:
+    const anthropicRes = await streamCustomApiChat({
+      protocol: "anthropic-compatible",
+      baseUrl: "https://anthropic.example.com/v1",
+      apiKey: "sk-ant",
+      model: "claude-sonnet",
+      messages: [
+        { role: "user", content: "check" },
+        { role: "assistant", content: "part 1" },
+        { role: "assistant", content: "part 2" },
+        { role: "user", content: "continue" },
+      ],
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages: Array<{ role: string }>;
+        };
+        // Consecutive assistant turns must be merged so Anthropic does not reject with 400.
+        expect(body.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+        return makeSseResponse([
+          'data:{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_frag","name":"read_file","input":{}}}\n\n',
+          'data:{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\""}}\n\n',
+          'data:{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"README.md\\"}"}}\n\n',
+          'data:{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_inline","name":"list_files","input":{"path":"src"}}}\n\n',
+          'data:{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":15,"output_tokens":9}}\n\n',
+        ]);
+      },
+    });
+    expect(anthropicRes.toolCalls).toEqual([
+      {
+        id: "toolu_frag",
+        name: "read_file",
+        arguments: { path: "README.md" },
+        rawArguments: '{"path":"README.md"}',
+      },
+      {
+        id: "toolu_inline",
+        name: "list_files",
+        arguments: { path: "src" },
+        rawArguments: '{"path":"src"}',
+      },
+    ]);
+    expect(anthropicRes.usage).toMatchObject({ inputTokens: 15, outputTokens: 9 });
+
+    // OpenAI in-stream error JSON frame should fail cleanly instead of returning empty text.
+    await expect(
+      streamCustomApiChat({
+        protocol: "openai-compatible",
+        baseUrl: "https://api.example.com/v1",
+        apiKey: "sk-secret-abc123456789",
+        model: "gpt-test",
+        messages: [{ role: "user", content: "hi" }],
+        dnsLookup: ALLOW_PUBLIC_DNS,
+        fetchImpl: async () =>
+          makeSseResponse([
+            'data: {"error":{"message":"Quota exhausted for sk-secret-abc123456789","code":"insufficient_quota"}}\n\n',
+          ]),
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isCustomApiClientError(err) &&
+        err.code === "insufficient_quota" &&
+        err.message.includes("[REDACTED]") &&
+        !err.message.includes("sk-secret-abc123456789"),
+    );
+  });
+
+  it("returns actionable Chinese error diagnostics for HTML 502, 429, DNS, and ECONNREFUSED failures", async () => {
+    await expect(
+      scanCustomApiModels({
+        protocol: "openai-compatible",
+        baseUrl: "https://relay.example.com/v1",
+        apiKey: "sk-test",
+        dnsLookup: ALLOW_PUBLIC_DNS,
+        fetchImpl: async () =>
+          new Response("<!DOCTYPE html><html><title>502 Bad Gateway</title></html>", {
+            status: 502,
+          }),
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isCustomApiClientError(err) &&
+        err.message.includes("HTTP 502") &&
+        err.message.includes("网页错误页") &&
+        !err.message.includes("<!DOCTYPE"),
+    );
+
+    const dnsErr = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("getaddrinfo ENOTFOUND nope.example.com"), {
+        code: "ENOTFOUND",
+      }),
+    });
+    await expect(
+      scanCustomApiModels({
+        protocol: "openai-compatible",
+        baseUrl: "https://nope.example.com/v1",
+        dnsLookup: ALLOW_PUBLIC_DNS,
+        fetchImpl: async () => {
+          throw dnsErr;
+        },
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isCustomApiClientError(err) &&
+        err.code === "network_error" &&
+        err.message.includes("无法解析接口域名"),
+    );
+
+    const refusedErr = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:11434"), {
+        code: "ECONNREFUSED",
+      }),
+    });
+    await expect(
+      scanCustomApiModels({
+        protocol: "ollama",
+        baseUrl: "http://127.0.0.1:11434",
+        fetchImpl: async () => {
+          throw refusedErr;
+        },
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isCustomApiClientError(err) &&
+        err.code === "network_error" &&
+        err.message.includes("拒绝连接"),
+    );
+  });
 });
 
 describe("CustomApiTools workspace boundary & approval policy", () => {

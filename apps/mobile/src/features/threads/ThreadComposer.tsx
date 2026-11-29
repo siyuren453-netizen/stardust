@@ -89,6 +89,7 @@ import {
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
   buildModelOptions,
+  isCodexQuotaPoolActiveForConfig,
   isModelSelectionUnavailable,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -686,6 +687,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const isCodexQuotaPooled =
+    selectedProviderStatus?.driver === "codex" &&
+    isCodexQuotaPoolActiveForConfig(props.serverConfig, props.selectedThread.projectId);
+  const pooledCodexAccountCount = isCodexQuotaPooled
+    ? (props.serverConfig?.providers.filter(
+        (provider) => provider.driver === "codex" && provider.enabled,
+      ).length ?? 0)
+    : 0;
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -697,6 +706,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
         surfaceColor={composerPanel}
+        codexQuotaPool={
+          isCodexQuotaPooled && pooledCodexAccountCount >= 2
+            ? { accountCount: pooledCodexAccountCount }
+            : null
+        }
         iconOnly={!compactEditor.isExpanded}
         onPress={openSettings}
       />

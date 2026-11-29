@@ -1,13 +1,17 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  assistantThreadKey,
   buildAssistantGroups,
+  collectAssistantFamilyRoots,
   createAssistantPreset,
   filterAssistantHub,
   hasUnreadAssistantReply,
+  hasUnreadDelegatedTask,
   latestAssistantReplyPreview,
   SPECIALIST_PRESETS,
+  summarizeAssistantHubStatus,
 } from "./assistantHub.logic";
 
 type Thread = Parameters<typeof buildAssistantGroups>[0][number];
@@ -176,5 +180,128 @@ describe("assistant hub", () => {
     });
     const groups = buildAssistantGroups([butler, swarmWorker, delegatedChild], local);
     expect(groups.map(({ assistant }) => assistant.id)).toEqual([butler.id]);
+  });
+
+  it("aggregates live delegated task status, mood priority, and unread counts across assistants", () => {
+    const butler = thread("butler", {
+      assistantProfile: createAssistantPreset("butler", "zh").profile,
+      lastVisitedAt: "2026-11-29T10:00:00.000Z",
+    });
+    const butlerConv = thread("butler-conv", {
+      assistantConversationOf: butler.id,
+      createdAt: "2026-11-29T09:00:00.000Z",
+      lastVisitedAt: "2026-11-29T10:00:00.000Z",
+    });
+    const delegatedApproval = thread("delegated-approval", {
+      delegatedFrom: { environmentId: local, threadId: butlerConv.id, title: butlerConv.title },
+      hasPendingApprovals: true,
+      runtime: {
+        status: "waiting",
+        activeRunId: RunId.make("run-1"),
+        providerInstanceId: ProviderInstanceId.make("test"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-11-29T10:05:00.000Z",
+      },
+    });
+    const delegatedCompletedUnread = thread("delegated-done", {
+      delegatedFrom: { environmentId: local, threadId: butlerConv.id, title: butlerConv.title },
+      lastVisitedAt: "2026-11-29T09:30:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-2"),
+        status: "completed",
+        requestedAt: "2026-11-29T09:50:00.000Z",
+        startedAt: "2026-11-29T09:51:00.000Z",
+        completedAt: "2026-11-29T10:06:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+
+    const dev = thread("dev", {
+      assistantProfile: createAssistantPreset("development", "zh").profile,
+      lastVisitedAt: "2026-11-29T10:00:00.000Z",
+    });
+    const devRunningChild = thread("dev-child-running", {
+      lineage: {
+        parentThreadId: dev.id,
+        rootThreadId: dev.id,
+        relationshipToParent: "subagent",
+      },
+      runtime: {
+        status: "running",
+        activeRunId: RunId.make("run-3"),
+        providerInstanceId: ProviderInstanceId.make("test"),
+        providerName: null,
+        lastError: null,
+        updatedAt: "2026-11-29T10:07:00.000Z",
+      },
+    });
+
+    const writer = thread("writer", {
+      assistantProfile: createAssistantPreset("writing", "zh").profile,
+      lastVisitedAt: "2026-11-29T08:00:00.000Z",
+    });
+    const writerFailedChild = thread("writer-child-failed", {
+      delegatedFrom: { environmentId: local, threadId: writer.id, title: writer.title },
+      latestRun: {
+        runId: RunId.make("run-4"),
+        status: "failed",
+        requestedAt: "2026-11-29T09:00:00.000Z",
+        startedAt: "2026-11-29T09:01:00.000Z",
+        completedAt: "2026-11-29T09:05:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+
+    const threads = [
+      butler,
+      butlerConv,
+      delegatedApproval,
+      delegatedCompletedUnread,
+      dev,
+      devRunningChild,
+      writer,
+      writerFailedChild,
+    ];
+    const summary = summarizeAssistantHubStatus({ threads, environmentId: local });
+
+    // Waiting takes top priority on the hub badge and butler card even while butler itself is idle
+    expect(summary.badgeKind).toBe("waiting");
+    expect(summary.waitingCount).toBe(1);
+    expect(summary.runningCount).toBe(1);
+    expect(summary.errorCount).toBe(1);
+    expect(summary.delegatedCount).toBe(4);
+    expect(summary.unreadCount).toBe(2);
+
+    expect(summary.byAssistantKey.get(assistantThreadKey(butler))).toMatchObject({
+      mood: "waiting",
+      waitingCount: 1,
+      delegatedWaitingCount: 1,
+      delegatedCount: 2,
+      unreadCount: 1,
+    });
+    expect(summary.byAssistantKey.get(assistantThreadKey(dev))).toMatchObject({
+      mood: "working",
+      runningCount: 1,
+      delegatedRunningCount: 1,
+    });
+    expect(summary.byAssistantKey.get(assistantThreadKey(writer))).toMatchObject({
+      mood: "error",
+      errorCount: 1,
+      delegatedErrorCount: 1,
+    });
+
+    // Opening a delegated task immediately clears its unread state via localVisitsByKey
+    expect(hasUnreadDelegatedTask(delegatedCompletedUnread)).toBe(true);
+    expect(hasUnreadDelegatedTask(delegatedCompletedUnread, "2026-11-29T10:10:00.000Z")).toBe(
+      false,
+    );
+
+    // Family roots include both assistant roots and their follow-up conversations
+    const roots = collectAssistantFamilyRoots(summary.groups);
+    expect(roots.map((ref) => ref.threadId)).toContain(butler.id);
+    expect(roots.map((ref) => ref.threadId)).toContain(butlerConv.id);
+    expect(roots.map((ref) => ref.threadId)).toContain(dev.id);
+    expect(roots.map((ref) => ref.threadId)).toContain(writer.id);
   });
 });

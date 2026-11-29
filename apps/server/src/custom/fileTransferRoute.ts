@@ -13,6 +13,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { authenticateRawRouteWithScope, downloadContentDisposition } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { makeHostFsRoutes } from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(25);
@@ -770,6 +771,7 @@ export function makeFileTransferRoutes() {
     revealRoute,
     eventsRoute,
     waitRoute,
+    makeHostFsRoutes(),
   );
 }
 

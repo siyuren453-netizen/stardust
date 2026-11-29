@@ -14,6 +14,13 @@ const CUSTOM_API_ZH_CN = {
   "Base URL": "接口地址（Base URL）",
   "API root URL, such as https://api.openai.com/v1 or http://127.0.0.1:11434 for local Ollama.":
     "填写接口根地址，例如 https://api.openai.com/v1 或本机 Ollama 的 http://127.0.0.1:11434。",
+  "Will normalize to {url}": "请求时将自动规范化为：{url}",
+  "Enter a valid http:// or https:// Base URL.":
+    "请填写有效的 http:// 或 https:// 接口地址（Base URL）。",
+  "Base URL must not include embedded credentials.":
+    "接口地址不能包含内嵌账号或密码，请将密钥填在 API 密钥栏。",
+  "Base URL must not include query parameters or fragments.":
+    "接口地址不能包含查询参数（?）或锚点（#），请填写纯接口根地址。",
   "API key": "API 密钥",
   "Stored separately on the host. Optional for local Ollama endpoints.":
     "密钥单独安全保存在主机上；本机 Ollama 可留空。",
@@ -36,7 +43,10 @@ const CUSTOM_API_ZH_CN = {
     "接口未返回模型列表，你仍可在下方手动添加模型 ID。",
   "Filter scanned models...": "筛选扫描到的模型...",
   "Select all": "全选",
+  "Select matching": "全选匹配项",
+  "Selected only": "仅看已选",
   "Clear selection": "清空勾选",
+  "No models match the current filter.": "没有符合当前筛选条件的模型。",
   "{selected} of {total} enabled": "已启用 {selected} / {total}",
 
   // Manual models

@@ -136,46 +136,74 @@ export function resolveEffectiveCustomApiBaseUrl(
   return "";
 }
 
-export function validateCustomApiBaseUrl(rawUrl: string): CustomApiUrlValidationResult {
-  const trimmed = rawUrl.trim();
+function normalizeCustomApiPathname(pathname: string, protocol?: CustomApiProtocol): string {
+  let clean = pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  // Collapse accidentally doubled version segments such as `/v1/v1` or `/v1beta/v1beta`.
+  clean = clean.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1");
+
+  if (protocol === "openai-compatible") {
+    const stripped = clean.replace(/\/(?:chat\/completions|completions|responses|models)$/i, "");
+    clean = stripped.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1").replace(/\/+$/, "");
+  } else if (protocol === "anthropic-compatible") {
+    const stripped = clean.replace(/\/(?:messages|models)$/i, "");
+    clean = stripped.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1").replace(/\/+$/, "");
+  } else if (protocol === "ollama") {
+    clean = clean
+      .replace(
+        /\/(?:api\/(?:chat|generate|tags|show)|api|v1\/(?:chat\/completions|models)|v1)$/i,
+        "",
+      )
+      .replace(/\/+$/, "");
+  }
+
+  return clean;
+}
+
+export function validateCustomApiBaseUrl(
+  rawUrl: string,
+  protocol?: CustomApiProtocol,
+): CustomApiUrlValidationResult {
+  const trimmed = rawUrl.replace(/^[\s\u200B-\u200D\uFEFF]+|[\s\u200B-\u200D\uFEFF]+$/g, "");
   if (trimmed.length === 0) {
-    return { ok: false, error: "Base URL is required." };
+    return { ok: false, error: "请填写接口地址（Base URL）。" };
   }
   if (trimmed.length > 2048) {
-    return { ok: false, error: "Base URL is too long." };
+    return { ok: false, error: "接口地址过长，不能超过 2048 个字符。" };
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, error: "Base URL must be a valid http:// or https:// URL." };
+    return {
+      ok: false,
+      error: "接口地址格式无效，请填写以 http:// 或 https:// 开头的完整地址。",
+    };
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, error: "Only http:// and https:// URLs are allowed." };
+    return { ok: false, error: "仅支持 http:// 或 https:// 协议的接口地址。" };
   }
   if (parsed.username || parsed.password) {
-    return { ok: false, error: "Base URL must not include embedded credentials." };
+    return { ok: false, error: "接口地址不能包含内嵌账号或密码，请将密钥填在 API 密钥栏。" };
   }
   if (parsed.search || parsed.hash) {
-    return { ok: false, error: "Base URL must not include query parameters or fragments." };
+    return { ok: false, error: "接口地址不能包含查询参数（?）或锚点（#），请填写纯接口根地址。" };
   }
 
   const { kind } = classifyEndpointHost(parsed);
   if (kind === "missing") {
-    return { ok: false, error: "Base URL must include a valid hostname." };
+    return { ok: false, error: "接口地址缺少有效的域名或主机名。" };
   }
   if (kind === "blocked_host") {
-    return { ok: false, error: "Private or cloud metadata endpoints are blocked for security." };
+    return { ok: false, error: "出于安全限制，已拦截内网或云元数据地址。" };
   }
   if (kind === "blocked_ip") {
     return {
       ok: false,
-      error:
-        "Private, loopback, link-local, and cloud metadata IP addresses are blocked for security.",
+      error: "出于安全限制，已拦截内网、链路本地或云元数据 IP 地址。",
     };
   }
 
-  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const cleanPath = normalizeCustomApiPathname(parsed.pathname, protocol);
   const normalizedUrl = `${parsed.origin}${cleanPath}`;
   return {
     ok: true,
@@ -328,32 +356,94 @@ function sanitizeErrorSnippet(raw: string, apiKey?: string): string {
   return clean.length > 400 ? `${clean.slice(0, 400)}...` : clean;
 }
 
-function extractErrorMessage(bodyText: string, status: number, apiKey?: string): string {
+function formatUpstreamHttpPrefix(status: number): string {
+  if (status === 401) {
+    return "API 密钥无效或已过期（HTTP 401）";
+  }
+  if (status === 403) {
+    return "无权访问该接口，请检查密钥权限或账号余额（HTTP 403）";
+  }
+  if (status === 404) {
+    return "未找到接口路径，请检查 Base URL 或协议类型是否匹配（HTTP 404）";
+  }
+  if (status === 429) {
+    return "请求过于频繁或额度已耗尽，请稍后重试（HTTP 429）";
+  }
+  if (status === 400 || status === 422) {
+    return `请求参数被上游拒绝，请检查模型 ID 或协议配置（HTTP ${status}）`;
+  }
+  if (status >= 500 && status <= 599) {
+    return `上游接口服务异常，请稍后重试（HTTP ${status}）`;
+  }
+  return `上游接口返回错误（HTTP ${status}）`;
+}
+
+function extractRawErrorDetail(bodyText: string, apiKey?: string): string {
+  const trimmed = bodyText.trim();
+  if (trimmed.length === 0) return "";
+  if (/^(?:<!doctype\s+html|<html\b|<head\b|<body\b)/i.test(trimmed)) {
+    return "上游返回了网页错误页，请检查接口地址或中转站状态";
+  }
   try {
-    const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-    const err = parsed.error;
-    if (typeof err === "string" && err.trim().length > 0) {
-      return sanitizeErrorSnippet(err, apiKey);
-    }
-    if (err && typeof err === "object") {
-      const msg = (err as Record<string, unknown>).message;
-      if (typeof msg === "string" && msg.trim().length > 0) {
-        return sanitizeErrorSnippet(msg, apiKey);
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      const err = record.error;
+      if (typeof err === "string" && err.trim().length > 0) {
+        return sanitizeErrorSnippet(err, apiKey);
       }
-    }
-    if (typeof parsed.message === "string" && parsed.message.trim().length > 0) {
-      return sanitizeErrorSnippet(parsed.message, apiKey);
+      if (err && typeof err === "object" && !Array.isArray(err)) {
+        const errRecord = err as Record<string, unknown>;
+        const msg = errRecord.message ?? errRecord.detail ?? errRecord.msg;
+        if (typeof msg === "string" && msg.trim().length > 0) {
+          return sanitizeErrorSnippet(msg, apiKey);
+        }
+      }
+      for (const field of ["message", "detail", "msg"] as const) {
+        const candidate = record[field];
+        if (typeof candidate === "string" && candidate.trim().length > 0) {
+          return sanitizeErrorSnippet(candidate, apiKey);
+        }
+      }
+      return "";
     }
   } catch {
     // Plain text error body.
   }
-  const snippet = sanitizeErrorSnippet(bodyText, apiKey);
-  return snippet.length > 0
-    ? `HTTP ${status}: ${snippet}`
-    : `HTTP ${status} error from API endpoint.`;
+  return sanitizeErrorSnippet(trimmed, apiKey);
+}
+
+function extractErrorMessage(bodyText: string, status: number, apiKey?: string): string {
+  const prefix = formatUpstreamHttpPrefix(status);
+  const detail = extractRawErrorDetail(bodyText, apiKey);
+  return detail.length > 0 ? `${prefix}：${detail}` : `${prefix}。`;
 }
 
 const REDIRECT_BLOCKED_MESSAGE = "目标地址尝试重定向，出于安全已拦截。";
+
+function extractFetchCauseCode(cause: unknown): string {
+  let cursor: unknown = cause;
+  for (let depth = 0; depth < 6 && cursor !== null && cursor !== undefined; depth++) {
+    if (cursor instanceof Error) {
+      const code = (cursor as Error & { readonly code?: unknown }).code;
+      if (typeof code === "string" && code.trim().length > 0) {
+        return code.trim();
+      }
+      cursor = cursor.cause;
+      continue;
+    }
+    if (typeof cursor === "object") {
+      const record = cursor as Record<string, unknown>;
+      if (typeof record.code === "string" && record.code.trim().length > 0) {
+        return record.code.trim();
+      }
+      cursor = record.cause;
+      continue;
+    }
+    break;
+  }
+  return "";
+}
 
 function isRedirectFetchCause(cause: unknown): boolean {
   let cursor: unknown = cause;
@@ -412,15 +502,23 @@ function toClientErrorFromFetch(
   if (isCustomApiClientError(cause)) return cause;
   if (externalSignal?.aborted) {
     return new CustomApiClientError({
-      message: "Request was aborted.",
+      message: "请求已取消。",
       code: "aborted",
       retryable: false,
     });
   }
   const errName = cause instanceof Error ? cause.name : "";
-  if (errName === "TimeoutError" || errName === "AbortError") {
+  const errCode = extractFetchCauseCode(cause);
+  if (
+    errName === "TimeoutError" ||
+    errName === "AbortError" ||
+    errCode === "ETIMEDOUT" ||
+    errCode === "UND_ERR_CONNECT_TIMEOUT" ||
+    errCode === "UND_ERR_HEADERS_TIMEOUT" ||
+    errCode === "UND_ERR_BODY_TIMEOUT"
+  ) {
     return new CustomApiClientError({
-      message: "API request timed out.",
+      message: "连接接口超时，请检查网络、代理设置或接口地址是否可达。",
       code: "timeout",
       retryable: true,
     });
@@ -432,8 +530,49 @@ function toClientErrorFromFetch(
       retryable: false,
     });
   }
+  const detail = sanitizeErrorSnippet(describeFetchErrorMessage(cause), apiKey);
+  if (
+    errCode === "ENOTFOUND" ||
+    errCode === "EAI_AGAIN" ||
+    /getaddrinfo|ENOTFOUND|EAI_AGAIN/i.test(detail)
+  ) {
+    return new CustomApiClientError({
+      message: `无法解析接口域名，请检查地址拼写或网络连接（${detail}）。`,
+      code: "network_error",
+      retryable: true,
+    });
+  }
+  if (errCode === "ECONNREFUSED" || /ECONNREFUSED/i.test(detail)) {
+    return new CustomApiClientError({
+      message: `目标接口拒绝连接，请确认服务已启动且端口正确（${detail}）。`,
+      code: "network_error",
+      retryable: true,
+    });
+  }
+  if (
+    /^(?:CERT_|ERR_TLS_|UNABLE_TO_VERIFY|DEPTH_ZERO_SELF_SIGNED)/i.test(errCode) ||
+    /certificate|self[- ]signed|tls|ssl/i.test(detail)
+  ) {
+    return new CustomApiClientError({
+      message: `HTTPS 证书校验失败，请检查接口证书配置（${detail}）。`,
+      code: "network_error",
+      retryable: false,
+    });
+  }
+  if (
+    errCode === "ECONNRESET" ||
+    errCode === "EPIPE" ||
+    errCode === "UND_ERR_SOCKET" ||
+    /ECONNRESET|socket hang up|terminated/i.test(detail)
+  ) {
+    return new CustomApiClientError({
+      message: `与接口的网络连接意外中断，请重试（${detail}）。`,
+      code: "network_error",
+      retryable: true,
+    });
+  }
   return new CustomApiClientError({
-    message: `Could not reach API endpoint: ${sanitizeErrorSnippet(describeFetchErrorMessage(cause), apiKey)}`,
+    message: `无法连接到接口地址：${detail}`,
     code: "network_error",
     retryable: true,
   });
@@ -555,7 +694,7 @@ export async function scanCustomApiModels(
   request: CustomApiScanRequest,
 ): Promise<ReadonlyArray<ScannedCustomApiModel>> {
   const effectiveUrl = resolveEffectiveCustomApiBaseUrl(request.protocol, request.baseUrl);
-  const validation = validateCustomApiBaseUrl(effectiveUrl);
+  const validation = validateCustomApiBaseUrl(effectiveUrl, request.protocol);
   if (!validation.ok) {
     throw new CustomApiClientError({
       message: validation.error,
@@ -687,7 +826,7 @@ export async function scanCustomApiModels(
   throw (
     lastFailure ??
     new CustomApiClientError({
-      message: "Could not list models from endpoint.",
+      message: "无法从接口获取模型列表，请检查接口地址与协议类型。",
       code: "http_error",
     })
   );
@@ -805,12 +944,16 @@ async function* iterateResponseLines(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<string, void, undefined> {
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8");
   let carry = "";
+  let completed = false;
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       carry += decoder.decode(value, { stream: true });
       let newlineIdx = carry.indexOf("\n");
       while (newlineIdx !== -1) {
@@ -825,6 +968,9 @@ async function* iterateResponseLines(
       yield carry.replace(/\r$/, "");
     }
   } finally {
+    if (!completed) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
 }
@@ -909,13 +1055,14 @@ function formatAnthropicPayload(
       continue;
     }
     if (msg.role === "user") {
+      const textContent = msg.content.length > 0 ? msg.content : " ";
       const prev = anthropicMessages[anthropicMessages.length - 1];
       if (prev && prev.role === "user" && Array.isArray(prev.content)) {
-        (prev.content as Array<Record<string, unknown>>).push({ type: "text", text: msg.content });
+        (prev.content as Array<Record<string, unknown>>).push({ type: "text", text: textContent });
       } else {
         anthropicMessages.push({
           role: "user",
-          content: [{ type: "text", text: msg.content }],
+          content: [{ type: "text", text: textContent }],
         });
       }
       continue;
@@ -950,7 +1097,12 @@ function formatAnthropicPayload(
       }
     }
     if (blocks.length > 0) {
-      anthropicMessages.push({ role: "assistant", content: blocks });
+      const prev = anthropicMessages[anthropicMessages.length - 1];
+      if (prev && prev.role === "assistant" && Array.isArray(prev.content)) {
+        (prev.content as Array<Record<string, unknown>>).push(...blocks);
+      } else {
+        anthropicMessages.push({ role: "assistant", content: blocks });
+      }
     }
   }
 
@@ -1014,9 +1166,37 @@ function formatOllamaMessages(
   });
 }
 
+function extractTextContentField(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  let joined = "";
+  for (const part of content) {
+    if (typeof part === "string") {
+      joined += part;
+      continue;
+    }
+    if (part && typeof part === "object") {
+      const record = part as Record<string, unknown>;
+      if (typeof record.text === "string") {
+        joined += record.text;
+      }
+    }
+  }
+  return joined;
+}
+
+function nextFreeNumericKey(map: ReadonlyMap<number, unknown>): number {
+  let max = -1;
+  for (const key of map.keys()) {
+    if (key > max) max = key;
+  }
+  return max + 1;
+}
+
 async function consumeOpenAiResponse(
   response: Response,
   onDelta?: (delta: CustomApiStreamDelta) => void,
+  apiKey?: string,
 ): Promise<CustomApiChatResult> {
   const thinkParser = new ThinkTagStreamParser();
   let text = "";
@@ -1026,6 +1206,7 @@ async function consumeOpenAiResponse(
   let usage: CustomApiUsage | undefined;
 
   const toolAccumulator = new Map<number, { id: string; name: string; rawArgs: string }>();
+  let lastToolIndex: number | null = null;
 
   const emitText = (raw: string) => {
     const parsed = thinkParser.push(raw);
@@ -1051,6 +1232,18 @@ async function consumeOpenAiResponse(
     (!contentType.includes("text/event-stream") && contentType.includes("application/json"))
   ) {
     const json = (await response.json()) as Record<string, unknown>;
+    if (json.error !== undefined && json.error !== null) {
+      const rawMsg =
+        typeof json.error === "string"
+          ? json.error
+          : typeof (json.error as Record<string, unknown>).message === "string"
+            ? String((json.error as Record<string, unknown>).message)
+            : "上游接口返回错误";
+      throw new CustomApiClientError({
+        message: sanitizeErrorSnippet(rawMsg, apiKey),
+        code: "stream_error",
+      });
+    }
     if (typeof json.model === "string") model = json.model;
     const choices = Array.isArray(json.choices) ? json.choices : [];
     const first = choices[0] as Record<string, unknown> | undefined;
@@ -1063,7 +1256,8 @@ async function consumeOpenAiResponse(
           ? message.reasoning
           : "";
     emitReasoning(reasoningField);
-    if (typeof message.content === "string") emitText(message.content);
+    const contentText = extractTextContentField(message.content);
+    if (contentText.length > 0) emitText(contentText);
     const flushed = thinkParser.flush();
     if (flushed.reasoning) {
       reasoning += flushed.reasoning;
@@ -1101,8 +1295,17 @@ async function consumeOpenAiResponse(
 
   for await (const line of iterateResponseLines(response.body)) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith(":")) continue;
+    if (
+      !trimmed ||
+      trimmed.startsWith(":") ||
+      trimmed.startsWith("event:") ||
+      trimmed.startsWith("id:") ||
+      trimmed.startsWith("retry:")
+    ) {
+      continue;
+    }
     const dataText = trimmed.startsWith("data:") ? trimmed.slice(5).trim() : trimmed;
+    if (!dataText) continue;
     if (dataText === "[DONE]") break;
 
     let chunk: Record<string, unknown>;
@@ -1110,6 +1313,23 @@ async function consumeOpenAiResponse(
       chunk = JSON.parse(dataText) as Record<string, unknown>;
     } catch {
       continue;
+    }
+
+    if (chunk.error !== undefined && chunk.error !== null) {
+      const errObj =
+        typeof chunk.error === "object" && !Array.isArray(chunk.error)
+          ? (chunk.error as Record<string, unknown>)
+          : undefined;
+      const rawMsg =
+        typeof chunk.error === "string"
+          ? chunk.error
+          : typeof errObj?.message === "string"
+            ? errObj.message
+            : "上游流式响应返回错误";
+      throw new CustomApiClientError({
+        message: sanitizeErrorSnippet(rawMsg, apiKey),
+        code: typeof errObj?.code === "string" ? errObj.code : "stream_error",
+      });
     }
 
     if (typeof chunk.model === "string") model = chunk.model;
@@ -1151,30 +1371,67 @@ async function consumeOpenAiResponse(
           ? delta.reasoning
           : "";
     if (reasoningDelta) emitReasoning(reasoningDelta);
-    if (typeof delta.content === "string" && delta.content.length > 0) {
-      emitText(delta.content);
+    const contentDelta = extractTextContentField(delta.content);
+    if (contentDelta.length > 0) {
+      emitText(contentDelta);
     }
 
     if (Array.isArray(delta.tool_calls)) {
       for (const item of delta.tool_calls) {
         if (!item || typeof item !== "object") continue;
         const tc = item as Record<string, unknown>;
-        const index = typeof tc.index === "number" ? tc.index : toolAccumulator.size;
+        const fn =
+          tc.function && typeof tc.function === "object"
+            ? (tc.function as Record<string, unknown>)
+            : undefined;
+        const incomingId = typeof tc.id === "string" && tc.id.length > 0 ? tc.id : undefined;
+        let index: number;
+        if (typeof tc.index === "number" && Number.isInteger(tc.index) && tc.index >= 0) {
+          index = tc.index;
+        } else if (incomingId) {
+          const matched = [...toolAccumulator.entries()].find(
+            ([, entry]) => entry.id === incomingId,
+          );
+          index = matched ? matched[0] : nextFreeNumericKey(toolAccumulator);
+        } else if (
+          lastToolIndex !== null &&
+          !(
+            typeof fn?.name === "string" &&
+            fn.name.length > 0 &&
+            toolAccumulator.get(lastToolIndex)?.name &&
+            toolAccumulator.get(lastToolIndex)?.name !== fn.name
+          )
+        ) {
+          index = lastToolIndex;
+        } else {
+          index = nextFreeNumericKey(toolAccumulator);
+        }
+        lastToolIndex = index;
+
         const existing = toolAccumulator.get(index) ?? {
           id: `call_${index + 1}`,
           name: "",
           rawArgs: "",
         };
-        if (typeof tc.id === "string" && tc.id.length > 0) {
-          existing.id = tc.id;
+        if (incomingId) {
+          existing.id = incomingId;
         }
-        if (tc.function && typeof tc.function === "object") {
-          const fn = tc.function as Record<string, unknown>;
+        if (fn) {
           if (typeof fn.name === "string" && fn.name.length > 0) {
-            existing.name += fn.name;
+            if (existing.name.length === 0) {
+              existing.name = fn.name;
+            } else if (existing.name !== fn.name) {
+              existing.name += fn.name;
+            }
           }
           if (typeof fn.arguments === "string") {
             existing.rawArgs += fn.arguments;
+          } else if (
+            fn.arguments !== undefined &&
+            fn.arguments !== null &&
+            existing.rawArgs === ""
+          ) {
+            existing.rawArgs = JSON.stringify(fn.arguments);
           }
         }
         toolAccumulator.set(index, existing);
@@ -1221,7 +1478,13 @@ async function consumeAnthropicResponse(
 
   const blocks = new Map<
     number,
-    { type: "text" | "thinking" | "tool_use"; id?: string; name?: string; rawInput: string }
+    {
+      type: "text" | "thinking" | "tool_use";
+      id?: string;
+      name?: string;
+      rawInput: string;
+      initialInput?: Record<string, unknown> | undefined;
+    }
   >();
 
   const emitText = (raw: string) => {
@@ -1322,11 +1585,19 @@ async function consumeAnthropicResponse(
       const index = typeof evt.index === "number" ? evt.index : blocks.size;
       const block = (evt.content_block ?? {}) as Record<string, unknown>;
       if (block.type === "tool_use") {
+        const initialInput =
+          block.input &&
+          typeof block.input === "object" &&
+          !Array.isArray(block.input) &&
+          Object.keys(block.input as Record<string, unknown>).length > 0
+            ? (block.input as Record<string, unknown>)
+            : undefined;
         blocks.set(index, {
           type: "tool_use",
-          id: typeof block.id === "string" ? block.id : `toolu_${index + 1}`,
+          id: typeof block.id === "string" && block.id.length > 0 ? block.id : `toolu_${index + 1}`,
           name: typeof block.name === "string" ? block.name : "",
           rawInput: "",
+          initialInput,
         });
       } else if (block.type === "thinking") {
         blocks.set(index, { type: "thinking", rawInput: "" });
@@ -1359,7 +1630,10 @@ async function consumeAnthropicResponse(
       if (typeof delta.stop_reason === "string") finishReason = delta.stop_reason;
       if (evt.usage && typeof evt.usage === "object") {
         const u = evt.usage as Record<string, unknown>;
+        if (typeof u.input_tokens === "number") inputTokens = u.input_tokens;
         if (typeof u.output_tokens === "number") outputTokens = u.output_tokens;
+        if (typeof u.cache_read_input_tokens === "number")
+          cachedInputTokens = u.cache_read_input_tokens;
       }
     } else if (evtType === "error") {
       const errObj = (evt.error ?? {}) as Record<string, unknown>;
@@ -1384,12 +1658,23 @@ async function consumeAnthropicResponse(
   const toolCalls: CustomApiToolCall[] = [...blocks.entries()]
     .sort((a, b) => a[0] - b[0])
     .filter(([, entry]) => entry.type === "tool_use" && Boolean(entry.name?.trim()))
-    .map(([index, entry]) => ({
-      id: entry.id ?? `toolu_${index + 1}`,
-      name: entry.name!.trim(),
-      arguments: safeParseToolArguments(entry.rawInput),
-      rawArguments: entry.rawInput,
-    }));
+    .map(([index, entry]) => {
+      const hasRawInput = entry.rawInput.trim().length > 0;
+      const parsedArguments = hasRawInput
+        ? safeParseToolArguments(entry.rawInput)
+        : (entry.initialInput ?? {});
+      const rawArguments = hasRawInput
+        ? entry.rawInput
+        : entry.initialInput
+          ? JSON.stringify(entry.initialInput)
+          : "";
+      return {
+        id: entry.id ?? `toolu_${index + 1}`,
+        name: entry.name!.trim(),
+        arguments: parsedArguments,
+        rawArguments,
+      };
+    });
 
   return {
     text,
@@ -1522,7 +1807,7 @@ export async function streamCustomApiChat(
   request: CustomApiChatRequest,
 ): Promise<CustomApiChatResult> {
   const effectiveUrl = resolveEffectiveCustomApiBaseUrl(request.protocol, request.baseUrl);
-  const validation = validateCustomApiBaseUrl(effectiveUrl);
+  const validation = validateCustomApiBaseUrl(effectiveUrl, request.protocol);
   if (!validation.ok) {
     throw new CustomApiClientError({
       message: validation.error,
@@ -1610,7 +1895,11 @@ export async function streamCustomApiChat(
       (withThinking) => formatAnthropicPayload(request, withThinking),
       hasThinking,
     );
-    return consumeAnthropicResponse(response, request.onDelta, request.apiKey);
+    try {
+      return await consumeAnthropicResponse(response, request.onDelta, request.apiKey);
+    } catch (cause) {
+      throw toClientErrorFromFetch(cause, request.signal, request.apiKey);
+    }
   }
 
   if (request.protocol === "ollama") {
@@ -1642,7 +1931,11 @@ export async function streamCustomApiChat(
       },
       hasThinkOption,
     );
-    return consumeOllamaResponse(response, request.onDelta, request.apiKey);
+    try {
+      return await consumeOllamaResponse(response, request.onDelta, request.apiKey);
+    } catch (cause) {
+      throw toClientErrorFromFetch(cause, request.signal, request.apiKey);
+    }
   }
 
   const endpoints = buildOpenAiEndpoints(validation.normalizedUrl);
@@ -1676,7 +1969,11 @@ export async function streamCustomApiChat(
     },
     effort !== undefined,
   );
-  return consumeOpenAiResponse(response, request.onDelta);
+  try {
+    return await consumeOpenAiResponse(response, request.onDelta, request.apiKey);
+  } catch (cause) {
+    throw toClientErrorFromFetch(cause, request.signal, request.apiKey);
+  }
 }
 
 export async function generateCustomApiText(input: {

@@ -129,9 +129,97 @@ export interface ClipboardTransferPayload {
   readonly text: string;
 }
 
+export type HostFsRootKind = "shortcut" | "drive";
+export type HostFsEntryKind = "directory" | "file";
+export type HostFsSort = "mtime" | "name";
+
+export interface HostFsRoot {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  readonly kind: HostFsRootKind;
+}
+
+export interface HostFsBreadcrumb {
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface HostFsEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly kind: HostFsEntryKind;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly isImage: boolean;
+}
+
+export interface HostFsRootsPayload {
+  readonly roots: readonly HostFsRoot[];
+  readonly defaultPath: string;
+}
+
+export type HostFsRootsResult =
+  | { readonly ok: true; readonly data: HostFsRootsPayload }
+  | { readonly ok: false; readonly error: string; readonly aborted?: boolean | undefined };
+
+export interface HostFsListPayload {
+  readonly path: string;
+  readonly parentPath: string | null;
+  readonly breadcrumbs: readonly HostFsBreadcrumb[];
+  readonly entries: readonly HostFsEntry[];
+  readonly totalCount: number;
+  readonly skippedCount: number;
+}
+
+export type HostFsListResult =
+  | { readonly ok: true; readonly data: HostFsListPayload }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export type HostFsUploadResult =
+  | {
+      readonly ok: true;
+      readonly entry: HostFsEntry;
+      readonly renamedFrom?: string | undefined;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly status?: number | undefined;
+      readonly aborted?: boolean | undefined;
+    };
+
+export interface HostFsUploadHandle {
+  readonly promise: Promise<HostFsUploadResult>;
+  readonly cancel: () => void;
+}
+
+export interface HostFsDownloadProgress {
+  readonly loaded: number;
+  readonly total: number;
+  readonly percent: number | null;
+}
+
+export type HostFsDownloadResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string; readonly aborted?: boolean | undefined };
+
+export interface HostFsDownloadHandle {
+  readonly promise: Promise<HostFsDownloadResult>;
+  readonly cancel: () => void;
+}
+
 const FILE_TRANSFER_API_BASE = "/api/custom/file-transfer";
+const HOST_FS_API_BASE = `${FILE_TRANSFER_API_BASE}/host-fs`;
 export const DEFAULT_MAX_FILE_BYTES = 500 * 1024 * 1024;
+export const DEFAULT_HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES = 50 * 1024 * 1024;
+const SAVE_FILE_PICKER_STREAM_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 7;
 const SSE_INITIAL_RETRY_MS = 1_000;
 const SSE_MAX_RETRY_MS = 30_000;
@@ -1330,4 +1418,559 @@ export function subscribeFileTransferEvents(input: {
   }
 
   return cleanup;
+}
+
+interface SaveFilePickerWritable {
+  write: (data: Uint8Array) => Promise<void>;
+  close: () => Promise<void>;
+  abort?: () => Promise<void>;
+}
+
+interface SaveFilePickerHandle {
+  createWritable: () => Promise<SaveFilePickerWritable>;
+}
+
+type ShowSaveFilePickerFn = (options?: {
+  readonly suggestedName?: string | undefined;
+}) => Promise<SaveFilePickerHandle>;
+
+function readShowSaveFilePicker(): ShowSaveFilePickerFn | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (window as unknown as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  return typeof candidate === "function" ? (candidate as ShowSaveFilePickerFn) : null;
+}
+
+function parseHostFsRoot(raw: unknown): HostFsRoot | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const id = typeof record.id === "string" ? record.id : "";
+  const label = typeof record.label === "string" ? record.label : "";
+  const path = typeof record.path === "string" ? record.path : "";
+  const kind = record.kind === "shortcut" || record.kind === "drive" ? record.kind : null;
+  if (!id || !label || !path || !kind) return null;
+  return { id, label, path, kind };
+}
+
+function parseHostFsBreadcrumb(raw: unknown): HostFsBreadcrumb | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const name = typeof record.name === "string" ? record.name : "";
+  const path = typeof record.path === "string" ? record.path : "";
+  if (!name || !path) return null;
+  return { name, path };
+}
+
+function parseHostFsEntry(raw: unknown): HostFsEntry | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const name = typeof record.name === "string" ? record.name : "";
+  const path = typeof record.path === "string" ? record.path : "";
+  const kind = record.kind === "directory" || record.kind === "file" ? record.kind : null;
+  if (!name || !path || !kind) return null;
+  return {
+    name,
+    path,
+    kind,
+    size:
+      typeof record.size === "number" && Number.isFinite(record.size)
+        ? Math.max(0, record.size)
+        : 0,
+    mtimeMs:
+      typeof record.mtimeMs === "number" && Number.isFinite(record.mtimeMs)
+        ? Math.max(0, record.mtimeMs)
+        : 0,
+    isImage: record.isImage === true,
+  };
+}
+
+export function buildHostFsRootsUrl(options?: {
+  readonly httpBaseUrl?: string | null | undefined;
+  readonly fallbackOrigin?: string | undefined;
+}): string {
+  return buildFileTransferUrl(
+    `${HOST_FS_API_BASE}/roots`,
+    options?.httpBaseUrl,
+    options?.fallbackOrigin,
+  );
+}
+
+export function buildHostFsListUrl(input: {
+  readonly path: string;
+  readonly q?: string | undefined;
+  readonly sort?: HostFsSort | undefined;
+  readonly httpBaseUrl?: string | null | undefined;
+  readonly fallbackOrigin?: string | undefined;
+}): string {
+  const params = new URLSearchParams();
+  params.set("path", input.path);
+  const trimmedQuery = input.q?.trim() ?? "";
+  if (trimmedQuery.length > 0) {
+    params.set("q", trimmedQuery);
+  }
+  if (input.sort) {
+    params.set("sort", input.sort);
+  }
+  return buildFileTransferUrl(
+    `${HOST_FS_API_BASE}/list?${params.toString()}`,
+    input.httpBaseUrl,
+    input.fallbackOrigin,
+  );
+}
+
+export function buildHostFsDownloadUrl(
+  filePath: string,
+  options?: {
+    readonly inline?: boolean | undefined;
+    readonly httpBaseUrl?: string | null | undefined;
+    readonly fallbackOrigin?: string | undefined;
+  },
+): string {
+  const params = new URLSearchParams();
+  params.set("path", filePath);
+  if (options?.inline) {
+    params.set("inline", "1");
+  }
+  return buildFileTransferUrl(
+    `${HOST_FS_API_BASE}/download?${params.toString()}`,
+    options?.httpBaseUrl,
+    options?.fallbackOrigin,
+  );
+}
+
+export function buildHostFsUploadUrl(input: {
+  readonly dir: string;
+  readonly fileName: string;
+  readonly httpBaseUrl?: string | null | undefined;
+  readonly fallbackOrigin?: string | undefined;
+}): string {
+  const params = new URLSearchParams();
+  params.set("dir", input.dir);
+  params.set("name", input.fileName || "file");
+  return buildFileTransferUrl(
+    `${HOST_FS_API_BASE}/upload?${params.toString()}`,
+    input.httpBaseUrl,
+    input.fallbackOrigin,
+  );
+}
+
+export function formatHostFsModifiedTime(
+  mtimeMs: number,
+  nowMs: number,
+  locale: UiLocale = readUiLocale(),
+): string {
+  if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return "";
+  return formatFileTransferTime(new Date(mtimeMs).toISOString(), nowMs, locale);
+}
+
+export async function fetchHostFsRoots(options?: {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsRootsResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname: `${HOST_FS_API_BASE}/roots`,
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.roots)) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Host roots error")),
+      };
+    }
+    const roots: HostFsRoot[] = [];
+    for (const rawRoot of payload.roots) {
+      const parsed = parseHostFsRoot(rawRoot);
+      if (parsed) roots.push(parsed);
+    }
+    const defaultPath =
+      typeof payload.defaultPath === "string" && payload.defaultPath.length > 0
+        ? payload.defaultPath
+        : (roots[0]?.path ?? "");
+    return {
+      ok: true,
+      data: {
+        roots,
+        defaultPath,
+      },
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("Host roots error") };
+  }
+}
+
+export async function listHostFsDirectory(input: {
+  readonly path: string;
+  readonly q?: string | undefined;
+  readonly sort?: HostFsSort | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<HostFsListResult> {
+  try {
+    const pathname = buildHostFsListUrl({
+      path: input.path,
+      q: input.q,
+      sort: input.sort,
+    });
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname,
+      environmentId: input.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok || !payload || payload.ok !== true || !Array.isArray(payload.entries)) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Host list error")),
+      };
+    }
+    const breadcrumbs: HostFsBreadcrumb[] = [];
+    if (Array.isArray(payload.breadcrumbs)) {
+      for (const rawCrumb of payload.breadcrumbs) {
+        const parsed = parseHostFsBreadcrumb(rawCrumb);
+        if (parsed) breadcrumbs.push(parsed);
+      }
+    }
+    const entries: HostFsEntry[] = [];
+    for (const rawEntry of payload.entries) {
+      const parsed = parseHostFsEntry(rawEntry);
+      if (parsed) entries.push(parsed);
+    }
+    return {
+      ok: true,
+      data: {
+        path: typeof payload.path === "string" ? payload.path : input.path,
+        parentPath: typeof payload.parentPath === "string" ? payload.parentPath : null,
+        breadcrumbs,
+        entries,
+        totalCount:
+          typeof payload.totalCount === "number" && Number.isFinite(payload.totalCount)
+            ? Math.max(0, Math.trunc(payload.totalCount))
+            : entries.length,
+        skippedCount:
+          typeof payload.skippedCount === "number" && Number.isFinite(payload.skippedCount)
+            ? Math.max(0, Math.trunc(payload.skippedCount))
+            : 0,
+      },
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, input.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("Host list error") };
+  }
+}
+
+export function uploadHostFsFile(
+  file: File,
+  options: {
+    readonly dir: string;
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly maxFileBytes?: number | undefined;
+    readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
+  },
+): HostFsUploadHandle {
+  const maxFileBytes = options.maxFileBytes ?? DEFAULT_HOST_FS_MAX_UPLOAD_BYTES;
+  if (file.size > maxFileBytes) {
+    return {
+      promise: Promise.resolve({
+        ok: false,
+        status: 413,
+        error: fileTransferText("File too large", {
+          name: file.name,
+          limit: formatFileTransferBytes(maxFileBytes),
+        }),
+      }),
+      cancel: () => {},
+    };
+  }
+
+  let canceled = false;
+  let activeXhr: XMLHttpRequest | null = null;
+
+  const cancel = () => {
+    canceled = true;
+    if (activeXhr) {
+      activeXhr.abort();
+      activeXhr = null;
+    }
+  };
+
+  const promise = (async (): Promise<HostFsUploadResult> => {
+    const pathname = buildHostFsUploadUrl({
+      dir: options.dir,
+      fileName: file.name || "file",
+    });
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname,
+      environmentId: options.environmentId,
+      extraHeaders: {
+        "Content-Type": "application/octet-stream",
+        Accept: "application/json",
+      },
+    });
+    if (canceled) {
+      return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
+    }
+
+    return new Promise<HostFsUploadResult>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      activeXhr = xhr;
+      let settled = false;
+      const finish = (result: HostFsUploadResult) => {
+        if (settled) return;
+        settled = true;
+        if (activeXhr === xhr) {
+          activeXhr = null;
+        }
+        resolve(result);
+      };
+
+      xhr.open("POST", config.url, true);
+      xhr.withCredentials = config.credentials === "include";
+      for (const [headerName, headerValue] of Object.entries(config.headers)) {
+        xhr.setRequestHeader(headerName, headerValue);
+      }
+
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+        const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
+        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        options.onProgress?.({ loaded, total, percent });
+      };
+
+      xhr.onabort = () => {
+        finish({ ok: false, aborted: true, error: fileTransferText("Upload canceled") });
+      };
+
+      xhr.onerror = () => {
+        finish({ ok: false, error: fileTransferText("Upload network error") });
+      };
+
+      xhr.onload = () => {
+        let payload: Record<string, unknown> | null = null;
+        if (xhr.responseText) {
+          try {
+            const parsed = JSON.parse(xhr.responseText) as unknown;
+            if (parsed && typeof parsed === "object") {
+              payload = parsed as Record<string, unknown>;
+            }
+          } catch {
+            payload = null;
+          }
+        }
+
+        if (xhr.status === 413) {
+          finish({
+            ok: false,
+            status: 413,
+            error: readServerErrorMessage(
+              payload,
+              fileTransferText("File too large", {
+                name: file.name,
+                limit: formatFileTransferBytes(maxFileBytes),
+              }),
+            ),
+          });
+          return;
+        }
+
+        if (xhr.status === 401 || xhr.status === 403) {
+          finish({
+            ok: false,
+            status: xhr.status,
+            error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
+          });
+          return;
+        }
+
+        const entry = payload ? parseHostFsEntry(payload.entry) : null;
+        if (xhr.status >= 200 && xhr.status < 300 && payload?.ok === true && entry) {
+          options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+          const renamedFrom =
+            typeof payload.renamedFrom === "string" && payload.renamedFrom.length > 0
+              ? payload.renamedFrom
+              : undefined;
+          finish({
+            ok: true,
+            entry,
+            ...(renamedFrom !== undefined ? { renamedFrom } : {}),
+          });
+          return;
+        }
+
+        finish({
+          ok: false,
+          status: xhr.status,
+          error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
+        });
+      };
+
+      if (canceled) {
+        xhr.abort();
+        return;
+      }
+
+      // Send File directly so Chromium streams from disk without copying into JS memory.
+      xhr.send(file);
+    });
+  })();
+
+  return { promise, cancel };
+}
+
+export function downloadHostFsFile(
+  entry: Pick<HostFsEntry, "path" | "name" | "size">,
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly onProgress?: ((progress: HostFsDownloadProgress) => void) | undefined;
+  },
+): HostFsDownloadHandle {
+  const controller = new AbortController();
+  const cancel = () => {
+    controller.abort();
+  };
+
+  const promise = (async (): Promise<HostFsDownloadResult> => {
+    let writableStream: SaveFilePickerWritable | null = null;
+    try {
+      const pathname = buildHostFsDownloadUrl(entry.path);
+      const config = await resolveFileTransferRequestConfig({
+        method: "GET",
+        pathname,
+        environmentId: options?.environmentId,
+      });
+
+      if (controller.signal.aborted) {
+        return { ok: false, aborted: true, error: fileTransferText("Download canceled") };
+      }
+
+      if (!config.hasExplicitAuthHeader) {
+        // Cookie-authenticated web sessions stream straight through the browser's native download pipeline.
+        triggerAnchorDownload(config.url, entry.name);
+        return { ok: true };
+      }
+
+      // For large explicit-auth downloads, stream directly to disk via File System Access API when available.
+      const savePicker =
+        entry.size >= SAVE_FILE_PICKER_STREAM_THRESHOLD_BYTES ? readShowSaveFilePicker() : null;
+      if (savePicker) {
+        try {
+          const fileHandle = await savePicker({ suggestedName: entry.name });
+          writableStream = await fileHandle.createWritable();
+        } catch (pickerError) {
+          if (pickerError instanceof Error && pickerError.name === "AbortError") {
+            return { ok: false, aborted: true, error: fileTransferText("Download canceled") };
+          }
+          writableStream = null;
+        }
+      }
+
+      const response = await fetch(config.url, {
+        method: "GET",
+        headers: config.headers,
+        credentials: config.credentials,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        if (writableStream) {
+          await writableStream.abort?.().catch(() => undefined);
+          writableStream = null;
+        }
+        const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        return {
+          ok: false,
+          error: readServerErrorMessage(payload, fileTransferText("Download failed")),
+        };
+      }
+
+      const contentLengthHeader = response.headers.get("content-length");
+      const parsedHeaderLength =
+        contentLengthHeader && /^\d+$/u.test(contentLengthHeader.trim())
+          ? Number.parseInt(contentLengthHeader.trim(), 10)
+          : 0;
+      const total = parsedHeaderLength > 0 ? parsedHeaderLength : Math.max(0, entry.size);
+
+      if (!response.body) {
+        const blob = await response.blob();
+        if (writableStream) {
+          await writableStream.write(new Uint8Array(await blob.arrayBuffer()));
+          await writableStream.close();
+          writableStream = null;
+        } else {
+          const objectUrl = URL.createObjectURL(blob);
+          triggerAnchorDownload(objectUrl, entry.name);
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
+        }
+        options?.onProgress?.({ loaded: total, total, percent: 100 });
+        return { ok: true };
+      }
+
+      const reader = response.body.getReader();
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let loaded = 0;
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        loaded += value.byteLength;
+        if (writableStream) {
+          await writableStream.write(value);
+        } else {
+          const copy = new Uint8Array(new ArrayBuffer(value.byteLength));
+          copy.set(value);
+          chunks.push(copy);
+        }
+        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
+        options?.onProgress?.({ loaded, total, percent });
+      }
+
+      if (writableStream) {
+        await writableStream.close();
+        writableStream = null;
+        return { ok: true };
+      }
+
+      const mimeType = response.headers.get("content-type") || "application/octet-stream";
+      const blob = new Blob(chunks, { type: mimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      triggerAnchorDownload(objectUrl, entry.name);
+      window.setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, OBJECT_URL_REVOKE_DELAY_MS);
+      return { ok: true };
+    } catch (error) {
+      if (writableStream) {
+        await writableStream.abort?.().catch(() => undefined);
+      }
+      if (isAbortLikeError(error, controller.signal)) {
+        return { ok: false, aborted: true, error: fileTransferText("Download canceled") };
+      }
+      return { ok: false, error: fileTransferText("Download failed") };
+    }
+  })();
+
+  return { promise, cancel };
 }

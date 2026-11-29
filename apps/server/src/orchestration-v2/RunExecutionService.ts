@@ -38,6 +38,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -45,6 +46,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as HeavyLoadQueueService from "../custom/heavyLoadQueueService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -731,6 +733,16 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const heavyLoadQueueFromLayer = Option.getOrUndefined(
+      yield* Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+    );
+    const resolveHeavyLoadQueue = () =>
+      heavyLoadQueueFromLayer !== undefined
+        ? Effect.succeed(heavyLoadQueueFromLayer)
+        : Effect.map(
+            Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+            Option.getOrUndefined,
+          );
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1114,6 +1126,11 @@ export const layer: Layer.Layer<
           Effect.map(Fiber.join),
         ),
       startRootRun: Effect.fn("RunExecutionService.startRootRun")(function* (input) {
+        const heavyLoadQueue = yield* resolveHeavyLoadQueue();
+        const releaseHeavyLoadSlot =
+          heavyLoadQueue === undefined
+            ? Effect.void
+            : heavyLoadQueue.release({ runId: input.run.id }).pipe(Effect.asVoid);
         // Startup failure and stream shutdown can report the same attempt.
         const refreshAfterTurn = yield* Effect.cached(
           finalizationObserver.refreshAfterTurn(input.appThread.projectId).pipe(
@@ -1206,6 +1223,7 @@ export const layer: Layer.Layer<
           ),
         );
         if (responseStreamingMode === null) {
+          yield* releaseHeavyLoadSlot;
           return;
         }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
@@ -1225,7 +1243,7 @@ export const layer: Layer.Layer<
         const inheritedBackgroundTurnItems = yield* (
           input.loadInheritedBackgroundTurnItems?.() ?? Effect.succeed([])
         ).pipe(
-          Effect.onError(() => eventSubscription.close),
+          Effect.onError(() => eventSubscription.close.pipe(Effect.andThen(releaseHeavyLoadSlot))),
           Effect.mapError(
             (cause) =>
               new RunExecutionStartError({
@@ -2035,6 +2053,7 @@ export const layer: Layer.Layer<
             );
           }
           if (event.type === "turn.terminal") {
+            yield* releaseHeavyLoadSlot;
             yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
             yield* finalizeRootRun(event);
@@ -2280,6 +2299,7 @@ export const layer: Layer.Layer<
                   );
                 }),
             ),
+            Effect.ensuring(releaseHeavyLoadSlot),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
             Effect.forkDetach,
@@ -2328,6 +2348,7 @@ export const layer: Layer.Layer<
             ? Exit.succeed(true)
             : yield* Effect.exit(input.shouldStartProviderTurn());
         if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
+          yield* releaseHeavyLoadSlot;
           yield* Fiber.interrupt(providerEventFiber);
           return;
         }
@@ -2377,6 +2398,7 @@ export const layer: Layer.Layer<
           ),
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
+              yield* releaseHeavyLoadSlot;
               yield* Fiber.interrupt(providerEventFiber);
               const startFailure = Cause.squash(cause);
               const classification =

@@ -1,18 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
   DEFAULT_MAX_FILE_BYTES,
   buildFileTransferDownloadUrl,
   buildFileTransferUploadUrl,
   buildFileTransferUrl,
+  buildHostFsDownloadUrl,
+  buildHostFsListUrl,
+  buildHostFsRootsUrl,
+  buildHostFsUploadUrl,
   detectFileTransferSourceClient,
   extractClipboardTransferPayload,
   formatFileTransferBytes,
   formatFileTransferRemainingExpiry,
   formatFileTransferSourceLabel,
   formatFileTransferTime,
+  formatHostFsModifiedTime,
   parseSseFrames,
   uploadFileTransferFile,
+  uploadHostFsFile,
 } from "./fileTransferClient";
 
 const FIXED_NOW_MS = Date.parse("2026-11-29T12:00:00.000Z");
@@ -251,6 +258,65 @@ describe("fileTransferClient pure logic", () => {
       if (!result.ok) {
         expect(result.status).toBe(413);
         expect(result.error).toContain("huge.bin");
+      }
+    });
+  });
+
+  describe("host-fs client URL builders, formatting, and upload cap", () => {
+    it("builds host-fs roots, list, download, and upload URLs with encoded query params", () => {
+      expect(buildHostFsRootsUrl({ httpBaseUrl: "http://127.0.0.1:3773" })).toBe(
+        "http://127.0.0.1:3773/api/custom/file-transfer/host-fs/roots",
+      );
+
+      const listUrl = buildHostFsListUrl({
+        path: "C:\\Users\\HP\\Downloads",
+        q: "ipa",
+        sort: "mtime",
+        httpBaseUrl: "https://desktop.example.test",
+      });
+      const parsedList = new URL(listUrl);
+      expect(parsedList.pathname).toBe("/api/custom/file-transfer/host-fs/list");
+      expect(parsedList.searchParams.get("path")).toBe("C:\\Users\\HP\\Downloads");
+      expect(parsedList.searchParams.get("q")).toBe("ipa");
+      expect(parsedList.searchParams.get("sort")).toBe("mtime");
+
+      const downloadUrl = buildHostFsDownloadUrl("C:\\Users\\HP\\Downloads\\微光.ipa", {
+        inline: true,
+        httpBaseUrl: "https://desktop.example.test",
+      });
+      const parsedDownload = new URL(downloadUrl);
+      expect(parsedDownload.pathname).toBe("/api/custom/file-transfer/host-fs/download");
+      expect(parsedDownload.searchParams.get("path")).toBe("C:\\Users\\HP\\Downloads\\微光.ipa");
+      expect(parsedDownload.searchParams.get("inline")).toBe("1");
+
+      const uploadUrl = buildHostFsUploadUrl({
+        dir: "D:\\文档",
+        fileName: "报告 (1).pdf",
+        httpBaseUrl: "https://desktop.example.test",
+      });
+      const parsedUpload = new URL(uploadUrl);
+      expect(parsedUpload.pathname).toBe("/api/custom/file-transfer/host-fs/upload");
+      expect(parsedUpload.searchParams.get("dir")).toBe("D:\\文档");
+      expect(parsedUpload.searchParams.get("name")).toBe("报告 (1).pdf");
+    });
+
+    it("formats host-fs modified timestamps and enforces pre-flight max upload cap", async () => {
+      expect(formatHostFsModifiedTime(0, FIXED_NOW_MS, "zh-CN")).toBe("");
+      expect(formatHostFsModifiedTime(FIXED_NOW_MS - 30_000, FIXED_NOW_MS, "zh-CN")).toBe("刚刚");
+      expect(DEFAULT_HOST_FS_MAX_UPLOAD_BYTES).toBe(2 * 1024 * 1024 * 1024);
+
+      const oversized = new File(["1234567890"], "big.ipa", {
+        type: "application/octet-stream",
+      });
+      const handle = uploadHostFsFile(oversized, {
+        dir: "C:\\Users\\HP\\Downloads",
+        maxFileBytes: 4,
+      });
+      const result = await handle.promise;
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.status).toBe(413);
+        expect(result.error).toContain("big.ipa");
       }
     });
   });

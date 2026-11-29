@@ -31,6 +31,7 @@ import {
   BarkPushValidationError,
   DEFAULT_BARK_ICON_URL,
   buildGlimmerBarkIconUrlFromOrigin,
+  formatBarkNetworkError,
   layerMilestoneDispatcher,
   layerWithOptions,
   makeBarkPushServiceForDir,
@@ -455,6 +456,71 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
             }),
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "unwraps nested fetch cause codes into actionable Chinese diagnostics instead of bare 'fetch failed'",
+    () =>
+      Effect.gen(function* () {
+        const url = "https://api.day.app/TestDeviceKey99";
+        const makeCauseError = (code: string, msg = "connect error") => {
+          const inner = Object.assign(new Error(msg), { code });
+          return new TypeError("fetch failed", { cause: inner });
+        };
+
+        // Direct formatter assertions covering common undici/Node network errors
+        const timeoutMsg = formatBarkNetworkError(
+          makeCauseError("UND_ERR_CONNECT_TIMEOUT", "Connect Timeout Error"),
+          url,
+        );
+        expect(timeoutMsg).toContain("api.day.app");
+        expect(timeoutMsg).toContain("超时");
+        expect(timeoutMsg).not.toContain("fetch failed");
+
+        const nestedTimeout = new TypeError("fetch failed", {
+          cause: new Error("outer", {
+            cause: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+          }),
+        });
+        expect(formatBarkNetworkError(nestedTimeout, url)).toContain("超时");
+
+        const resetMsg = formatBarkNetworkError(makeCauseError("ECONNRESET"), url);
+        expect(resetMsg).toContain("api.day.app");
+        expect(resetMsg).toContain("断开");
+        expect(resetMsg).not.toContain("fetch failed");
+
+        const refusedMsg = formatBarkNetworkError(makeCauseError("ECONNREFUSED"), url);
+        expect(refusedMsg).toContain("api.day.app");
+        expect(refusedMsg).toContain("拒绝连接");
+
+        const dnsMsg = formatBarkNetworkError(makeCauseError("ENOTFOUND"), url);
+        expect(dnsMsg).toContain("api.day.app");
+        expect(dnsMsg).toContain("无法解析");
+
+        const certMsg = formatBarkNetworkError(makeCauseError("CERT_HAS_EXPIRED"), url);
+        expect(certMsg).toContain("api.day.app");
+        expect(certMsg).toContain("证书");
+
+        const bareFetchFailedMsg = formatBarkNetworkError(new TypeError("fetch failed"), url);
+        expect(bareFetchFailedMsg).toContain("api.day.app");
+        expect(bareFetchFailedMsg).not.toContain("fetch failed");
+
+        // End-to-end delivery with undici UND_ERR_CONNECT_TIMEOUT returns friendly Chinese error.
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const timeoutFetch: typeof fetch = vi.fn(async () => {
+          throw makeCauseError("UND_ERR_CONNECT_TIMEOUT", "Connect Timeout Error");
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* BarkPushService;
+          yield* service.saveConfig({ enabled: true, serverUrl: url });
+          const res = yield* service.sendTest;
+          expect(res.ok).toBe(false);
+          expect(res.statusCode).toBeNull();
+          expect(res.error).toContain("api.day.app");
+          expect(res.error).toContain("超时");
+          expect(res.error).not.toContain("fetch failed");
+        }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: timeoutFetch })));
       }),
   );
 });

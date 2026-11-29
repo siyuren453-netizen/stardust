@@ -76,9 +76,11 @@ import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubPro
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
+  registerProviderDriverLookup,
   rememberModelOptions,
   withRememberedModelOptions,
 } from "../../state/use-model-option-memory";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
 import { useEnvironmentQuery } from "../../state/query";
@@ -98,6 +100,21 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+
+registerProviderDriverLookup((instanceId) => {
+  const configs = appAtomRegistry.get(environmentServerConfigsAtom);
+  for (const config of configs.values()) {
+    const provider = config.providers.find((candidate) => candidate.instanceId === instanceId);
+    if (provider) {
+      return provider.driver;
+    }
+    const configured = config.settings?.providerInstances[instanceId];
+    if (configured?.driver) {
+      return configured.driver;
+    }
+  }
+  return null;
+});
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -124,6 +141,18 @@ import {
   providerSectionIsCollapsed,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
+import {
+  CODEX_QUOTA_POOL_GROUP_KEY,
+  buildCodexQuotaPoolSummary,
+  collapseCodexProviderGroups,
+  formatCodexResetDuration,
+  quotaRemainingTone,
+  useCodexQuotaPoolText,
+  type CodexPoolAccountStatus,
+  type CodexQuotaPoolSummary,
+  type QuotaRemainingTone,
+} from "../../custom/codexQuotaPool";
+import { useNowMinuteMs } from "../../lib/clock";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -178,7 +207,7 @@ function ProviderHeader(props: {
       )}
       {props.collapsible ? (
         <>
-          <View className="flex-1" />
+          {props.detail ? null : <View className="flex-1" />}
           {props.collapsed ? (
             <Text className="text-2xs font-t3-medium text-foreground-muted">
               {props.modelCount}
@@ -316,6 +345,11 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly codexPoolSummary: CodexQuotaPoolSummary | null;
+  readonly codexPoolAccountsExpanded: boolean;
+  readonly toggleCodexPoolAccountsExpanded: () => void;
+  readonly preferredCodexInstanceId: ProviderInstanceId | null;
+  readonly selectCodexPoolAccount: (instanceId: ProviderInstanceId) => void;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
@@ -358,6 +392,8 @@ function ThreadSettingsSessionProvider(
 ) {
   const gt = useGT();
   const messages = useMessages();
+  const tPool = useCodexQuotaPoolText();
+  const nowMs = useNowMinuteMs();
   const registry = use(RegistryContext);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -368,12 +404,17 @@ function ThreadSettingsSessionProvider(
   ).data;
   const connectionGeneration = connection?.phase === "connected" ? connection.generation : null;
   const [manageHidden, setManageHidden] = useState(false);
+  const [codexPoolAccountsExpanded, setCodexPoolAccountsExpanded] = useState(false);
+  const [preferredCodexInstanceId, setPreferredCodexInstanceId] =
+    useState<ProviderInstanceId | null>(null);
+  const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const pendingHidden = useRef(new Set<string>());
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
   );
   const [pendingHiddenKeys, setPendingHiddenKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const providerGroups =
+  const rawProviderGroups =
     manageHidden && config
       ? groupByProvider(
           buildModelOptions(
@@ -416,9 +457,38 @@ function ThreadSettingsSessionProvider(
     saveSettings,
     settings,
   ]);
-  const favoriteKeys = new Set(
+  const rawFavoriteKeys = new Set(
     modelFavorites.map((favorite) => modelFavoriteKey(favorite.provider, favorite.model)),
   );
+  const activeSelection = pendingModel?.selection ?? props.selectedModel;
+  const codexPoolSummary = buildCodexQuotaPoolSummary({
+    providers: config?.providers ?? [],
+    settings,
+    activeInstanceId: preferredCodexInstanceId ?? activeSelection?.instanceId,
+    now: nowMs,
+    connected: connection?.phase === "connected",
+  });
+  const collapsedCodex = manageHidden
+    ? {
+        groups: rawProviderGroups,
+        isPooled: false,
+        pooledCodexInstanceIds: new Set<ProviderInstanceId>(),
+        pooledFavoriteKeys: rawFavoriteKeys,
+        favoriteInstanceIdsBySlug: new Map<string, ReadonlyArray<ProviderInstanceId>>(),
+        representativeInstanceId: undefined,
+      }
+    : collapseCodexProviderGroups({
+        groups: rawProviderGroups,
+        providers: config?.providers ?? [],
+        settings,
+        activeSelection,
+        preferredCodexInstanceId,
+        favoriteKeys: rawFavoriteKeys,
+        now: nowMs,
+        poolLabel: tPool("Codex (Smart Quota Pool · Auto-switch)"),
+      });
+  const providerGroups = collapsedCodex.groups;
+  const favoriteKeys = collapsedCodex.pooledFavoriteKeys;
   const toggleFavorite = async (option: ModelOption) => {
     const environmentId = props.environmentId;
     if (!favoritesLoaded || !environmentId) return;
@@ -427,34 +497,41 @@ function ThreadSettingsSessionProvider(
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
-    const key = JSON.stringify([
-      environmentId,
-      option.selection.instanceId,
-      option.selection.model,
-    ]);
+    const pooledFavoriteInstances =
+      collapsedCodex.isPooled && option.providerDriver === "codex"
+        ? (collapsedCodex.favoriteInstanceIdsBySlug.get(option.selection.model) ?? [])
+        : [];
+    const isPooledCodexOption = collapsedCodex.isPooled && option.providerDriver === "codex";
+    const key = isPooledCodexOption
+      ? JSON.stringify([environmentId, CODEX_QUOTA_POOL_GROUP_KEY, option.selection.model])
+      : JSON.stringify([environmentId, option.selection.instanceId, option.selection.model]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === option.selection.instanceId &&
-              favorite.model === option.selection.model,
-          );
+        : isPooledCodexOption
+          ? pooledFavoriteInstances.length > 0
+          : favorites.some(
+              (favorite) =>
+                favorite.provider === option.selection.instanceId &&
+                favorite.model === option.selection.model,
+            );
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
     void Haptics.selectionAsync();
+    const targetInstances =
+      !pending.favorite && isPooledCodexOption && pooledFavoriteInstances.length > 0
+        ? pooledFavoriteInstances
+        : [option.selection.instanceId];
     const result = await saveSettings({
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: [
-            {
-              provider: option.selection.instanceId,
-              model: option.selection.model,
-              favorite: pending.favorite,
-            },
-          ],
+          setModelFavorites: targetInstances.map((provider) => ({
+            provider,
+            model: option.selection.model,
+            favorite: pending.favorite,
+          })),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -515,8 +592,6 @@ function ThreadSettingsSessionProvider(
   const [providerExpansionOverrides, setProviderExpansionOverrides] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
 
   const isApplied = (option: ModelOption) =>
@@ -608,7 +683,12 @@ function ThreadSettingsSessionProvider(
       return;
     }
     if (pendingModel) {
-      rememberModelOptions(pendingModel.selection.instanceId, pendingModel.selection.model, next);
+      rememberModelOptions(
+        pendingModel.selection.instanceId,
+        pendingModel.selection.model,
+        next,
+        pendingModel.providerDriver,
+      );
       setPendingModel({
         ...pendingModel,
         selection: { ...pendingModel.selection, options: next },
@@ -643,10 +723,40 @@ function ThreadSettingsSessionProvider(
     );
   };
 
+  const toggleCodexPoolAccountsExpanded = () => {
+    void Haptics.selectionAsync();
+    setCodexPoolAccountsExpanded((expanded) => !expanded);
+  };
+
+  const selectCodexPoolAccount = (instanceId: ProviderInstanceId) => {
+    setPreferredCodexInstanceId(instanceId);
+    const instanceGroup = rawProviderGroups.find(
+      (group) => group.models[0]?.selection.instanceId === instanceId,
+    );
+    if (!instanceGroup) return;
+    const usableModels = instanceGroup.models.filter(
+      (model) => !model.isUnavailable && !model.isHidden,
+    );
+    const candidates = usableModels.length > 0 ? usableModels : instanceGroup.models;
+    const targetOption =
+      (activeSelection
+        ? candidates.find((model) => model.selection.model === activeSelection.model)
+        : undefined) ??
+      candidates.find((model) => model.isDefault) ??
+      candidates[0];
+    if (targetOption) {
+      pressModel(targetOption);
+    }
+  };
+
   const environmentId = props.environmentId;
   // Like the web picker's open tab: scanning every provider would spawn a probe per provider.
   const scannedInstanceId =
-    providerFilter !== null ? ProviderInstanceId.make(providerFilter) : props.providerInstanceId;
+    providerFilter !== null
+      ? providerFilter === CODEX_QUOTA_POOL_GROUP_KEY
+        ? (collapsedCodex.representativeInstanceId ?? props.providerInstanceId)
+        : ProviderInstanceId.make(providerFilter)
+      : props.providerInstanceId;
   const workspaceScan =
     props.cwd && scannedInstanceId ? { instanceId: scannedInstanceId, cwd: props.cwd } : null;
 
@@ -654,6 +764,11 @@ function ThreadSettingsSessionProvider(
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
+    codexPoolSummary,
+    codexPoolAccountsExpanded,
+    toggleCodexPoolAccountsExpanded,
+    preferredCodexInstanceId,
+    selectCodexPoolAccount,
     manageHidden,
     setManageHidden,
     toggleHidden,
@@ -721,11 +836,19 @@ function useThreadSettingsSession() {
   return value;
 }
 
+const CODEX_POOL_TONE_DOT_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-emerald-500",
+  warning: "bg-amber-500",
+  critical: "bg-red-500",
+  unavailable: "bg-foreground-muted/40",
+};
+
 type ThreadSettingsProviderCatalog = {
   readonly key: string;
   readonly driver: string | undefined;
   readonly iconUrl: string | undefined;
   readonly label: string;
+  readonly detail?: string | undefined;
   readonly collapsible: boolean;
   readonly collapsed: boolean;
   readonly modelCount: number;
@@ -755,6 +878,10 @@ type ThreadSettingsCatalogItem =
       readonly isLast: boolean;
     }
   | {
+      readonly kind: "codexPoolAccounts";
+      readonly key: "codex-pool-accounts";
+    }
+  | {
       readonly kind: "notice";
       readonly key: string;
       readonly text: string;
@@ -767,6 +894,179 @@ type ThreadSettingsCatalogItem =
       readonly kind: "options";
       readonly key: "options";
     };
+
+function ThreadSettingsCodexPoolAccountRow(props: {
+  readonly account: CodexPoolAccountStatus;
+  readonly selected: boolean;
+  readonly isLast: boolean;
+  readonly onPress: () => void;
+}) {
+  const tPool = useCodexQuotaPoolText();
+  const { account } = props;
+  const unusable = !account.usable;
+  const dotTone = unusable ? "unavailable" : quotaRemainingTone(account.bottleneckRemainingPercent);
+  const statusLabel = account.authIssue
+    ? tPool(account.authIssue)
+    : account.blocked
+      ? tPool(account.blocked)
+      : !account.available
+        ? tPool("Unavailable")
+        : account.exhausted
+          ? tPool("Exhausted")
+          : account.usingCredits
+            ? tPool("Using workspace credits")
+            : null;
+  const quotaParts: string[] = [];
+  if (account.sessionWindow) {
+    quotaParts.push(tPool("5h {percent}%", { percent: account.sessionWindow.remainingPercent }));
+  }
+  if (account.weeklyWindow) {
+    quotaParts.push(tPool("Wk {percent}%", { percent: account.weeklyWindow.remainingPercent }));
+  }
+  if (account.soonestResetMs !== null && quotaParts.length > 0) {
+    quotaParts.push(
+      tPool("Resets in {duration}", {
+        duration: formatCodexResetDuration(account.soonestResetMs, tPool),
+      }),
+    );
+  }
+  const canPick = account.available && !account.authIssue && !account.blocked;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[account.identity.name, statusLabel, quotaParts.join(" · ")]
+        .filter(Boolean)
+        .join(", ")}
+      accessibilityState={{ selected: props.selected, disabled: !canPick }}
+      disabled={!canPick}
+      onPress={props.onPress}
+      className={cn(
+        "min-h-[44px] flex-row items-center gap-2.5 px-3.5 py-2.5 active:bg-subtle",
+        !props.isLast && "border-b border-border-subtle",
+        !canPick && "opacity-55",
+      )}
+    >
+      <View className={cn("size-2 shrink-0 rounded-full", CODEX_POOL_TONE_DOT_CLASS[dotTone])} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-center gap-1.5">
+          <Text numberOfLines={1} className="min-w-0 shrink text-sm font-t3-medium text-foreground">
+            {account.identity.name}
+          </Text>
+          {account.identity.plan ? (
+            <View className="rounded-md bg-subtle px-1.5 py-0.5">
+              <Text className="text-3xs font-t3-medium text-foreground-muted">
+                {account.identity.plan}
+              </Text>
+            </View>
+          ) : null}
+          {props.selected ? (
+            <View className="rounded-md bg-subtle-strong px-1.5 py-0.5">
+              <Text className="text-3xs font-t3-semibold text-foreground">{tPool("Active")}</Text>
+            </View>
+          ) : null}
+          {statusLabel ? (
+            <Text
+              numberOfLines={1}
+              className={cn(
+                "text-2xs font-t3-medium",
+                account.authIssue || account.blocked || account.exhausted
+                  ? "text-danger-foreground"
+                  : "text-foreground-muted",
+              )}
+            >
+              {statusLabel}
+            </Text>
+          ) : null}
+        </View>
+        {canPick ? (
+          <Text numberOfLines={1} className="text-xs tabular-nums text-foreground-muted">
+            {quotaParts.length > 0
+              ? quotaParts.join(" · ")
+              : account.needsRefresh
+                ? tPool("Refresh due")
+                : tPool("No quota data")}
+          </Text>
+        ) : null}
+      </View>
+      {props.selected ? (
+        <SymbolView
+          name="checkmark"
+          size={14}
+          tintColorClassName="accent-icon"
+          type="monochrome"
+          weight="semibold"
+        />
+      ) : null}
+    </Pressable>
+  );
+}
+
+function ThreadSettingsCodexPoolInspector() {
+  const session = useThreadSettingsSession();
+  const tPool = useCodexQuotaPoolText();
+  const summary = session.codexPoolSummary;
+  if (!summary || !summary.isPooled) return null;
+
+  const selectedInstanceId =
+    session.displayedModelSelection?.instanceId ?? session.preferredCodexInstanceId;
+
+  return (
+    <View className="mx-4 mt-2 overflow-hidden rounded-2xl bg-grouped-card">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: session.codexPoolAccountsExpanded }}
+        accessibilityLabel={
+          session.codexPoolAccountsExpanded
+            ? tPool("Hide accounts")
+            : tPool("Inspect accounts ({count})", { count: summary.totalCount })
+        }
+        onPress={session.toggleCodexPoolAccountsExpanded}
+        className="min-h-[44px] flex-row items-center gap-2 px-3.5 py-2.5 active:bg-subtle"
+      >
+        <SymbolView
+          name="arrow.left.arrow.right"
+          size={13}
+          tintColorClassName="accent-primary"
+          type="monochrome"
+        />
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-xs font-t3-medium text-foreground">
+          {session.codexPoolAccountsExpanded
+            ? tPool("Hide accounts")
+            : tPool("Inspect accounts ({count})", { count: summary.totalCount })}
+        </Text>
+        <Text className="text-2xs tabular-nums text-foreground-muted">
+          {tPool("{usable}/{total} ready", {
+            usable: summary.usableCount,
+            total: summary.totalCount,
+          })}
+        </Text>
+        <SymbolView
+          name={session.codexPoolAccountsExpanded ? "chevron.up" : "chevron.down"}
+          size={11}
+          tintColorClassName="accent-icon-subtle"
+          type="monochrome"
+        />
+      </Pressable>
+      {session.codexPoolAccountsExpanded ? (
+        <View className="border-t border-border-subtle">
+          <Text className="px-3.5 pb-1 pt-2 text-2xs text-foreground-muted">
+            {tPool("Tap an available account to use it directly")}
+          </Text>
+          {summary.accounts.map((account, index) => (
+            <ThreadSettingsCodexPoolAccountRow
+              key={account.instanceId}
+              account={account}
+              selected={account.instanceId === selectedInstanceId}
+              isLast={index === summary.accounts.length - 1}
+              onPress={() => session.selectCodexPoolAccount(account.instanceId)}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 function ThreadSettingsModelListRow(props: {
   readonly option: ModelOption;
@@ -806,6 +1106,7 @@ function ThreadSettingsProviderListHeader(props: {
     <ProviderHeader
       collapsible={props.provider.collapsible}
       collapsed={props.provider.collapsed}
+      detail={props.provider.detail}
       driver={props.provider.driver}
       iconUrl={props.provider.iconUrl}
       label={props.provider.label}
@@ -901,12 +1202,15 @@ function buildThreadSettingsCatalogItems(
   session: ThreadSettingsSessionValue,
   resolve: MessageResolver,
   locale: string,
+  tPool: ReturnType<typeof useCodexQuotaPoolText>,
 ): ReadonlyArray<ThreadSettingsCatalogItem> {
   return session.providerGroups.flatMap((group) => {
     if (session.providerFilter !== null && group.providerKey !== session.providerFilter) {
       return [];
     }
     const driver = group.models[0]?.providerDriver ?? group.providerKey;
+    const isCodexPoolGroup =
+      group.providerKey === CODEX_QUOTA_POOL_GROUP_KEY && session.codexPoolSummary?.isPooled;
     const visibleModels = visibleCatalogModels({
       models: group.models,
       providerLabel: group.providerLabel,
@@ -940,16 +1244,38 @@ function buildThreadSettingsCatalogItems(
       hasExpansionOverride: session.providerExpansionOverrides.has(group.providerKey),
       isNarrowed,
     });
+    const poolSummaryParts: string[] = [];
+    if (isCodexPoolGroup && session.codexPoolSummary) {
+      const summary = session.codexPoolSummary;
+      if (summary.sessionRemainingPercent !== null) {
+        poolSummaryParts.push(tPool("5h {percent}%", { percent: summary.sessionRemainingPercent }));
+      }
+      if (summary.weeklyRemainingPercent !== null) {
+        poolSummaryParts.push(tPool("Wk {percent}%", { percent: summary.weeklyRemainingPercent }));
+      }
+      poolSummaryParts.push(
+        tPool("{usable}/{total} ready", {
+          usable: summary.usableCount,
+          total: summary.totalCount,
+        }),
+      );
+    }
     const provider: ThreadSettingsProviderCatalog = {
       key: group.providerKey,
       driver,
       iconUrl: group.models[0]?.providerIconUrl,
       label: group.providerLabel,
+      ...(poolSummaryParts.length > 0 ? { detail: poolSummaryParts.join(" · ") } : {}),
       collapsible,
       collapsed,
       modelCount: visibleModels.length,
       models: collapsed ? [] : visibleModels,
     };
+    const showPoolInspector =
+      isCodexPoolGroup &&
+      !collapsed &&
+      !session.favoritesOnly &&
+      session.searchQuery.trim().length === 0;
     return [
       {
         kind: "provider" as const,
@@ -958,6 +1284,14 @@ function buildThreadSettingsCatalogItems(
       },
       ...((collapsed ? null : subProviderCatalogItems(session, group, provider.models)) ??
         modelItems(provider.models)),
+      ...(showPoolInspector
+        ? [
+            {
+              kind: "codexPoolAccounts" as const,
+              key: "codex-pool-accounts" as const,
+            },
+          ]
+        : []),
       ...(!collapsed && updateRequiredNotice
         ? [
             {
@@ -1077,6 +1411,7 @@ function ThreadSettingsMainContent(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
+  const tPool = useCodexQuotaPoolText();
   const session = useThreadSettingsSession();
   const refreshProvidersCommand = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -1124,7 +1459,7 @@ function ThreadSettingsMainContent(props: {
   const reducedMotion = useReducedMotion();
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
-  const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
+  const catalogItems = buildThreadSettingsCatalogItems(session, m, locale, tPool);
   const hasActiveCatalogFilter =
     session.favoritesOnly ||
     session.providerFilter !== null ||
@@ -1149,6 +1484,8 @@ function ThreadSettingsMainContent(props: {
           option={item.option}
         />
       );
+    } else if (item.kind === "codexPoolAccounts") {
+      content = <ThreadSettingsCodexPoolInspector />;
     } else if (item.kind === "notice") {
       content = <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
     } else if (item.kind === "empty") {
@@ -1579,7 +1916,12 @@ export function ExistingThreadSettingsRouteScreen({
         selections: modelSelection.options,
       })}
       onUpdateOptionSelections={(options) => {
-        rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
+        rememberModelOptions(
+          modelSelection.instanceId,
+          modelSelection.model,
+          options ?? [],
+          currentModelOption?.providerDriver,
+        );
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}

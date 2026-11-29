@@ -42,6 +42,7 @@ import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { isCustomApiDriver, providerClients } from "./providerDriverMeta";
+import { normalizeCustomApiBaseUrlDraft } from "../../custom/CustomApiInstanceEditor";
 import { useCustomApiText } from "../../custom/i18n/customApiText";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
@@ -77,18 +78,6 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
-function isValidCustomApiUrlDraft(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    return (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      !parsed.username &&
-      !parsed.password
-    );
-  } catch {
-    return false;
-  }
-}
 
 function validateInstanceId(
   id: string,
@@ -244,10 +233,11 @@ export function AddProviderInstanceDialog({
     instanceIdOverride ??
     deriveAvailableInstanceId(
       (candidateLabel) => {
+        const fallbackId = isAcpRegistry ? `${driver}_custom` : driver;
         if (!candidateLabel.trim() || candidateLabel === driverOption.label) {
-          return isAcpRegistry ? `${driver}_custom` : driver;
+          return fallbackId;
         }
-        return deriveInstanceId(driver, candidateLabel);
+        return deriveInstanceId(driver, candidateLabel) || fallbackId;
       },
       label,
       existingIds,
@@ -260,16 +250,16 @@ export function AddProviderInstanceDialog({
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const customApiProtocol =
-    typeof configDraft.protocol === "string" ? configDraft.protocol : "openai-compatible";
+    configDraft.protocol === "anthropic-compatible" || configDraft.protocol === "ollama"
+      ? configDraft.protocol
+      : "openai-compatible";
   const customApiBaseUrl =
     typeof configDraft.baseUrl === "string" ? configDraft.baseUrl.trim() : "";
-  const customApiConfigError = !isCustomApi
-    ? null
-    : customApiProtocol !== "ollama" && customApiBaseUrl.length === 0
-      ? customApiT("Enter a valid Base URL before scanning.")
-      : customApiBaseUrl.length > 0 && !isValidCustomApiUrlDraft(customApiBaseUrl)
-        ? customApiT("Enter a valid Base URL before scanning.")
-        : null;
+  const customApiUrlDraft = isCustomApi
+    ? normalizeCustomApiBaseUrlDraft(customApiProtocol, customApiBaseUrl)
+    : null;
+  const customApiConfigError =
+    customApiUrlDraft && !customApiUrlDraft.ok ? customApiT(customApiUrlDraft.errorKey) : null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -424,8 +414,12 @@ export function AddProviderInstanceDialog({
     const config =
       driver === "codex"
         ? { ...configByDriver[driver], setupMode: "existing" }
-        : isCustomApi && customApiProtocol === "ollama" && customApiBaseUrl.length === 0
-          ? { ...configByDriver[driver], protocol: "ollama", baseUrl: "http://127.0.0.1:11434" }
+        : isCustomApi && customApiUrlDraft?.ok
+          ? {
+              ...configByDriver[driver],
+              ...(customApiProtocol === "openai-compatible" ? {} : { protocol: customApiProtocol }),
+              baseUrl: customApiUrlDraft.normalizedUrl,
+            }
           : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);

@@ -512,6 +512,26 @@ export function buildModelOptions(
   return [...options.values()];
 }
 
+export function isCodexQuotaPoolActiveForConfig(
+  config: T3ServerConfig | null | undefined,
+  projectId: ProjectId | null,
+): boolean {
+  if (!config) return false;
+  if (config.settings?.codexQuotaPoolEnabled === false) return false;
+  let enabledCodexCount = 0;
+  for (const provider of config.providers) {
+    if (
+      provider.driver === "codex" &&
+      !isDriverDisallowed(config, provider.driver) &&
+      isProviderEnabledForProject(config, provider, projectId)
+    ) {
+      enabledCodexCount += 1;
+      if (enabledCodexCount >= 2) return true;
+    }
+  }
+  return false;
+}
+
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
   const groups = new Map<
     string,

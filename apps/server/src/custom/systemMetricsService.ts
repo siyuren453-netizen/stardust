@@ -1,0 +1,1296 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Host CPU, memory, statfs disk inspection, and bounded OS metric probes require Node built-in modules.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
+
+export const SYSTEM_METRICS_SAMPLE_INTERVAL_MS = 2_000;
+export const SYSTEM_METRICS_POLL_LEASE_MS = 12_000;
+export const SYSTEM_METRICS_HISTORY_LIMIT = 30;
+const SYSTEM_METRICS_DISK_CACHE_TTL_MS = 10_000;
+const SYSTEM_METRICS_TOP_PROCESS_LIMIT = 8;
+
+const DEFAULT_GPU_TIMEOUT_MS = 2_500;
+const DEFAULT_OS_PROBE_TIMEOUT_MS = 4_500;
+const DEFAULT_GPU_MISSING_COOLDOWN_MS = 5 * 60_000;
+const DEFAULT_GPU_ERROR_BASE_COOLDOWN_MS = 30_000;
+const MAX_GPU_ERROR_COOLDOWN_MS = 5 * 60_000;
+const IDLE_RESET_THRESHOLD_MS = 15_000;
+const HISTORY_STALE_WINDOW_MS = 90_000;
+const WINDOWS_FALLBACK_DRIVES = [
+  "C:",
+  "D:",
+  "E:",
+  "F:",
+  "G:",
+  "H:",
+  "I:",
+  "J:",
+  "K:",
+  "L:",
+  "M:",
+  "N:",
+  "O:",
+  "P:",
+  "Q:",
+  "R:",
+  "S:",
+  "T:",
+  "U:",
+  "V:",
+  "W:",
+  "X:",
+  "Y:",
+  "Z:",
+] as const;
+
+const GLIMMER_PROCESS_NAME_PATTERN = /^(?:glimmer|t3|t3[-_\s]?code|stardust|electron)(?:\.exe)?$/iu;
+
+export interface CpuTimesSample {
+  readonly user: number;
+  readonly nice: number;
+  readonly sys: number;
+  readonly idle: number;
+  readonly irq: number;
+}
+
+export interface SystemCpuMetrics {
+  readonly model: string;
+  readonly logicalCores: number;
+  readonly physicalCores: number | null;
+  readonly usagePercent: number;
+}
+
+export interface SystemMemoryMetrics {
+  readonly totalBytes: number;
+  readonly usedBytes: number;
+  readonly freeBytes: number;
+  readonly usagePercent: number;
+  readonly glimmerBytes: number;
+  readonly glimmerProcessCount: number;
+}
+
+export interface SystemGpuMetrics {
+  readonly name: string;
+  readonly utilizationPercent: number;
+  readonly memoryUsedBytes: number;
+  readonly memoryTotalBytes: number;
+  readonly memoryUsagePercent: number;
+  readonly temperatureC: number | null;
+}
+
+export interface SystemDiskMetrics {
+  readonly mount: string;
+  readonly label: string;
+  readonly totalBytes: number;
+  readonly usedBytes: number;
+  readonly freeBytes: number;
+  readonly usagePercent: number;
+}
+
+export interface SystemNetworkMetrics {
+  readonly rxBytesPerSec: number;
+  readonly txBytesPerSec: number;
+  readonly totalRxBytes: number;
+  readonly totalTxBytes: number;
+}
+
+export interface SystemProcessMetrics {
+  readonly pid: number;
+  readonly name: string;
+  readonly cpuPercent: number;
+  readonly memoryBytes: number;
+  readonly isGlimmer: boolean;
+}
+
+export interface SystemMetricsSnapshot {
+  readonly sampledAt: string;
+  readonly hostname: string;
+  readonly platform: string;
+  readonly uptimeSec: number;
+  readonly cpu: SystemCpuMetrics;
+  readonly memory: SystemMemoryMetrics;
+  readonly gpu: SystemGpuMetrics | null;
+  readonly disks: ReadonlyArray<SystemDiskMetrics>;
+  readonly network: SystemNetworkMetrics;
+  readonly topProcesses: ReadonlyArray<SystemProcessMetrics>;
+}
+
+export interface SystemMetricsHistoryPoint {
+  readonly ts: number;
+  readonly cpuPercent: number;
+  readonly memoryPercent: number;
+  readonly gpuPercent: number | null;
+  readonly rxBytesPerSec: number;
+  readonly txBytesPerSec: number;
+}
+
+export interface SystemMetricsPayload {
+  readonly snapshot: SystemMetricsSnapshot;
+  readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
+}
+
+export interface SystemMetricsRuntimeState {
+  readonly samplingActive: boolean;
+  readonly subscriberCount: number;
+  readonly pollLeaseActive: boolean;
+  readonly pollLeaseExpiresAtMs: number | null;
+  readonly sampleCount: number;
+  readonly historyLength: number;
+  readonly gpuAvailable: boolean | null;
+}
+
+export interface OsProcessSampleRaw {
+  readonly pid: number;
+  readonly name: string;
+  readonly memoryBytes: number;
+  readonly cpuSeconds?: number | undefined;
+  readonly cpuPercent?: number | undefined;
+  readonly isGlimmer: boolean;
+}
+
+export interface OsProbeSampleResult {
+  readonly totalRxBytes: number;
+  readonly totalTxBytes: number;
+  readonly glimmerBytes: number;
+  readonly glimmerProcessCount: number;
+  readonly processes: ReadonlyArray<OsProcessSampleRaw>;
+  readonly physicalCores?: number | null | undefined;
+  readonly driveLabels?: Readonly<Record<string, string>> | undefined;
+}
+
+export interface GpuProbeResult {
+  readonly status: "ok" | "missing" | "error";
+  readonly gpu: SystemGpuMetrics | null;
+}
+
+export interface HostBasicInfoSample {
+  readonly hostname: string;
+  readonly platform: string;
+  readonly uptimeSec: number;
+  readonly cpuModel: string;
+  readonly cpuTimes: ReadonlyArray<CpuTimesSample>;
+  readonly totalMemBytes: number;
+  readonly freeMemBytes: number;
+  readonly selfRssBytes: number;
+  readonly serverPid: number;
+  readonly serverPpid: number;
+}
+
+export interface SystemMetricsRuntimeOptions {
+  readonly sampleIntervalMs?: number | undefined;
+  readonly pollLeaseMs?: number | undefined;
+  readonly historyLimit?: number | undefined;
+  readonly diskCacheTtlMs?: number | undefined;
+  readonly gpuTimeoutMs?: number | undefined;
+  readonly osProbeTimeoutMs?: number | undefined;
+  readonly gpuMissingCooldownMs?: number | undefined;
+  readonly gpuErrorBaseCooldownMs?: number | undefined;
+  readonly readHostBasicInfo?: (() => HostBasicInfoSample) | undefined;
+  readonly probeOsMetrics?:
+    | ((input: { readonly includeMetadata: boolean }) => Promise<OsProbeSampleResult | null>)
+    | undefined;
+  readonly probeGpuMetrics?: (() => Promise<GpuProbeResult>) | undefined;
+  readonly readDisks?:
+    | ((driveLabels: Readonly<Record<string, string>>) => ReadonlyArray<SystemDiskMetrics>)
+    | undefined;
+}
+
+interface ExecResult {
+  readonly ok: boolean;
+  readonly stdout: string;
+  readonly missing: boolean;
+}
+
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const clamped = Math.max(0, Math.min(100, value));
+  return Math.round(clamped * 10) / 10;
+}
+
+function nonNegativeInt(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value);
+}
+
+export function isGlimmerProcess(
+  name: string,
+  pid: number,
+  serverPid: number,
+  serverPpid: number,
+): boolean {
+  if (pid === serverPid || (serverPpid > 1 && pid === serverPpid)) {
+    return true;
+  }
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return false;
+  return GLIMMER_PROCESS_NAME_PATTERN.test(trimmed);
+}
+
+export function computeCpuUsagePercent(
+  previous: ReadonlyArray<CpuTimesSample> | null,
+  current: ReadonlyArray<CpuTimesSample>,
+): number {
+  if (!previous || previous.length === 0 || current.length === 0) {
+    return 0;
+  }
+  const coreCount = Math.min(previous.length, current.length);
+  let totalDelta = 0;
+  let idleDelta = 0;
+  for (let index = 0; index < coreCount; index += 1) {
+    const prev = previous[index]!;
+    const curr = current[index]!;
+    const prevTotal = prev.user + prev.nice + prev.sys + prev.idle + prev.irq;
+    const currTotal = curr.user + curr.nice + curr.sys + curr.idle + curr.irq;
+    const dTotal = currTotal - prevTotal;
+    const dIdle = curr.idle - prev.idle;
+    if (dTotal > 0) {
+      totalDelta += dTotal;
+      idleDelta += Math.max(0, Math.min(dTotal, dIdle));
+    }
+  }
+  if (totalDelta <= 0) {
+    return 0;
+  }
+  return clampPercent(((totalDelta - idleDelta) / totalDelta) * 100);
+}
+
+export function computeNetworkSpeed(
+  previous: {
+    readonly totalRxBytes: number;
+    readonly totalTxBytes: number;
+    readonly tsMs: number;
+  } | null,
+  current: { readonly totalRxBytes: number; readonly totalTxBytes: number; readonly tsMs: number },
+): SystemNetworkMetrics {
+  const totalRxBytes = nonNegativeInt(current.totalRxBytes);
+  const totalTxBytes = nonNegativeInt(current.totalTxBytes);
+  if (!previous) {
+    return { rxBytesPerSec: 0, txBytesPerSec: 0, totalRxBytes, totalTxBytes };
+  }
+  const elapsedMs = current.tsMs - previous.tsMs;
+  if (elapsedMs <= 0 || elapsedMs > IDLE_RESET_THRESHOLD_MS) {
+    return { rxBytesPerSec: 0, txBytesPerSec: 0, totalRxBytes, totalTxBytes };
+  }
+  const deltaRx = Math.max(0, totalRxBytes - previous.totalRxBytes);
+  const deltaTx = Math.max(0, totalTxBytes - previous.totalTxBytes);
+  return {
+    rxBytesPerSec: Math.round((deltaRx * 1000) / elapsedMs),
+    txBytesPerSec: Math.round((deltaTx * 1000) / elapsedMs),
+    totalRxBytes,
+    totalTxBytes,
+  };
+}
+
+function parseOptionalMetricNumber(raw: string | undefined): number | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || /^\[?(?:n\/a|not supported)\]?$/iu.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number.parseFloat(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function parseNvidiaSmiOutput(stdout: string): SystemGpuMetrics | null {
+  const lines = stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  for (const line of lines) {
+    const parts = line.split(",").map((part) => part.trim());
+    if (parts.length < 5) continue;
+    const name = parts[0] ?? "";
+    const utilization = parseOptionalMetricNumber(parts[1]);
+    const memoryUsedMiB = parseOptionalMetricNumber(parts[2]);
+    const memoryTotalMiB = parseOptionalMetricNumber(parts[3]);
+    const temperature = parseOptionalMetricNumber(parts[4]);
+    if (name.length === 0 || memoryTotalMiB === null || memoryTotalMiB <= 0) {
+      continue;
+    }
+    const memoryUsedBytes = nonNegativeInt((memoryUsedMiB ?? 0) * 1024 * 1024);
+    const memoryTotalBytes = nonNegativeInt(memoryTotalMiB * 1024 * 1024);
+    const memoryUsagePercent =
+      memoryTotalBytes > 0 ? clampPercent((memoryUsedBytes / memoryTotalBytes) * 100) : 0;
+    return {
+      name,
+      utilizationPercent: clampPercent(utilization ?? 0),
+      memoryUsedBytes,
+      memoryTotalBytes,
+      memoryUsagePercent,
+      temperatureC: temperature === null ? null : Math.round(temperature),
+    };
+  }
+  return null;
+}
+
+export function parseLinuxProcNetDev(raw: string): {
+  readonly totalRxBytes: number;
+  readonly totalTxBytes: number;
+} {
+  let totalRxBytes = 0;
+  let totalTxBytes = 0;
+  const lines = raw.split(/\r?\n/u);
+  for (const line of lines) {
+    const colonIndex = line.indexOf(":");
+    if (colonIndex === -1) continue;
+    const iface = line.slice(0, colonIndex).trim();
+    if (iface.length === 0 || iface === "lo") continue;
+    const fields = line
+      .slice(colonIndex + 1)
+      .trim()
+      .split(/\s+/u);
+    if (fields.length < 10) continue;
+    const rx = Number.parseFloat(fields[0] ?? "");
+    const tx = Number.parseFloat(fields[8] ?? "");
+    if (Number.isFinite(rx) && rx > 0) totalRxBytes += rx;
+    if (Number.isFinite(tx) && tx > 0) totalTxBytes += tx;
+  }
+  return {
+    totalRxBytes: nonNegativeInt(totalRxBytes),
+    totalTxBytes: nonNegativeInt(totalTxBytes),
+  };
+}
+
+export function parsePosixPsOutput(
+  raw: string,
+  serverPid: number,
+  serverPpid: number,
+): {
+  readonly glimmerBytes: number;
+  readonly glimmerProcessCount: number;
+  readonly processes: ReadonlyArray<OsProcessSampleRaw>;
+} {
+  let glimmerBytes = 0;
+  let glimmerProcessCount = 0;
+  const parsed: OsProcessSampleRaw[] = [];
+  for (const line of raw.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) continue;
+    const match = /^(\d+)\s+([0-9.,]+)\s+(\d+)\s+(.+)$/u.exec(trimmed);
+    if (!match) continue;
+    const pid = Number.parseInt(match[1]!, 10);
+    const cpuPercent = clampPercent(Number.parseFloat(match[2]!.replace(",", ".")));
+    const rssKiB = Number.parseInt(match[3]!, 10);
+    const name = match[4]!.trim();
+    if (!Number.isFinite(pid) || !Number.isFinite(rssKiB) || name.length === 0) continue;
+    const memoryBytes = nonNegativeInt(rssKiB * 1024);
+    const isGlimmer = isGlimmerProcess(name, pid, serverPid, serverPpid);
+    if (isGlimmer) {
+      glimmerBytes += memoryBytes;
+      glimmerProcessCount += 1;
+    }
+    parsed.push({
+      pid,
+      name,
+      memoryBytes,
+      cpuPercent,
+      isGlimmer,
+    });
+  }
+  parsed.sort(
+    (left, right) => right.memoryBytes - left.memoryBytes || right.cpuPercent! - left.cpuPercent!,
+  );
+  return {
+    glimmerBytes,
+    glimmerProcessCount,
+    processes: parsed.slice(0, 16),
+  };
+}
+
+export function parseWindowsProbeOutput(
+  stdout: string,
+  serverPid: number,
+  serverPpid: number,
+): OsProbeSampleResult | null {
+  const trimmed = stdout.trim();
+  if (trimmed.length === 0) return null;
+  const jsonStart = trimmed.indexOf("{");
+  if (jsonStart === -1) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed.slice(jsonStart));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const root = parsed as Record<string, unknown>;
+  const totalRxBytes = nonNegativeInt(typeof root.rx === "number" ? root.rx : 0);
+  const totalTxBytes = nonNegativeInt(typeof root.tx === "number" ? root.tx : 0);
+  const glimmerBytes = nonNegativeInt(typeof root.gMem === "number" ? root.gMem : 0);
+  const glimmerProcessCount = nonNegativeInt(typeof root.gCnt === "number" ? root.gCnt : 0);
+
+  const rawProcs = Array.isArray(root.procs)
+    ? root.procs
+    : root.procs && typeof root.procs === "object"
+      ? [root.procs]
+      : [];
+  const processes: OsProcessSampleRaw[] = [];
+  for (const item of rawProcs) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const pid = typeof entry.p === "number" && Number.isFinite(entry.p) ? Math.trunc(entry.p) : -1;
+    const name = typeof entry.n === "string" ? entry.n.trim() : "";
+    const memoryBytes = nonNegativeInt(typeof entry.m === "number" ? entry.m : 0);
+    const cpuSeconds =
+      typeof entry.c === "number" && Number.isFinite(entry.c) && entry.c >= 0 ? entry.c : 0;
+    if (pid < 0 || name.length === 0) continue;
+    const isGlimmer = entry.g === true || isGlimmerProcess(name, pid, serverPid, serverPpid);
+    processes.push({
+      pid,
+      name,
+      memoryBytes,
+      cpuSeconds,
+      isGlimmer,
+    });
+  }
+
+  let physicalCores: number | null | undefined;
+  if (typeof root.pCores === "number" && Number.isFinite(root.pCores) && root.pCores > 0) {
+    physicalCores = Math.trunc(root.pCores);
+  }
+
+  let driveLabels: Record<string, string> | undefined;
+  if (Array.isArray(root.drives) || (root.drives && typeof root.drives === "object")) {
+    const rawDrives = Array.isArray(root.drives) ? root.drives : [root.drives];
+    driveLabels = {};
+    for (const entry of rawDrives) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      const mount =
+        typeof record.d === "string"
+          ? record.d
+              .trim()
+              .replace(/[\\/]+$/u, "")
+              .toUpperCase()
+          : "";
+      const label = typeof record.l === "string" ? record.l.trim() : "";
+      if (mount.length >= 2) {
+        driveLabels[mount] = label;
+      }
+    }
+  }
+
+  return {
+    totalRxBytes,
+    totalTxBytes,
+    glimmerBytes,
+    glimmerProcessCount,
+    processes,
+    ...(physicalCores !== undefined ? { physicalCores } : {}),
+    ...(driveLabels !== undefined ? { driveLabels } : {}),
+  };
+}
+
+function execFileBounded(
+  command: string,
+  args: ReadonlyArray<string>,
+  timeoutMs: number,
+): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: ExecResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const child = NodeChildProcess.execFile(
+      command,
+      [...args],
+      {
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+        encoding: "utf8",
+      },
+      (error, stdout) => {
+        if (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          finish({
+            ok: false,
+            stdout: typeof stdout === "string" ? stdout : "",
+            missing: code === "ENOENT",
+          });
+          return;
+        }
+        finish({
+          ok: true,
+          stdout: typeof stdout === "string" ? stdout : "",
+          missing: false,
+        });
+      },
+    );
+
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      finish({ ok: false, stdout: "", missing: error.code === "ENOENT" });
+    });
+  });
+}
+
+function buildWindowsProbeScript(input: {
+  readonly serverPid: number;
+  readonly serverPpid: number;
+  readonly includeMetadata: boolean;
+}): string {
+  const metadataBlock = input.includeMetadata
+    ? `
+$pCores = $null
+try {
+  $sum = (Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property NumberOfCores -Sum).Sum
+  if ($sum -and [int]$sum -gt 0) { $pCores = [int]$sum }
+} catch {}
+$drives = New-Object System.Collections.Generic.List[object]
+foreach ($dr in [System.IO.DriveInfo]::GetDrives()) {
+  try {
+    if ($dr.IsReady -and ($dr.DriveType -eq 'Fixed' -or $dr.DriveType -eq 'Removable')) {
+      $drives.Add([pscustomobject]@{ d=$dr.Name.TrimEnd('\\'); l=[string]$dr.VolumeLabel })
+    }
+  } catch {}
+}
+$result.pCores = $pCores
+$result.drives = $drives`
+    : "";
+
+  return `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$rx = 0L; $tx = 0L
+foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+  try {
+    if ($ni.OperationalStatus -eq 'Up' -and $ni.NetworkInterfaceType -ne 'Loopback' -and $ni.NetworkInterfaceType -ne 'Tunnel') {
+      $st = $ni.GetIPStatistics()
+      $rx += [int64]$st.BytesReceived
+      $tx += [int64]$st.BytesSent
+    }
+  } catch {}
+}
+$gMem = 0L; $gCnt = 0
+$rows = New-Object System.Collections.Generic.List[object]
+foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+  try {
+    $ws = [int64]$p.WorkingSet64
+    $name = [string]$p.ProcessName
+    $id = [int]$p.Id
+    $isG = ($id -eq ${input.serverPid}) -or (${input.serverPpid} -gt 1 -and $id -eq ${input.serverPpid}) -or ($name -match '^(Glimmer|t3|T3[-_\\s]?Code|Stardust|electron)$')
+    if ($isG) { $gMem += $ws; $gCnt++ }
+    $rows.Add([pscustomobject]@{ p=$id; n=$name; m=$ws; g=$isG; ref=$p })
+  } catch {}
+}
+$top = $rows | Sort-Object m -Descending | Select-Object -First 16 | ForEach-Object {
+  $cpu = 0.0
+  try { $cpu = [double]$_.ref.TotalProcessorTime.TotalSeconds } catch {}
+  [pscustomobject]@{ p=$_.p; n=$_.n; m=$_.m; c=[math]::Round($cpu,3); g=$_.g }
+}
+$result = [ordered]@{ rx=$rx; tx=$tx; gMem=$gMem; gCnt=$gCnt; procs=@($top) }${metadataBlock}
+$result | ConvertTo-Json -Compress -Depth 4
+`.trim();
+}
+
+async function probeWindowsOsMetrics(
+  serverPid: number,
+  serverPpid: number,
+  includeMetadata: boolean,
+  timeoutMs: number,
+): Promise<OsProbeSampleResult | null> {
+  const script = buildWindowsProbeScript({ serverPid, serverPpid, includeMetadata });
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const exec = await execFileBounded(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+    timeoutMs,
+  );
+  if (!exec.ok) {
+    return null;
+  }
+  return parseWindowsProbeOutput(exec.stdout, serverPid, serverPpid);
+}
+
+async function detectPosixPhysicalCores(
+  platform: string,
+  timeoutMs: number,
+): Promise<number | null> {
+  if (platform === "linux") {
+    try {
+      const cpuInfo = await NodeFSP.readFile("/proc/cpuinfo", "utf8");
+      const pairs = new Set<string>();
+      let currentPhysicalId = "0";
+      let fallbackCpuCores: number | null = null;
+      for (const line of cpuInfo.split(/\r?\n/u)) {
+        const physicalMatch = /^physical id\s*:\s*(\d+)/iu.exec(line);
+        if (physicalMatch) {
+          currentPhysicalId = physicalMatch[1]!;
+          continue;
+        }
+        const coreMatch = /^core id\s*:\s*(\d+)/iu.exec(line);
+        if (coreMatch) {
+          pairs.add(`${currentPhysicalId}:${coreMatch[1]!}`);
+          continue;
+        }
+        const coresMatch = /^cpu cores\s*:\s*(\d+)/iu.exec(line);
+        if (coresMatch && fallbackCpuCores === null) {
+          const parsed = Number.parseInt(coresMatch[1]!, 10);
+          if (Number.isFinite(parsed) && parsed > 0) fallbackCpuCores = parsed;
+        }
+      }
+      if (pairs.size > 0) return pairs.size;
+      return fallbackCpuCores;
+    } catch {
+      return null;
+    }
+  }
+  if (platform === "darwin") {
+    const exec = await execFileBounded("sysctl", ["-n", "hw.physicalcpu"], timeoutMs);
+    if (!exec.ok) return null;
+    const parsed = Number.parseInt(exec.stdout.trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+async function probePosixOsMetrics(
+  platform: string,
+  serverPid: number,
+  serverPpid: number,
+  includeMetadata: boolean,
+  timeoutMs: number,
+): Promise<OsProbeSampleResult | null> {
+  let totalRxBytes = 0;
+  let totalTxBytes = 0;
+  if (platform === "linux") {
+    try {
+      const raw = await NodeFSP.readFile("/proc/net/dev", "utf8");
+      const net = parseLinuxProcNetDev(raw);
+      totalRxBytes = net.totalRxBytes;
+      totalTxBytes = net.totalTxBytes;
+    } catch {
+      // Leave network totals at 0 when /proc/net/dev is unavailable.
+    }
+  }
+
+  const [psExec, physicalCores] = await Promise.all([
+    execFileBounded("ps", ["-axo", "pid=,pcpu=,rss=,comm="], timeoutMs),
+    includeMetadata ? detectPosixPhysicalCores(platform, timeoutMs) : Promise.resolve(undefined),
+  ]);
+
+  const psParsed = psExec.ok
+    ? parsePosixPsOutput(psExec.stdout, serverPid, serverPpid)
+    : { glimmerBytes: 0, glimmerProcessCount: 0, processes: [] };
+
+  return {
+    totalRxBytes,
+    totalTxBytes,
+    glimmerBytes: psParsed.glimmerBytes,
+    glimmerProcessCount: psParsed.glimmerProcessCount,
+    processes: psParsed.processes,
+    ...(physicalCores !== undefined ? { physicalCores } : {}),
+  };
+}
+
+async function probeNvidiaGpu(timeoutMs: number): Promise<GpuProbeResult> {
+  const exec = await execFileBounded(
+    "nvidia-smi",
+    [
+      "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+      "--format=csv,noheader,nounits",
+    ],
+    timeoutMs,
+  );
+  if (exec.missing) {
+    return { status: "missing", gpu: null };
+  }
+  if (!exec.ok) {
+    return { status: "error", gpu: null };
+  }
+  const gpu = parseNvidiaSmiOutput(exec.stdout);
+  if (!gpu) {
+    return { status: "error", gpu: null };
+  }
+  return { status: "ok", gpu };
+}
+
+function readDiskMetricViaStatfs(
+  mountPath: string,
+  displayMount: string,
+  label: string,
+): SystemDiskMetrics | null {
+  try {
+    const stat = NodeFS.statfsSync(mountPath);
+    const blockSize = Number(stat.bsize) || 4096;
+    const totalBytes = nonNegativeInt(Number(stat.blocks) * blockSize);
+    if (totalBytes <= 0) return null;
+    const freeBytes = Math.min(totalBytes, nonNegativeInt(Number(stat.bavail) * blockSize));
+    const usedBytes = Math.max(0, totalBytes - freeBytes);
+    return {
+      mount: displayMount,
+      label,
+      totalBytes,
+      usedBytes,
+      freeBytes,
+      usagePercent: clampPercent((usedBytes / totalBytes) * 100),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function defaultReadDisks(
+  platform: string,
+  driveLabels: Readonly<Record<string, string>>,
+): ReadonlyArray<SystemDiskMetrics> {
+  if (platform === "win32") {
+    const knownDrives = Object.keys(driveLabels);
+    const candidates = knownDrives.length > 0 ? knownDrives : WINDOWS_FALLBACK_DRIVES;
+    const disks: SystemDiskMetrics[] = [];
+    for (const drive of candidates) {
+      const normalized = drive.toUpperCase().replace(/[\\/]+$/u, "");
+      const metric = readDiskMetricViaStatfs(
+        `${normalized}\\`,
+        normalized,
+        driveLabels[normalized] ?? "",
+      );
+      if (metric) {
+        disks.push(metric);
+      }
+    }
+    disks.sort((left, right) => left.mount.localeCompare(right.mount));
+    return disks;
+  }
+
+  const rootDisk = readDiskMetricViaStatfs("/", "/", "");
+  return rootDisk ? [rootDisk] : [];
+}
+
+function defaultReadHostBasicInfo(platform: NodeJS.Platform): HostBasicInfoSample {
+  const cpus = NodeOS.cpus();
+  const rawModel = cpus[0]?.model ?? "Unknown CPU";
+  const cpuModel = rawModel.replace(/\s+/gu, " ").trim() || "Unknown CPU";
+  return {
+    hostname: NodeOS.hostname(),
+    platform,
+    uptimeSec: Math.max(0, Math.floor(NodeOS.uptime())),
+    cpuModel,
+    cpuTimes: cpus.map((core) => ({
+      user: core.times.user,
+      nice: core.times.nice,
+      sys: core.times.sys,
+      idle: core.times.idle,
+      irq: core.times.irq,
+    })),
+    totalMemBytes: nonNegativeInt(NodeOS.totalmem()),
+    freeMemBytes: nonNegativeInt(NodeOS.freemem()),
+    selfRssBytes: nonNegativeInt(process.memoryUsage().rss),
+    serverPid: process.pid,
+    serverPpid: process.ppid,
+  };
+}
+
+function notifyMetricsListenerSafely(
+  listener: (payload: SystemMetricsPayload) => void,
+  payload: SystemMetricsPayload,
+): void {
+  try {
+    listener(payload);
+  } catch {
+    // Listener errors must never disrupt sampling for other subscribers.
+  }
+}
+
+export class SystemMetricsService extends Context.Service<
+  SystemMetricsService,
+  {
+    readonly getMetrics: (options?: {
+      readonly forceRefresh?: boolean | undefined;
+    }) => Effect.Effect<SystemMetricsPayload>;
+    readonly subscribe: (
+      listener: (payload: SystemMetricsPayload) => void,
+    ) => Effect.Effect<Effect.Effect<void>>;
+    readonly getRuntimeState: Effect.Effect<SystemMetricsRuntimeState>;
+  }
+>()("t3/custom/systemMetricsService") {}
+
+export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(function* (
+  options: SystemMetricsRuntimeOptions = {},
+) {
+  const serviceScope = yield* Effect.scope;
+  const sampleIntervalMs = Math.max(
+    100,
+    Math.trunc(options.sampleIntervalMs ?? SYSTEM_METRICS_SAMPLE_INTERVAL_MS),
+  );
+  const pollLeaseMs = Math.max(
+    sampleIntervalMs,
+    Math.trunc(options.pollLeaseMs ?? SYSTEM_METRICS_POLL_LEASE_MS),
+  );
+  const historyLimit = Math.max(
+    1,
+    Math.trunc(options.historyLimit ?? SYSTEM_METRICS_HISTORY_LIMIT),
+  );
+  const diskCacheTtlMs = Math.max(
+    0,
+    Math.trunc(options.diskCacheTtlMs ?? SYSTEM_METRICS_DISK_CACHE_TTL_MS),
+  );
+  const gpuTimeoutMs = Math.max(200, Math.trunc(options.gpuTimeoutMs ?? DEFAULT_GPU_TIMEOUT_MS));
+  const osProbeTimeoutMs = Math.max(
+    200,
+    Math.trunc(options.osProbeTimeoutMs ?? DEFAULT_OS_PROBE_TIMEOUT_MS),
+  );
+  const gpuMissingCooldownMs = Math.max(
+    1_000,
+    Math.trunc(options.gpuMissingCooldownMs ?? DEFAULT_GPU_MISSING_COOLDOWN_MS),
+  );
+  const gpuErrorBaseCooldownMs = Math.max(
+    1_000,
+    Math.trunc(options.gpuErrorBaseCooldownMs ?? DEFAULT_GPU_ERROR_BASE_COOLDOWN_MS),
+  );
+
+  const hostPlatform = yield* HostProcess.Platform;
+  const readHostBasicInfo =
+    options.readHostBasicInfo ?? (() => defaultReadHostBasicInfo(hostPlatform));
+  const probeGpuMetrics = options.probeGpuMetrics ?? (() => probeNvidiaGpu(gpuTimeoutMs));
+
+  const sampleLock = yield* Semaphore.make(1);
+  const subscribers = new Set<(payload: SystemMetricsPayload) => void>();
+
+  let samplingActive = false;
+  let activeFiber: Fiber.Fiber<void, never> | null = null;
+  let samplerGeneration = 0;
+  let pollLeaseExpiresAtMs: number | null = null;
+
+  let sampleCount = 0;
+  let lastSampledAtMs: number | null = null;
+  let latestPayload: SystemMetricsPayload | null = null;
+  let history: SystemMetricsHistoryPoint[] = [];
+
+  let prevCpuTimes: ReadonlyArray<CpuTimesSample> | null = null;
+  let prevNetwork: {
+    readonly totalRxBytes: number;
+    readonly totalTxBytes: number;
+    readonly tsMs: number;
+  } | null = null;
+  let prevProcessCpuByPid = new Map<
+    number,
+    { readonly cpuSeconds: number; readonly tsMs: number }
+  >();
+
+  let staticMetadataLoaded = false;
+  let cachedPhysicalCores: number | null = null;
+  let cachedDriveLabels: Record<string, string> = {};
+  let cachedDisks: ReadonlyArray<SystemDiskMetrics> = [];
+  let cachedDisksAtMs: number | null = null;
+
+  let gpuAvailable: boolean | null = null;
+  let gpuProbeBlockedUntilMs = 0;
+  let gpuConsecutiveFailures = 0;
+
+  const isPollLeaseActiveAt = (nowMs: number): boolean =>
+    pollLeaseExpiresAtMs !== null && nowMs < pollLeaseExpiresAtMs;
+
+  const hasActiveDemandAt = (nowMs: number): boolean =>
+    subscribers.size > 0 || isPollLeaseActiveAt(nowMs);
+
+  const stopSamplerNow = Effect.gen(function* () {
+    samplingActive = false;
+    pollLeaseExpiresAtMs = null;
+    samplerGeneration += 1;
+    const fiber = activeFiber;
+    activeFiber = null;
+    if (fiber !== null) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
+
+  yield* Effect.addFinalizer(() => stopSamplerNow);
+
+  const resolveOsProbe = (
+    basicInfo: HostBasicInfoSample,
+    includeMetadata: boolean,
+  ): Promise<OsProbeSampleResult | null> => {
+    if (options.probeOsMetrics !== undefined) {
+      return options.probeOsMetrics({ includeMetadata });
+    }
+    if (basicInfo.platform === "win32") {
+      return probeWindowsOsMetrics(
+        basicInfo.serverPid,
+        basicInfo.serverPpid,
+        includeMetadata,
+        osProbeTimeoutMs,
+      );
+    }
+    return probePosixOsMetrics(
+      basicInfo.platform,
+      basicInfo.serverPid,
+      basicInfo.serverPpid,
+      includeMetadata,
+      osProbeTimeoutMs,
+    );
+  };
+
+  const resolveDisks = (
+    platform: string,
+    driveLabels: Readonly<Record<string, string>>,
+  ): ReadonlyArray<SystemDiskMetrics> => {
+    if (options.readDisks !== undefined) {
+      return options.readDisks(driveLabels);
+    }
+    return defaultReadDisks(platform, driveLabels);
+  };
+
+  const collectAndPublish = sampleLock.withPermits(1)(
+    Effect.gen(function* () {
+      const startNowMs = yield* Clock.currentTimeMillis;
+      if (lastSampledAtMs !== null && startNowMs - lastSampledAtMs > IDLE_RESET_THRESHOLD_MS) {
+        prevCpuTimes = null;
+        prevNetwork = null;
+        prevProcessCpuByPid.clear();
+      }
+
+      const startInfo = readHostBasicInfo();
+      const shouldProbeGpu = startNowMs >= gpuProbeBlockedUntilMs;
+      const includeMetadata = !staticMetadataLoaded;
+
+      const [osProbe, gpuResult] = yield* Effect.promise(() =>
+        Promise.all([
+          resolveOsProbe(startInfo, includeMetadata).catch(() => null),
+          shouldProbeGpu
+            ? probeGpuMetrics().catch((): GpuProbeResult => ({ status: "error", gpu: null }))
+            : Promise.resolve<GpuProbeResult | null>(null),
+        ]),
+      );
+
+      const endNowMs = yield* Clock.currentTimeMillis;
+      const endInfo = readHostBasicInfo();
+      const logicalCores = Math.max(1, endInfo.cpuTimes.length);
+
+      if (includeMetadata && osProbe !== null) {
+        staticMetadataLoaded = true;
+        if (osProbe.physicalCores !== undefined) {
+          cachedPhysicalCores = osProbe.physicalCores;
+        }
+        if (osProbe.driveLabels !== undefined) {
+          cachedDriveLabels = { ...osProbe.driveLabels };
+        }
+      }
+
+      if (gpuResult !== null) {
+        if (gpuResult.status === "ok" && gpuResult.gpu !== null) {
+          gpuAvailable = true;
+          gpuConsecutiveFailures = 0;
+          gpuProbeBlockedUntilMs = 0;
+        } else if (gpuResult.status === "missing") {
+          gpuAvailable = false;
+          gpuConsecutiveFailures += 1;
+          gpuProbeBlockedUntilMs = endNowMs + gpuMissingCooldownMs;
+        } else {
+          gpuAvailable = false;
+          gpuConsecutiveFailures += 1;
+          const backoff = Math.min(
+            MAX_GPU_ERROR_COOLDOWN_MS,
+            gpuErrorBaseCooldownMs * 2 ** Math.min(4, gpuConsecutiveFailures - 1),
+          );
+          gpuProbeBlockedUntilMs = endNowMs + backoff;
+        }
+      }
+
+      const cpuUsagePercent =
+        prevCpuTimes !== null
+          ? computeCpuUsagePercent(prevCpuTimes, endInfo.cpuTimes)
+          : computeCpuUsagePercent(startInfo.cpuTimes, endInfo.cpuTimes);
+      prevCpuTimes = endInfo.cpuTimes;
+
+      const totalMemBytes = endInfo.totalMemBytes;
+      const freeMemBytes = Math.min(totalMemBytes, endInfo.freeMemBytes);
+      const usedMemBytes = Math.max(0, totalMemBytes - freeMemBytes);
+      const memoryUsagePercent =
+        totalMemBytes > 0 ? clampPercent((usedMemBytes / totalMemBytes) * 100) : 0;
+
+      const glimmerBytes =
+        osProbe !== null && osProbe.glimmerBytes > 0
+          ? Math.max(osProbe.glimmerBytes, endInfo.selfRssBytes)
+          : endInfo.selfRssBytes;
+      const glimmerProcessCount =
+        osProbe !== null && osProbe.glimmerProcessCount > 0 ? osProbe.glimmerProcessCount : 1;
+
+      if (cachedDisksAtMs === null || endNowMs - cachedDisksAtMs >= diskCacheTtlMs) {
+        cachedDisks = resolveDisks(endInfo.platform, cachedDriveLabels);
+        cachedDisksAtMs = endNowMs;
+      }
+
+      const network: SystemNetworkMetrics =
+        osProbe !== null
+          ? computeNetworkSpeed(prevNetwork, {
+              totalRxBytes: osProbe.totalRxBytes,
+              totalTxBytes: osProbe.totalTxBytes,
+              tsMs: endNowMs,
+            })
+          : {
+              rxBytesPerSec: 0,
+              txBytesPerSec: 0,
+              totalRxBytes: prevNetwork?.totalRxBytes ?? 0,
+              totalTxBytes: prevNetwork?.totalTxBytes ?? 0,
+            };
+      if (osProbe !== null) {
+        prevNetwork = {
+          totalRxBytes: network.totalRxBytes,
+          totalTxBytes: network.totalTxBytes,
+          tsMs: endNowMs,
+        };
+      }
+
+      const nextProcessCpuByPid = new Map<
+        number,
+        { readonly cpuSeconds: number; readonly tsMs: number }
+      >();
+      const computedProcesses: SystemProcessMetrics[] = [];
+      if (osProbe !== null) {
+        for (const proc of osProbe.processes) {
+          let cpuPercent = 0;
+          if (proc.cpuPercent !== undefined) {
+            cpuPercent = clampPercent(proc.cpuPercent);
+          } else if (proc.cpuSeconds !== undefined) {
+            const prevProc = prevProcessCpuByPid.get(proc.pid);
+            if (prevProc) {
+              const elapsedSec = (endNowMs - prevProc.tsMs) / 1000;
+              if (elapsedSec > 0 && elapsedSec <= IDLE_RESET_THRESHOLD_MS / 1000) {
+                const deltaCpuSec = Math.max(0, proc.cpuSeconds - prevProc.cpuSeconds);
+                cpuPercent = clampPercent((deltaCpuSec / (elapsedSec * logicalCores)) * 100);
+              }
+            }
+            nextProcessCpuByPid.set(proc.pid, {
+              cpuSeconds: proc.cpuSeconds,
+              tsMs: endNowMs,
+            });
+          }
+          computedProcesses.push({
+            pid: proc.pid,
+            name: proc.name,
+            cpuPercent,
+            memoryBytes: proc.memoryBytes,
+            isGlimmer: proc.isGlimmer,
+          });
+        }
+      }
+      prevProcessCpuByPid = nextProcessCpuByPid;
+      computedProcesses.sort(
+        (left, right) => right.memoryBytes - left.memoryBytes || right.cpuPercent - left.cpuPercent,
+      );
+      const topProcesses = computedProcesses.slice(0, SYSTEM_METRICS_TOP_PROCESS_LIMIT);
+
+      const gpu = gpuResult?.status === "ok" ? gpuResult.gpu : null;
+
+      const snapshot: SystemMetricsSnapshot = {
+        sampledAt: DateTime.formatIso(DateTime.makeUnsafe(endNowMs)),
+        hostname: endInfo.hostname,
+        platform: endInfo.platform,
+        uptimeSec: endInfo.uptimeSec,
+        cpu: {
+          model: endInfo.cpuModel,
+          logicalCores,
+          physicalCores: cachedPhysicalCores,
+          usagePercent: cpuUsagePercent,
+        },
+        memory: {
+          totalBytes: totalMemBytes,
+          usedBytes: usedMemBytes,
+          freeBytes: freeMemBytes,
+          usagePercent: memoryUsagePercent,
+          glimmerBytes,
+          glimmerProcessCount,
+        },
+        gpu,
+        disks: cachedDisks,
+        network,
+        topProcesses,
+      };
+
+      const point: SystemMetricsHistoryPoint = {
+        ts: endNowMs,
+        cpuPercent: snapshot.cpu.usagePercent,
+        memoryPercent: snapshot.memory.usagePercent,
+        gpuPercent: gpu ? gpu.utilizationPercent : null,
+        rxBytesPerSec: network.rxBytesPerSec,
+        txBytesPerSec: network.txBytesPerSec,
+      };
+
+      const minHistoryTs = endNowMs - HISTORY_STALE_WINDOW_MS;
+      const pruned = history.filter((entry) => entry.ts >= minHistoryTs);
+      pruned.push(point);
+      if (pruned.length > historyLimit) {
+        history = pruned.slice(pruned.length - historyLimit);
+      } else {
+        history = pruned;
+      }
+
+      sampleCount += 1;
+      lastSampledAtMs = endNowMs;
+      const payload: SystemMetricsPayload = {
+        snapshot,
+        history: [...history],
+      };
+      latestPayload = payload;
+
+      for (const listener of subscribers) {
+        notifyMetricsListenerSafely(listener, payload);
+      }
+
+      return payload;
+    }),
+  );
+
+  const runSamplerLoop = Effect.fn("SystemMetricsService.runSamplerLoop")(function* (
+    generation: number,
+    runImmediate: boolean,
+  ) {
+    let immediate = runImmediate;
+    for (;;) {
+      if (generation !== samplerGeneration) {
+        return;
+      }
+      const beforeSleepNow = yield* Clock.currentTimeMillis;
+      if (!hasActiveDemandAt(beforeSleepNow)) {
+        if (generation === samplerGeneration) {
+          samplingActive = false;
+          activeFiber = null;
+          if (!isPollLeaseActiveAt(beforeSleepNow)) {
+            pollLeaseExpiresAtMs = null;
+          }
+        }
+        return;
+      }
+
+      if (!immediate) {
+        const sleepMs =
+          subscribers.size > 0
+            ? sampleIntervalMs
+            : Math.min(
+                sampleIntervalMs,
+                Math.max(0, (pollLeaseExpiresAtMs ?? beforeSleepNow) - beforeSleepNow),
+              );
+        if (sleepMs > 0) {
+          yield* Effect.sleep(Duration.millis(sleepMs));
+        }
+        if (generation !== samplerGeneration) {
+          return;
+        }
+        const afterSleepNow = yield* Clock.currentTimeMillis;
+        if (!hasActiveDemandAt(afterSleepNow)) {
+          if (generation === samplerGeneration) {
+            samplingActive = false;
+            activeFiber = null;
+            if (!isPollLeaseActiveAt(afterSleepNow)) {
+              pollLeaseExpiresAtMs = null;
+            }
+          }
+          return;
+        }
+      }
+
+      immediate = false;
+      yield* collectAndPublish;
+    }
+  });
+
+  const ensureSamplerRunning = Effect.fn("SystemMetricsService.ensureSamplerRunning")(function* (
+    runImmediate: boolean,
+  ) {
+    if (samplingActive && activeFiber !== null) {
+      return;
+    }
+    samplingActive = true;
+    samplerGeneration += 1;
+    const generation = samplerGeneration;
+    const fiber = yield* runSamplerLoop(generation, runImmediate).pipe(Effect.forkIn(serviceScope));
+    activeFiber = fiber;
+  });
+
+  const stopSamplerIfIdle = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (hasActiveDemandAt(nowMs)) {
+      return;
+    }
+    yield* stopSamplerNow;
+  });
+
+  const getMetrics: SystemMetricsService["Service"]["getMetrics"] = Effect.fn(
+    "SystemMetricsService.getMetrics",
+  )(function* (getOptions) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    pollLeaseExpiresAtMs = Math.max(pollLeaseExpiresAtMs ?? 0, nowMs + pollLeaseMs);
+
+    const payload =
+      latestPayload === null ||
+      getOptions?.forceRefresh === true ||
+      lastSampledAtMs === null ||
+      nowMs - lastSampledAtMs >= sampleIntervalMs
+        ? yield* collectAndPublish
+        : latestPayload;
+    yield* ensureSamplerRunning(false);
+    return payload;
+  });
+
+  const subscribe: SystemMetricsService["Service"]["subscribe"] = Effect.fn(
+    "SystemMetricsService.subscribe",
+  )(function* (listener) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    subscribers.add(listener);
+
+    const hasFreshPayload =
+      latestPayload !== null &&
+      lastSampledAtMs !== null &&
+      nowMs - lastSampledAtMs < sampleIntervalMs;
+
+    if (hasFreshPayload && latestPayload !== null) {
+      notifyMetricsListenerSafely(listener, latestPayload);
+      yield* ensureSamplerRunning(false);
+    } else if (samplingActive && activeFiber !== null) {
+      if (latestPayload !== null) {
+        notifyMetricsListenerSafely(listener, latestPayload);
+      }
+    } else {
+      yield* ensureSamplerRunning(true);
+    }
+
+    let unsubscribed = false;
+    return Effect.gen(function* () {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      subscribers.delete(listener);
+      yield* stopSamplerIfIdle;
+    });
+  });
+
+  const getRuntimeState: SystemMetricsService["Service"]["getRuntimeState"] = Effect.gen(
+    function* () {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const pollLeaseActive = isPollLeaseActiveAt(nowMs);
+      return {
+        samplingActive,
+        subscriberCount: subscribers.size,
+        pollLeaseActive,
+        pollLeaseExpiresAtMs: pollLeaseActive ? pollLeaseExpiresAtMs : null,
+        sampleCount,
+        historyLength: history.length,
+        gpuAvailable,
+      };
+    },
+  );
+
+  return SystemMetricsService.of({
+    getMetrics,
+    subscribe,
+    getRuntimeState,
+  });
+});
+
+export const layer = Layer.effect(SystemMetricsService, makeSystemMetricsService());

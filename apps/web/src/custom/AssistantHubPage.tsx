@@ -47,7 +47,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { cn, newThreadId } from "../lib/utils";
-import { useQuietThreadShells } from "../state/entities";
+import { useThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironment,
@@ -61,12 +61,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
-import {
-  AssistantAvatar,
-  clearBotGaze,
-  updateBotGazeFromPointer,
-  type AssistantAvatarMood,
-} from "./AssistantAvatar";
+import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProfileForm, useAssistantModels } from "./AssistantSettingsDialog";
 import {
@@ -74,11 +69,14 @@ import {
   SPECIALIST_PRESETS,
   assistantThreadKey,
   buildAssistantGroups,
+  collectAssistantFamilyRoots,
   createAssistantPreset,
   filterAssistantHub,
-  hasUnreadAssistantReply,
+  hasUnreadDelegatedTask,
   latestAssistantReplyPreview,
+  summarizeAssistantHubStatus,
   type AssistantFilter,
+  type AssistantGroupStatusSummary,
 } from "./assistantHub.logic";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 import { useOverviewText } from "./i18n/overviewText";
@@ -103,11 +101,20 @@ function MountedTaskFamily({ root }: { root: ScopedThreadRef }) {
   return null;
 }
 
-function TaskFamilyState({ roots, empty }: { roots: ScopedThreadRef[]; empty: boolean }) {
+function TaskFamilyState({
+  roots,
+  empty,
+  showStatus,
+}: {
+  roots: ScopedThreadRef[];
+  empty: boolean;
+  showStatus: boolean;
+}) {
   const t = useAssistantText();
   const status = useAtomValue(taskFamilyStatusAtom(JSON.stringify(roots)));
-  const label =
-    status === "failed"
+  const label = !showStatus
+    ? null
+    : status === "failed"
       ? t("Could not load all delegated tasks")
       : status === "pending"
         ? empty
@@ -119,7 +126,7 @@ function TaskFamilyState({ roots, empty }: { roots: ScopedThreadRef[]; empty: bo
   return (
     <>
       {roots.map((root) => (
-        <MountedTaskFamily key={root.threadId} root={root} />
+        <MountedTaskFamily key={`${root.environmentId}:${root.threadId}`} root={root} />
       ))}
       {label && (
         <p className="px-3 py-3 text-sm text-muted-foreground" role="status">
@@ -132,31 +139,28 @@ function TaskFamilyState({ roots, empty }: { roots: ScopedThreadRef[]; empty: bo
 
 type AssistantGroup = ReturnType<typeof buildAssistantGroups<EnvironmentThreadShell>>[number];
 
-function deriveAssistantMood(
-  history: ReadonlyArray<EnvironmentThreadShell>,
-  unread: boolean,
-): AssistantAvatarMood {
-  let hasWaiting = false;
-  let hasError = false;
-  for (const thread of history) {
-    const status = classifyPanoramicThreadStatus(thread);
-    if (status?.column === "running") return "working";
-    if (status?.column === "needs_you") hasWaiting = true;
-    if (status?.column === "error") hasError = true;
-  }
-  if (hasWaiting) return "waiting";
-  if (hasError) return "error";
-  if (unread) return "unread";
-  return "idle";
-}
+const EMPTY_GROUP_STATUS: AssistantGroupStatusSummary = {
+  runningCount: 0,
+  waitingCount: 0,
+  errorCount: 0,
+  unreadCount: 0,
+  delegatedCount: 0,
+  delegatedRunningCount: 0,
+  delegatedWaitingCount: 0,
+  delegatedErrorCount: 0,
+  delegatedUnreadCount: 0,
+  mood: "idle",
+};
 
 function AssistantRow({
   group,
+  statusSummary,
   selected,
   onOpen,
   index,
 }: {
   group: AssistantGroup;
+  statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   onOpen: () => void;
   index: number;
@@ -168,15 +172,11 @@ function AssistantRow({
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const unread = useUiStateStore((state) =>
-    history.some((thread) =>
-      hasUnreadAssistantReply(thread, state.threadLastVisitedAtById[assistantThreadKey(thread)]),
-    ),
-  );
   const butler = assistant.assistantProfile?.kind === "butler";
   const latestReply = latestAssistantReplyPreview(history);
   const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
-  const mood = deriveAssistantMood(history, unread);
+  const mood = statusSummary.mood;
+  const unreadLabel = statusSummary.unreadCount > 99 ? "99+" : String(statusSummary.unreadCount);
   return (
     <button
       ref={rowRef}
@@ -212,16 +212,36 @@ function AssistantRow({
             {assistant.title}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 text-2xs tabular-nums text-muted-foreground/70">
+            {statusSummary.waitingCount > 0 ? (
+              <Badge size="sm" variant="warning">
+                {statusSummary.waitingCount > 1
+                  ? t("{count} waiting", { count: String(statusSummary.waitingCount) })
+                  : t("Waiting")}
+              </Badge>
+            ) : statusSummary.errorCount > 0 ? (
+              <Badge size="sm" variant="error">
+                {statusSummary.errorCount > 1
+                  ? t("{count} failed", { count: String(statusSummary.errorCount) })
+                  : t("Error")}
+              </Badge>
+            ) : statusSummary.runningCount > 0 ? (
+              <Badge size="sm" variant="success">
+                <span className="size-1.5 rounded-full bg-success" aria-hidden />
+                {statusSummary.runningCount > 1
+                  ? t("{count} running", { count: String(statusSummary.runningCount) })
+                  : t("Running")}
+              </Badge>
+            ) : statusSummary.unreadCount > 0 ? (
+              <span
+                className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-2xs font-semibold leading-none text-primary-foreground"
+                aria-label={t("{count} unread", { count: String(statusSummary.unreadCount) })}
+              >
+                {unreadLabel}
+              </span>
+            ) : null}
             <time dateTime={latestActivityAt}>
               {formatDayAwareTimestamp(latestActivityAt, timestampFormat)}
             </time>
-            {unread && (
-              <span
-                className="size-1.5 rounded-full bg-primary"
-                role="img"
-                aria-label={t("Unread reply")}
-              />
-            )}
           </span>
         </span>
         {subtitle ? (
@@ -237,15 +257,19 @@ function AssistantRow({
 function DelegatedTaskRow({
   thread,
   assistant,
+  localVisit,
   index,
 }: {
   thread: EnvironmentThreadShell;
   assistant: EnvironmentThreadShell;
+  localVisit?: string | undefined;
   index: number;
 }) {
   const { t } = useOverviewText();
+  const assistantText = useAssistantText();
   const status = classifyPanoramicThreadStatus(thread);
   if (status === null) return null;
+  const unread = hasUnreadDelegatedTask(thread, localVisit);
   const variant = {
     running: "info",
     needs_you: "warning",
@@ -256,12 +280,26 @@ function DelegatedTaskRow({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+      onClick={() => {
+        useUiStateStore
+          .getState()
+          .markThreadVisited(assistantThreadKey(thread), new Date().toISOString());
+      }}
       style={{ animationDelay: `${Math.min(index, 7) * 30}ms` }}
       className="assistant-hub-enter flex items-center gap-2.5 rounded-xl border border-transparent px-3 py-2.5 text-start outline-none transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out hover:-translate-y-px hover:border-border/60 hover:bg-card/85 hover:shadow-2xs focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:scale-[0.985] motion-reduce:animate-none motion-reduce:transform-none motion-reduce:transition-colors dark:hover:bg-card/65"
     >
       <ListTodoIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1 space-y-0.5">
-        <span className="block truncate text-sm font-medium leading-snug">{thread.title}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-sm font-medium leading-snug">{thread.title}</span>
+          {unread ? (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-primary"
+              role="img"
+              aria-label={assistantText("Unread")}
+            />
+          ) : null}
+        </span>
         <span className="block truncate text-2xs text-muted-foreground">{assistant.title}</span>
       </span>
       <Badge size="sm" variant={variant[status.column]}>
@@ -424,8 +462,14 @@ export function AssistantHubPage() {
   const [creating, setCreating] = useState(false);
   const quickAdding = useRef(false);
   const attemptedButlers = useRef(new Set<EnvironmentId>());
-  const threads = useQuietThreadShells();
-  const groups = buildAssistantGroups(threads, canRead ? environmentId : null);
+  const threads = useThreadShells();
+  const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const hubStatus = summarizeAssistantHubStatus({
+    threads,
+    environmentId: canRead ? environmentId : null,
+    localVisitsByKey,
+  });
+  const groups = hubStatus.groups;
   const butler = groups.find(({ assistant }) => assistant.assistantProfile?.kind === "butler");
   const selected = search.assistant
     ? groups.find(({ assistant }) => assistant.id === search.assistant)
@@ -439,9 +483,7 @@ export function AssistantHubPage() {
   useOpenThreadFamily(selectedRef, true);
   const results = filterAssistantHub({ threads, groups, filter, query });
   const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
-  const taskRoots = groups.map(({ assistant }) =>
-    scopeThreadRef(assistant.environmentId, assistant.id),
-  );
+  const taskRoots = collectAssistantFamilyRoots(groups);
   const showPresets = filter !== "Delegated tasks" && !query.trim() && supported;
 
   const createAssistant = async (
@@ -558,14 +600,21 @@ export function AssistantHubPage() {
     <AssistantRow
       key={group.assistant.id}
       group={group}
+      statusSummary={
+        hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ?? EMPTY_GROUP_STATUS
+      }
       index={index}
       selected={group.assistant.id === selectedAssistant?.id}
-      onOpen={() =>
+      onOpen={() => {
+        const openedThread = group.history[0] ?? group.assistant;
+        useUiStateStore
+          .getState()
+          .markThreadVisited(assistantThreadKey(openedThread), new Date().toISOString());
         void navigate({
           to: "/bots",
           search: { host: group.assistant.environmentId, assistant: group.assistant.id },
-        })
-      }
+        });
+      }}
     />
   );
 
@@ -674,6 +723,7 @@ export function AssistantHubPage() {
                   key={assistantThreadKey(thread)}
                   thread={thread}
                   assistant={assistant}
+                  localVisit={localVisitsByKey[assistantThreadKey(thread)]}
                   index={index + results.assistants.length}
                 />
               ))}
@@ -686,12 +736,11 @@ export function AssistantHubPage() {
                 onAdd={(preset) => void quickAdd(preset)}
               />
             )}
-            {filter !== "Assistant" && (
-              <TaskFamilyState
-                roots={taskRoots}
-                empty={filter === "Delegated tasks" && !query.trim() && results.tasks.length === 0}
-              />
-            )}
+            <TaskFamilyState
+              roots={taskRoots}
+              showStatus={filter !== "Assistant"}
+              empty={filter === "Delegated tasks" && !query.trim() && results.tasks.length === 0}
+            />
             {query.trim() && results.assistants.length === 0 && results.tasks.length === 0 ? (
               <p className="px-3 py-5 text-sm text-muted-foreground">
                 {t("No matching assistants or tasks")}

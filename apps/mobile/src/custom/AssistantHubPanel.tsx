@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub panel intentionally renders concise Chinese UI copy */
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
@@ -205,7 +206,7 @@ const DELEGATED_STATUS_META: Readonly<
   >
 > = {
   running: {
-    label: "进行中",
+    label: "运行中",
     badgeClassName: "bg-subtle",
     textClassName: "text-primary-text",
   },
@@ -215,7 +216,7 @@ const DELEGATED_STATUS_META: Readonly<
     textClassName: "text-warning-foreground",
   },
   error: {
-    label: "失败",
+    label: "报错",
     badgeClassName: "bg-danger",
     textClassName: "text-danger-foreground",
   },
@@ -225,6 +226,56 @@ const DELEGATED_STATUS_META: Readonly<
     textClassName: "text-foreground-muted",
   },
 };
+
+function AssistantStatusPills(props: {
+  readonly runningCount: number;
+  readonly waitingCount: number;
+  readonly errorCount: number;
+  readonly unreadCount: number;
+}) {
+  const hasAny =
+    props.waitingCount > 0 ||
+    props.errorCount > 0 ||
+    props.runningCount > 0 ||
+    props.unreadCount > 0;
+  if (!hasAny) return null;
+  return (
+    <View className="flex-row flex-wrap items-center gap-1.5 pt-0.5">
+      {props.waitingCount > 0 ? (
+        <View className="rounded-full bg-warning px-2 py-0.5">
+          <AppText textRole="micro" className="font-t3-medium text-warning-foreground">
+            {props.waitingCount > 1 ? `待确认 ${props.waitingCount}` : "待确认"}
+          </AppText>
+        </View>
+      ) : null}
+      {props.errorCount > 0 ? (
+        <View className="rounded-full bg-danger px-2 py-0.5">
+          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+            {props.errorCount > 1 ? `报错 ${props.errorCount}` : "报错"}
+          </AppText>
+        </View>
+      ) : null}
+      {props.runningCount > 0 ? (
+        <View
+          className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+          style={{ backgroundColor: "rgba(16, 185, 129, 0.16)" }}
+        >
+          <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "#10B981" }} />
+          <AppText textRole="micro" className="font-t3-medium" style={{ color: "#10B981" }}>
+            {props.runningCount > 1 ? `运行中 ${props.runningCount}` : "运行中"}
+          </AppText>
+        </View>
+      ) : null}
+      {props.unreadCount > 0 ? (
+        <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+          <AppText textRole="micro" className="font-t3-medium text-primary-text">
+            {props.unreadCount > 99 ? "99+ 条未读" : `${props.unreadCount} 条未读`}
+          </AppText>
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 function AssistantHubSection(props: {
   readonly title: string;
@@ -349,14 +400,20 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 
       {showFilters ? (
         <View className="flex-row items-center gap-2">
-          {ASSISTANT_FILTERS.map((item) => (
-            <Chip
-              key={item}
-              label={ASSISTANT_FILTER_LABELS[item]}
-              selected={filter === item}
-              onPress={() => setFilter(item)}
-            />
-          ))}
+          {ASSISTANT_FILTERS.map((item) => {
+            const label =
+              item === "delegated" && hubData.tasks.length > 0
+                ? `${ASSISTANT_FILTER_LABELS[item]} · ${hubData.tasks.length}`
+                : ASSISTANT_FILTER_LABELS[item];
+            return (
+              <Chip
+                key={item}
+                label={label}
+                selected={filter === item}
+                onPress={() => setFilter(item)}
+              />
+            );
+          })}
         </View>
       ) : null}
 
@@ -412,13 +469,14 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         </AppText>
                       </View>
                     ) : null}
-                    {card.unread ? (
-                      <View
-                        accessibilityLabel="有未读回复"
-                        className="h-2 w-2 rounded-full bg-primary"
-                      />
-                    ) : null}
                   </View>
+
+                  <AssistantStatusPills
+                    runningCount={card.runningCount}
+                    waitingCount={card.waitingCount}
+                    errorCount={card.errorCount}
+                    unreadCount={card.unreadCount}
+                  />
 
                   {card.subtitle.length > 0 ? (
                     <AppText textRole="caption" numberOfLines={2} className="text-foreground-muted">
@@ -426,14 +484,19 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     </AppText>
                   ) : null}
 
-                  {card.modelLabel ? (
+                  {card.modelLabel || card.conversationCount > 1 || card.delegatedCount > 0 ? (
                     <AppText
                       textRole="micro"
                       numberOfLines={1}
                       className="text-foreground-tertiary"
                     >
-                      {card.modelLabel}
-                      {card.conversationCount > 1 ? ` · ${card.conversationCount} 条对话` : ""}
+                      {[
+                        card.modelLabel ?? null,
+                        card.conversationCount > 1 ? `${card.conversationCount} 条对话` : null,
+                        card.delegatedCount > 0 ? `${card.delegatedCount} 项交办` : null,
+                      ]
+                        .filter((part): part is string => part !== null)
+                        .join(" · ")}
                     </AppText>
                   ) : null}
                 </View>
@@ -539,13 +602,21 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 )}
               >
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <AppText
-                    textRole="footnote"
-                    numberOfLines={1}
-                    className="font-t3-medium text-foreground"
-                  >
-                    {task.thread.title}
-                  </AppText>
+                  <View className="flex-row items-center gap-1.5">
+                    <AppText
+                      textRole="footnote"
+                      numberOfLines={1}
+                      className="shrink font-t3-medium text-foreground"
+                    >
+                      {task.thread.title}
+                    </AppText>
+                    {task.unread ? (
+                      <View
+                        accessibilityLabel="未读交办更新"
+                        className="h-2 w-2 rounded-full bg-primary"
+                      />
+                    ) : null}
+                  </View>
                   <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
                     来自 {task.assistant.title}
                   </AppText>

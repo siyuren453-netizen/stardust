@@ -41,8 +41,10 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as HeavyLoadQueueService from "../custom/heavyLoadQueueService.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -377,6 +379,16 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const heavyLoadQueueFromLayer = Option.getOrUndefined(
+      yield* Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+    );
+    const resolveHeavyLoadQueue = () =>
+      heavyLoadQueueFromLayer !== undefined
+        ? Effect.succeed(heavyLoadQueueFromLayer)
+        : Effect.map(
+            Effect.serviceOption(HeavyLoadQueueService.HeavyLoadQueueService),
+            Option.getOrUndefined,
+          );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2721,6 +2733,53 @@ export const layer: Layer.Layer<
       });
     });
 
+    const cancelQueuedRunBeforeStart = Effect.fn(
+      "orchestrationV2.providerTurnStart.cancelQueuedBeforeStart",
+    )(function* (input: {
+      readonly run: OrchestrationV2Run;
+      readonly rootNode: OrchestrationV2ExecutionNode;
+      readonly attempt: OrchestrationV2RunAttempt;
+    }) {
+      const now = yield* DateTime.now;
+      const { run, rootNode, attempt } = input;
+      const payloads = [
+        {
+          type: "run.updated" as const,
+          payload: { ...run, status: "cancelled" as const, completedAt: now },
+        },
+        {
+          type: "run-attempt.updated" as const,
+          payload: { ...attempt, status: "cancelled" as const, completedAt: now },
+        },
+        {
+          type: "node.updated" as const,
+          payload: { ...rootNode, status: "cancelled" as const, completedAt: now },
+        },
+      ] as const;
+      const events = yield* Effect.forEach(payloads, (event) =>
+        Effect.map(
+          idAllocator.allocate.event({ threadId: run.threadId }),
+          (id) =>
+            ({
+              ...event,
+              id,
+              threadId: run.threadId,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+            }) satisfies OrchestrationV2DomainEvent,
+        ),
+      );
+      yield* eventSink.writeIfRunCurrent({
+        threadId: run.threadId,
+        runId: run.id,
+        activeAttemptId: attempt.id,
+        expectedStatus: "starting",
+        events,
+      });
+    });
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -2733,46 +2792,153 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .getById(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
-          // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-          );
-          const providerTurn = yield* cwd === undefined
-            ? startSettled
-            : withTurnStartReservation(
-                fileSystem,
-                path,
-                path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
-              );
-          if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
-            yield* providerTurn.worktreeSetup;
-          } else if (providerTurn !== undefined) {
-            // Run execution owns finalization after the running write. A later
-            // failure must not settle a replacement attempt committed by steering.
-            yield* providerTurn.pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                (cause) =>
-                  Effect.logWarning(
-                    "Run execution failed after starting",
-                    { runId: input.runId },
-                    cause,
-                  ),
-              ),
+          const heavyLoadQueue = yield* resolveHeavyLoadQueue();
+          let acquiredHeavyTicketId: string | null = null;
+          let handoffToRunExecution = false;
+
+          if (heavyLoadQueue !== undefined) {
+            const queueContext = yield* projectionStore.getTurnStartContext(
+              input.threadId,
+              input.runId,
             );
+            const queuedRun = queueContext.runs.find((candidate) => candidate.id === input.runId);
+            if (queuedRun !== undefined && queuedRun.status === "starting") {
+              captureStartingRun(queuedRun);
+              const ancestorThreadIds: Array<ThreadId> = [];
+              if (queueContext.thread.lineage.parentThreadId !== null) {
+                ancestorThreadIds.push(queueContext.thread.lineage.parentThreadId);
+              }
+              if (
+                queueContext.thread.lineage.rootThreadId !== null &&
+                queueContext.thread.lineage.rootThreadId !== queueContext.thread.id
+              ) {
+                ancestorThreadIds.push(queueContext.thread.lineage.rootThreadId);
+              }
+              if (queueContext.thread.delegatedFrom != null) {
+                ancestorThreadIds.push(queueContext.thread.delegatedFrom.threadId);
+              }
+              const watchAbort =
+                typeof eventSink.latestSequence === "function" &&
+                typeof eventSink.stream === "function"
+                  ? Effect.gen(function* () {
+                      const afterSequence = yield* eventSink.latestSequence({
+                        threadId: queueContext.thread.id,
+                      });
+                      const currentRun = yield* projectionStore.getRun(
+                        queueContext.thread.id,
+                        queuedRun.id,
+                      );
+                      if (currentRun !== undefined && currentRun.status !== "starting") {
+                        return;
+                      }
+                      yield* eventSink
+                        .stream({ threadId: queueContext.thread.id, afterSequence })
+                        .pipe(
+                          Stream.filter(
+                            ({ event }) =>
+                              event.type === "run.updated" &&
+                              event.payload.id === queuedRun.id &&
+                              event.payload.status !== "starting",
+                          ),
+                          Stream.take(1),
+                          Stream.runDrain,
+                        );
+                    }).pipe(Effect.catchCause(() => Effect.never))
+                  : undefined;
+
+              const acquisition = yield* heavyLoadQueue.acquire({
+                threadId: queueContext.thread.id,
+                runId: queuedRun.id,
+                title: queueContext.thread.title,
+                modelSelection: queuedRun.modelSelection,
+                ancestorThreadIds,
+                ...(watchAbort === undefined ? {} : { watchAbort }),
+              });
+              if (acquisition.status === "cancelled") {
+                const queuedRootNode = queueContext.nodes.find(
+                  (candidate) => candidate.id === queuedRun.rootNodeId,
+                );
+                const queuedAttempt = queueContext.attempts.find(
+                  (candidate) => candidate.id === queuedRun.activeAttemptId,
+                );
+                if (queuedRootNode !== undefined && queuedAttempt !== undefined) {
+                  yield* cancelQueuedRunBeforeStart({
+                    run: queuedRun,
+                    rootNode: queuedRootNode,
+                    attempt: queuedAttempt,
+                  });
+                }
+                return;
+              }
+              if (acquisition.status === "acquired") {
+                acquiredHeavyTicketId = acquisition.ticketId;
+              }
+            }
           }
+
+          const releaseAcquiredHeavySlot = Effect.suspend(() => {
+            if (heavyLoadQueue === undefined || acquiredHeavyTicketId === null) {
+              return Effect.void;
+            }
+            const ticketId = acquiredHeavyTicketId;
+            acquiredHeavyTicketId = null;
+            return heavyLoadQueue.release({ ticketId }).pipe(Effect.asVoid);
+          });
+
+          const proceedWithLease = Effect.gen(function* () {
+            const cwd =
+              thread.worktreePath ??
+              (yield* projects
+                .getById(thread.projectId, { includeDeleted: true })
+                .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+            // Settling a turn a restart cut off changes what a start reads, so it starts once more.
+            const startSettled = start(input, captureStartingRun).pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => start(input, captureStartingRun),
+              ),
+              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
+            );
+            const providerTurn = yield* cwd === undefined
+              ? startSettled
+              : withTurnStartReservation(
+                  fileSystem,
+                  path,
+                  path.resolve(cwd),
+                  thread.worktreePath === null
+                    ? startSettled
+                    : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                );
+            if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
+              // Worktree setup recurses into startWithWorkspaceLease after finishing.
+              yield* releaseAcquiredHeavySlot;
+              yield* providerTurn.worktreeSetup;
+            } else if (providerTurn !== undefined) {
+              // Run execution owns finalization after the running write. A later
+              // failure must not settle a replacement attempt committed by steering.
+              handoffToRunExecution = true;
+              yield* providerTurn.pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    releaseAcquiredHeavySlot.pipe(
+                      Effect.andThen(
+                        Effect.logWarning(
+                          "Run execution failed after starting",
+                          { runId: input.runId },
+                          cause,
+                        ),
+                      ),
+                    ),
+                ),
+                Effect.onInterrupt(() => releaseAcquiredHeavySlot),
+              );
+            }
+          }).pipe(
+            Effect.onExit(() => (handoffToRunExecution ? Effect.void : releaseAcquiredHeavySlot)),
+          );
+
+          yield* proceedWithLease;
         }).pipe(
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),

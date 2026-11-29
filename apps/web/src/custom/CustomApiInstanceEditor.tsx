@@ -35,10 +35,232 @@ const PROTOCOL_PLACEHOLDERS: Record<CustomApiProtocol, string> = {
   ollama: DEFAULT_OLLAMA_URL,
 };
 
-interface ScannedModelOption {
+export interface ScannedModelOption {
   readonly slug: string;
   readonly name: string;
   readonly ownedBy?: string | undefined;
+}
+
+export type CustomApiBaseUrlDraftResult =
+  | {
+      readonly ok: true;
+      readonly normalizedUrl: string;
+      readonly wasNormalized: boolean;
+      readonly isEmpty: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly normalizedUrl: "";
+      readonly wasNormalized: false;
+      readonly isEmpty: boolean;
+      readonly errorKey: CustomApiCopyKey;
+    };
+
+function normalizeCustomApiPathnameDraft(pathname: string, protocol: CustomApiProtocol): string {
+  let clean = pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  clean = clean.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1");
+
+  if (protocol === "openai-compatible") {
+    const stripped = clean.replace(/\/(?:chat\/completions|completions|responses|models)$/i, "");
+    clean = stripped.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1").replace(/\/+$/, "");
+  } else if (protocol === "anthropic-compatible") {
+    const stripped = clean.replace(/\/(?:messages|models)$/i, "");
+    clean = stripped.replace(/(\/v\d+(?:alpha|beta)?)\1+(?=\/|$)/gi, "$1").replace(/\/+$/, "");
+  } else if (protocol === "ollama") {
+    clean = clean
+      .replace(
+        /\/(?:api\/(?:chat|generate|tags|show)|api|v1\/(?:chat\/completions|models)|v1)$/i,
+        "",
+      )
+      .replace(/\/+$/, "");
+  }
+
+  return clean;
+}
+
+export function normalizeCustomApiBaseUrlDraft(
+  protocol: CustomApiProtocol,
+  rawUrl: string,
+): CustomApiBaseUrlDraftResult {
+  const trimmed = rawUrl.replace(/^[\s\u200B-\u200D\uFEFF]+|[\s\u200B-\u200D\uFEFF]+$/g, "");
+  if (trimmed.length === 0) {
+    if (protocol === "ollama") {
+      return { ok: true, normalizedUrl: DEFAULT_OLLAMA_URL, wasNormalized: false, isEmpty: true };
+    }
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: true,
+      errorKey: "Enter a valid http:// or https:// Base URL.",
+    };
+  }
+  if (trimmed.length > 2048) {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Enter a valid http:// or https:// Base URL.",
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Enter a valid http:// or https:// Base URL.",
+    };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Enter a valid http:// or https:// Base URL.",
+    };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Base URL must not include embedded credentials.",
+    };
+  }
+  if (parsed.search || parsed.hash) {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Base URL must not include query parameters or fragments.",
+    };
+  }
+  if (!parsed.hostname) {
+    return {
+      ok: false,
+      normalizedUrl: "",
+      wasNormalized: false,
+      isEmpty: false,
+      errorKey: "Enter a valid http:// or https:// Base URL.",
+    };
+  }
+
+  const normalizedUrl = `${parsed.origin}${normalizeCustomApiPathnameDraft(parsed.pathname, protocol)}`;
+  return {
+    ok: true,
+    normalizedUrl,
+    wasNormalized: normalizedUrl !== trimmed,
+    isEmpty: false,
+  };
+}
+
+export function serializeCustomModelSettings(
+  entries: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+): CustomModelSetting[] {
+  return entries.map((entry) =>
+    entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
+  );
+}
+
+export function toggleScannedModelInList(
+  current: ReadonlyArray<CustomModelSetting>,
+  model: ScannedModelOption,
+): CustomModelSetting[] {
+  const configuredEntries = readCustomModelEntries(current);
+  const exists = configuredEntries.some((entry) => entry.slug === model.slug);
+  if (exists) {
+    return serializeCustomModelSettings(
+      configuredEntries.filter((entry) => entry.slug !== model.slug),
+    );
+  }
+  return serializeCustomModelSettings([
+    ...configuredEntries,
+    { slug: model.slug, name: model.name },
+  ]);
+}
+
+export function selectScannedModelsInList(
+  current: ReadonlyArray<CustomModelSetting>,
+  modelsToSelect: ReadonlyArray<ScannedModelOption>,
+): CustomModelSetting[] {
+  const configuredEntries = readCustomModelEntries(current);
+  const existingBySlug = new Map<string, { readonly slug: string; readonly name: string }>(
+    configuredEntries.map((entry) => [entry.slug, { slug: entry.slug, name: entry.name }]),
+  );
+  for (const model of modelsToSelect) {
+    if (!existingBySlug.has(model.slug)) {
+      existingBySlug.set(model.slug, { slug: model.slug, name: model.name });
+    }
+  }
+  return serializeCustomModelSettings([...existingBySlug.values()]);
+}
+
+export function clearScannedModelsFromList(
+  current: ReadonlyArray<CustomModelSetting>,
+  modelsToClear: ReadonlyArray<ScannedModelOption>,
+): CustomModelSetting[] {
+  const configuredEntries = readCustomModelEntries(current);
+  const clearSet = new Set(modelsToClear.map((model) => model.slug));
+  return serializeCustomModelSettings(
+    configuredEntries.filter((entry) => !clearSet.has(entry.slug)),
+  );
+}
+
+export function addManualModelToList(
+  current: ReadonlyArray<CustomModelSetting>,
+  rawSlug: string,
+  rawName?: string,
+): CustomModelSetting[] {
+  const trimmedSlug = rawSlug.trim();
+  if (!trimmedSlug) return serializeCustomModelSettings(readCustomModelEntries(current));
+  const trimmedName = (rawName ?? "").trim();
+  const configuredEntries = readCustomModelEntries(current).filter(
+    (entry) => entry.slug !== trimmedSlug,
+  );
+  return serializeCustomModelSettings([
+    ...configuredEntries,
+    {
+      slug: trimmedSlug,
+      name: trimmedName.length > 0 ? trimmedName : trimmedSlug,
+    },
+  ]);
+}
+
+export function removeModelFromList(
+  current: ReadonlyArray<CustomModelSetting>,
+  slug: string,
+): CustomModelSetting[] {
+  return serializeCustomModelSettings(
+    readCustomModelEntries(current).filter((entry) => entry.slug !== slug),
+  );
+}
+
+export function filterScannedModelsList(
+  models: ReadonlyArray<ScannedModelOption>,
+  query: string,
+  selectedOnly: boolean,
+  configuredSlugs: ReadonlySet<string>,
+): ReadonlyArray<ScannedModelOption> {
+  const normalizedFilter = query.trim().toLowerCase();
+  return models.filter((model) => {
+    if (selectedOnly && !configuredSlugs.has(model.slug)) {
+      return false;
+    }
+    if (!normalizedFilter) return true;
+    return (
+      model.slug.toLowerCase().includes(normalizedFilter) ||
+      model.name.toLowerCase().includes(normalizedFilter) ||
+      (model.ownedBy?.toLowerCase().includes(normalizedFilter) ?? false)
+    );
+  });
 }
 
 type ScanModelsOutcome =
@@ -92,6 +314,7 @@ function inferInstanceIdFromPrefix(
   return undefined;
 }
 
+/* oxlint-disable t3code/no-untranslated-copy -- returns customApiText lookup keys resolved via useCustomApiText */
 function protocolCopyKey(protocol: CustomApiProtocol): CustomApiCopyKey {
   switch (protocol) {
     case "anthropic-compatible":
@@ -102,6 +325,7 @@ function protocolCopyKey(protocol: CustomApiProtocol): CustomApiCopyKey {
       return "OpenAI-compatible";
   }
 }
+/* oxlint-enable t3code/no-untranslated-copy */
 
 async function scanModelsViaServer(input: {
   readonly environmentId: EnvironmentId | undefined;
@@ -139,15 +363,14 @@ async function scanModelsViaServer(input: {
     }
   }
 
-  const effectiveBaseUrl =
-    input.baseUrl.trim() || (input.protocol === "ollama" ? DEFAULT_OLLAMA_URL : "");
-  if (!effectiveBaseUrl) {
-    return { ok: false, error: input.t("Enter a valid Base URL before scanning.") };
+  const urlDraft = normalizeCustomApiBaseUrlDraft(input.protocol, input.baseUrl);
+  if (!urlDraft.ok) {
+    return { ok: false, error: input.t(urlDraft.errorKey) };
   }
 
   const payload: Record<string, unknown> = {
     protocol: input.protocol,
-    baseUrl: effectiveBaseUrl,
+    baseUrl: urlDraft.normalizedUrl,
   };
   if (isSecretReference(input.apiKey)) {
     payload.apiKey = input.apiKey;
@@ -328,6 +551,7 @@ export function CustomApiInstanceEditor({
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [scannedModels, setScannedModels] = useState<ReadonlyArray<ScannedModelOption>>([]);
   const [scanFilter, setScanFilter] = useState("");
+  const [selectedOnly, setSelectedOnly] = useState(false);
   const [manualSlug, setManualSlug] = useState("");
   const [manualName, setManualName] = useState("");
 
@@ -348,73 +572,29 @@ export function CustomApiInstanceEditor({
   };
 
   const toggleScannedModel = (model: ScannedModelOption) => {
-    if (configuredSlugs.has(model.slug)) {
-      const remaining = configuredEntries
-        .filter((entry) => entry.slug !== model.slug)
-        .map((entry) =>
-          entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-        );
-      updateCustomModels(remaining);
-      return;
-    }
-    const nextEntry: CustomModelSetting =
-      model.name !== model.slug ? { slug: model.slug, name: model.name } : model.slug;
-    const existing = configuredEntries.map((entry) =>
-      entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-    );
-    updateCustomModels([...existing, nextEntry]);
+    updateCustomModels(toggleScannedModelInList(customModels, model));
   };
 
-  const selectAllScanned = () => {
-    const existingBySlug = new Map<string, { readonly slug: string; readonly name: string }>(
-      configuredEntries.map((entry) => [entry.slug, { slug: entry.slug, name: entry.name }]),
-    );
-    for (const model of scannedModels) {
-      if (!existingBySlug.has(model.slug)) {
-        existingBySlug.set(model.slug, { slug: model.slug, name: model.name });
-      }
-    }
-    const next = [...existingBySlug.values()].map((entry) =>
-      entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-    );
-    updateCustomModels(next);
+  const selectVisibleScanned = () => {
+    const targetModels = scanFilter.trim().length > 0 ? visibleScannedModels : scannedModels;
+    updateCustomModels(selectScannedModelsInList(customModels, targetModels));
   };
 
-  const clearScannedSelection = () => {
-    const scannedSlugSet = new Set(scannedModels.map((model) => model.slug));
-    const remaining = configuredEntries
-      .filter((entry) => !scannedSlugSet.has(entry.slug))
-      .map((entry) =>
-        entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-      );
-    updateCustomModels(remaining);
+  const clearVisibleScanned = () => {
+    const targetModels = scanFilter.trim().length > 0 ? visibleScannedModels : scannedModels;
+    updateCustomModels(clearScannedModelsFromList(customModels, targetModels));
   };
 
   const addManualModel = () => {
     const trimmedSlug = manualSlug.trim();
     if (!trimmedSlug) return;
-    const trimmedName = manualName.trim();
-    const existing = configuredEntries
-      .filter((entry) => entry.slug !== trimmedSlug)
-      .map((entry) =>
-        entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-      );
-    const nextEntry: CustomModelSetting =
-      trimmedName.length > 0 && trimmedName !== trimmedSlug
-        ? { slug: trimmedSlug, name: trimmedName }
-        : trimmedSlug;
-    updateCustomModels([...existing, nextEntry]);
+    updateCustomModels(addManualModelToList(customModels, trimmedSlug, manualName));
     setManualSlug("");
     setManualName("");
   };
 
   const removeConfiguredModel = (slug: string) => {
-    const remaining = configuredEntries
-      .filter((entry) => entry.slug !== slug)
-      .map((entry) =>
-        entry.name !== entry.slug ? { slug: entry.slug, name: entry.name } : entry.slug,
-      );
-    updateCustomModels(remaining);
+    updateCustomModels(removeModelFromList(customModels, slug));
   };
 
   const handleScanModels = async () => {
@@ -439,6 +619,7 @@ export function CustomApiInstanceEditor({
     }
 
     setScannedModels(outcome.models);
+    setSelectedOnly(false);
     if (outcome.models.length === 0) {
       setScanNotice(t("Endpoint returned no models. You can still add model IDs manually below."));
       return;
@@ -448,12 +629,7 @@ export function CustomApiInstanceEditor({
 
     // Auto-select scanned models on first scan when nothing is configured yet (capped to keep huge catalogs sane).
     if (configuredEntries.length === 0) {
-      const initialPick = outcome.models
-        .slice(0, 20)
-        .map((model) =>
-          model.name !== model.slug ? { slug: model.slug, name: model.name } : model.slug,
-        );
-      updateCustomModels(initialPick);
+      updateCustomModels(serializeCustomModelSettings(outcome.models.slice(0, 20)));
     }
   };
 
@@ -462,14 +638,14 @@ export function CustomApiInstanceEditor({
   const baseUrlDescId = `${baseUrlInputId}-description`;
   const apiKeyInputId = `${idPrefix}-apiKey`;
   const apiKeyDescId = `${apiKeyInputId}-description`;
-  const normalizedFilter = scanFilter.trim().toLowerCase();
-  const visibleScannedModels = normalizedFilter
-    ? scannedModels.filter(
-        (model) =>
-          model.slug.toLowerCase().includes(normalizedFilter) ||
-          model.name.toLowerCase().includes(normalizedFilter),
-      )
-    : scannedModels;
+  const baseUrlPreview = normalizeCustomApiBaseUrlDraft(protocol, baseUrl);
+  const hasFilterQuery = scanFilter.trim().length > 0;
+  const visibleScannedModels = filterScannedModelsList(
+    scannedModels,
+    scanFilter,
+    selectedOnly,
+    configuredSlugs,
+  );
   const selectedScannedCount = scannedModels.filter((model) =>
     configuredSlugs.has(model.slug),
   ).length;
@@ -530,6 +706,17 @@ export function CustomApiInstanceEditor({
             )}
           </span>
         }
+        status={
+          baseUrl.trim().length > 0 && !baseUrlPreview.ok ? (
+            <span role="alert" className="text-destructive">
+              {t(baseUrlPreview.errorKey)}
+            </span>
+          ) : baseUrlPreview.ok && baseUrlPreview.wasNormalized ? (
+            <span className="font-mono text-muted-foreground">
+              {t("Will normalize to {url}", { url: baseUrlPreview.normalizedUrl })}
+            </span>
+          ) : undefined
+        }
         managed={managed?.keys.has("baseUrl") ? managed.reason : undefined}
         control={
           <DraftInput
@@ -542,7 +729,13 @@ export function CustomApiInstanceEditor({
             placeholder={PROTOCOL_PLACEHOLDERS[protocol]}
             onCommit={(next) => {
               const trimmed = next.trim();
-              patchConfig({ baseUrl: trimmed.length > 0 ? trimmed : undefined });
+              if (trimmed === baseUrl) return;
+              if (trimmed.length === 0) {
+                patchConfig({ baseUrl: undefined });
+                return;
+              }
+              const parsed = normalizeCustomApiBaseUrlDraft(protocol, trimmed);
+              patchConfig({ baseUrl: parsed.ok ? parsed.normalizedUrl : trimmed });
             }}
             spellCheck={false}
           />
@@ -617,22 +810,30 @@ export function CustomApiInstanceEditor({
                     total: scannedModels.length,
                   })}
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     size="xs"
-                    variant="ghost"
-                    disabled={modelsLocked}
-                    onClick={selectAllScanned}
+                    variant={selectedOnly ? "secondary" : "ghost"}
+                    onClick={() => setSelectedOnly((current) => !current)}
                   >
-                    {t("Select all")}
+                    {t("Selected only")}
                   </Button>
                   <Button
                     type="button"
                     size="xs"
                     variant="ghost"
                     disabled={modelsLocked}
-                    onClick={clearScannedSelection}
+                    onClick={selectVisibleScanned}
+                  >
+                    {hasFilterQuery ? t("Select matching") : t("Select all")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={modelsLocked}
+                    onClick={clearVisibleScanned}
                   >
                     {t("Clear selection")}
                   </Button>
@@ -657,31 +858,37 @@ export function CustomApiInstanceEditor({
               ) : null}
 
               <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
-                {visibleScannedModels.map((model) => {
-                  const checked = configuredSlugs.has(model.slug);
-                  return (
-                    <label
-                      key={model.slug}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground transition-colors hover:bg-muted/60"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={modelsLocked}
-                        onChange={() => toggleScannedModel(model)}
-                        className="size-3.5 shrink-0 rounded border-border accent-primary"
-                      />
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                        {model.slug}
-                      </span>
-                      {model.name !== model.slug ? (
-                        <span className="max-w-40 truncate text-muted-foreground">
-                          {model.name}
+                {visibleScannedModels.length === 0 ? (
+                  <p className="px-2 py-2 text-xs text-muted-foreground">
+                    {t("No models match the current filter.")}
+                  </p>
+                ) : (
+                  visibleScannedModels.map((model) => {
+                    const checked = configuredSlugs.has(model.slug);
+                    return (
+                      <label
+                        key={model.slug}
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground transition-colors hover:bg-muted/60"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={modelsLocked}
+                          onChange={() => toggleScannedModel(model)}
+                          className="size-3.5 shrink-0 rounded border-border accent-primary"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                          {model.slug}
                         </span>
-                      ) : null}
-                    </label>
-                  );
-                })}
+                        {model.name !== model.slug ? (
+                          <span className="max-w-40 truncate text-muted-foreground">
+                            {model.name}
+                          </span>
+                        ) : null}
+                      </label>
+                    );
+                  })
+                )}
               </div>
             </div>
           ) : null}

@@ -1,5 +1,6 @@
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
+import { HeavyLoadQueueBanner } from "../custom/HeavyLoadQueueBanner";
 import {
   buildModelFallbackBannerStackItem,
   extractLatestModelFallbackNotice,
@@ -4395,6 +4396,12 @@ export default function ChatView(props: ChatViewProps) {
                       />
                     ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                    {activeThreadRef && !isDraftHeroState ? (
+                      <HeavyLoadQueueBanner
+                        environmentId={activeThreadRef.environmentId}
+                        threadId={activeThreadRef.threadId}
+                      />
+                    ) : null}
 
                     <div className="relative">
                       {composerMounted ? (

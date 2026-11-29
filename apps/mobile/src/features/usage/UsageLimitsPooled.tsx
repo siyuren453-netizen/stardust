@@ -30,6 +30,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import {
+  buildCodexQuotaPoolSummary,
+  filterRedundantCodexNotices,
+  formatCodexResetDuration,
+  quotaRemainingTone,
+  useCodexQuotaPoolText,
+  type CodexPoolAccountStatus,
+  type CodexQuotaPoolSummary,
+  type QuotaRemainingTone,
+} from "../../custom/codexQuotaPool";
+import { cn } from "../../lib/cn";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
@@ -505,6 +516,348 @@ function PoolWindowCard({
   );
 }
 
+const CODEX_POOL_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-emerald-500",
+  warning: "bg-amber-500",
+  critical: "bg-red-500",
+  unavailable: "bg-foreground-muted/35",
+};
+
+const CODEX_POOL_DOT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
+  healthy: "bg-emerald-500",
+  warning: "bg-amber-500",
+  critical: "bg-red-500",
+  unavailable: "bg-foreground-muted/40",
+};
+
+function CodexPoolSummaryWindowBar(props: {
+  readonly label: string;
+  readonly percent: number | null;
+  readonly resetsInMs: number | null;
+}) {
+  const t = useCodexQuotaPoolText();
+  const tone = quotaRemainingTone(props.percent);
+  const clamped = props.percent === null ? 0 : Math.max(0, Math.min(100, props.percent));
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <Text className="text-xs font-t3-medium text-foreground">{props.label}</Text>
+          {props.resetsInMs !== null ? (
+            <Text numberOfLines={1} className="shrink text-xs tabular-nums text-foreground-muted">
+              ·{" "}
+              {t("Resets in {duration}", {
+                duration: formatCodexResetDuration(props.resetsInMs, t),
+              })}
+            </Text>
+          ) : null}
+        </View>
+        <Text className="text-sm font-t3-bold tabular-nums text-foreground">
+          {props.percent === null ? "–" : `${props.percent}%`}
+        </Text>
+      </View>
+      <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
+        <View
+          className={cn("h-full rounded-full", CODEX_POOL_BAR_TONE_CLASS[tone])}
+          style={{ flex: clamped }}
+        />
+        <View style={{ flex: 100 - clamped }} />
+      </View>
+    </View>
+  );
+}
+
+function CodexPoolMiniWindowBar(props: {
+  readonly label: string;
+  readonly percent: number;
+  readonly resetsInMs: number | null;
+}) {
+  const t = useCodexQuotaPoolText();
+  const tone = quotaRemainingTone(props.percent);
+  const clamped = Math.max(0, Math.min(100, props.percent));
+  return (
+    <View className="flex-row items-center gap-2">
+      <Text numberOfLines={1} className="w-11 shrink-0 text-2xs text-foreground-muted">
+        {props.label}
+      </Text>
+      <View className="h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-subtle">
+        <View
+          className={cn("h-full rounded-full", CODEX_POOL_BAR_TONE_CLASS[tone])}
+          style={{ flex: clamped }}
+        />
+        <View style={{ flex: 100 - clamped }} />
+      </View>
+      <Text className="w-9 shrink-0 text-right text-2xs font-t3-semibold tabular-nums text-foreground">
+        {clamped}%
+      </Text>
+      {props.resetsInMs !== null ? (
+        <Text
+          numberOfLines={1}
+          className="w-16 shrink-0 text-right text-2xs tabular-nums text-foreground-muted"
+        >
+          {formatCodexResetDuration(props.resetsInMs, t)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function CodexQuotaPoolOverviewCard(props: {
+  readonly environmentLabel: string | null;
+  readonly summary: CodexQuotaPoolSummary;
+  readonly limitAccountByInstanceId: ReadonlyMap<string, LimitAccount>;
+  readonly codexPoolWindows: ReadonlyArray<LimitPoolWindow>;
+  readonly environmentId: EnvironmentId;
+  readonly environmentIds: readonly string[] | null;
+  readonly wide: boolean;
+}) {
+  const t = useCodexQuotaPoolText();
+  const navigation = useNavigation();
+  const { summary } = props;
+  const collapsible = summary.accounts.length > 2;
+  const [expanded, setExpanded] = useState(summary.accounts.length <= 4);
+
+  const badgeText = summary.enabled
+    ? summary.threshold === 100
+      ? t("Smart pool · When empty")
+      : t("Smart pool · {threshold}%", { threshold: summary.threshold })
+    : t("Auto-switch off");
+
+  const openAccountDetail = (account: CodexPoolAccountStatus) => {
+    const limitAccount = props.limitAccountByInstanceId.get(
+      `${props.environmentId}:${account.instanceId}`,
+    );
+    if (!limitAccount) return;
+    const matchedWindow = props.codexPoolWindows.find((window) =>
+      window.members.some((member) => member.account.key === limitAccount.key),
+    );
+    const fallbackWindow = limitAccount.limits.windows[0];
+    const windowId = matchedWindow?.id ?? fallbackWindow?.kind;
+    const windowKind = matchedWindow?.kind ?? fallbackWindow?.kind;
+    if (!windowId || !windowKind) return;
+    navigation.navigate("SettingsUsageAccount", {
+      accountKey: limitAccount.key,
+      windowId,
+      windowKind,
+      environmentIds: props.environmentIds,
+    });
+  };
+
+  return (
+    <View className="gap-3.5 rounded-[24px] border-continuous bg-grouped-card p-4">
+      <View className="flex-row items-start justify-between gap-3">
+        <View className="min-w-0 flex-1 gap-1">
+          <View className="flex-row flex-wrap items-center gap-2">
+            <ProviderIcon provider="codex" size={18} />
+            <Text className="text-base font-t3-semibold text-foreground">
+              {summary.totalCount >= 2 ? t("Codex Smart Quota Pool") : "Codex"}
+            </Text>
+            {props.environmentLabel ? (
+              <Text className="text-xs text-foreground-muted">· {props.environmentLabel}</Text>
+            ) : null}
+          </View>
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            <View className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5">
+              <SymbolView
+                name="arrow.left.arrow.right"
+                size={10}
+                tintColorClassName={summary.enabled ? "accent-primary" : "accent-icon-muted"}
+                type="monochrome"
+              />
+              <Text className="text-2xs font-t3-medium text-foreground-muted">{badgeText}</Text>
+            </View>
+            <View className="rounded-full bg-subtle px-2 py-0.5">
+              <Text className="text-2xs font-t3-medium tabular-nums text-foreground-muted">
+                {t("{usable}/{total} ready", {
+                  usable: summary.usableCount,
+                  total: summary.totalCount,
+                })}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {summary.poolAuthIssue ? (
+        <View className="rounded-xl border border-danger-border bg-danger/10 px-3 py-2.5">
+          <Text className="text-sm font-t3-medium text-danger-foreground">
+            {t(summary.poolAuthIssue)}
+          </Text>
+        </View>
+      ) : summary.sessionRemainingPercent !== null || summary.weeklyRemainingPercent !== null ? (
+        <View
+          className={
+            props.wide
+              ? "flex-row gap-4 rounded-2xl bg-subtle/50 p-3"
+              : "gap-2.5 rounded-2xl bg-subtle/50 p-3"
+          }
+        >
+          {summary.sessionRemainingPercent !== null ? (
+            <View className={props.wide ? "min-w-0 flex-1" : undefined}>
+              <CodexPoolSummaryWindowBar
+                label={t("5h")}
+                percent={summary.sessionRemainingPercent}
+                resetsInMs={summary.sessionResetsInMs}
+              />
+            </View>
+          ) : null}
+          {summary.weeklyRemainingPercent !== null ? (
+            <View className={props.wide ? "min-w-0 flex-1" : undefined}>
+              <CodexPoolSummaryWindowBar
+                label={t("Weekly")}
+                percent={summary.weeklyRemainingPercent}
+                resetsInMs={summary.weeklyResetsInMs}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <Text className="text-xs text-foreground-muted">{t("No quota data")}</Text>
+      )}
+
+      {collapsible ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((value) => !value)}
+          className="min-h-8 flex-row items-center gap-1.5 self-start rounded-lg px-1 py-1 active:opacity-70"
+        >
+          <SymbolView
+            name={expanded ? "chevron.down" : "chevron.right"}
+            size={11}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            {expanded
+              ? t("Hide accounts")
+              : t("Inspect accounts ({count})", { count: summary.accounts.length })}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {!collapsible || expanded ? (
+        <View className="gap-2">
+          {summary.accounts.map((account) => {
+            const unusable = !account.usable;
+            const dotTone = unusable
+              ? "unavailable"
+              : quotaRemainingTone(account.bottleneckRemainingPercent);
+            const statusLabel = account.authIssue
+              ? t(account.authIssue)
+              : account.blocked
+                ? t(account.blocked)
+                : !account.available
+                  ? t("Unavailable")
+                  : account.exhausted
+                    ? t("Exhausted")
+                    : account.usingCredits
+                      ? t("Using workspace credits")
+                      : t("Ready");
+            const isErrorStatus = Boolean(
+              account.authIssue || account.blocked || account.exhausted,
+            );
+            const canOpenDetail = props.limitAccountByInstanceId.has(
+              `${props.environmentId}:${account.instanceId}`,
+            );
+            return (
+              <Pressable
+                key={account.instanceId}
+                accessibilityRole={canOpenDetail ? "button" : undefined}
+                disabled={!canOpenDetail}
+                onPress={() => openAccountDetail(account)}
+                className={cn(
+                  "gap-1.5 rounded-2xl border border-border-subtle bg-subtle/35 px-3 py-2.5",
+                  canOpenDetail && "active:opacity-75",
+                  unusable && "opacity-65",
+                )}
+              >
+                <View className="flex-row items-center gap-1.5">
+                  <View
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      CODEX_POOL_DOT_TONE_CLASS[dotTone],
+                    )}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    className="min-w-0 shrink text-xs font-t3-semibold text-foreground"
+                  >
+                    {account.identity.name}
+                  </Text>
+                  {account.identity.plan ? (
+                    <View className="rounded bg-subtle px-1.5 py-0.5">
+                      <Text className="text-3xs font-t3-medium text-foreground-muted">
+                        {account.identity.plan}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {account.resetCredits && !unusable ? (
+                    <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                      <Text className="text-3xs font-t3-medium text-foreground">
+                        {t("Reset ×{count}", { count: account.resetCredits })}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View className="flex-1" />
+                  {account.active ? (
+                    <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                      <Text className="text-3xs font-t3-semibold text-foreground">
+                        {t("Primary account")}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {!account.inPool ? (
+                    <View className="rounded border border-border-subtle px-1.5 py-0.5">
+                      <Text className="text-3xs text-foreground-muted">{t("Outside pool")}</Text>
+                    </View>
+                  ) : null}
+                  <Text
+                    className={cn(
+                      "text-2xs font-t3-medium",
+                      isErrorStatus
+                        ? "text-danger-foreground"
+                        : account.usable && !account.usingCredits
+                          ? "text-emerald-500"
+                          : "text-foreground-muted",
+                    )}
+                  >
+                    {statusLabel}
+                  </Text>
+                </View>
+                {!unusable && account.windows.length > 0 ? (
+                  <View className="gap-1 pl-3.5">
+                    {account.windows.map((window) => (
+                      <CodexPoolMiniWindowBar
+                        key={window.id}
+                        label={
+                          window.kind === "session"
+                            ? t("5h")
+                            : window.kind === "weekly"
+                              ? t("Weekly")
+                              : window.label
+                        }
+                        percent={window.remainingPercent}
+                        resetsInMs={window.resetsInMs}
+                      />
+                    ))}
+                  </View>
+                ) : !unusable && account.needsRefresh ? (
+                  <Text className="pl-3.5 text-2xs text-foreground-muted">{t("Refresh due")}</Text>
+                ) : !unusable ? (
+                  <Text className="pl-3.5 text-2xs text-foreground-muted">
+                    {t("No quota data")}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -521,16 +874,52 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const pools = collectLimitPools(collectLimitAccounts(selected), now);
+  const limitAccounts = collectLimitAccounts(selected);
+  const pools = collectLimitPools(limitAccounts, now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
-  const notices = collectLimitNotices(selected, m);
+  const rawNotices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+
+  const codexPoolCards: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly environmentLabel: string;
+    readonly summary: CodexQuotaPoolSummary;
+  }> = [];
+  for (const [environmentId, presentation] of selected) {
+    const serverConfig = presentation.serverConfig;
+    if (!serverConfig) continue;
+    const summary = buildCodexQuotaPoolSummary({
+      providers: serverConfig.providers,
+      settings: serverConfig.settings,
+      now,
+      connected: presentation.connection.phase === "connected",
+    });
+    if (summary && summary.totalCount >= 1) {
+      codexPoolCards.push({
+        environmentId,
+        environmentLabel: presentation.entry.target.label,
+        summary,
+      });
+    }
+  }
+  const limitAccountByInstanceId = new Map<string, LimitAccount>();
+  for (const account of limitAccounts) {
+    for (const instance of account.instances ?? []) {
+      limitAccountByInstanceId.set(`${instance.environmentId}:${instance.instanceId}`, account);
+    }
+  }
+  const codexLimitWindows = pools.find((pool) => pool.driver === "codex")?.windows ?? [];
+  const allCodexPoolAccounts = codexPoolCards.flatMap((entry) => entry.summary.accounts);
+  const notices = filterRedundantCodexNotices(rawNotices, allCodexPoolAccounts);
+  const environmentIdsParam = selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds];
+
   return (
     <View className="gap-6">
       {pools.length === 0 &&
+      codexPoolCards.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
@@ -541,6 +930,18 @@ export function UsageLimitsSection({
             : gt("No provider on the selected environments reports subscription limits.")}
         </Text>
       ) : null}
+      {codexPoolCards.map((entry) => (
+        <CodexQuotaPoolOverviewCard
+          key={`codex-pool:${entry.environmentId}`}
+          environmentId={entry.environmentId}
+          environmentLabel={codexPoolCards.length > 1 ? entry.environmentLabel : null}
+          summary={entry.summary}
+          limitAccountByInstanceId={limitAccountByInstanceId}
+          codexPoolWindows={codexLimitWindows}
+          environmentIds={environmentIdsParam}
+          wide={wide}
+        />
+      ))}
       {quotaSources.map((source) => (
         <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
           <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
@@ -585,9 +986,7 @@ export function UsageLimitsSection({
                     pool={window}
                     color={colors[usageProviderKind(pool.driver) ?? "codex"]}
                     now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
+                    environmentIds={environmentIdsParam}
                     label={details?.label}
                     description={details?.description}
                     wide={wide}

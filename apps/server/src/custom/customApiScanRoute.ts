@@ -77,8 +77,8 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
       status: 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
       error: isRequestedSecretRef
-        ? "A saved Custom API instanceId is required when scanning with a secret reference."
-        : "Please enter an API key to scan models.",
+        ? "使用密钥引用扫描模型时必须指定已保存的第三方 API 实例 ID。"
+        : "请先填写 API 密钥后再扫描模型。",
     };
   }
 
@@ -89,8 +89,8 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
       status: isRequestedSecretRef ? 403 : 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
       error: isRequestedSecretRef
-        ? "Saved Custom API settings are unavailable to verify this secret reference."
-        : "Please re-enter the API key to scan models.",
+        ? "当前无法读取已保存的配置来校验该密钥引用。"
+        : "请重新输入 API 密钥后再扫描模型。",
     };
   }
 
@@ -104,8 +104,8 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
       status: isRequestedSecretRef ? 403 : 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
       error: isRequestedSecretRef
-        ? "Secret references can only be used with a saved Custom API instance."
-        : "Saved Custom API instance was not found. Re-enter the API key.",
+        ? "密钥引用仅限用于已保存的第三方 API 实例。"
+        : "未找到已保存的第三方 API 实例，请重新输入 API 密钥。",
     };
   }
 
@@ -115,20 +115,20 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
       ok: false as const,
       status: 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
-      error: "Could not read saved Custom API settings. Re-enter the API key.",
+      error: "无法读取已保存的第三方 API 配置，请重新输入 API 密钥。",
     };
   }
 
   const savedUrl = resolveEffectiveCustomApiBaseUrl(savedConfig.protocol, savedConfig.baseUrl);
-  const savedValidation = validateCustomApiBaseUrl(savedUrl);
+  const savedValidation = validateCustomApiBaseUrl(savedUrl, savedConfig.protocol);
   if (!savedValidation.ok || savedValidation.normalizedUrl !== input.requestedNormalizedUrl) {
     return {
       ok: false as const,
       status: isRequestedSecretRef ? 403 : 400,
       code: "base_url_changed",
       error: isRequestedSecretRef
-        ? "Base URL does not match the saved Custom API instance for this secret reference."
-        : "Endpoint Base URL changed. Re-enter the API key before scanning.",
+        ? "接口地址与已保存的第三方 API 实例不一致，无法复用该密钥引用。"
+        : "接口地址已变更，请重新输入 API 密钥后再扫描模型。",
     };
   }
 
@@ -143,7 +143,7 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
         ok: false as const,
         status: 403,
         code: "secret_reference_mismatch",
-        error: "Secret reference does not match the saved credential for this Custom API instance.",
+        error: "密钥引用与该第三方 API 实例已保存的凭据不匹配。",
       };
     }
   }
@@ -155,7 +155,7 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
         ok: false as const,
         status: 400,
         code: "secret_unavailable",
-        error: "Secret provider resolution is unavailable in this environment.",
+        error: "当前运行环境暂不支持解析密钥库引用。",
       };
     }
     return yield* requireSettingsSecret(secretResolverOption.value, storedKey).pipe(
@@ -187,14 +187,14 @@ export function makeLayerCustomApiScanRoute(options?: {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawJson = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
       if (rawJson === undefined) {
-        return jsonError(400, "Request body must be valid JSON.", { code: "invalid_json" });
+        return jsonError(400, "请求体必须是有效的 JSON 格式。", { code: "invalid_json" });
       }
 
       const decoded = yield* decodeBody(rawJson).pipe(
         Effect.map((body) => ({ ok: true as const, body })),
         Effect.orElseSucceed(() => ({
           ok: false as const,
-          error: "Invalid scan request. Provide a supported protocol and baseUrl.",
+          error: "扫描参数无效，请提供受支持的协议类型与接口地址。",
         })),
       );
       if (!decoded.ok) {
@@ -203,7 +203,7 @@ export function makeLayerCustomApiScanRoute(options?: {
 
       const body = decoded.body;
       const effectiveBaseUrl = resolveEffectiveCustomApiBaseUrl(body.protocol, body.baseUrl);
-      const urlValidation = validateCustomApiBaseUrl(effectiveBaseUrl);
+      const urlValidation = validateCustomApiBaseUrl(effectiveBaseUrl, body.protocol);
       if (!urlValidation.ok) {
         return jsonError(400, urlValidation.error, { code: "invalid_url" });
       }
@@ -225,7 +225,7 @@ export function makeLayerCustomApiScanRoute(options?: {
             fetchImpl: options?.fetchImpl,
             dnsLookup: options?.dnsLookup,
           }),
-        catch: (cause) => toCustomApiClientError(cause, "Failed to scan models from API endpoint."),
+        catch: (cause) => toCustomApiClientError(cause, "扫描模型列表失败，请检查接口地址与密钥。"),
       }).pipe(
         Effect.map((models) => ({ ok: true as const, models })),
         Effect.catch((cause) => Effect.succeed({ ok: false as const, cause })),
@@ -259,16 +259,18 @@ export function makeLayerCustomApiScanRoute(options?: {
     }).pipe(
       Effect.catchTags({
         EnvironmentAuthInvalidError: () =>
-          Effect.succeed(jsonError(401, "Authentication required.", { code: "unauthorized" })),
+          Effect.succeed(
+            jsonError(401, "当前登录状态已失效，请重新连接后再试。", { code: "unauthorized" }),
+          ),
         EnvironmentScopeRequiredError: () =>
           Effect.succeed(
-            jsonError(403, "Missing required orchestration:operate permission.", {
+            jsonError(403, "当前连接缺少扫描模型所需的操作权限。", {
               code: "forbidden",
             }),
           ),
       }),
       Effect.orElseSucceed(() =>
-        jsonError(500, "Unexpected error while scanning models.", { code: "internal_error" }),
+        jsonError(500, "扫描模型时发生异常，请稍后重试。", { code: "internal_error" }),
       ),
     ),
   );

@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub workspace view intentionally renders concise Chinese UI copy */
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -9,10 +10,19 @@ import {
   EnvironmentId,
   ThreadId,
   type AssistantPreset,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { StackActions, useNavigation } from "@react-navigation/native";
-import { useMemo, useState } from "react";
-import { Keyboard, Platform, Pressable, ScrollView, View, type ViewStyle } from "react-native";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppState,
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -31,17 +41,24 @@ import {
 } from "../../custom/AssistantHubPanel";
 import {
   buildMobileAssistantCards,
+  collectMobileAssistantFamilyRoots,
   createAssistantPresetDraft,
+  recordMobileLocalVisit,
   type AssistantMood,
 } from "../../custom/assistantProfiles";
 import { boardShortModelName } from "../../custom/panoramicBoard";
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
-import { startOpeningEnvironmentThread, threadEnvironment } from "../../state/threads";
+import {
+  startOpeningEnvironmentThread,
+  threadEnvironment,
+  threadFamilies,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -54,12 +71,14 @@ const BUTLER_MOOD_META: Readonly<
   Record<AssistantMood, { readonly label: string; readonly color: string; readonly bg: string }>
 > = {
   working: { label: "运行中", color: "#10B981", bg: "rgba(16, 185, 129, 0.16)" },
-  waiting: { label: "待你确认", color: "#F59E0B", bg: "rgba(245, 158, 11, 0.18)" },
-  error: { label: "需要注意", color: "#EF4444", bg: "rgba(239, 68, 68, 0.16)" },
-  unread: { label: "有新回复", color: "#8B5CF6", bg: "rgba(139, 92, 246, 0.16)" },
+  waiting: { label: "待确认", color: "#F59E0B", bg: "rgba(245, 158, 11, 0.18)" },
+  error: { label: "报错", color: "#EF4444", bg: "rgba(239, 68, 68, 0.16)" },
+  unread: { label: "有未读", color: "#8B5CF6", bg: "rgba(139, 92, 246, 0.16)" },
   happy: { label: "就绪", color: "#10B981", bg: "rgba(16, 185, 129, 0.14)" },
   idle: { label: "常驻待命", color: "#8B5CF6", bg: "rgba(139, 92, 246, 0.14)" },
 };
+
+let mobileAssistantLocalVisits: Record<string, string> = {};
 
 export interface AssistantHubWorkspaceViewProps {
   readonly mode: "workspace" | "route";
@@ -69,6 +88,7 @@ export interface AssistantHubWorkspaceViewProps {
 
 export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps) {
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
   const { layout } = useAdaptiveWorkspaceLayout();
   const selectDetail = useSelectWorkspaceDetail();
   const workspace = useWorkspaceTabs();
@@ -86,6 +106,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     () => props.initialEnvironmentId ?? null,
   );
   const [creatingPreset, setCreatingPreset] = useState<AssistantPreset | null>(null);
+  const [localVisitsByKey, setLocalVisitsByKey] = useState<Record<string, string>>(
+    () => mobileAssistantLocalVisits,
+  );
+  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const prevResumeActiveRef = useRef(isFocused && AppState.currentState === "active");
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
@@ -137,16 +162,68 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     const hub = buildMobileAssistantCards({
       threads,
       environmentId: activeEnvironmentId,
+      localVisitsByKey,
       includeUninstalledPresets: true,
     });
     const existing = hub.configured.find((card) => card.isButler) ?? null;
     const preset = hub.presets.find((card) => card.isButler) ?? null;
-    const delegatedCount = hub.tasks.length;
-    return { existing, preset, delegatedCount };
-  }, [activeEnvironmentId, threads]);
+    const familyRoots = collectMobileAssistantFamilyRoots(hub.groups);
+    return {
+      existing,
+      preset,
+      delegatedCount: hub.tasks.length,
+      summary: hub.summary,
+      familyRootsKey: JSON.stringify(familyRoots),
+    };
+  }, [activeEnvironmentId, localVisitsByKey, threads]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes AppState foreground transitions to refresh delegated task families on resume
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      setAppActive(nextState === "active");
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts assistant and conversation thread families so delegated child tasks stay hydrated on mobile
+  useEffect(() => {
+    const roots = JSON.parse(butlerSnapshot.familyRootsKey) as ScopedThreadRef[];
+    if (roots.length === 0) return;
+    const releases = roots.map((ref) =>
+      threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId),
+    );
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [butlerSnapshot.familyRootsKey]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes assistant delegated task families whenever this view gains focus or returns to foreground
+  useEffect(() => {
+    const activeNow = isFocused && appActive;
+    const wasActive = prevResumeActiveRef.current;
+    prevResumeActiveRef.current = activeNow;
+    if (!activeNow || wasActive) return;
+    const roots = JSON.parse(butlerSnapshot.familyRootsKey) as ScopedThreadRef[];
+    for (const ref of roots) {
+      threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
+    }
+  }, [appActive, butlerSnapshot.familyRootsKey, isFocused]);
+
+  const markVisited = (environmentId: EnvironmentId, threadIds: ReadonlyArray<string>) => {
+    const nowIso = new Date().toISOString();
+    let next = mobileAssistantLocalVisits;
+    for (const id of threadIds) {
+      next = recordMobileLocalVisit(next, `${environmentId}:${id}`, nowIso);
+    }
+    mobileAssistantLocalVisits = next;
+    setLocalVisitsByKey(next);
+  };
 
   const openConversation = (environmentId: EnvironmentId, threadId: string) => {
     Keyboard.dismiss();
+    markVisited(environmentId, [threadId]);
     startOpeningEnvironmentThread(environmentId, ThreadId.make(threadId));
     if (props.mode === "workspace" || layout.usesSplitView) {
       selectDetail({
@@ -167,10 +244,12 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   };
 
   const handleOpenAssistant = (payload: OpenAssistantPayload) => {
+    markVisited(payload.environmentId, [payload.threadId, payload.latestConversationId]);
     openConversation(payload.environmentId, payload.latestConversationId);
   };
 
   const handleOpenDelegatedTask = (payload: OpenDelegatedTaskPayload) => {
+    markVisited(payload.environmentId, [payload.threadId]);
     openConversation(payload.environmentId, payload.threadId);
   };
 
@@ -246,12 +325,14 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`打开常驻管家 ${existingButler.name}`}
-      onPress={() =>
-        openConversation(
-          existingButler.thread.environmentId,
-          existingButler.history[0]?.id ?? existingButler.thread.id,
-        )
-      }
+      onPress={() => {
+        const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
+        markVisited(existingButler.thread.environmentId, [
+          existingButler.thread.id,
+          targetConversationId,
+        ]);
+        openConversation(existingButler.thread.environmentId, targetConversationId);
+      }}
       className={cn("gap-3 rounded-2xl border p-4 active:opacity-80", !isRainyWindow && "bg-card")}
       style={surfaceStyles.butlerCardStyle}
     >
@@ -264,7 +345,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           size={48}
         />
         <View className="min-w-0 flex-1 gap-1">
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-1.5">
             <AppText
               textRole="body"
               numberOfLines={1}
@@ -284,13 +365,53 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 {BUTLER_MOOD_META[existingButler.mood].label}
               </AppText>
             </View>
-            {existingButler.unread ? (
-              <View
-                accessibilityLabel="常驻管家有未读回复"
-                className="h-2.5 w-2.5 rounded-full bg-danger-foreground"
-              />
+            {existingButler.unreadCount > 0 ? (
+              <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                  {existingButler.unreadCount > 99
+                    ? "99+ 条未读"
+                    : `${existingButler.unreadCount} 条未读`}
+                </AppText>
+              </View>
             ) : null}
           </View>
+          {existingButler.waitingCount > 0 ||
+          existingButler.errorCount > 0 ||
+          existingButler.runningCount > 0 ||
+          butlerSnapshot.summary.waitingCount > existingButler.waitingCount ||
+          butlerSnapshot.summary.runningCount > existingButler.runningCount ||
+          butlerSnapshot.summary.errorCount > existingButler.errorCount ? (
+            <View className="flex-row flex-wrap items-center gap-1.5">
+              {butlerSnapshot.summary.waitingCount > 0 ? (
+                <View className="rounded-full bg-warning px-2 py-0.5">
+                  <AppText textRole="micro" className="font-t3-medium text-warning-foreground">
+                    待确认 {butlerSnapshot.summary.waitingCount}
+                  </AppText>
+                </View>
+              ) : null}
+              {butlerSnapshot.summary.errorCount > 0 ? (
+                <View className="rounded-full bg-danger px-2 py-0.5">
+                  <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+                    报错 {butlerSnapshot.summary.errorCount}
+                  </AppText>
+                </View>
+              ) : null}
+              {butlerSnapshot.summary.runningCount > 0 ? (
+                <View
+                  className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+                  style={{ backgroundColor: "rgba(16, 185, 129, 0.16)" }}
+                >
+                  <View
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: "#10B981" }}
+                  />
+                  <AppText textRole="micro" className="font-t3-medium" style={{ color: "#10B981" }}>
+                    运行中 {butlerSnapshot.summary.runningCount}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           <AppText textRole="caption" numberOfLines={2} className="text-foreground-secondary">
             {existingButler.subtitle || "跨项目统筹工作、派发独立任务并持续汇总进度"}
           </AppText>
@@ -426,6 +547,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         <AssistantHubPanel
           threads={threads}
           environmentId={activeEnvironmentId}
+          localVisitsByKey={localVisitsByKey}
           appearance={themeAppearance}
           creatingPreset={creatingPreset}
           header={butlerHero}
