@@ -25,12 +25,16 @@ import { awaitDetachedSpawn } from "../process/windowsVerbatimSpawn.ts";
 
 export const FILE_TRANSFER_MAX_FILE_BYTES = 500 * 1024 * 1024;
 export const FILE_TRANSFER_MAX_TEXT_BYTES = 1 * 1024 * 1024;
+export const FILE_TRANSFER_INLINE_TEXT_MAX_BYTES = 4 * 1024;
+export const FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS = 90_000;
+export const FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES = 3;
 export const FILE_TRANSFER_RETENTION_DAYS = 7;
 export const FILE_TRANSFER_RETENTION_MS = FILE_TRANSFER_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const FILE_TRANSFER_WAIT_MIN_MS = 1_000;
 export const FILE_TRANSFER_WAIT_MAX_MS = 25_000;
 
 const FILE_TRANSFER_WAIT_DEFAULT_MS = 20_000;
+const MAX_ACTIVE_DOWNLOAD_TICKETS = 512;
 
 const DEFAULT_CLEANUP_INTERVAL = Duration.hours(1);
 const MAX_FILENAME_LENGTH = 200;
@@ -110,6 +114,8 @@ export interface FileTransferItem {
   readonly sizeBytes: number;
   readonly textContent?: string | undefined;
   readonly textPreview?: string | undefined;
+  readonly textSizeBytes?: number | undefined;
+  readonly hasFullText?: boolean | undefined;
   readonly isImage: boolean;
   readonly sourceClient: FileTransferSourceClient;
   readonly sourceLabel: FileTransferSourceLabel;
@@ -119,6 +125,7 @@ export interface FileTransferItem {
 
 interface StoredFileTransferItem extends FileTransferItem {
   readonly storedFileName?: string | undefined;
+  readonly storedTextFileName?: string | undefined;
   readonly createdAtMs: number;
   readonly expiresAtMs: number;
 }
@@ -130,10 +137,13 @@ interface PersistedIndexPayload {
     readonly kind: FileTransferItemKind;
     readonly name: string;
     readonly storedFileName?: string | undefined;
+    readonly storedTextFileName?: string | undefined;
     readonly mimeType: string;
     readonly sizeBytes: number;
     readonly textContent?: string | undefined;
     readonly textPreview?: string | undefined;
+    readonly textSizeBytes?: number | undefined;
+    readonly hasFullText?: boolean | undefined;
     readonly isImage: boolean;
     readonly sourceClient: FileTransferSourceClient;
     readonly sourceLabel: FileTransferSourceLabel;
@@ -175,6 +185,27 @@ export interface FileTransferDownloadFile {
   readonly sizeBytes: number;
 }
 
+export interface FileTransferTextContentResult {
+  readonly id: string;
+  readonly name: string;
+  readonly textContent: string;
+  readonly textSizeBytes: number;
+}
+
+export type FileTransferDownloadTicketKind = "dropbox" | "host-fs";
+
+export type FileTransferDownloadTicketTarget =
+  | { readonly kind: "dropbox"; readonly itemId: string }
+  | { readonly kind: "host-fs"; readonly path: string };
+
+export interface FileTransferDownloadTicketResult {
+  readonly ticket: string;
+  readonly kind: FileTransferDownloadTicketKind;
+  readonly expiresAt: string;
+  readonly expiresInMs: number;
+  readonly maxUses: number;
+}
+
 export interface FileTransferRevealResult {
   readonly localPath: string;
 }
@@ -193,6 +224,9 @@ export interface FileTransferWaitResult {
 export interface FileTransferRuntimeOptions {
   readonly maxFileBytes?: number | undefined;
   readonly maxTextBytes?: number | undefined;
+  readonly inlineTextMaxBytes?: number | undefined;
+  readonly downloadTicketTtlMs?: number | undefined;
+  readonly downloadTicketMaxUses?: number | undefined;
   readonly retentionMs?: number | undefined;
   readonly cleanupInterval?: Duration.Input | undefined;
   readonly enableBackgroundCleanup?: boolean | undefined;
@@ -484,14 +518,17 @@ export function clampFileTransferWaitTimeoutMs(timeoutMs: number | undefined): n
 
 function toPublicItem(record: StoredFileTransferItem): FileTransferItem {
   if (record.kind === "text") {
+    const textSizeBytes = record.textSizeBytes ?? record.sizeBytes;
     return {
       id: record.id,
       kind: "text",
       name: record.name,
       mimeType: record.mimeType,
-      sizeBytes: record.sizeBytes,
-      textContent: record.textContent ?? "",
+      sizeBytes: textSizeBytes,
+      ...(record.storedTextFileName === undefined ? { textContent: record.textContent ?? "" } : {}),
       textPreview: record.textPreview ?? "",
+      textSizeBytes,
+      hasFullText: true,
       isImage: false,
       sourceClient: record.sourceClient,
       sourceLabel: record.sourceLabel,
@@ -525,10 +562,14 @@ function toPersistedIndex(
             id: record.id,
             kind: "text",
             name: record.name,
+            ...(record.storedTextFileName === undefined
+              ? { textContent: record.textContent ?? "" }
+              : { storedTextFileName: record.storedTextFileName }),
             mimeType: record.mimeType,
-            sizeBytes: record.sizeBytes,
-            textContent: record.textContent ?? "",
+            sizeBytes: record.textSizeBytes ?? record.sizeBytes,
             textPreview: record.textPreview ?? "",
+            textSizeBytes: record.textSizeBytes ?? record.sizeBytes,
+            hasFullText: true,
             isImage: false,
             sourceClient: record.sourceClient,
             sourceLabel: record.sourceLabel,
@@ -630,16 +671,38 @@ async function writeJsonAtomically(filePath: string, payload: unknown): Promise<
   }
 }
 
+async function writeTextFileAtomically(filePath: string, text: string): Promise<void> {
+  const directory = NodePath.dirname(filePath);
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+  await NodeFSP.writeFile(tempPath, text, "utf8");
+  try {
+    await NodeFSP.rename(tempPath, filePath);
+  } catch (error) {
+    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
+    if (isWindowsRenamePermissionError(error)) {
+      await NodeFSP.writeFile(filePath, text, "utf8");
+      return;
+    }
+    throw error;
+  }
+}
+
 async function loadStoredIndex(
   indexPath: string,
   filesDirResolved: string,
   retentionMs: number,
-): Promise<{ readonly version: number; readonly items: StoredFileTransferItem[] }> {
+  inlineTextMaxBytes: number,
+): Promise<{
+  readonly version: number;
+  readonly items: StoredFileTransferItem[];
+  readonly migrated: boolean;
+}> {
   try {
     const raw = await NodeFSP.readFile(indexPath, "utf8");
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { version: 0, items: [] };
+      return { version: 0, items: [], migrated: false };
     }
     const root = parsed as Record<string, unknown>;
     const version =
@@ -649,6 +712,7 @@ async function loadStoredIndex(
     const rawItems = Array.isArray(root.items) ? root.items : [];
     const seenIds = new Set<string>();
     const items: StoredFileTransferItem[] = [];
+    let migrated = false;
 
     for (const candidate of rawItems) {
       if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
@@ -714,6 +778,49 @@ async function loadStoredIndex(
           expiresAtMs,
         });
       } else {
+        const storedTextFileName =
+          typeof record.storedTextFileName === "string" ? record.storedTextFileName : "";
+        if (storedTextFileName.length > 0) {
+          if (resolveContainedFilePath(filesDirResolved, storedTextFileName) === null) {
+            continue;
+          }
+          const textPreview = typeof record.textPreview === "string" ? record.textPreview : "";
+          const rawSize =
+            typeof record.textSizeBytes === "number" &&
+            Number.isFinite(record.textSizeBytes) &&
+            record.textSizeBytes >= 0
+              ? Math.trunc(record.textSizeBytes)
+              : typeof record.sizeBytes === "number" &&
+                  Number.isFinite(record.sizeBytes) &&
+                  record.sizeBytes >= 0
+                ? Math.trunc(record.sizeBytes)
+                : Buffer.byteLength(textPreview, "utf8");
+          const name =
+            typeof record.name === "string" && record.name.trim().length > 0
+              ? buildTextItemName(textPreview, record.name)
+              : buildTextItemName(textPreview, undefined);
+          seenIds.add(id);
+          items.push({
+            id,
+            kind: "text",
+            name,
+            storedTextFileName,
+            mimeType: "text/plain; charset=utf-8",
+            sizeBytes: rawSize,
+            textPreview,
+            textSizeBytes: rawSize,
+            hasFullText: true,
+            isImage: false,
+            sourceClient,
+            sourceLabel,
+            createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
+            expiresAt,
+            createdAtMs,
+            expiresAtMs,
+          });
+          continue;
+        }
+
         const textContent = typeof record.textContent === "string" ? record.textContent : "";
         if (textContent.trim().length === 0) {
           continue;
@@ -723,7 +830,41 @@ async function loadStoredIndex(
             ? buildTextItemName(textContent, record.name)
             : buildTextItemName(textContent, undefined);
         const sizeBytes = Buffer.byteLength(textContent, "utf8");
+        const textPreview = buildTextPreview(textContent);
         seenIds.add(id);
+
+        if (sizeBytes > inlineTextMaxBytes) {
+          const splitName = `${id}.txt`;
+          const splitPath = resolveContainedFilePath(filesDirResolved, splitName);
+          if (splitPath !== null) {
+            try {
+              await writeTextFileAtomically(splitPath, textContent);
+              migrated = true;
+              items.push({
+                id,
+                kind: "text",
+                name,
+                storedTextFileName: splitName,
+                mimeType: "text/plain; charset=utf-8",
+                sizeBytes,
+                textPreview,
+                textSizeBytes: sizeBytes,
+                hasFullText: true,
+                isImage: false,
+                sourceClient,
+                sourceLabel,
+                createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
+                expiresAt,
+                createdAtMs,
+                expiresAtMs,
+              });
+              continue;
+            } catch {
+              // Keep inline when disk migration is unavailable.
+            }
+          }
+        }
+
         items.push({
           id,
           kind: "text",
@@ -731,7 +872,9 @@ async function loadStoredIndex(
           mimeType: "text/plain; charset=utf-8",
           sizeBytes,
           textContent,
-          textPreview: buildTextPreview(textContent),
+          textPreview,
+          textSizeBytes: sizeBytes,
+          hasFullText: true,
           isImage: false,
           sourceClient,
           sourceLabel,
@@ -744,9 +887,9 @@ async function loadStoredIndex(
     }
 
     items.sort((left, right) => right.createdAtMs - left.createdAtMs);
-    return { version, items };
+    return { version, items, migrated };
   } catch {
-    return { version: 0, items: [] };
+    return { version: 0, items: [], migrated: false };
   }
 }
 
@@ -955,6 +1098,21 @@ export class FileTransferService extends Context.Service<
       FileTransferMutationResult,
       FileTransferValidationError | FileTransferTooLargeError | FileTransferStorageError
     >;
+    readonly getTextContent: (
+      id: string,
+    ) => Effect.Effect<
+      FileTransferTextContentResult,
+      FileTransferValidationError | FileTransferNotFoundError | FileTransferStorageError
+    >;
+    readonly issueDownloadTicket: (
+      target: FileTransferDownloadTicketTarget,
+    ) => Effect.Effect<FileTransferDownloadTicketResult>;
+    readonly consumeDownloadTicket: (input: {
+      readonly token: string;
+      readonly kind: FileTransferDownloadTicketKind;
+      readonly target: string;
+      readonly consume: boolean;
+    }) => Effect.Effect<boolean>;
     readonly resolveDownloadFile: (
       id: string,
     ) => Effect.Effect<
@@ -996,18 +1154,31 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     1,
     Math.trunc(options.maxTextBytes ?? FILE_TRANSFER_MAX_TEXT_BYTES),
   );
+  const inlineTextMaxBytes = Math.max(
+    64,
+    Math.trunc(options.inlineTextMaxBytes ?? FILE_TRANSFER_INLINE_TEXT_MAX_BYTES),
+  );
+  const downloadTicketTtlMs = Math.max(
+    1_000,
+    Math.trunc(options.downloadTicketTtlMs ?? FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS),
+  );
+  const downloadTicketMaxUses = Math.max(
+    1,
+    Math.trunc(options.downloadTicketMaxUses ?? FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES),
+  );
   const retentionMs = Math.max(1, Math.trunc(options.retentionMs ?? FILE_TRANSFER_RETENTION_MS));
   const retentionDays = Math.max(1, Math.round(retentionMs / (24 * 60 * 60 * 1000)));
   const cleanupInterval = options.cleanupInterval ?? DEFAULT_CLEANUP_INTERVAL;
   const renameImpl = options.renameImpl ?? NodeFSP.rename;
   const renameRetryDelaysMs = options.renameRetryDelaysMs ?? UPLOAD_RENAME_RETRY_DELAYS_MS;
+  const platform = yield* HostProcess.Platform;
 
   const baseDir = NodePath.resolve(stateDir, "file-transfer");
   const filesDirResolved = NodePath.resolve(baseDir, "files");
   const indexPath = NodePath.join(baseDir, "index.json");
 
   const loaded = yield* Effect.promise(() =>
-    loadStoredIndex(indexPath, filesDirResolved, retentionMs),
+    loadStoredIndex(indexPath, filesDirResolved, retentionMs, inlineTextMaxBytes),
   );
   let currentVersion = loaded.version;
   let currentItems: StoredFileTransferItem[] = loaded.items;
@@ -1015,6 +1186,38 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const stateLock = yield* Semaphore.make(1);
   const activePartFiles = new Set<string>();
   const listeners = new Set<(event: FileTransferChangeEvent) => void>();
+  const downloadTickets = new Map<
+    string,
+    {
+      readonly kind: FileTransferDownloadTicketKind;
+      readonly targetKey: string;
+      readonly expiresAtMs: number;
+      remainingUses: number;
+    }
+  >();
+
+  const hashDownloadTicket = (token: string): string =>
+    NodeCrypto.createHash("sha256").update(token, "utf8").digest("hex");
+
+  const normalizeTicketTargetKey = (kind: FileTransferDownloadTicketKind, target: string): string =>
+    kind === "host-fs" && platform === "win32" ? target.toLowerCase() : target;
+
+  const pruneExpiredDownloadTickets = (nowMs: number) => {
+    for (const [key, entry] of downloadTickets) {
+      if (entry.expiresAtMs <= nowMs || entry.remainingUses <= 0) {
+        downloadTickets.delete(key);
+      }
+    }
+  };
+
+  const revokeDropboxTickets = (itemIds?: ReadonlySet<string>) => {
+    for (const [key, entry] of downloadTickets) {
+      if (entry.kind !== "dropbox") continue;
+      if (itemIds === undefined || itemIds.has(entry.targetKey)) {
+        downloadTickets.delete(key);
+      }
+    }
+  };
 
   const broadcastChange = (event: FileTransferChangeEvent) => {
     for (const listener of listeners) {
@@ -1038,6 +1241,14 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     const resolved = resolveContainedFilePath(filesDirResolved, storedFileName);
     if (resolved === null) return;
     await NodeFSP.rm(resolved, { force: true }).catch(() => undefined);
+  };
+
+  const removeItemBackingFileBestEffort = async (item: StoredFileTransferItem): Promise<void> => {
+    if (item.kind === "file") {
+      await removeStoredFileBestEffort(item.storedFileName);
+      return;
+    }
+    await removeStoredFileBestEffort(item.storedTextFileName);
   };
 
   const sweepOrphanPartFiles = async (): Promise<number> => {
@@ -1082,6 +1293,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     sweepParts: boolean,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
+    pruneExpiredDownloadTickets(nowMs);
     const kept: StoredFileTransferItem[] = [];
     const expired: StoredFileTransferItem[] = [];
     for (const item of currentItems) {
@@ -1095,11 +1307,10 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     if (expired.length > 0) {
       currentItems = kept;
       currentVersion += 1;
+      revokeDropboxTickets(new Set(expired.map((item) => item.id)));
       yield* Effect.promise(async () => {
         for (const item of expired) {
-          if (item.kind === "file") {
-            await removeStoredFileBestEffort(item.storedFileName);
-          }
+          await removeItemBackingFileBestEffort(item);
         }
       });
       yield* persistCurrentIndex("expire.persist").pipe(
@@ -1118,6 +1329,14 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
 
   const runCleanup = (sweepParts: boolean) =>
     stateLock.withPermits(1)(pruneExpiredItemsUnlocked(sweepParts));
+
+  if (loaded.migrated) {
+    yield* persistCurrentIndex("migrate.persist").pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to persist migrated file-transfer index.", { cause }),
+      ),
+    );
+  }
 
   // Sweep expired items and leftover .part files immediately on startup.
   yield* runCleanup(true);
@@ -1328,6 +1547,25 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     const name = buildTextItemName(input.text, input.title);
     const textPreview = buildTextPreview(input.text);
     const { sourceClient, sourceLabel } = normalizeSourceClient(input.sourceClient);
+    const shouldSplitToFile = sizeBytes > inlineTextMaxBytes;
+    const storedTextFileName = shouldSplitToFile ? `${id}.txt` : undefined;
+    const splitTextPath =
+      storedTextFileName !== undefined
+        ? resolveContainedFilePath(filesDirResolved, storedTextFileName)
+        : null;
+
+    if (shouldSplitToFile) {
+      if (splitTextPath === null) {
+        return yield* new FileTransferStorageError({
+          operation: "text.resolveTarget",
+          cause: new Error("Resolved file-transfer text path escaped storage root."),
+        });
+      }
+      yield* Effect.tryPromise({
+        try: () => writeTextFileAtomically(splitTextPath, input.text),
+        catch: (cause) => new FileTransferStorageError({ operation: "text.writeFile", cause }),
+      });
+    }
 
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
@@ -1337,10 +1575,14 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
           id,
           kind: "text",
           name,
+          ...(storedTextFileName !== undefined
+            ? { storedTextFileName }
+            : { textContent: input.text }),
           mimeType: "text/plain; charset=utf-8",
           sizeBytes,
-          textContent: input.text,
           textPreview,
+          textSizeBytes: sizeBytes,
+          hasFullText: true,
           isImage: false,
           sourceClient,
           sourceLabel,
@@ -1357,9 +1599,12 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
 
         yield* persistCurrentIndex("text.persist").pipe(
           Effect.tapError(() =>
-            Effect.sync(() => {
+            Effect.promise(async () => {
               currentItems = previousItems;
               currentVersion = previousVersion;
+              if (splitTextPath !== null) {
+                await NodeFSP.rm(splitTextPath, { force: true }).catch(() => undefined);
+              }
             }),
           ),
         );
@@ -1371,6 +1616,139 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
         };
       }),
     );
+  });
+
+  const getTextContent: FileTransferService["Service"]["getTextContent"] = Effect.fn(
+    "FileTransferService.getTextContent",
+  )(function* (id) {
+    if (!isValidFileTransferId(id)) {
+      return yield* new FileTransferValidationError({
+        message: "条目 ID 格式无效。",
+      });
+    }
+
+    const nowMs = yield* Clock.currentTimeMillis;
+    const found = currentItems.find((entry) => entry.id === id);
+    if (!found) {
+      return yield* new FileTransferNotFoundError({
+        id,
+        message: "未找到对应的文件互传条目。",
+      });
+    }
+    if (found.expiresAtMs <= nowMs) {
+      yield* runCleanup(false);
+      return yield* new FileTransferNotFoundError({
+        id,
+        message: "该文件互传条目已过期并被清理。",
+      });
+    }
+    if (found.kind !== "text") {
+      return yield* new FileTransferValidationError({
+        message: "该条目不是文本内容。",
+      });
+    }
+    if (found.textContent !== undefined) {
+      return {
+        id: found.id,
+        name: found.name,
+        textContent: found.textContent,
+        textSizeBytes: found.textSizeBytes ?? found.sizeBytes,
+      };
+    }
+    if (!found.storedTextFileName) {
+      return yield* new FileTransferNotFoundError({
+        id,
+        message: "文本正文文件不存在或已被移除。",
+      });
+    }
+    const textPath = resolveContainedFilePath(filesDirResolved, found.storedTextFileName);
+    if (textPath === null) {
+      return yield* new FileTransferNotFoundError({
+        id,
+        message: "文本文件路径校验失败。",
+      });
+    }
+    const stat = yield* Effect.promise(() => NodeFSP.lstat(textPath).catch(() => null));
+    if (stat === null || stat.isSymbolicLink() || !stat.isFile()) {
+      return yield* new FileTransferNotFoundError({
+        id,
+        message: "文本正文文件不存在或已被移除。",
+      });
+    }
+    const textContent = yield* Effect.tryPromise({
+      try: () => NodeFSP.readFile(textPath, "utf8"),
+      catch: (cause) => new FileTransferStorageError({ operation: "text.readFile", cause }),
+    });
+    return {
+      id: found.id,
+      name: found.name,
+      textContent,
+      textSizeBytes: Buffer.byteLength(textContent, "utf8"),
+    };
+  });
+
+  const issueDownloadTicket: FileTransferService["Service"]["issueDownloadTicket"] = Effect.fn(
+    "FileTransferService.issueDownloadTicket",
+  )(function* (target) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    pruneExpiredDownloadTickets(nowMs);
+    while (downloadTickets.size >= MAX_ACTIVE_DOWNLOAD_TICKETS) {
+      const oldestKey = downloadTickets.keys().next().value;
+      if (oldestKey === undefined) break;
+      downloadTickets.delete(oldestKey);
+    }
+
+    const token = NodeCrypto.randomBytes(32).toString("base64url");
+    const expiresAtMs = nowMs + downloadTicketTtlMs;
+    const rawTarget = target.kind === "dropbox" ? target.itemId : target.path;
+    downloadTickets.set(hashDownloadTicket(token), {
+      kind: target.kind,
+      targetKey: normalizeTicketTargetKey(target.kind, rawTarget),
+      expiresAtMs,
+      remainingUses: downloadTicketMaxUses,
+    });
+
+    return {
+      ticket: token,
+      kind: target.kind,
+      expiresAt: DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs)),
+      expiresInMs: downloadTicketTtlMs,
+      maxUses: downloadTicketMaxUses,
+    };
+  });
+
+  const consumeDownloadTicket: FileTransferService["Service"]["consumeDownloadTicket"] = Effect.fn(
+    "FileTransferService.consumeDownloadTicket",
+  )(function* (input) {
+    const trimmedToken = input.token.trim();
+    if (trimmedToken.length < 16 || trimmedToken.length > 256) {
+      return false;
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    pruneExpiredDownloadTickets(nowMs);
+    const key = hashDownloadTicket(trimmedToken);
+    const record = downloadTickets.get(key);
+    if (!record) {
+      return false;
+    }
+    if (record.expiresAtMs <= nowMs || record.remainingUses <= 0) {
+      downloadTickets.delete(key);
+      return false;
+    }
+    if (record.kind !== input.kind) {
+      return false;
+    }
+    const expectedTargetKey = normalizeTicketTargetKey(input.kind, input.target);
+    if (record.targetKey !== expectedTargetKey) {
+      return false;
+    }
+    if (input.consume) {
+      record.remainingUses -= 1;
+      if (record.remainingUses <= 0) {
+        downloadTickets.delete(key);
+      }
+    }
+    return true;
   });
 
   const resolveValidatedFileRecord = Effect.fn("FileTransferService.resolveValidatedFileRecord")(
@@ -1471,9 +1849,8 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
           ),
         );
 
-        if (target.kind === "file") {
-          yield* Effect.promise(() => removeStoredFileBestEffort(target.storedFileName));
-        }
+        revokeDropboxTickets(new Set([id]));
+        yield* Effect.promise(() => removeItemBackingFileBestEffort(target));
 
         broadcastChange({ version: currentVersion, reason: "delete", itemId: id });
         return {
@@ -1517,11 +1894,10 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
             ),
           );
 
+          revokeDropboxTickets();
           yield* Effect.promise(async () => {
             for (const item of removed) {
-              if (item.kind === "file") {
-                await removeStoredFileBestEffort(item.storedFileName);
-              }
+              await removeItemBackingFileBestEffort(item);
             }
           });
           broadcastChange({ version: currentVersion, reason: "clear" });
@@ -1600,6 +1976,9 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     listItems,
     uploadFileStream,
     createTextItem,
+    getTextContent,
+    issueDownloadTicket,
+    consumeDownloadTicket,
     resolveDownloadFile,
     deleteItem,
     clearItems,

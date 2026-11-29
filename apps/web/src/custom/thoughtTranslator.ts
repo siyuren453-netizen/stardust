@@ -41,8 +41,75 @@ let cachedApiKey: string | null = null;
 let cachedSecretRaw: string | null | undefined;
 let storageListenerAttached = false;
 
+interface InFlightTranslation {
+  promise: Promise<ThoughtTranslationResult>;
+  readonly controller: AbortController;
+  activeWaiters: number;
+}
+
 const translationCache = new Map<string, string>();
-const inFlightTranslations = new Map<string, Promise<ThoughtTranslationResult>>();
+const inFlightTranslations = new Map<string, InFlightTranslation>();
+
+function createAbortError(): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function waitForInFlightTranslation(
+  cacheKey: string,
+  entry: InFlightTranslation,
+  signal: AbortSignal | undefined,
+): Promise<ThoughtTranslationResult> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  entry.activeWaiters += 1;
+
+  return new Promise<ThoughtTranslationResult>((resolve, reject) => {
+    let settled = false;
+
+    const detachWaiter = (): boolean => {
+      if (settled) return false;
+      settled = true;
+      if (signal) {
+        signal.removeEventListener("abort", handleAbort);
+      }
+      entry.activeWaiters = Math.max(0, entry.activeWaiters - 1);
+      return true;
+    };
+
+    const handleAbort = () => {
+      if (!detachWaiter()) return;
+      if (entry.activeWaiters === 0) {
+        if (inFlightTranslations.get(cacheKey) === entry) {
+          inFlightTranslations.delete(cacheKey);
+        }
+        entry.controller.abort();
+      }
+      reject(createAbortError());
+    };
+
+    if (signal) {
+      signal.addEventListener("abort", handleAbort, { once: true });
+    }
+
+    void entry.promise.then(
+      (result) => {
+        if (!detachWaiter()) return;
+        resolve(result);
+      },
+      (error) => {
+        if (!detachWaiter()) return;
+        reject(error);
+      },
+    );
+  });
+}
 
 function readStorageItem(key: string): string | null {
   if (typeof localStorage === "undefined") return null;
@@ -330,6 +397,9 @@ function storeCachedThoughtTranslation(cacheKey: string, translatedText: string)
 
 function clearThoughtTranslationCache(): void {
   translationCache.clear();
+  for (const entry of inFlightTranslations.values()) {
+    entry.controller.abort();
+  }
   inFlightTranslations.clear();
 }
 
@@ -391,6 +461,10 @@ export async function requestThoughtTranslation(input: {
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<ThoughtTranslationResult> {
+  if (input.signal?.aborted) {
+    throw createAbortError();
+  }
+
   const config = input.config ?? getThoughtTranslatorConfigSnapshot();
   if (config.mode === "off") {
     return {
@@ -424,13 +498,19 @@ export async function requestThoughtTranslation(input: {
       return { ok: true, translatedText: cached, fromCache: true };
     }
     const pending = inFlightTranslations.get(cacheKey);
-    if (pending) {
-      return pending;
+    if (pending && !pending.controller.signal.aborted) {
+      return waitForInFlightTranslation(cacheKey, pending, input.signal);
     }
   }
 
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
+  const controller = new AbortController();
+  const entry: InFlightTranslation = {
+    promise: Promise.resolve({ ok: false, error: "" }),
+    controller,
+    activeWaiters: 0,
+  };
 
   const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
     try {
@@ -442,7 +522,7 @@ export async function requestThoughtTranslation(input: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        signal: controller.signal,
         body: JSON.stringify({
           mode: config.mode,
           text,
@@ -479,14 +559,18 @@ export async function requestThoughtTranslation(input: {
       const message = error instanceof Error ? error.message : vialTranslateText("Network error.");
       return { ok: false, error: message };
     } finally {
-      inFlightTranslations.delete(cacheKey);
+      if (inFlightTranslations.get(cacheKey) === entry) {
+        inFlightTranslations.delete(cacheKey);
+      }
     }
   })();
 
+  entry.promise = requestPromise;
+
   if (!input.forceRetry) {
-    inFlightTranslations.set(cacheKey, requestPromise);
+    inFlightTranslations.set(cacheKey, entry);
   }
-  return requestPromise;
+  return waitForInFlightTranslation(cacheKey, entry, input.signal);
 }
 
 export async function diagnoseThoughtTranslator(input: {

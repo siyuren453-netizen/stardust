@@ -142,6 +142,174 @@ describe("thoughtTranslator config & secret isolation", () => {
     expect(retried).toEqual({ ok: true, translatedText: "译文第 2 版", fromCache: false });
   });
 
+  it("keeps the shared fetch alive when one concurrent caller aborts so remaining callers still resolve", async () => {
+    updateThoughtTranslatorConfig({ mode: "machine" });
+
+    let capturedSignal: AbortSignal | undefined;
+    let resolveFetch!: (response: Response) => void;
+    let notifyFetchStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      notifyFetchStarted = resolve;
+    });
+    const fetchSpy = vi.fn<typeof fetch>((_input, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      notifyFetchStarted();
+      return new Promise<Response>((resolve, reject) => {
+        resolveFetch = resolve;
+        capturedSignal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("The operation was aborted.", "AbortError")),
+          { once: true },
+        );
+      });
+    });
+
+    const controllerA = new AbortController();
+    const controllerB = new AbortController();
+
+    const promiseA = requestThoughtTranslation({
+      text: "Shared thought across split panes",
+      signal: controllerA.signal,
+      fetchImpl: fetchSpy,
+    });
+    const promiseB = requestThoughtTranslation({
+      text: "Shared thought across split panes",
+      signal: controllerB.signal,
+      fetchImpl: fetchSpy,
+    });
+
+    await fetchStarted;
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Caller A aborts; only caller A rejects and the underlying request stays alive for caller B.
+    controllerA.abort();
+    await expect(promiseA).rejects.toMatchObject({ name: "AbortError" });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    resolveFetch(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "machine",
+          translatedText: "分屏共享的思考译文",
+          latencyMs: 18,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const resultB = await promiseB;
+    expect(resultB).toEqual({
+      ok: true,
+      translatedText: "分屏共享的思考译文",
+      fromCache: false,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // The completed translation is also cached for subsequent callers.
+    const cached = await requestThoughtTranslation({
+      text: "Shared thought across split panes",
+      fetchImpl: fetchSpy,
+    });
+    expect(cached).toEqual({
+      ok: true,
+      translatedText: "分屏共享的思考译文",
+      fromCache: true,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts the underlying fetch only when all concurrent waiters abort, and allows a fresh retry afterwards", async () => {
+    updateThoughtTranslatorConfig({ mode: "machine" });
+
+    const observedSignals: Array<AbortSignal | undefined> = [];
+    let notifyFirstFetchStarted!: () => void;
+    const firstFetchStarted = new Promise<void>((resolve) => {
+      notifyFirstFetchStarted = resolve;
+    });
+    const fetchSpy = vi.fn<typeof fetch>((_input, init) => {
+      const signal = init?.signal ?? undefined;
+      observedSignals.push(signal);
+      if (observedSignals.length === 1) {
+        notifyFirstFetchStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("The operation was aborted.", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            mode: "machine",
+            translatedText: "重新发起后的译文",
+            latencyMs: 15,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+
+    const controllerA = new AbortController();
+    const controllerB = new AbortController();
+
+    const promiseA = requestThoughtTranslation({
+      text: "Cancel only when everyone leaves",
+      signal: controllerA.signal,
+      fetchImpl: fetchSpy,
+    });
+    const promiseB = requestThoughtTranslation({
+      text: "Cancel only when everyone leaves",
+      signal: controllerB.signal,
+      fetchImpl: fetchSpy,
+    });
+
+    await firstFetchStarted;
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    controllerA.abort();
+    await expect(promiseA).rejects.toMatchObject({ name: "AbortError" });
+    expect(observedSignals[0]?.aborted).toBe(false);
+
+    controllerB.abort();
+    await expect(promiseB).rejects.toMatchObject({ name: "AbortError" });
+    expect(observedSignals[0]?.aborted).toBe(true);
+
+    // A new caller immediately after cancellation starts a fresh fetch instead of joining the aborted one.
+    const resultC = await requestThoughtTranslation({
+      text: "Cancel only when everyone leaves",
+      fetchImpl: fetchSpy,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(observedSignals[1]?.aborted).toBe(false);
+    expect(resultC).toEqual({
+      ok: true,
+      translatedText: "重新发起后的译文",
+      fromCache: false,
+    });
+  });
+
+  it("rejects immediately with AbortError for an already-aborted signal without fetching", async () => {
+    updateThoughtTranslatorConfig({ mode: "machine" });
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+
+    await expect(
+      requestThoughtTranslation({
+        text: "Should not start network request",
+        signal: alreadyAborted.signal,
+        fetchImpl: fetchSpy,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("sends kind=title payload and parses diagnostic responses cleanly", async () => {
     updateThoughtTranslatorConfig({
       mode: "llm",

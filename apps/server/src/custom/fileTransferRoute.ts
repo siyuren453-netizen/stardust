@@ -1,4 +1,13 @@
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off -- Host-fs download ticket issuance verifies target file accessibility via Node fs APIs.
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ByteSize from "effect/ByteSize";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,15 +20,28 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { authenticateRawRouteWithScope, downloadContentDisposition } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { makeHostFsRoutes } from "./fileTransferHostFs.ts";
+import {
+  HOST_FS_BASE_PATH,
+  makeHostFsRoutes,
+  validateAndResolveHostPath,
+} from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 
 const SSE_HEARTBEAT_INTERVAL = Duration.seconds(25);
 const MAX_TEXT_JSON_BODY_BYTES = 6 * 1024 * 1024;
 const MAX_CLEAR_JSON_BODY_BYTES = 16 * 1024;
+const MAX_TICKET_JSON_BODY_BYTES = 16 * 1024;
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+const DOWNLOAD_TICKET_READ_SESSION: EnvironmentAuth.AuthenticatedSession = {
+  sessionId: AuthSessionId.make("file-transfer-download-ticket"),
+  subject: "file-transfer-download-ticket",
+  method: "browser-session-cookie",
+  scopes: [AuthOrchestrationReadScope],
+};
 
 const SAFE_INLINE_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
   "image/png",
@@ -159,6 +181,17 @@ const forbiddenResponse = () =>
     ),
   );
 
+const invalidDownloadTicketResponse = () =>
+  jsonNoStore(
+    {
+      ok: false,
+      errorCode: "invalid_download_ticket",
+      error: "下载票据无效或已过期，请重新发起下载。",
+      message: "Invalid or expired download ticket.",
+    },
+    401,
+  );
+
 const internalErrorResponse = () =>
   jsonNoStore(
     {
@@ -169,6 +202,75 @@ const internalErrorResponse = () =>
     },
     500,
   );
+
+async function verifyReadableHostFsFileForTicket(resolvedPath: string): Promise<
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly errorCode: string;
+      readonly message: string;
+    }
+> {
+  let stat: NodeFS.Stats;
+  try {
+    stat = await NodeFSP.stat(resolvedPath);
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { readonly code?: unknown }).code ?? "")
+        : "";
+    if (code === "ENOENT") {
+      return {
+        ok: false,
+        status: 404,
+        errorCode: "not_found",
+        message: "目标文件不存在或已被移动。",
+      };
+    }
+    if (code === "EACCES" || code === "EPERM" || code === "EBUSY") {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: "forbidden",
+        message: "没有权限访问目标文件。",
+      };
+    }
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_request",
+      message: "无法读取目标文件信息。",
+    };
+  }
+  if (stat.isDirectory()) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_request",
+      message: "不能直接下载文件夹，请选择具体文件。",
+    };
+  }
+  if (!stat.isFile()) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "invalid_request",
+      message: "目标路径不是可下载的普通文件。",
+    };
+  }
+  try {
+    await NodeFSP.access(resolvedPath, NodeFS.constants.R_OK);
+  } catch {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "forbidden",
+      message: "没有权限读取目标文件。",
+    };
+  }
+  return { ok: true };
+}
 
 // Request middleware already owns the HTTP route span.
 const handleDeleteItem = Effect.fnUntraced(
@@ -221,16 +323,36 @@ const handleDownloadItem = Effect.fnUntraced(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const isHead = request.method === "HEAD";
   return yield* Effect.gen(function* () {
-    yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
     const params = yield* HttpRouter.params;
     const id = params.id ?? "";
     const searchParams = extractSearchParams(request);
+    const ticket = searchParams.get("ticket");
     const wantsInline = searchParams.get("inline") === "1";
 
     const fileTransfer = yield* FileTransferService.FileTransferService;
+    if (ticket !== null) {
+      if (!FileTransferService.isValidFileTransferId(id)) {
+        return yield* new FileTransferService.FileTransferValidationError({
+          message: "条目 ID 格式无效。",
+        });
+      }
+      const validTicket = yield* fileTransfer.consumeDownloadTicket({
+        token: ticket,
+        kind: "dropbox",
+        target: id,
+        consume: !isHead,
+      });
+      if (!validTicket) {
+        return isHead ? emptyNoStore(401) : invalidDownloadTicketResponse();
+      }
+    } else {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+    }
+
     const resolved = yield* fileTransfer.resolveDownloadFile(id);
 
     const canInlinePreview =
+      ticket === null &&
       wantsInline &&
       resolved.item.isImage === true &&
       SAFE_INLINE_IMAGE_MIME_TYPES.has(resolved.item.mimeType);
@@ -530,6 +652,199 @@ export function makeFileTransferRoutes() {
     ),
   );
 
+  const textContentRoute = HttpRouter.add(
+    "GET",
+    "/api/custom/file-transfer/items/:id/text",
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      const params = yield* HttpRouter.params;
+      const id = params.id ?? "";
+      const fileTransfer = yield* FileTransferService.FileTransferService;
+      const content = yield* fileTransfer.getTextContent(id);
+      return jsonNoStore({
+        ok: true,
+        id: content.id,
+        name: content.name,
+        textContent: content.textContent,
+        textSizeBytes: content.textSizeBytes,
+      });
+    }).pipe(
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: unauthorizedResponse,
+        EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferValidationError: (error) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "invalid_request",
+                error: error.message,
+                message: error.message,
+              },
+              400,
+            ),
+          ),
+        FileTransferNotFoundError: (error) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "not_found",
+                error: error.message,
+                message: error.message,
+              },
+              404,
+            ),
+          ),
+      }),
+      Effect.orElseSucceed(internalErrorResponse),
+    ),
+  );
+
+  const downloadTicketRoute = HttpRouter.add(
+    "POST",
+    "/api/custom/file-transfer/download-ticket",
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const declaredLength = parseOptionalNonNegativeInt(request.headers["content-length"]);
+      if (declaredLength !== undefined && declaredLength > MAX_TICKET_JSON_BODY_BYTES) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_request",
+            error: "请求体过大。",
+            message: "Download ticket request body exceeds limit.",
+          },
+          400,
+        );
+      }
+
+      const rawText = yield* request.text.pipe(
+        Effect.provideService(
+          HttpIncomingMessage.MaxBodySize,
+          ByteSize.bytes(MAX_TICKET_JSON_BODY_BYTES),
+        ),
+        Effect.orElseSucceed(() => ""),
+      );
+      const parsed = Option.getOrNull(decodeUnknownJson(rawText.trim()));
+      const body = parseJsonRecord(parsed);
+      if (!body || (body.kind !== "dropbox" && body.kind !== "host-fs")) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_request",
+            error: "下载票据参数无效，kind 必须为 dropbox 或 host-fs。",
+            message: "kind must be 'dropbox' or 'host-fs'.",
+          },
+          400,
+        );
+      }
+
+      const fileTransfer = yield* FileTransferService.FileTransferService;
+
+      if (body.kind === "dropbox") {
+        const itemId = typeof body.itemId === "string" ? body.itemId.trim() : "";
+        if (!itemId) {
+          return jsonNoStore(
+            {
+              ok: false,
+              errorCode: "invalid_request",
+              error: "缺少文件条目 ID。",
+              message: "itemId is required for dropbox download tickets.",
+            },
+            400,
+          );
+        }
+        yield* fileTransfer.resolveDownloadFile(itemId);
+        const issued = yield* fileTransfer.issueDownloadTicket({ kind: "dropbox", itemId });
+        const downloadUrl = `/api/custom/file-transfer/items/${encodeURIComponent(itemId)}/download?ticket=${encodeURIComponent(issued.ticket)}`;
+        return jsonNoStore({
+          ok: true,
+          ticket: issued.ticket,
+          kind: issued.kind,
+          expiresAt: issued.expiresAt,
+          expiresInMs: issued.expiresInMs,
+          downloadUrl,
+        });
+      }
+
+      const rawPath = typeof body.path === "string" ? body.path : "";
+      const platform = yield* HostProcess.Platform;
+      const validated = validateAndResolveHostPath(rawPath, platform);
+      if (!validated.ok) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_request",
+            error: validated.message,
+            message: validated.message,
+          },
+          400,
+        );
+      }
+      const checked = yield* Effect.promise(() =>
+        verifyReadableHostFsFileForTicket(validated.path),
+      );
+      if (!checked.ok) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: checked.errorCode,
+            error: checked.message,
+            message: checked.message,
+          },
+          checked.status,
+        );
+      }
+      const issued = yield* fileTransfer.issueDownloadTicket({
+        kind: "host-fs",
+        path: validated.path,
+      });
+      const params = new URLSearchParams();
+      params.set("path", validated.path);
+      params.set("ticket", issued.ticket);
+      return jsonNoStore({
+        ok: true,
+        ticket: issued.ticket,
+        kind: issued.kind,
+        expiresAt: issued.expiresAt,
+        expiresInMs: issued.expiresInMs,
+        downloadUrl: `${HOST_FS_BASE_PATH}/download?${params.toString()}`,
+      });
+    }).pipe(
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: unauthorizedResponse,
+        EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferValidationError: (error) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "invalid_request",
+                error: error.message,
+                message: error.message,
+              },
+              400,
+            ),
+          ),
+        FileTransferNotFoundError: (error) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "not_found",
+                error: error.message,
+                message: error.message,
+              },
+              404,
+            ),
+          ),
+      }),
+      Effect.orElseSucceed(internalErrorResponse),
+    ),
+  );
+
   // Effect HttpRouter dispatches HEAD requests to the matching GET route automatically.
   const downloadRoute = HttpRouter.add(
     "GET",
@@ -760,10 +1075,99 @@ export function makeFileTransferRoutes() {
     ),
   );
 
+  const layerHostFsRouterWithDownloadTickets = Layer.effect(
+    HttpRouter.HttpRouter,
+    Effect.gen(function* () {
+      const baseRouter = yield* HttpRouter.HttpRouter;
+      const hostFsDownloadPath = `${HOST_FS_BASE_PATH}/download`;
+      const wrappedAdd: HttpRouter.HttpRouter["add"] = (method, path, handler, options) => {
+        if (method !== "GET" || path !== hostFsDownloadPath) {
+          return baseRouter.add(method, path, handler, options);
+        }
+        const wrappedHandler = Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const baseEffect =
+            typeof handler === "function"
+              ? handler(request)
+              : Effect.isEffect(handler)
+                ? handler
+                : Effect.succeed(handler);
+          const searchParams = extractSearchParams(request);
+          const ticket = searchParams.get("ticket");
+          if (ticket === null) {
+            return yield* baseEffect;
+          }
+          const isHead = request.method === "HEAD";
+          if (searchParams.get("inline") === "1") {
+            return isHead
+              ? emptyNoStore(400)
+              : jsonNoStore(
+                  {
+                    ok: false,
+                    errorCode: "invalid_request",
+                    error: "下载票据仅支持附件下载。",
+                    message: "Download tickets only support attachment downloads.",
+                  },
+                  400,
+                );
+          }
+          const platform = yield* HostProcess.Platform;
+          const validated = validateAndResolveHostPath(searchParams.get("path"), platform);
+          if (!validated.ok) {
+            return isHead
+              ? emptyNoStore(400)
+              : jsonNoStore(
+                  {
+                    ok: false,
+                    errorCode: "invalid_request",
+                    error: validated.message,
+                    message: validated.message,
+                  },
+                  400,
+                );
+          }
+          const fileTransferOption = yield* Effect.serviceOption(
+            FileTransferService.FileTransferService,
+          );
+          if (Option.isNone(fileTransferOption)) {
+            return isHead ? emptyNoStore(401) : invalidDownloadTicketResponse();
+          }
+          const validTicket = yield* fileTransferOption.value.consumeDownloadTicket({
+            token: ticket,
+            kind: "host-fs",
+            target: validated.path,
+            consume: !isHead,
+          });
+          if (!validTicket) {
+            return isHead ? emptyNoStore(401) : invalidDownloadTicketResponse();
+          }
+          const baseAuthOption = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
+          if (Option.isNone(baseAuthOption)) {
+            return isHead ? emptyNoStore(401) : invalidDownloadTicketResponse();
+          }
+          const ticketAuth: EnvironmentAuth.EnvironmentAuth["Service"] = {
+            ...baseAuthOption.value,
+            authenticateHttpRequest: () => Effect.succeed(DOWNLOAD_TICKET_READ_SESSION),
+          };
+          return yield* baseEffect.pipe(
+            Effect.provideService(EnvironmentAuth.EnvironmentAuth, ticketAuth),
+          );
+        });
+        return baseRouter.add(method, path, wrappedHandler, options);
+      };
+      return {
+        ...baseRouter,
+        add: wrappedAdd,
+      };
+    }),
+  );
+
   return Layer.mergeAll(
     listRoute,
     uploadRoute,
     textRoute,
+    textContentRoute,
+    downloadTicketRoute,
     downloadRoute,
     deletePostRoute,
     deleteMethodRoute,
@@ -771,7 +1175,7 @@ export function makeFileTransferRoutes() {
     revealRoute,
     eventsRoute,
     waitRoute,
-    makeHostFsRoutes(),
+    makeHostFsRoutes().pipe(Layer.provide(layerHostFsRouterWithDownloadTickets)),
   );
 }
 

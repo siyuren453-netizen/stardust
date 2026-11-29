@@ -22,6 +22,10 @@ const SYSTEM_METRICS_TOP_PROCESS_LIMIT = 8;
 
 const DEFAULT_GPU_TIMEOUT_MS = 2_500;
 const DEFAULT_OS_PROBE_TIMEOUT_MS = 4_500;
+const WINDOWS_TEMP_REDISCOVER_INTERVAL_MS = 60_000;
+const WINDOWS_WORKER_GRACEFUL_EXIT_MS = 500;
+const WINDOWS_WORKER_MAX_BUFFER_CHARS = 2 * 1024 * 1024;
+export const WINDOWS_PROBE_LINE_PREFIX = "__GLIMMER_METRICS__:";
 const DEFAULT_GPU_MISSING_COOLDOWN_MS = 5 * 60_000;
 const DEFAULT_GPU_ERROR_BASE_COOLDOWN_MS = 30_000;
 const MAX_GPU_ERROR_COOLDOWN_MS = 5 * 60_000;
@@ -205,6 +209,36 @@ export interface HostBasicInfoSample {
   readonly serverPpid: number;
 }
 
+export interface WindowsProbeChildProcessLike {
+  readonly stdin: {
+    readonly destroyed?: boolean | undefined;
+    write(chunk: string): boolean;
+    end(): unknown;
+  } | null;
+  readonly stdout: {
+    setEncoding?(encoding: BufferEncoding): unknown;
+    on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+    on(event: "end", listener: () => void): unknown;
+    on(event: "error", listener: (error: Error) => void): unknown;
+    off(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+    off(event: "end", listener: () => void): unknown;
+    off(event: "error", listener: (error: Error) => void): unknown;
+  } | null;
+  readonly killed: boolean;
+  readonly exitCode: number | null;
+  kill(signal?: NodeJS.Signals | number): boolean;
+  once(
+    event: "exit",
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
+  once(event: "error", listener: (error: Error) => void): unknown;
+  off(
+    event: "exit",
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
+  off(event: "error", listener: (error: Error) => void): unknown;
+}
+
 export interface SystemMetricsRuntimeOptions {
   readonly sampleIntervalMs?: number | undefined;
   readonly pollLeaseMs?: number | undefined;
@@ -217,6 +251,9 @@ export interface SystemMetricsRuntimeOptions {
   readonly readHostBasicInfo?: (() => HostBasicInfoSample) | undefined;
   readonly probeOsMetrics?:
     | ((input: { readonly includeMetadata: boolean }) => Promise<OsProbeSampleResult | null>)
+    | undefined;
+  readonly spawnWindowsProbeChild?:
+    | ((encodedScript: string) => WindowsProbeChildProcessLike)
     | undefined;
   readonly probeGpuMetrics?: (() => Promise<GpuProbeResult>) | undefined;
   readonly readDisks?:
@@ -616,145 +653,535 @@ function execFileBounded(
   });
 }
 
-function buildWindowsProbeScript(input: {
+export function parseWindowsWorkerOutputLine(
+  line: string,
+  serverPid: number,
+  serverPpid: number,
+): { readonly seq: number; readonly result: OsProbeSampleResult | null } | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith(WINDOWS_PROBE_LINE_PREFIX)) {
+    return null;
+  }
+  const rest = trimmed.slice(WINDOWS_PROBE_LINE_PREFIX.length);
+  const sepIndex = rest.indexOf(":");
+  if (sepIndex <= 0) {
+    return null;
+  }
+  const seqText = rest.slice(0, sepIndex);
+  if (!/^\d+$/u.test(seqText)) {
+    return null;
+  }
+  const seq = Number.parseInt(seqText, 10);
+  if (!Number.isSafeInteger(seq) || seq <= 0) {
+    return null;
+  }
+  const payload = rest.slice(sepIndex + 1).trim();
+  if (payload.length === 0 || payload === "null") {
+    return { seq, result: null };
+  }
+  return {
+    seq,
+    result: parseWindowsProbeOutput(payload, serverPid, serverPpid),
+  };
+}
+
+export function buildWindowsPersistentProbeScript(input: {
   readonly serverPid: number;
   readonly serverPpid: number;
-  readonly includeMetadata: boolean;
+  readonly tempRediscoverIntervalMs?: number | undefined;
 }): string {
-  const metadataBlock = input.includeMetadata
-    ? `
-$pCores = $null
-try {
-  $sum = (Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue | Measure-Object -Property NumberOfCores -Sum).Sum
-  if ($sum -and [int]$sum -gt 0) { $pCores = [int]$sum }
-} catch {}
-$drives = New-Object System.Collections.Generic.List[object]
-foreach ($dr in [System.IO.DriveInfo]::GetDrives()) {
-  try {
-    if ($dr.IsReady -and ($dr.DriveType -eq 'Fixed' -or $dr.DriveType -eq 'Removable')) {
-      $drives.Add([pscustomobject]@{ d=$dr.Name.TrimEnd('\\'); l=[string]$dr.VolumeLabel })
-    }
-  } catch {}
-}
-$result.pCores = $pCores
-$result.drives = $drives`
-    : "";
+  const rediscoverMs = Math.max(
+    5_000,
+    Math.trunc(input.tempRediscoverIntervalMs ?? WINDOWS_TEMP_REDISCOVER_INTERVAL_MS),
+  );
+  const safeServerPid = Math.trunc(input.serverPid);
+  const safeServerPpid = Math.trunc(input.serverPpid);
 
   return `
 $ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$rx = 0L; $tx = 0L
-foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
-  try {
-    if ($ni.OperationalStatus -eq 'Up' -and $ni.NetworkInterfaceType -ne 'Loopback' -and $ni.NetworkInterfaceType -ne 'Tunnel') {
-      $st = $ni.GetIPStatistics()
-      $rx += [int64]$st.BytesReceived
-      $tx += [int64]$st.BytesSent
-    }
-  } catch {}
-}
-$gMem = 0L; $gCnt = 0
-$rows = New-Object System.Collections.Generic.List[object]
-foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
-  try {
-    $ws = [int64]$p.WorkingSet64
-    $name = [string]$p.ProcessName
-    $id = [int]$p.Id
-    $isG = ($id -eq ${input.serverPid}) -or (${input.serverPpid} -gt 1 -and $id -eq ${input.serverPpid}) -or ($name -match '^(Glimmer|t3|T3[-_\\s]?Code|Stardust|electron)$')
-    if ($isG) { $gMem += $ws; $gCnt++ }
-    $rows.Add([pscustomobject]@{ p=$id; n=$name; m=$ws; g=$isG; ref=$p })
-  } catch {}
-}
-$top = $rows | Sort-Object m -Descending | Select-Object -First 16 | ForEach-Object {
-  $cpu = 0.0
-  try { $cpu = [double]$_.ref.TotalProcessorTime.TotalSeconds } catch {}
-  [pscustomobject]@{ p=$_.p; n=$_.n; m=$_.m; c=[math]::Round($cpu,3); g=$_.g }
-}
-$cTemp = $null; $cTempSrc = $null
+$serverPid = ${safeServerPid}
+$serverPpid = ${safeServerPpid}
+$tempClock = [System.Diagnostics.Stopwatch]::StartNew()
+$tempSource = $null
+$lastTempDiscoveryMs = -${rediscoverMs}L
+$tempRediscoverMs = ${rediscoverMs}L
 $sensorPriority = @('CPU Package', 'Core Max', 'Core Average', 'Tctl', 'Tdie', 'CPU')
-foreach ($ns in @('root\\LibreHardwareMonitor', 'root\\OpenHardwareMonitor')) {
+
+function Read-HwMonitorTemp([string]$ns) {
+  $searcher = $null
+  $results = $null
   try {
     $searcher = New-Object System.Management.ManagementObjectSearcher($ns, "SELECT Name, Identifier, Value FROM Sensor WHERE SensorType = 'Temperature'")
+    $results = $searcher.Get()
     $valid = New-Object System.Collections.Generic.List[object]
-    foreach ($obj in $searcher.Get()) {
-      $val = $obj['Value']
-      if ($null -ne $val) {
-        $v = [double]$val
-        if ($v -ge 15 -and $v -le 125) {
-          $valid.Add([pscustomobject]@{ Name=[string]$obj['Name']; Id=[string]$obj['Identifier']; Val=$v })
+    foreach ($obj in $results) {
+      try {
+        $val = $obj['Value']
+        if ($null -ne $val) {
+          $v = [double]$val
+          if ($v -ge 15 -and $v -le 125) {
+            $valid.Add([pscustomobject]@{ Name=[string]$obj['Name']; Id=[string]$obj['Identifier']; Val=$v })
+          }
         }
+      } finally {
+        try { $obj.Dispose() } catch {}
       }
     }
     if ($valid.Count -gt 0) {
       foreach ($pat in $sensorPriority) {
         $hit = $valid | Where-Object { $_.Name -match [regex]::Escape($pat) } | Select-Object -First 1
-        if ($hit) {
-          $cTemp = [math]::Round($hit.Val, 1)
-          $cTempSrc = 'cpu_sensor'
-          break
-        }
+        if ($hit) { return [math]::Round($hit.Val, 1) }
       }
-      if ($null -eq $cTemp) {
-        $cpuVals = @($valid | Where-Object { $_.Id -match 'cpu' } | ForEach-Object { $_.Val })
-        if ($cpuVals.Count -gt 0) {
-          $cTemp = [math]::Round(($cpuVals | Measure-Object -Maximum).Maximum, 1)
-          $cTempSrc = 'cpu_sensor'
-        }
+      $cpuVals = @($valid | Where-Object { $_.Id -match 'cpu' } | ForEach-Object { $_.Val })
+      if ($cpuVals.Count -gt 0) {
+        return [math]::Round(($cpuVals | Measure-Object -Maximum).Maximum, 1)
       }
-      if ($null -ne $cTemp) { break }
     }
-  } catch {}
+  } catch {} finally {
+    if ($null -ne $results) { try { $results.Dispose() } catch {} }
+    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
+  }
+  return $null
 }
-if ($null -eq $cTemp) {
+
+function Read-AcpiThermalTemp {
+  $searcher = $null
+  $results = $null
   try {
     $searcher = New-Object System.Management.ManagementObjectSearcher('root\\wmi', 'SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature')
+    $results = $searcher.Get()
     $max = $null
-    foreach ($obj in $searcher.Get()) {
-      $raw = $obj['CurrentTemperature']
-      if ($null -ne $raw) {
-        $v = ([double]$raw / 10.0) - 273.15
-        if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+    foreach ($obj in $results) {
+      try {
+        $raw = $obj['CurrentTemperature']
+        if ($null -ne $raw) {
+          $v = ([double]$raw / 10.0) - 273.15
+          if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+        }
+      } finally {
+        try { $obj.Dispose() } catch {}
       }
     }
-    if ($null -ne $max) { $cTemp = [math]::Round($max, 1); $cTempSrc = 'thermal_zone' }
-  } catch {}
+    if ($null -ne $max) { return [math]::Round($max, 1) }
+  } catch {} finally {
+    if ($null -ne $results) { try { $results.Dispose() } catch {} }
+    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
+  }
+  return $null
 }
-if ($null -eq $cTemp) {
+
+function Read-PerfThermalTemp {
+  $searcher = $null
+  $results = $null
   try {
     $searcher = New-Object System.Management.ManagementObjectSearcher('root\\cimv2', 'SELECT HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation')
+    $results = $searcher.Get()
     $max = $null
-    foreach ($obj in $searcher.Get()) {
-      $hpRaw = $obj['HighPrecisionTemperature']
-      $hp = if ($null -ne $hpRaw) { [double]$hpRaw } else { 0.0 }
-      $tRaw = $obj['Temperature']
-      $v = if ($hp -gt 0) { ($hp / 10.0) - 273.15 } elseif ($null -ne $tRaw) { [double]$tRaw - 273.15 } else { 0.0 }
-      if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+    foreach ($obj in $results) {
+      try {
+        $hpRaw = $obj['HighPrecisionTemperature']
+        $hp = if ($null -ne $hpRaw) { [double]$hpRaw } else { 0.0 }
+        $tRaw = $obj['Temperature']
+        $v = if ($hp -gt 0) { ($hp / 10.0) - 273.15 } elseif ($null -ne $tRaw) { [double]$tRaw - 273.15 } else { 0.0 }
+        if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
+      } finally {
+        try { $obj.Dispose() } catch {}
+      }
     }
-    if ($null -ne $max) { $cTemp = [math]::Round($max, 1); $cTempSrc = 'thermal_zone' }
-  } catch {}
+    if ($null -ne $max) { return [math]::Round($max, 1) }
+  } catch {} finally {
+    if ($null -ne $results) { try { $results.Dispose() } catch {} }
+    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
+  }
+  return $null
 }
-$result = [ordered]@{ rx=$rx; tx=$tx; gMem=$gMem; gCnt=$gCnt; procs=@($top); cTemp=$cTemp; cTempSrc=$cTempSrc }${metadataBlock}
-$result | ConvertTo-Json -Compress -Depth 4
+
+function Read-CachedCpuTemp {
+  if ($script:tempSource -eq 'lhm') {
+    $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
+    if ($null -ne $v) { return @($v, 'cpu_sensor') }
+    $script:tempSource = $null
+  } elseif ($script:tempSource -eq 'ohm') {
+    $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
+    if ($null -ne $v) { return @($v, 'cpu_sensor') }
+    $script:tempSource = $null
+  } elseif ($script:tempSource -eq 'acpi' -or $script:tempSource -eq 'perf' -or $script:tempSource -eq 'none') {
+    $elapsed = $script:tempClock.ElapsedMilliseconds
+    if (($elapsed - $script:lastTempDiscoveryMs) -ge $script:tempRediscoverMs) {
+      $script:lastTempDiscoveryMs = $elapsed
+      $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
+      if ($null -ne $v) { $script:tempSource = 'lhm'; return @($v, 'cpu_sensor') }
+      $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
+      if ($null -ne $v) { $script:tempSource = 'ohm'; return @($v, 'cpu_sensor') }
+      if ($script:tempSource -eq 'none') {
+        $v = Read-AcpiThermalTemp
+        if ($null -ne $v) { $script:tempSource = 'acpi'; return @($v, 'thermal_zone') }
+        $v = Read-PerfThermalTemp
+        if ($null -ne $v) { $script:tempSource = 'perf'; return @($v, 'thermal_zone') }
+        return @($null, $null)
+      }
+    }
+    if ($script:tempSource -eq 'none') { return @($null, $null) }
+    if ($script:tempSource -eq 'acpi') {
+      $v = Read-AcpiThermalTemp
+      if ($null -ne $v) { return @($v, 'thermal_zone') }
+      $script:tempSource = $null
+    } elseif ($script:tempSource -eq 'perf') {
+      $v = Read-PerfThermalTemp
+      if ($null -ne $v) { return @($v, 'thermal_zone') }
+      $script:tempSource = $null
+    }
+  }
+
+  $script:lastTempDiscoveryMs = $script:tempClock.ElapsedMilliseconds
+  $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
+  if ($null -ne $v) { $script:tempSource = 'lhm'; return @($v, 'cpu_sensor') }
+  $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
+  if ($null -ne $v) { $script:tempSource = 'ohm'; return @($v, 'cpu_sensor') }
+  $v = Read-AcpiThermalTemp
+  if ($null -ne $v) { $script:tempSource = 'acpi'; return @($v, 'thermal_zone') }
+  $v = Read-PerfThermalTemp
+  if ($null -ne $v) { $script:tempSource = 'perf'; return @($v, 'thermal_zone') }
+  $script:tempSource = 'none'
+  return @($null, $null)
+}
+
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  $trimmed = $line.Trim()
+  if ($trimmed.Length -eq 0) { continue }
+  if ($trimmed -eq 'EXIT') { break }
+  $parts = $trimmed -split '\\s+'
+  if ($parts.Length -lt 2 -or $parts[0] -ne 'SAMPLE') { continue }
+  $seq = $parts[1]
+  $incMeta = ($parts.Length -ge 3 -and $parts[2] -eq '1')
+  try {
+    $rx = 0L; $tx = 0L
+    foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+      try {
+        if ($ni.OperationalStatus -eq 'Up' -and $ni.NetworkInterfaceType -ne 'Loopback' -and $ni.NetworkInterfaceType -ne 'Tunnel') {
+          $st = $ni.GetIPStatistics()
+          $rx += [int64]$st.BytesReceived
+          $tx += [int64]$st.BytesSent
+        }
+      } catch {}
+    }
+    $gMem = 0L; $gCnt = 0
+    $rows = New-Object System.Collections.Generic.List[object]
+    $allProcs = [System.Diagnostics.Process]::GetProcesses()
+    $top = @()
+    try {
+      foreach ($p in $allProcs) {
+        try {
+          $ws = [int64]$p.WorkingSet64
+          $name = [string]$p.ProcessName
+          $id = [int]$p.Id
+          $isG = ($id -eq $serverPid) -or ($serverPpid -gt 1 -and $id -eq $serverPpid) -or ($name -match '^(Glimmer|t3|T3[-_\\s]?Code|Stardust|electron)$')
+          if ($isG) { $gMem += $ws; $gCnt++ }
+          $rows.Add([pscustomobject]@{ p=$id; n=$name; m=$ws; g=$isG; ref=$p })
+        } catch {}
+      }
+      $top = @($rows | Sort-Object m -Descending | Select-Object -First 16 | ForEach-Object {
+        $cpu = 0.0
+        try { $cpu = [double]$_.ref.TotalProcessorTime.TotalSeconds } catch {}
+        [pscustomobject]@{ p=$_.p; n=$_.n; m=$_.m; c=[math]::Round($cpu,3); g=$_.g }
+      })
+    } finally {
+      foreach ($p in $allProcs) {
+        try { $p.Dispose() } catch {}
+      }
+      $rows = $null
+      $allProcs = $null
+    }
+    $tempPair = Read-CachedCpuTemp
+    $result = [ordered]@{ rx=$rx; tx=$tx; gMem=$gMem; gCnt=$gCnt; procs=$top; cTemp=$tempPair[0]; cTempSrc=$tempPair[1] }
+    if ($incMeta) {
+      $pCores = $null
+      $cpuSearcher = $null
+      $cpuResults = $null
+      try {
+        $cpuSearcher = New-Object System.Management.ManagementObjectSearcher('root\\cimv2', 'SELECT NumberOfCores FROM Win32_Processor')
+        $cpuResults = $cpuSearcher.Get()
+        $coreSum = 0
+        foreach ($cpuObj in $cpuResults) {
+          try {
+            $n = $cpuObj['NumberOfCores']
+            if ($null -ne $n) { $coreSum += [int]$n }
+          } finally {
+            try { $cpuObj.Dispose() } catch {}
+          }
+        }
+        if ($coreSum -gt 0) { $pCores = $coreSum }
+      } catch {} finally {
+        if ($null -ne $cpuResults) { try { $cpuResults.Dispose() } catch {} }
+        if ($null -ne $cpuSearcher) { try { $cpuSearcher.Dispose() } catch {} }
+      }
+      $drives = New-Object System.Collections.Generic.List[object]
+      foreach ($dr in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+          if ($dr.IsReady -and ($dr.DriveType -eq 'Fixed' -or $dr.DriveType -eq 'Removable')) {
+            $drives.Add([pscustomobject]@{ d=$dr.Name.TrimEnd('\\'); l=[string]$dr.VolumeLabel })
+          }
+        } catch {}
+      }
+      $result['pCores'] = $pCores
+      $result['drives'] = $drives
+    }
+    $json = $result | ConvertTo-Json -Compress -Depth 4
+    [Console]::Out.WriteLine("${WINDOWS_PROBE_LINE_PREFIX}\${seq}:\${json}")
+    [Console]::Out.Flush()
+  } catch {
+    [Console]::Out.WriteLine("${WINDOWS_PROBE_LINE_PREFIX}\${seq}:null")
+    [Console]::Out.Flush()
+  }
+}
 `.trim();
 }
 
-async function probeWindowsOsMetrics(
-  serverPid: number,
-  serverPpid: number,
-  includeMetadata: boolean,
-  timeoutMs: number,
-): Promise<OsProbeSampleResult | null> {
-  const script = buildWindowsProbeScript({ serverPid, serverPpid, includeMetadata });
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const exec = await execFileBounded(
+function defaultSpawnWindowsProbeChild(encodedScript: string): WindowsProbeChildProcessLike {
+  return NodeChildProcess.spawn(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
-    timeoutMs,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-InputFormat",
+      "None",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-EncodedCommand",
+      encodedScript,
+    ],
+    {
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    },
   );
-  if (!exec.ok) {
-    return null;
-  }
-  return parseWindowsProbeOutput(exec.stdout, serverPid, serverPpid);
+}
+
+interface PendingWindowsProbeRequest {
+  readonly seq: number;
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly resolve: (result: OsProbeSampleResult | null) => void;
+}
+
+interface WindowsProbeWorker {
+  readonly probe: (input: {
+    readonly serverPid: number;
+    readonly serverPpid: number;
+    readonly includeMetadata: boolean;
+  }) => Promise<OsProbeSampleResult | null>;
+  readonly dispose: () => void;
+  readonly isRunning: () => boolean;
+}
+
+export function createWindowsProbeWorker(options: {
+  readonly timeoutMs: number;
+  readonly gracefulExitMs?: number | undefined;
+  readonly spawnChild?: ((encodedScript: string) => WindowsProbeChildProcessLike) | undefined;
+}): WindowsProbeWorker {
+  const timeoutMs = Math.max(50, Math.trunc(options.timeoutMs));
+  const gracefulExitMs = Math.max(
+    10,
+    Math.trunc(options.gracefulExitMs ?? WINDOWS_WORKER_GRACEFUL_EXIT_MS),
+  );
+  const spawnChild = options.spawnChild ?? defaultSpawnWindowsProbeChild;
+
+  let activeChild: WindowsProbeChildProcessLike | null = null;
+  let activeServerPid = 0;
+  let activeServerPpid = 0;
+  let stdoutBuffer = "";
+  let nextSeq = 0;
+  let inFlight: PendingWindowsProbeRequest | null = null;
+  let detachListeners: (() => void) | null = null;
+
+  const settleInFlight = (result: OsProbeSampleResult | null) => {
+    const pending = inFlight;
+    if (pending === null) return;
+    inFlight = null;
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+  };
+
+  const tearDownChild = (mode: "graceful" | "force") => {
+    const child = activeChild;
+    const detach = detachListeners;
+    activeChild = null;
+    detachListeners = null;
+    stdoutBuffer = "";
+    detach?.();
+    settleInFlight(null);
+
+    if (child === null || child.killed || child.exitCode !== null) {
+      return;
+    }
+
+    if (mode === "force") {
+      try {
+        child.kill();
+      } catch {
+        // Ignore already-exited child errors.
+      }
+      return;
+    }
+
+    let exited = false;
+    const onExit = () => {
+      exited = true;
+      clearTimeout(killTimer);
+    };
+    child.once("exit", onExit);
+    // @effect-diagnostics-next-line globalTimers:off -- Bounded fallback kill timer guarantees no orphan PowerShell worker survives graceful EXIT timeout.
+    const killTimer = setTimeout(() => {
+      child.off("exit", onExit);
+      if (exited || child.killed || child.exitCode !== null) {
+        return;
+      }
+      try {
+        child.kill();
+      } catch {
+        // Ignore already-exited child errors.
+      }
+    }, gracefulExitMs);
+    killTimer.unref?.();
+
+    try {
+      if (child.stdin && !child.stdin.destroyed) {
+        child.stdin.write("EXIT\n");
+        child.stdin.end();
+      } else {
+        child.kill();
+      }
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        // Ignore already-exited child errors.
+      }
+    }
+  };
+
+  const ensureChildStarted = (
+    serverPid: number,
+    serverPpid: number,
+  ): WindowsProbeChildProcessLike | null => {
+    if (
+      activeChild !== null &&
+      !activeChild.killed &&
+      activeChild.exitCode === null &&
+      activeServerPid === serverPid &&
+      activeServerPpid === serverPpid
+    ) {
+      return activeChild;
+    }
+
+    if (activeChild !== null) {
+      tearDownChild("graceful");
+    }
+
+    const script = buildWindowsPersistentProbeScript({ serverPid, serverPpid });
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    let child: WindowsProbeChildProcessLike;
+    try {
+      child = spawnChild(encoded);
+    } catch {
+      return null;
+    }
+
+    if (!child.stdin || !child.stdout) {
+      try {
+        child.kill();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      return null;
+    }
+
+    activeChild = child;
+    activeServerPid = serverPid;
+    activeServerPpid = serverPpid;
+    stdoutBuffer = "";
+
+    const handleStdoutChunk = (chunk: string | Buffer) => {
+      if (activeChild !== child) return;
+      stdoutBuffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (stdoutBuffer.length > WINDOWS_WORKER_MAX_BUFFER_CHARS) {
+        tearDownChild("force");
+        return;
+      }
+      for (;;) {
+        const newlineIndex = stdoutBuffer.indexOf("\n");
+        if (newlineIndex === -1) break;
+        const line = stdoutBuffer.slice(0, newlineIndex);
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        const parsed = parseWindowsWorkerOutputLine(line, activeServerPid, activeServerPpid);
+        if (parsed !== null && inFlight !== null && parsed.seq === inFlight.seq) {
+          settleInFlight(parsed.result);
+        }
+      }
+    };
+
+    const handleTermination = () => {
+      if (activeChild !== child) return;
+      tearDownChild("force");
+    };
+
+    child.stdout.setEncoding?.("utf8");
+    child.stdout.on("data", handleStdoutChunk);
+    child.stdout.on("end", handleTermination);
+    child.stdout.on("error", handleTermination);
+    child.once("exit", handleTermination);
+    child.once("error", handleTermination);
+
+    detachListeners = () => {
+      child.stdout?.off("data", handleStdoutChunk);
+      child.stdout?.off("end", handleTermination);
+      child.stdout?.off("error", handleTermination);
+      child.off("exit", handleTermination);
+      child.off("error", handleTermination);
+    };
+
+    return child;
+  };
+
+  return {
+    probe: ({ serverPid, serverPpid, includeMetadata }) => {
+      if (inFlight !== null) {
+        return Promise.resolve(null);
+      }
+      const child = ensureChildStarted(serverPid, serverPpid);
+      if (child === null || child.stdin === null) {
+        return Promise.resolve(null);
+      }
+
+      nextSeq += 1;
+      const seq = nextSeq;
+      const commandLine = `SAMPLE ${seq} ${includeMetadata ? 1 : 0}\n`;
+
+      return new Promise<OsProbeSampleResult | null>((resolve) => {
+        // @effect-diagnostics-next-line globalTimers:off -- Per-sample timeout resets a hung PowerShell worker so sampling degrades cleanly and self-heals on the next tick.
+        const timer = setTimeout(() => {
+          if (inFlight?.seq !== seq) return;
+          tearDownChild("force");
+        }, timeoutMs);
+        timer.unref?.();
+
+        inFlight = { seq, timer, resolve };
+        try {
+          child.stdin!.write(commandLine);
+        } catch {
+          tearDownChild("force");
+        }
+      });
+    },
+    dispose: () => {
+      tearDownChild("graceful");
+    },
+    isRunning: () => activeChild !== null && !activeChild.killed && activeChild.exitCode === null,
+  };
 }
 
 async function detectPosixPhysicalCores(
@@ -1064,6 +1491,10 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
 
   const sampleLock = yield* Semaphore.make(1);
   const subscribers = new Set<(payload: SystemMetricsPayload) => void>();
+  const windowsProbeWorker = createWindowsProbeWorker({
+    timeoutMs: osProbeTimeoutMs,
+    spawnChild: options.spawnWindowsProbeChild,
+  });
 
   let samplingActive = false;
   let activeFiber: Fiber.Fiber<void, never> | null = null;
@@ -1108,6 +1539,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     samplerGeneration += 1;
     const fiber = activeFiber;
     activeFiber = null;
+    windowsProbeWorker.dispose();
     if (fiber !== null) {
       yield* Fiber.interrupt(fiber);
     }
@@ -1123,12 +1555,11 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       return options.probeOsMetrics({ includeMetadata });
     }
     if (basicInfo.platform === "win32") {
-      return probeWindowsOsMetrics(
-        basicInfo.serverPid,
-        basicInfo.serverPpid,
+      return windowsProbeWorker.probe({
+        serverPid: basicInfo.serverPid,
+        serverPpid: basicInfo.serverPpid,
         includeMetadata,
-        osProbeTimeoutMs,
-      );
+      });
     }
     return probePosixOsMetrics(
       basicInfo.platform,
@@ -1374,6 +1805,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
           if (!isPollLeaseActiveAt(beforeSleepNow)) {
             pollLeaseExpiresAtMs = null;
           }
+          windowsProbeWorker.dispose();
         }
         return;
       }
@@ -1400,6 +1832,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
             if (!isPollLeaseActiveAt(afterSleepNow)) {
               pollLeaseExpiresAtMs = null;
             }
+            windowsProbeWorker.dispose();
           }
           return;
         }

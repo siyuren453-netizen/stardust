@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
   DEFAULT_MAX_FILE_BYTES,
   buildFileTransferDownloadUrl,
+  buildFileTransferTextUrl,
   buildFileTransferUploadUrl,
   buildFileTransferUrl,
   buildHostFsDownloadUrl,
@@ -11,16 +12,22 @@ import {
   buildHostFsRootsUrl,
   buildHostFsUploadUrl,
   detectFileTransferSourceClient,
+  downloadFileTransferItem,
+  downloadHostFsFile,
   extractClipboardTransferPayload,
+  fetchFileTransferItemText,
   formatFileTransferBytes,
   formatFileTransferRemainingExpiry,
   formatFileTransferSourceLabel,
   formatFileTransferTime,
   formatHostFsModifiedTime,
+  listFileTransferItems,
   parseSseFrames,
   uploadFileTransferFile,
   uploadHostFsFile,
 } from "./fileTransferClient";
+
+import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
 const FIXED_NOW_MS = Date.parse("2026-11-29T12:00:00.000Z");
 
@@ -186,8 +193,16 @@ describe("fileTransferClient pure logic", () => {
       expect(buildFileTransferDownloadUrl("item/1", { inline: true })).toBe(
         "/api/custom/file-transfer/items/item%2F1/download?inline=1",
       );
-      expect(buildFileTransferDownloadUrl("item-2", { httpBaseUrl: "http://127.0.0.1:3773" })).toBe(
-        "http://127.0.0.1:3773/api/custom/file-transfer/items/item-2/download",
+      expect(
+        buildFileTransferDownloadUrl("item-2", {
+          ticket: "tok_abc123",
+          httpBaseUrl: "http://127.0.0.1:3773",
+        }),
+      ).toBe(
+        "http://127.0.0.1:3773/api/custom/file-transfer/items/item-2/download?ticket=tok_abc123",
+      );
+      expect(buildFileTransferTextUrl("item-2", { httpBaseUrl: "http://127.0.0.1:3773" })).toBe(
+        "http://127.0.0.1:3773/api/custom/file-transfer/items/item-2/text",
       );
     });
   });
@@ -282,12 +297,14 @@ describe("fileTransferClient pure logic", () => {
 
       const downloadUrl = buildHostFsDownloadUrl("C:\\Users\\HP\\Downloads\\微光.ipa", {
         inline: true,
+        ticket: "host_tok_1",
         httpBaseUrl: "https://desktop.example.test",
       });
       const parsedDownload = new URL(downloadUrl);
       expect(parsedDownload.pathname).toBe("/api/custom/file-transfer/host-fs/download");
       expect(parsedDownload.searchParams.get("path")).toBe("C:\\Users\\HP\\Downloads\\微光.ipa");
       expect(parsedDownload.searchParams.get("inline")).toBe("1");
+      expect(parsedDownload.searchParams.get("ticket")).toBe("host_tok_1");
 
       const uploadUrl = buildHostFsUploadUrl({
         dir: "D:\\文档",
@@ -318,6 +335,295 @@ describe("fileTransferClient pure logic", () => {
         expect(result.status).toBe(413);
         expect(result.error).toContain("big.ipa");
       }
+    });
+  });
+
+  describe("ticketed streaming downloads & on-demand full text loading", () => {
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const originalFetch = globalThis.fetch;
+
+    afterEach(() => {
+      __resetDesktopPrimaryAuthForTests();
+      vi.restoreAllMocks();
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: originalDocument,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "fetch", {
+        value: originalFetch,
+        configurable: true,
+        writable: true,
+      });
+    });
+
+    function installMockDomAndDesktopBridge(options?: { readonly showSaveFilePicker?: unknown }) {
+      const clickedAnchors: Array<{ readonly href: string; readonly download: string }> = [];
+      const mockDocument = {
+        createElement: () => {
+          const anchor = {
+            href: "",
+            download: "",
+            rel: "",
+            style: { display: "" },
+            click: () => {
+              clickedAnchors.push({ href: anchor.href, download: anchor.download });
+            },
+            remove: () => {},
+          };
+          return anchor;
+        },
+        body: {
+          appendChild: () => {},
+        },
+      };
+      const mockWindow = {
+        location: { href: "http://127.0.0.1:3773/" },
+        desktopBridge: {
+          getClientPlatform: () => "win32",
+          getLocalEnvironmentBearerToken: async () => "desktop-bearer-token",
+        },
+        ...(options?.showSaveFilePicker !== undefined
+          ? { showSaveFilePicker: options.showSaveFilePicker }
+          : {}),
+      };
+      Object.defineProperty(globalThis, "document", {
+        value: mockDocument,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "window", {
+        value: mockWindow,
+        configurable: true,
+        writable: true,
+      });
+      return { clickedAnchors };
+    }
+
+    it("downloads >50MB desktop dropbox files via short-lived ticket without Blob buffering or 50MB refusal", async () => {
+      const { clickedAnchors } = installMockDomAndDesktopBridge();
+      const fetchCalls: Array<{
+        readonly url: string;
+        readonly method: string;
+        readonly body?: string;
+      }> = [];
+
+      Object.defineProperty(globalThis, "fetch", {
+        value: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          fetchCalls.push({
+            url,
+            method: init?.method ?? "GET",
+            ...(typeof init?.body === "string" ? { body: init.body } : {}),
+          });
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              ticket: "dropbox-ticket-xyz",
+              downloadUrl:
+                "/api/custom/file-transfer/items/11111111-2222-4333-8444-555555555555/download?ticket=dropbox-ticket-xyz",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }),
+        configurable: true,
+        writable: true,
+      });
+
+      const result = await downloadFileTransferItem({
+        id: "11111111-2222-4333-8444-555555555555",
+        kind: "file",
+        name: "huge-installer.exe",
+        mimeType: "application/octet-stream",
+        sizeBytes: 320 * 1024 * 1024,
+        isImage: false,
+        sourceClient: "windows-desktop",
+        sourceLabel: "Windows 桌面",
+        createdAt: "2026-11-29T12:00:00.000Z",
+        expiresAt: "2026-12-06T12:00:00.000Z",
+      });
+
+      expect(result).toEqual({ ok: true });
+      expect(fetchCalls).toHaveLength(1);
+      expect(fetchCalls[0]?.url).toBe("/api/custom/file-transfer/download-ticket");
+      expect(fetchCalls[0]?.method).toBe("POST");
+      expect(JSON.parse(fetchCalls[0]?.body ?? "{}")).toEqual({
+        kind: "dropbox",
+        itemId: "11111111-2222-4333-8444-555555555555",
+      });
+      expect(clickedAnchors).toEqual([
+        {
+          href: "/api/custom/file-transfer/items/11111111-2222-4333-8444-555555555555/download?ticket=dropbox-ticket-xyz",
+          download: "huge-installer.exe",
+        },
+      ]);
+    });
+
+    it("downloads host-fs files via ticketed native stream when showSaveFilePicker is unavailable, and streams to disk when picker is available", async () => {
+      const { clickedAnchors } = installMockDomAndDesktopBridge();
+
+      Object.defineProperty(globalThis, "fetch", {
+        value: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          expect(url).toBe("/api/custom/file-transfer/download-ticket");
+          expect(init?.method).toBe("POST");
+          expect(JSON.parse(String(init?.body ?? "{}"))).toEqual({
+            kind: "host-fs",
+            path: "D:\\Videos\\demo.mp4",
+          });
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              ticket: "host-ticket-999",
+              downloadUrl:
+                "/api/custom/file-transfer/host-fs/download?path=D%3A%5CVideos%5Cdemo.mp4&ticket=host-ticket-999",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }),
+        configurable: true,
+        writable: true,
+      });
+
+      const nativeHandle = downloadHostFsFile({
+        path: "D:\\Videos\\demo.mp4",
+        name: "demo.mp4",
+        size: 800 * 1024 * 1024,
+      });
+      expect(await nativeHandle.promise).toEqual({ ok: true });
+      expect(clickedAnchors).toEqual([
+        {
+          href: "/api/custom/file-transfer/host-fs/download?path=D%3A%5CVideos%5Cdemo.mp4&ticket=host-ticket-999",
+          download: "demo.mp4",
+        },
+      ]);
+
+      // When showSaveFilePicker is available for >=256MB files, stream directly to writable with progress.
+      const writtenChunks: Uint8Array[] = [];
+      let closed = false;
+      installMockDomAndDesktopBridge({
+        showSaveFilePicker: async () => ({
+          createWritable: async () => ({
+            write: async (chunk: Uint8Array) => {
+              writtenChunks.push(chunk);
+            },
+            close: async () => {
+              closed = true;
+            },
+            abort: async () => {},
+          }),
+        }),
+      });
+      Object.defineProperty(globalThis, "fetch", {
+        value: vi.fn(async () => {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+              controller.enqueue(new Uint8Array([5, 6]));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-length": "6" },
+          });
+        }),
+        configurable: true,
+        writable: true,
+      });
+
+      const progressUpdates: number[] = [];
+      const pickerHandle = downloadHostFsFile(
+        {
+          path: "D:\\Videos\\large.iso",
+          name: "large.iso",
+          size: 300 * 1024 * 1024,
+        },
+        {
+          onProgress: (p) => {
+            progressUpdates.push(p.loaded);
+          },
+        },
+      );
+      expect(await pickerHandle.promise).toEqual({ ok: true });
+      expect(closed).toBe(true);
+      expect(writtenChunks.map((c) => c.byteLength)).toEqual([4, 2]);
+      expect(progressUpdates).toEqual([4, 6]);
+    });
+
+    it("parses split long text metadata in listFileTransferItems and fetches full text via fetchFileTransferItemText", async () => {
+      installMockDomAndDesktopBridge();
+      Object.defineProperty(globalThis, "fetch", {
+        value: vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url.endsWith("/items")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                version: 5,
+                retentionDays: 7,
+                maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+                items: [
+                  {
+                    id: "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee",
+                    kind: "text",
+                    name: "长日志",
+                    mimeType: "text/plain; charset=utf-8",
+                    sizeBytes: 12_345,
+                    textPreview: "前 240 字预览…",
+                    textSizeBytes: 12_345,
+                    hasFullText: true,
+                    isImage: false,
+                    sourceClient: "ios",
+                    sourceLabel: "iPhone",
+                    createdAt: "2026-11-29T12:00:00.000Z",
+                    expiresAt: "2026-12-06T12:00:00.000Z",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              id: "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee",
+              name: "长日志",
+              textContent: "完整长正文内容",
+              textSizeBytes: 21,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }),
+        configurable: true,
+        writable: true,
+      });
+
+      const listResult = await listFileTransferItems();
+      expect(listResult.ok).toBe(true);
+      if (listResult.ok) {
+        const item = listResult.data.items[0]!;
+        expect(item.textContent).toBeUndefined();
+        expect(item.textPreview).toBe("前 240 字预览…");
+        expect(item.textSizeBytes).toBe(12_345);
+        expect(item.hasFullText).toBe(true);
+      }
+
+      const fullTextResult = await fetchFileTransferItemText(
+        "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee",
+      );
+      expect(fullTextResult).toEqual({
+        ok: true,
+        id: "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee",
+        textContent: "完整长正文内容",
+        textSizeBytes: 21,
+      });
     });
   });
 });

@@ -64,6 +64,9 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  canResumeThread,
+  deriveResumableRunId,
+  deriveThreadStructureRuntime,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   presentPendingBackgroundWork,
@@ -79,7 +82,6 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
-  DEFAULT_MODEL_FALLBACK_CHAINS,
   MessageId,
   isProviderNativeSubagentThread,
   type ModelSelection,
@@ -235,6 +237,12 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
+import {
+  buildMobileFailureRetryTurnInput,
+  findMobileRetrySourceUserMessage,
+  formatMobileFallbackModelLabel,
+  resolveMobileFallbackModelCandidate,
+} from "../../custom/FailureDiagnosticCard";
 import { HeavyLoadQueueBanner } from "../../custom/HeavyLoadQueueBanner";
 import {
   appendQuickPromptToDraft,
@@ -1555,72 +1563,40 @@ function ThreadDetailBody(
       : `${selectedThreadKey}:${props.selectedThread.latestRun?.runId ?? ""}:${activeMobileFailure.errorMessage}`;
   const showFailureDiagnosticCard =
     activeMobileFailure !== null && activeMobileFailureKey !== dismissedFailureKey;
-  const fallbackModelCandidate = (() => {
-    const current = props.selectedThread.modelSelection;
-    const providers = props.serverConfig?.providers ?? [];
-    const currentProvider = providers.find(
-      (provider) => provider.instanceId === current.instanceId,
+  const mobileProjection = quietThreadStructure?.projection ?? null;
+  const mobileRuntime =
+    props.selectedThread.runtime ??
+    (mobileProjection ? deriveThreadStructureRuntime(mobileProjection) : null);
+  const mobileResumableRunId = mobileProjection
+    ? deriveResumableRunId(mobileProjection, mobileRuntime)
+    : null;
+  const canResumeMobileRun =
+    mobileProjection !== null &&
+    mobileResumableRunId !== null &&
+    canResumeThread(mobileProjection, mobileResumableRunId, false);
+  const resolvedFallbackModel = resolveMobileFallbackModelCandidate({
+    currentModelSelection: props.selectedThread.modelSelection,
+    providers: props.serverConfig?.providers,
+    modelFallbackChains: props.serverConfig?.settings?.modelFallbackChains,
+    providerFallbackChains: props.serverConfig?.settings?.providerFallbackChains,
+    failure: activeMobileFailure,
+  });
+  const fallbackModelCandidate =
+    resolvedFallbackModel === null
+      ? null
+      : {
+          ...resolvedFallbackModel,
+          label:
+            formatMobileFallbackModelLabel(
+              resolvedFallbackModel,
+              props.selectedThread.modelSelection.instanceId,
+            ) ?? resolvedFallbackModel.label,
+        };
+  const retrySourceUserMessage = (() => {
+    const userMessages = selectedThreadFeed.flatMap((entry) =>
+      entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
     );
-    if (!currentProvider) return null;
-    const buildSelection = (
-      targetModel: (typeof currentProvider.models)[number],
-    ): ModelSelection => {
-      const descriptors = targetModel.capabilities?.optionDescriptors;
-      if (!current.options || current.options.length === 0) {
-        return { instanceId: current.instanceId, model: targetModel.slug };
-      }
-      if (!descriptors) {
-        return {
-          instanceId: current.instanceId,
-          model: targetModel.slug,
-          options: [...current.options],
-        };
-      }
-      const byId = new Map(descriptors.map((descriptor) => [descriptor.id, descriptor]));
-      const compatible = current.options.filter((option) => {
-        const descriptor = byId.get(option.id);
-        if (!descriptor) return false;
-        if (descriptor.type === "boolean") return typeof option.value === "boolean";
-        return (
-          typeof option.value === "string" &&
-          descriptor.options.some((choice) => choice.id === option.value)
-        );
-      });
-      return compatible.length > 0
-        ? { instanceId: current.instanceId, model: targetModel.slug, options: compatible }
-        : { instanceId: current.instanceId, model: targetModel.slug };
-    };
-    const configured = props.serverConfig?.settings?.modelFallbackChains;
-    const chain =
-      configured && Object.hasOwn(configured, current.model)
-        ? (configured[current.model] ?? [])
-        : (DEFAULT_MODEL_FALLBACK_CHAINS[current.model] ?? []);
-    for (const slug of chain) {
-      if (slug === current.model) continue;
-      const found = currentProvider.models.find((model) => model.slug === slug);
-      if (found) {
-        return {
-          selection: buildSelection(found),
-          label: found.name.trim() || found.slug,
-        };
-      }
-    }
-    const alternative = currentProvider.models.find((model) => model.slug !== current.model);
-    if (!alternative) return null;
-    return {
-      selection: buildSelection(alternative),
-      label: alternative.name.trim() || alternative.slug,
-    };
-  })();
-  const lastFailedTurnPrompt = (() => {
-    for (let i = selectedThreadFeed.length - 1; i >= 0; i--) {
-      const entry = selectedThreadFeed[i];
-      if (entry?.type === "message" && entry.message.role === "user") {
-        const trimmed = entry.message.text.trim();
-        if (trimmed.length > 0) return trimmed;
-      }
-    }
-    return null;
+    return findMobileRetrySourceUserMessage(userMessages, mobileProjection?.runs);
   })();
   const handleSwitchBackFallbackModel = (fromSelection: ModelSelection) => {
     if (!props.canOperateThread) return;
@@ -1646,20 +1622,17 @@ function ThreadDetailBody(
     );
     const result = await startThreadTurn({
       environmentId: props.environmentId,
-      input: {
-        creationSource: "mobile",
+      input: buildMobileFailureRetryTurnInput({
         threadId: props.selectedThread.id,
+        messageId: MessageId.make(uuidv4()),
         modelSelection: fallbackModelCandidate.selection,
-        message: {
-          messageId: MessageId.make(uuidv4()),
-          role: "user",
-          text: lastFailedTurnPrompt ?? gt("Retry the previous step."),
-          attachments: [],
-        },
         runtimeMode: props.selectedThread.runtimeMode,
         interactionMode: props.selectedThread.interactionMode,
-        dispatchMode: "start",
-      },
+        resumableRunId: mobileResumableRunId,
+        canResume: canResumeMobileRun,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
     });
     setDiagnosticBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -1685,20 +1658,17 @@ function ThreadDetailBody(
     }
     const result = await startThreadTurn({
       environmentId: props.environmentId,
-      input: {
-        creationSource: "mobile",
+      input: buildMobileFailureRetryTurnInput({
         threadId: props.selectedThread.id,
+        messageId: MessageId.make(uuidv4()),
         modelSelection: props.selectedThread.modelSelection,
-        message: {
-          messageId: MessageId.make(uuidv4()),
-          role: "user",
-          text: lastFailedTurnPrompt ?? gt("Retry the previous step."),
-          attachments: [],
-        },
         runtimeMode: props.selectedThread.runtimeMode,
         interactionMode: props.selectedThread.interactionMode,
-        dispatchMode: "start",
-      },
+        resumableRunId: mobileResumableRunId,
+        canResume: canResumeMobileRun,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
     });
     setDiagnosticBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

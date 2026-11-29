@@ -52,8 +52,7 @@ import {
   buildFileTransferImageSourceAsync,
   clearMobileFileTransferItems,
   deleteMobileFileTransferItem,
-  downloadMobileFileTransferItem,
-  downloadMobileHostFsFile,
+  fetchMobileFileTransferItemText,
   fetchMobileHostFsRoots,
   formatFileTransferExpiry,
   formatFileTransferSize,
@@ -62,10 +61,9 @@ import {
   formatHostFsModifiedTime,
   listMobileFileTransferItems,
   listMobileHostFsDirectory,
+  needsFileTransferFullText,
   resolveMobileSourceClient,
   sendMobileFileTransferText,
-  uploadMobileFileTransferItem,
-  uploadMobileHostFsFile,
   waitForMobileFileTransferChange,
   type FileTransferItem,
   type FileTransferSourceClient,
@@ -73,8 +71,18 @@ import {
   type HostFsEntry,
   type HostFsRoot,
   type HostFsSort,
-  type MobileFileTransferProgress,
 } from "./fileTransfer";
+import {
+  cancelActiveFileTransfer,
+  clearFileTransferNotice,
+  startDropboxDownload,
+  startDropboxUploadBatch,
+  startHostFsDownload,
+  startHostFsUploadBatch,
+  subscribeFileTransferCompletion,
+  useFileTransferManagerSnapshot,
+  type FileTransferUploadEntry,
+} from "./fileTransferManager";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
@@ -99,19 +107,17 @@ export interface FileTransferScreenProps {
   readonly onBack?: (() => void) | undefined;
 }
 
-interface ActiveTransferState {
-  readonly mode: "upload" | "download";
-  readonly itemId?: string | undefined;
-  readonly hostPath?: string | undefined;
-  readonly fileName: string;
-  readonly batchIndex?: number | undefined;
-  readonly batchTotal?: number | undefined;
-  readonly progress: MobileFileTransferProgress;
-}
-
 interface StatusBanner {
   readonly tone: "default" | "danger";
   readonly message: string;
+}
+
+interface TextPreviewPayload {
+  readonly id: string;
+  readonly name: string;
+  readonly content: string;
+  readonly sizeBytes: number;
+  readonly sourceLabel: string;
 }
 
 interface SyncPayloadState {
@@ -241,19 +247,12 @@ function inferImagePickerFileName(uri: string, fallbackExt: string, index: numbe
   return `media-${Date.now()}-${index + 1}.${fallbackExt}`;
 }
 
-interface PickedUploadEntry {
-  readonly uri: string;
-  readonly name: string;
-  readonly mimeType?: string | undefined;
-  readonly sizeBytes?: number | null | undefined;
-}
-
 async function pickTransferDocumentsAsync(): Promise<{
-  readonly assets: ReadonlyArray<PickedUploadEntry>;
+  readonly assets: ReadonlyArray<FileTransferUploadEntry>;
   readonly error: string | null;
 }> {
   const endHandoff = beginForegroundHandoff();
-  let assets: ReadonlyArray<PickedUploadEntry> = [];
+  let assets: ReadonlyArray<FileTransferUploadEntry> = [];
   let error: string | null = null;
   try {
     const { getDocumentAsync } = await import("expo-document-picker");
@@ -277,11 +276,11 @@ async function pickTransferDocumentsAsync(): Promise<{
 }
 
 async function takeTransferPhotoAsync(): Promise<{
-  readonly assets: ReadonlyArray<PickedUploadEntry>;
+  readonly assets: ReadonlyArray<FileTransferUploadEntry>;
   readonly error: string | null;
 }> {
   const endHandoff = beginForegroundHandoff();
-  let assets: ReadonlyArray<PickedUploadEntry> = [];
+  let assets: ReadonlyArray<FileTransferUploadEntry> = [];
   let error: string | null = null;
   try {
     const imagePicker = await import("expo-image-picker");
@@ -327,11 +326,11 @@ async function takeTransferPhotoAsync(): Promise<{
 }
 
 async function pickTransferMediaAsync(): Promise<{
-  readonly assets: ReadonlyArray<PickedUploadEntry>;
+  readonly assets: ReadonlyArray<FileTransferUploadEntry>;
   readonly error: string | null;
 }> {
   const endHandoff = beginForegroundHandoff();
-  let assets: ReadonlyArray<PickedUploadEntry> = [];
+  let assets: ReadonlyArray<FileTransferUploadEntry> = [];
   let error: string | null = null;
   try {
     const { launchImageLibraryAsync } = await import("expo-image-picker");
@@ -547,6 +546,7 @@ function TransferItemCard(props: {
   readonly connection: CustomServerConnection | null;
   readonly connectionKey: string | null;
   readonly copied: boolean;
+  readonly loadingText: boolean;
   readonly downloading: boolean;
   readonly deleting: boolean;
   readonly transferBusy: boolean;
@@ -554,6 +554,7 @@ function TransferItemCard(props: {
   readonly isRainyWindow: boolean;
   readonly surface: SurfacePalette;
   readonly onCopyText: (item: FileTransferItem) => void;
+  readonly onPreviewText: (item: FileTransferItem) => void;
   readonly onDownloadFile: (item: FileTransferItem) => void;
   readonly onDelete: (item: FileTransferItem) => void;
 }) {
@@ -565,6 +566,9 @@ function TransferItemCard(props: {
   const sourceLabel = formatFileTransferSourceLabel(item);
   const sizeText = formatFileTransferSize(item.sizeBytes);
   const previewBody = isText ? (item.textContent ?? item.textPreview ?? item.name) : "";
+  const canPreviewText =
+    isText &&
+    (needsFileTransferFullText(item) || previewBody.length > 120 || previewBody.includes("\n"));
 
   return (
     <View
@@ -661,31 +665,62 @@ function TransferItemCard(props: {
 
       <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
         {isText ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={props.copied ? "已复制文字" : "一键复制文字"}
-            onPress={() => props.onCopyText(item)}
-            hitSlop={4}
-            className={cn(
-              "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-75",
-              props.copied ? "bg-subtle-strong" : "bg-primary",
-            )}
-          >
-            <SymbolView
-              name={props.copied ? "checkmark" : "doc.on.doc"}
-              size={13}
-              tintColorClassName={props.copied ? "accent-primary" : "accent-primary-foreground"}
-            />
-            <AppText
-              textRole="micro"
+          <>
+            {canPreviewText ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`预览全文 ${item.name}`}
+                disabled={props.loadingText}
+                onPress={() => props.onPreviewText(item)}
+                hitSlop={4}
+                className={cn(
+                  "flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70",
+                  props.loadingText && "opacity-60",
+                )}
+                style={{ borderWidth: StyleSheet.hairlineWidth }}
+              >
+                {props.loadingText ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                ) : (
+                  <SymbolView name="doc.text" size={13} tintColorClassName="accent-primary" />
+                )}
+                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                  全文
+                </AppText>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={props.copied ? "已复制文字" : "一键复制文字"}
+              disabled={props.loadingText}
+              onPress={() => props.onCopyText(item)}
+              hitSlop={4}
               className={cn(
-                "font-t3-semibold",
-                props.copied ? "text-primary-text" : "text-primary-foreground",
+                "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-75",
+                props.copied ? "bg-subtle-strong" : "bg-primary",
+                props.loadingText && "opacity-75",
               )}
             >
-              {props.copied ? "已复制" : "一键复制"}
-            </AppText>
-          </Pressable>
+              {props.loadingText ? (
+                <AppActivityIndicator size="small" colorClassName="accent-primary-foreground" />
+              ) : (
+                <SymbolView
+                  name={props.copied ? "checkmark" : "doc.on.doc"}
+                  size={13}
+                  tintColorClassName={props.copied ? "accent-primary" : "accent-primary-foreground"}
+                />
+              )}
+              <AppText
+                textRole="micro"
+                className={cn(
+                  "font-t3-semibold",
+                  props.copied ? "text-primary-text" : "text-primary-foreground",
+                )}
+              >
+                {props.loadingText ? "读取中…" : props.copied ? "已复制" : "一键复制"}
+              </AppText>
+            </Pressable>
+          </>
         ) : (
           <Pressable
             accessibilityRole="button"
@@ -1080,12 +1115,120 @@ function DownloadedImagePreviewModal(props: {
   );
 }
 
+function TextContentPreviewModal(props: {
+  readonly item: TextPreviewPayload | null;
+  readonly copied: boolean;
+  readonly onClose: () => void;
+  readonly onCopy: (item: TextPreviewPayload) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const item = props.item;
+
+  return (
+    <Modal
+      visible={item !== null}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={props.onClose}
+    >
+      <View
+        className="flex-1 bg-screen"
+        style={{
+          paddingTop: Math.max(insets.top, 16),
+          paddingBottom: Math.max(insets.bottom, 16),
+        }}
+      >
+        <View
+          className="flex-row items-center justify-between gap-3 border-b border-border-subtle px-4 py-3"
+          style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
+        >
+          <View className="min-w-0 flex-1 gap-0.5">
+            <AppText textRole="body" numberOfLines={1} className="font-t3-semibold text-foreground">
+              {item?.name ?? ""}
+            </AppText>
+            {item ? (
+              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                {formatFileTransferSize(item.sizeBytes)} · {item.sourceLabel}
+              </AppText>
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭文字预览"
+            onPress={props.onClose}
+            hitSlop={10}
+            className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70"
+          >
+            <SymbolView name="xmark" size={16} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        </View>
+
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
+          showsVerticalScrollIndicator
+        >
+          {item ? (
+            <AppText selectable textRole="body" className="leading-6 text-foreground">
+              {item.content}
+            </AppText>
+          ) : null}
+        </ScrollView>
+
+        {item ? (
+          <View
+            className="flex-row items-center justify-end gap-2.5 border-t border-border-subtle px-4 pt-3"
+            style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭预览"
+              onPress={props.onClose}
+              className="rounded-full bg-subtle px-4 py-2 active:opacity-75"
+            >
+              <AppText textRole="footnote" className="font-t3-medium text-foreground">
+                关闭
+              </AppText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={props.copied ? "已复制全文" : "复制全文"}
+              onPress={() => props.onCopy(item)}
+              className={cn(
+                "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-80",
+                props.copied ? "bg-subtle-strong" : "bg-primary",
+              )}
+            >
+              <SymbolView
+                name={props.copied ? "checkmark" : "doc.on.doc"}
+                size={14}
+                tintColorClassName={props.copied ? "accent-primary" : "accent-primary-foreground"}
+              />
+              <AppText
+                textRole="footnote"
+                className={cn(
+                  "font-t3-semibold",
+                  props.copied ? "text-primary-text" : "text-primary-foreground",
+                )}
+              >
+                {props.copied ? "已复制" : "复制全文"}
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    </Modal>
+  );
+}
+
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const isRainyWindow = props.isRainyWindow === true;
   const surface = resolveSurfacePalette(isRainyWindow, props.appearance);
   const sourceClient = resolveMobileSourceClient(Platform.OS);
+  const transferManager = useFileTransferManagerSnapshot();
+  const activeTransfer = transferManager.activeTask;
 
   const connection = props.connection;
   const connectionKey = connection
@@ -1102,10 +1245,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const [manualRefreshing, setManualRefreshing] = useState(false);
   const [textDraft, setTextDraft] = useState("");
   const [sendingText, setSendingText] = useState(false);
-  const [activeTransfer, setActiveTransfer] = useState<ActiveTransferState | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [loadingTextId, setLoadingTextId] = useState<string | null>(null);
+  const [previewTextItem, setPreviewTextItem] = useState<TextPreviewPayload | null>(null);
   const [feedback, setFeedback] = useState<StatusBanner | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -1120,8 +1264,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const [clearingDownloads, setClearingDownloads] = useState(false);
   const [previewImage, setPreviewImage] = useState<DownloadedMobileFile | null>(null);
 
-  const activeTransferControllerRef = useRef<AbortController | null>(null);
   const hostListControllerRef = useRef<AbortController | null>(null);
+  const textFetchControllerRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestVersionRef = useRef(0);
   const manualRefreshRef = useRef<(() => Promise<void>) | null>(null);
@@ -1129,6 +1273,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostQueryRef = useRef("");
   const downloadsSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const isFocusedRef = useRef(false);
+  const connectionRef = useRef<CustomServerConnection | null>(null);
+  const connectionKeyRef = useRef<string | null>(null);
+  const retentionDaysRef = useRef(7);
+  const maxFileBytesRef = useRef(MOBILE_FILE_TRANSFER_MAX_BYTES);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks AppState so /wait long-polling pauses in background and immediately syncs on foreground resume
   useEffect(() => {
@@ -1140,20 +1290,21 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears active transfer/list controllers and copy-indicator timer on unmount
-  useEffect(
-    () => () => {
-      activeTransferControllerRef.current?.abort();
-      activeTransferControllerRef.current = null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears screen-local directory/text controllers and copy-indicator timer on unmount while keeping managed transfers alive
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       hostListControllerRef.current?.abort();
       hostListControllerRef.current = null;
+      textFetchControllerRef.current?.abort();
+      textFetchControllerRef.current = null;
       if (copiedTimerRef.current !== null) {
         clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads host PC roots and initial directory when connected
   useEffect(() => {
@@ -1448,6 +1599,152 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const initialLoading = connection !== null && currentSync === null;
   const isConnected = connection !== null;
   const transferBusy = activeTransfer !== null;
+  const displayFeedback: StatusBanner | null =
+    feedback ??
+    (transferManager.lastNotice
+      ? {
+          tone: transferManager.lastNotice.tone,
+          message: transferManager.lastNotice.message,
+        }
+      : null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors latest focus and connection metadata into refs for module-level transfer completion subscribers
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+    connectionRef.current = connection;
+    connectionKeyRef.current = connectionKey;
+    retentionDaysRef.current = retentionDays;
+    maxFileBytesRef.current = maxFileBytes;
+  }, [connection, connectionKey, isFocused, maxFileBytes, retentionDays]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to module-level transfer completions so lists refresh and focused downloads open cleanly
+  useEffect(() => {
+    return subscribeFileTransferCompletion((event) => {
+      if (!mountedRef.current) return;
+      setFeedback(null);
+
+      const activeConnectionKey = connectionKeyRef.current;
+      if (event.addedDropboxItems.length > 0 && activeConnectionKey) {
+        let maxVersion = latestVersionRef.current;
+        for (const record of event.addedDropboxItems) {
+          maxVersion = Math.max(maxVersion, record.version);
+        }
+        latestVersionRef.current = maxVersion;
+        setNowMs(Date.now());
+        setSyncState((prev) => {
+          const baseItems = prev?.connectionKey === activeConnectionKey ? prev.items : [];
+          const addedIds = new Set(event.addedDropboxItems.map((record) => record.item.id));
+          const addedList = [...event.addedDropboxItems].reverse().map((record) => record.item);
+          return {
+            connectionKey: activeConnectionKey,
+            version: Math.max(prev?.version ?? 0, maxVersion),
+            retentionDays: prev?.retentionDays ?? retentionDaysRef.current,
+            maxFileBytes: prev?.maxFileBytes ?? maxFileBytesRef.current,
+            items: [...addedList, ...baseItems.filter((existing) => !addedIds.has(existing.id))],
+            loaded: true,
+            error: null,
+          };
+        });
+      } else if (event.refreshDropbox) {
+        void manualRefreshRef.current?.();
+      }
+
+      if (
+        event.refreshHostDir &&
+        hostPathRef.current === event.refreshHostDir &&
+        connectionRef.current &&
+        activeConnectionKey
+      ) {
+        const activeConnection = connectionRef.current;
+        const targetDir = event.refreshHostDir;
+        hostListControllerRef.current?.abort();
+        const controller = new AbortController();
+        hostListControllerRef.current = controller;
+        setHostState((prev) =>
+          prev && prev.connectionKey === activeConnectionKey
+            ? { ...prev, currentPath: targetDir, listLoading: true, listError: null }
+            : prev,
+        );
+        void listMobileHostFsDirectory({
+          connection: activeConnection,
+          path: targetDir,
+          q: hostQueryRef.current,
+          sort: hostSortRef.current,
+          signal: controller.signal,
+        }).then((listRes) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          setNowMs(Date.now());
+          if (listRes.ok) {
+            hostPathRef.current = listRes.path;
+            setHostState((prev) =>
+              prev && prev.connectionKey === activeConnectionKey
+                ? {
+                    ...prev,
+                    currentPath: listRes.path,
+                    parentPath: listRes.parentPath,
+                    breadcrumbs: listRes.breadcrumbs,
+                    entries: listRes.entries,
+                    totalCount: listRes.totalCount,
+                    skippedCount: listRes.skippedCount,
+                    listLoading: false,
+                    listError: null,
+                  }
+                : prev,
+            );
+          } else {
+            setHostState((prev) =>
+              prev && prev.connectionKey === activeConnectionKey
+                ? { ...prev, listLoading: false, listError: listRes.error }
+                : prev,
+            );
+          }
+        });
+      }
+
+      if (event.refreshDownloads) {
+        const seq = downloadsSeqRef.current + 1;
+        downloadsSeqRef.current = seq;
+        setDownloadsLoading(true);
+        void listDownloadedMobileFiles().then((snapshot) => {
+          if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
+          setNowMs(Date.now());
+          setDownloadedFiles(snapshot.files);
+          setDownloadedTotalBytes(snapshot.totalBytes);
+          setDownloadsLoaded(true);
+          setDownloadsLoading(false);
+        });
+      }
+
+      if (event.downloadedFile) {
+        if (isFocusedRef.current) {
+          void openOrShareTransferLocalFileAsync(event.downloadedFile).then((shareError) => {
+            if (!mountedRef.current) return;
+            if (shareError) {
+              clearFileTransferNotice();
+              setFeedback({
+                tone: "danger",
+                message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
+              });
+              return;
+            }
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          });
+        }
+        return;
+      }
+
+      if (event.status === "completed" && isFocusedRef.current) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
+    });
+  }, []);
+
+  const showFeedback = (next: StatusBanner | null) => {
+    if (next !== null) {
+      clearFileTransferNotice();
+    }
+    setFeedback(next);
+  };
 
   const loadHostDirectoryNow = async (
     targetPath: string,
@@ -1609,7 +1906,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         error: null,
       });
     } else {
-      setFeedback({ tone: "danger", message: result.error });
+      showFeedback({ tone: "danger", message: result.error });
     }
     setManualRefreshing(false);
   };
@@ -1633,103 +1930,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     });
   };
 
-  const uploadBatchToHostDir = async (entries: ReadonlyArray<PickedUploadEntry>) => {
+  const uploadBatchToHostDir = (entries: ReadonlyArray<FileTransferUploadEntry>) => {
     const targetDir = hostPathRef.current;
     if (!connection || !targetDir || entries.length === 0 || transferBusy) return;
     setFeedback(null);
-
-    let successCount = 0;
-    let lastSavedName = "";
-    let lastRenamedFrom: string | undefined;
-    let cancelledByUser = false;
-    let lastError: string | null = null;
-
-    for (let index = 0; index < entries.length; index += 1) {
-      const entry = entries[index];
-      if (!entry) continue;
-      const controller = new AbortController();
-      activeTransferControllerRef.current = controller;
-      setActiveTransfer({
-        mode: "upload",
-        fileName: entry.name,
-        batchIndex: entries.length > 1 ? index + 1 : undefined,
-        batchTotal: entries.length > 1 ? entries.length : undefined,
-        progress: {
-          bytesTransferred: 0,
-          totalBytes: entry.sizeBytes ?? 0,
-          fraction: 0,
-        },
-      });
-
-      const result = await uploadMobileHostFsFile({
-        connection,
-        dir: targetDir,
-        fileUri: entry.uri,
-        name: entry.name,
-        sizeBytes: entry.sizeBytes,
-        maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
-        signal: controller.signal,
-        onProgress: (progress) => {
-          setActiveTransfer((current) =>
-            current && current.mode === "upload" ? { ...current, progress } : current,
-          );
-        },
-      });
-
-      if (activeTransferControllerRef.current === controller) {
-        activeTransferControllerRef.current = null;
-      }
-
-      if (result.ok) {
-        successCount += 1;
-        lastSavedName = result.entry.name;
-        lastRenamedFrom = result.renamedFrom;
-      } else if (result.aborted) {
-        cancelledByUser = true;
-        break;
-      } else {
-        lastError = result.error;
-      }
-    }
-
-    setActiveTransfer(null);
-
-    if (successCount > 0 && hostPathRef.current === targetDir) {
-      void loadHostDirectoryNow(targetDir, hostQueryRef.current, hostSortRef.current);
-    }
-
-    if (cancelledByUser) {
-      setFeedback({
-        tone: "default",
-        message:
-          successCount > 0 ? `已上传 ${successCount} 个文件，其余已取消。` : "已取消文件上传。",
-      });
-      return;
-    }
-
-    if (lastError !== null) {
-      setFeedback({
-        tone: "danger",
-        message:
-          successCount > 0
-            ? `已成功上传 ${successCount} 个文件，部分失败：${lastError}`
-            : lastError,
-      });
-      return;
-    }
-
-    if (successCount > 0) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setFeedback({
-        tone: "default",
-        message:
-          successCount === 1
-            ? lastRenamedFrom
-              ? `已保存为「${lastSavedName}」（避免覆盖同名文件）。`
-              : `已上传「${lastSavedName}」到当前目录。`
-            : `已上传 ${successCount} 个文件到当前目录。`,
-      });
-    }
+    startHostFsUploadBatch({
+      connection,
+      targetDir,
+      entries,
+      maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
+    });
   };
 
   const handleHostUploadDocuments = async () => {
@@ -1738,11 +1948,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferDocumentsAsync();
     if (error) {
-      setFeedback({ tone: "danger", message: error });
+      showFeedback({ tone: "danger", message: error });
       return;
     }
     if (assets.length > 0) {
-      await uploadBatchToHostDir(assets);
+      uploadBatchToHostDir(assets);
     }
   };
 
@@ -1752,170 +1962,34 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferMediaAsync();
     if (error) {
-      setFeedback({ tone: "danger", message: error });
+      showFeedback({ tone: "danger", message: error });
       return;
     }
     if (assets.length > 0) {
-      await uploadBatchToHostDir(assets);
+      uploadBatchToHostDir(assets);
     }
   };
 
-  const handleDownloadHostFileAndShare = async (entry: HostFsEntry) => {
+  const handleDownloadHostFileAndShare = (entry: HostFsEntry) => {
     if (!connection || transferBusy || entry.kind !== "file") return;
     void Haptics.selectionAsync();
     setFeedback(null);
-
-    const controller = new AbortController();
-    activeTransferControllerRef.current = controller;
-    setActiveTransfer({
-      mode: "download",
-      hostPath: entry.path,
-      fileName: entry.name,
-      progress: {
-        bytesTransferred: 0,
-        totalBytes: entry.size,
-        fraction: 0,
-      },
-    });
-
-    const resolvedMimeType = inferDownloadedFileMimeType(entry.name);
-    const result = await downloadMobileHostFsFile({
+    startHostFsDownload({
       connection,
-      filePath: entry.path,
-      fileName: entry.name,
-      mimeType: resolvedMimeType,
-      signal: controller.signal,
-      onProgress: (progress) => {
-        setActiveTransfer((current) =>
-          current && current.mode === "download" && current.hostPath === entry.path
-            ? { ...current, progress }
-            : current,
-        );
-      },
-    });
-
-    if (activeTransferControllerRef.current === controller) {
-      activeTransferControllerRef.current = null;
-    }
-    setActiveTransfer(null);
-
-    if (!result.ok) {
-      setFeedback({
-        tone: result.aborted ? "default" : "danger",
-        message: result.error,
-      });
-      return;
-    }
-
-    void refreshDownloadedFilesNow();
-
-    const shareError = await openOrShareTransferLocalFileAsync({
-      localUri: result.localUri,
-      fileName: result.fileName,
-      mimeType: resolvedMimeType,
-      dialogTitle: entry.name,
-    });
-    if (shareError) {
-      setFeedback({
-        tone: "danger",
-        message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
-      });
-      return;
-    }
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setFeedback({
-      tone: "default",
-      message: `已保存「${entry.name}」到「已下载」列表，随时可重新打开或删除。`,
+      entry,
+      mimeType: inferDownloadedFileMimeType(entry.name),
     });
   };
 
-  const uploadBatch = async (entries: ReadonlyArray<PickedUploadEntry>) => {
+  const uploadBatch = (entries: ReadonlyArray<FileTransferUploadEntry>) => {
     if (!connection || entries.length === 0 || transferBusy) return;
     setFeedback(null);
-    let successCount = 0;
-    let cancelledByUser = false;
-    let lastError: string | null = null;
-
-    for (let index = 0; index < entries.length; index++) {
-      const entry = entries[index];
-      if (!entry) continue;
-      const controller = new AbortController();
-      activeTransferControllerRef.current = controller;
-      setActiveTransfer({
-        mode: "upload",
-        fileName: entry.name,
-        batchIndex: entries.length > 1 ? index + 1 : undefined,
-        batchTotal: entries.length > 1 ? entries.length : undefined,
-        progress: {
-          bytesTransferred: 0,
-          totalBytes: entry.sizeBytes ?? 0,
-          fraction: 0,
-        },
-      });
-
-      const result = await uploadMobileFileTransferItem({
-        connection,
-        fileUri: entry.uri,
-        name: entry.name,
-        mimeType: entry.mimeType,
-        sizeBytes: entry.sizeBytes,
-        maxFileBytes,
-        sourceClient,
-        signal: controller.signal,
-        onProgress: (progress) => {
-          setActiveTransfer((current) =>
-            current && current.mode === "upload" ? { ...current, progress } : current,
-          );
-        },
-      });
-
-      if (activeTransferControllerRef.current === controller) {
-        activeTransferControllerRef.current = null;
-      }
-
-      if (result.ok) {
-        successCount += 1;
-        applyAddedItem(result.item, result.version);
-      } else if (result.aborted) {
-        cancelledByUser = true;
-        break;
-      } else {
-        lastError = result.error;
-      }
-    }
-
-    setActiveTransfer(null);
-
-    if (cancelledByUser) {
-      setFeedback({
-        tone: "default",
-        message:
-          successCount > 0 ? `已上传 ${successCount} 个文件，其余已取消。` : "已取消文件上传。",
-      });
-      return;
-    }
-
-    if (lastError !== null) {
-      setFeedback({
-        tone: "danger",
-        message:
-          successCount > 0
-            ? `已成功上传 ${successCount} 个文件，部分失败：${lastError}`
-            : lastError,
-      });
-      return;
-    }
-
-    if (successCount > 0) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setFeedback({
-        tone: "default",
-        message:
-          successCount === 1
-            ? `已发送「${entries[0]?.name ?? "文件"}」。`
-            : `已发送 ${successCount} 个文件。`,
-      });
-    }
+    startDropboxUploadBatch({
+      connection,
+      entries,
+      maxFileBytes,
+      sourceClient,
+    });
   };
 
   const handlePickDocuments = async () => {
@@ -1924,11 +1998,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferDocumentsAsync();
     if (error) {
-      setFeedback({ tone: "danger", message: error });
+      showFeedback({ tone: "danger", message: error });
       return;
     }
     if (assets.length > 0) {
-      await uploadBatch(assets);
+      uploadBatch(assets);
     }
   };
 
@@ -1938,11 +2012,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void Haptics.selectionAsync();
     const { assets, error } = await pickTransferMediaAsync();
     if (error) {
-      setFeedback({ tone: "danger", message: error });
+      showFeedback({ tone: "danger", message: error });
       return;
     }
     if (assets.length > 0) {
-      await uploadBatch(assets);
+      uploadBatch(assets);
     }
   };
 
@@ -1952,11 +2026,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void Haptics.selectionAsync();
     const { assets, error } = await takeTransferPhotoAsync();
     if (error) {
-      setFeedback({ tone: "danger", message: error });
+      showFeedback({ tone: "danger", message: error });
       return;
     }
     if (assets.length > 0) {
-      await uploadBatch(assets);
+      uploadBatch(assets);
     }
   };
 
@@ -1964,11 +2038,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     if (!isConnected || sendingText) return;
     const clipboard = await readClipboardTextSafely();
     if (!clipboard.ok) {
-      setFeedback({ tone: "danger", message: "读取剪贴板失败，请手动粘贴。" });
+      showFeedback({ tone: "danger", message: "读取剪贴板失败，请手动粘贴。" });
       return;
     }
     if (clipboard.text.trim().length === 0) {
-      setFeedback({ tone: "default", message: "剪贴板里还没有文字内容。" });
+      showFeedback({ tone: "default", message: "剪贴板里还没有文字内容。" });
       return;
     }
     setTextDraft((prev) => (prev.length > 0 ? `${prev}\n${clipboard.text}` : clipboard.text));
@@ -1992,102 +2066,119 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setSendingText(false);
 
     if (!result.ok) {
-      setFeedback({ tone: "danger", message: result.error });
+      showFeedback({ tone: "danger", message: result.error });
       return;
     }
     setTextDraft("");
     applyAddedItem(result.item, result.version);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
+    showFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
   };
 
-  const handleCopyText = async (item: FileTransferItem) => {
-    const content = item.textContent ?? item.textPreview ?? item.name;
-    const ok = await writeClipboardTextSafely(content);
-    if (!ok) {
-      setFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
-      return;
+  const resolveTextContentForItem = async (item: FileTransferItem): Promise<string | null> => {
+    if (item.textContent !== undefined) {
+      return item.textContent;
     }
+    if (!needsFileTransferFullText(item)) {
+      return item.textPreview ?? item.name;
+    }
+    if (!connection || !connectionKey) {
+      showFeedback({ tone: "danger", message: "当前未连接到微光服务端。" });
+      return null;
+    }
+    textFetchControllerRef.current?.abort();
+    const controller = new AbortController();
+    textFetchControllerRef.current = controller;
+    setLoadingTextId(item.id);
+    const result = await fetchMobileFileTransferItemText({
+      connection,
+      id: item.id,
+      signal: controller.signal,
+    });
+    if (textFetchControllerRef.current === controller) {
+      textFetchControllerRef.current = null;
+    }
+    if (!mountedRef.current || controller.signal.aborted) {
+      return null;
+    }
+    setLoadingTextId((current) => (current === item.id ? null : current));
+    if (!result.ok) {
+      showFeedback({ tone: "danger", message: result.error });
+      return null;
+    }
+    setSyncState((prev) =>
+      prev && prev.connectionKey === connectionKey
+        ? {
+            ...prev,
+            items: prev.items.map((entry) =>
+              entry.id === item.id ? { ...entry, textContent: result.textContent } : entry,
+            ),
+          }
+        : prev,
+    );
+    return result.textContent;
+  };
+
+  const markCopiedTextItem = (itemId: string) => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setCopiedId(item.id);
+    setCopiedId(itemId);
     if (copiedTimerRef.current !== null) {
       clearTimeout(copiedTimerRef.current);
     }
     copiedTimerRef.current = setTimeout(() => {
-      setCopiedId((current) => (current === item.id ? null : current));
+      setCopiedId((current) => (current === itemId ? null : current));
       copiedTimerRef.current = null;
     }, 2_000);
   };
 
-  const handleDownloadAndShare = async (item: FileTransferItem) => {
+  const handleCopyText = async (item: FileTransferItem) => {
+    if (loadingTextId !== null) return;
+    const content = await resolveTextContentForItem(item);
+    if (content === null) return;
+    const ok = await writeClipboardTextSafely(content);
+    if (!ok) {
+      showFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
+      return;
+    }
+    markCopiedTextItem(item.id);
+  };
+
+  const handlePreviewText = async (item: FileTransferItem) => {
+    if (loadingTextId !== null) return;
+    void Haptics.selectionAsync();
+    const content = await resolveTextContentForItem(item);
+    if (content === null) return;
+    setPreviewTextItem({
+      id: item.id,
+      name: item.name,
+      content,
+      sizeBytes: item.sizeBytes,
+      sourceLabel: formatFileTransferSourceLabel(item),
+    });
+  };
+
+  const handleCopyPreviewText = async (payload: TextPreviewPayload) => {
+    const ok = await writeClipboardTextSafely(payload.content);
+    if (!ok) {
+      showFeedback({ tone: "danger", message: "写入剪贴板失败，请重试。" });
+      return;
+    }
+    markCopiedTextItem(payload.id);
+  };
+
+  const handleDownloadAndShare = (item: FileTransferItem) => {
     if (!connection || transferBusy) return;
     void Haptics.selectionAsync();
     setFeedback(null);
-
-    const controller = new AbortController();
-    activeTransferControllerRef.current = controller;
-    setActiveTransfer({
-      mode: "download",
-      itemId: item.id,
-      fileName: item.name,
-      progress: {
-        bytesTransferred: 0,
-        totalBytes: item.sizeBytes,
-        fraction: 0,
-      },
-    });
-
-    const result = await downloadMobileFileTransferItem({
+    startDropboxDownload({
       connection,
       item,
-      signal: controller.signal,
-      onProgress: (progress) => {
-        setActiveTransfer((current) =>
-          current && current.mode === "download" && current.itemId === item.id
-            ? { ...current, progress }
-            : current,
-        );
-      },
-    });
-
-    if (activeTransferControllerRef.current === controller) {
-      activeTransferControllerRef.current = null;
-    }
-    setActiveTransfer(null);
-
-    if (!result.ok) {
-      setFeedback({
-        tone: result.aborted ? "default" : "danger",
-        message: result.error,
-      });
-      return;
-    }
-
-    void refreshDownloadedFilesNow();
-
-    const shareError = await openOrShareTransferLocalFileAsync({
-      localUri: result.localUri,
-      fileName: result.fileName,
-      mimeType: item.mimeType || inferDownloadedFileMimeType(result.fileName),
-      dialogTitle: item.name,
-    });
-    if (shareError) {
-      setFeedback({
-        tone: "danger",
-        message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
-      });
-      return;
-    }
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setFeedback({
-      tone: "default",
-      message: `已保存「${item.name}」到「已下载」列表，随时可重新打开或删除。`,
     });
   };
 
   const handleCancelActiveTransfer = () => {
     void Haptics.selectionAsync();
-    activeTransferControllerRef.current?.abort();
+    cancelActiveFileTransfer();
   };
 
   const handleDeleteItem = (item: FileTransferItem) => {
@@ -2101,7 +2192,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setDeletingId(null);
       if (!result.ok) {
-        setFeedback({ tone: "danger", message: result.error });
+        showFeedback({ tone: "danger", message: result.error });
         return;
       }
       latestVersionRef.current = Math.max(latestVersionRef.current, result.version);
@@ -2114,7 +2205,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
           : prev,
       );
-      setFeedback({ tone: "default", message: `已删除「${item.name}」。` });
+      showFeedback({ tone: "default", message: `已删除「${item.name}」。` });
     };
     void executeDelete();
   };
@@ -2129,12 +2220,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setClearing(false);
       if (!result.ok) {
-        setFeedback({ tone: "danger", message: result.error });
+        showFeedback({ tone: "danger", message: result.error });
         return;
       }
       latestVersionRef.current = Math.max(latestVersionRef.current, result.version);
       await manualRefreshRef.current?.();
-      setFeedback({
+      showFeedback({
         tone: "default",
         message:
           scope === "all"
@@ -2175,7 +2266,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     });
     setOpeningDownloadId(null);
     if (openError) {
-      setFeedback({ tone: "danger", message: openError });
+      showFeedback({ tone: "danger", message: openError });
       if (openError.includes("不存在")) {
         void refreshDownloadedFilesNow();
       }
@@ -2192,7 +2283,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       setPreviewImage((current) => (current?.id === file.id ? null : current));
       if (!result.deleted) {
         await refreshDownloadedFilesNow();
-        setFeedback({ tone: "default", message: `「${file.name}」已不在本地，已刷新列表。` });
+        showFeedback({ tone: "default", message: `「${file.name}」已不在本地，已刷新列表。` });
         return;
       }
       setDownloadedFiles((prev) => {
@@ -2201,7 +2292,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         return next;
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setFeedback({
+      showFeedback({
         tone: "default",
         message: `已删除「${file.name}」，释放 ${formatFileTransferSize(result.freedBytes)}。`,
       });
@@ -2224,7 +2315,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       setDownloadCategory("all");
       await refreshDownloadedFilesNow();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setFeedback({
+      showFeedback({
         tone: "default",
         message:
           result.deletedCount > 0
@@ -2250,10 +2341,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     );
   };
 
-  const progressPercent =
-    activeTransfer?.progress.fraction !== null && activeTransfer?.progress.fraction !== undefined
-      ? Math.round(activeTransfer.progress.fraction * 100)
-      : null;
+  const progressPercent = activeTransfer?.percent ?? null;
 
   const hostRoots = currentHost?.roots ?? [];
   const hostCurrentPath = currentHost?.currentPath ?? "";
@@ -2496,7 +2584,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               <View className="min-w-0 flex-1 flex-row items-center gap-2">
                 <SymbolView
                   name={
-                    activeTransfer.mode === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
+                    activeTransfer.direction === "upload"
+                      ? "tray.and.arrow.up"
+                      : "tray.and.arrow.down"
                   }
                   size={15}
                   tintColorClassName="accent-primary"
@@ -2506,7 +2596,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   numberOfLines={1}
                   className="min-w-0 flex-1 font-t3-semibold text-foreground"
                 >
-                  {activeTransfer.mode === "upload" ? "正在上传" : "正在下载"}
+                  {activeTransfer.direction === "upload" ? "正在上传" : "正在下载"}
                   {activeTransfer.batchIndex !== undefined &&
                   activeTransfer.batchTotal !== undefined
                     ? ` (${activeTransfer.batchIndex}/${activeTransfer.batchTotal})`
@@ -2539,9 +2629,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
             <View className="flex-row items-center justify-between">
               <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                {formatFileTransferSize(activeTransfer.progress.bytesTransferred)}
-                {activeTransfer.progress.totalBytes > 0
-                  ? ` / ${formatFileTransferSize(activeTransfer.progress.totalBytes)}`
+                {formatFileTransferSize(activeTransfer.bytesTransferred)}
+                {activeTransfer.totalBytes > 0
+                  ? ` / ${formatFileTransferSize(activeTransfer.totalBytes)}`
                   : ""}
               </AppText>
               <AppText textRole="micro" className="font-t3-semibold tabular-nums text-primary-text">
@@ -2551,12 +2641,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           </View>
         ) : null}
 
-        {feedback ? (
+        {displayFeedback ? (
           <Notice
-            message={feedback.message}
-            tone={feedback.tone}
-            icon={feedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
-            onDismiss={() => setFeedback(null)}
+            message={displayFeedback.message}
+            tone={displayFeedback.tone}
+            icon={
+              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
+            }
+            onDismiss={() => {
+              setFeedback(null);
+              clearFileTransferNotice();
+            }}
           />
         ) : null}
 
@@ -3182,13 +3277,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                           entry={entry}
                           isLast={index === hostEntries.length - 1}
                           downloading={
-                            activeTransfer?.mode === "download" &&
+                            activeTransfer?.direction === "download" &&
                             activeTransfer.hostPath === entry.path
                           }
                           transferBusy={transferBusy}
                           nowMs={nowMs}
                           onOpenFolder={(target) => navigateHostDirectory(target.path)}
-                          onDownloadFile={(target) => void handleDownloadHostFileAndShare(target)}
+                          onDownloadFile={(target) => handleDownloadHostFileAndShare(target)}
                         />
                       ))}
                     </View>
@@ -3425,8 +3520,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                       connection={connection}
                       connectionKey={connectionKey}
                       copied={copiedId === item.id}
+                      loadingText={loadingTextId === item.id}
                       downloading={
-                        activeTransfer?.mode === "download" && activeTransfer.itemId === item.id
+                        activeTransfer?.direction === "download" &&
+                        activeTransfer.itemId === item.id
                       }
                       deleting={deletingId === item.id}
                       transferBusy={transferBusy}
@@ -3434,7 +3531,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                       isRainyWindow={isRainyWindow}
                       surface={surface}
                       onCopyText={(entry) => void handleCopyText(entry)}
-                      onDownloadFile={(entry) => void handleDownloadAndShare(entry)}
+                      onPreviewText={(entry) => void handlePreviewText(entry)}
+                      onDownloadFile={(entry) => handleDownloadAndShare(entry)}
                       onDelete={handleDeleteItem}
                     />
                   ))}
@@ -3450,6 +3548,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         opening={previewImage !== null && openingDownloadId === previewImage.id}
         onClose={() => setPreviewImage(null)}
         onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+      />
+
+      <TextContentPreviewModal
+        item={previewTextItem}
+        copied={previewTextItem !== null && copiedId === previewTextItem.id}
+        onClose={() => setPreviewTextItem(null)}
+        onCopy={(payload) => void handleCopyPreviewText(payload)}
       />
     </View>
   );

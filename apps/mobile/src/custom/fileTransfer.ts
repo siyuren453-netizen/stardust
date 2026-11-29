@@ -112,6 +112,7 @@ export interface FileTransferItem {
   readonly sizeBytes: number;
   readonly textContent?: string | undefined;
   readonly textPreview?: string | undefined;
+  readonly hasFullText?: boolean | undefined;
   readonly isImage: boolean;
   readonly sourceClient: FileTransferSourceClient;
   readonly sourceLabel: string;
@@ -140,6 +141,19 @@ export type MobileFileTransferItemResult =
       readonly ok: true;
       readonly version: number;
       readonly item: FileTransferItem;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly aborted?: boolean | undefined;
+      readonly statusCode?: number | undefined;
+    };
+
+export type MobileFileTransferTextResult =
+  | {
+      readonly ok: true;
+      readonly id: string;
+      readonly textContent: string;
     }
   | {
       readonly ok: false;
@@ -426,6 +440,7 @@ export function parseFileTransferItem(raw: unknown): FileTransferItem | null {
       : textContent !== undefined
         ? textContent.slice(0, 200)
         : undefined;
+  const hasFullText = typeof raw.hasFullText === "boolean" ? raw.hasFullText : undefined;
   const isImage =
     raw.isImage === true || (kind === "file" && mimeType.toLowerCase().startsWith("image/"));
 
@@ -437,12 +452,23 @@ export function parseFileTransferItem(raw: unknown): FileTransferItem | null {
     sizeBytes,
     ...(textContent !== undefined ? { textContent } : {}),
     ...(textPreview !== undefined ? { textPreview } : {}),
+    ...(hasFullText !== undefined ? { hasFullText } : {}),
     isImage,
     sourceClient,
     sourceLabel: readString(raw.sourceLabel).trim(),
     createdAt: readString(raw.createdAt),
     expiresAt: readString(raw.expiresAt),
   };
+}
+
+export function needsFileTransferFullText(
+  item: Pick<FileTransferItem, "kind" | "hasFullText" | "textContent">,
+): boolean {
+  return item.kind === "text" && item.hasFullText === true && item.textContent === undefined;
+}
+
+export function buildFileTransferTextPath(id: string): string {
+  return `${MOBILE_FILE_TRANSFER_ITEMS_PATH}/${encodeURIComponent(id)}/text`;
 }
 
 export function buildFileTransferUploadPath(input: {
@@ -719,6 +745,86 @@ export async function sendMobileFileTransferText(input: {
   }
 }
 
+export async function fetchMobileFileTransferItemText(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly id: string;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<MobileFileTransferTextResult> {
+  const pathname = buildFileTransferTextPath(input.id);
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "当前未连接到微光服务端。" };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const rawBody = await response.text();
+    const payload = parseJsonRecord(rawBody);
+    if (payload !== null) {
+      if (!response.ok || payload.ok === false) {
+        return {
+          ok: false,
+          statusCode: response.status,
+          error: readServerErrorMessage(payload, response.status, "读取完整文字内容失败"),
+        };
+      }
+      const textContent =
+        typeof payload.textContent === "string"
+          ? payload.textContent
+          : typeof payload.text === "string"
+            ? payload.text
+            : isRecord(payload.item) && typeof payload.item.textContent === "string"
+              ? payload.item.textContent
+              : null;
+      if (textContent === null) {
+        return {
+          ok: false,
+          statusCode: response.status,
+          error: "服务端返回的文字内容格式异常。",
+        };
+      }
+      return {
+        ok: true,
+        id: readString(payload.id, input.id),
+        textContent,
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        error: readServerErrorMessage(null, response.status, "读取完整文字内容失败"),
+      };
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("text/plain")) {
+      return {
+        ok: true,
+        id: input.id,
+        textContent: rawBody,
+      };
+    }
+    return {
+      ok: false,
+      statusCode: response.status,
+      error: "服务端返回的文字内容格式异常。",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      aborted: input.signal?.aborted || isAbortLikeError(error),
+      error: error instanceof Error ? error.message : "读取完整文字内容失败，请检查网络连接。",
+    };
+  }
+}
+
 export async function deleteMobileFileTransferItem(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly id: string;
@@ -863,10 +969,39 @@ function normalizeProgress(
   return { bytesTransferred, totalBytes, fraction };
 }
 
-async function runNativeFileUpload(
+export interface NativeUploadTaskLike {
+  uploadAsync: () => Promise<{ readonly status: number; readonly body: string }>;
+  release: () => void;
+}
+
+export interface NativeUploadFileLike {
+  createUploadTask: (
+    url: string,
+    options: {
+      httpMethod: "POST";
+      uploadType: unknown;
+      headers: Record<string, string>;
+      sessionType: "foreground";
+      signal?: AbortSignal | undefined;
+      onProgress?:
+        | ((progress: { bytesSent: number | bigint; totalBytes: number | bigint }) => void)
+        | undefined;
+    },
+  ) => NativeUploadTaskLike;
+}
+
+export interface NativeUploadFsModuleLike {
+  readonly UploadType: {
+    readonly BINARY_CONTENT: unknown;
+  };
+  readonly File: new (uri: string) => NativeUploadFileLike;
+}
+
+export async function runFileUploadWithExpoFs(
+  expoFs: NativeUploadFsModuleLike,
   input: MobileFileTransferUploadTransportInput,
 ): Promise<MobileFileTransferUploadTransportOutput> {
-  const { File, UploadType } = await import("expo-file-system");
+  const { File, UploadType } = expoFs;
   const file = new File(input.fileUri);
   const task = file.createUploadTask(input.url, {
     httpMethod: "POST",
@@ -883,12 +1018,26 @@ async function runNativeFileUpload(
         }
       : {}),
   });
-  const result = await task.uploadAsync();
-  task.release();
-  return {
-    status: result.status,
-    body: result.body,
-  };
+  try {
+    const result = await task.uploadAsync();
+    return {
+      status: result.status,
+      body: result.body,
+    };
+  } finally {
+    try {
+      task.release();
+    } catch {
+      // Ignore native handle cleanup errors so the primary upload result or error is preserved.
+    }
+  }
+}
+
+async function runNativeFileUpload(
+  input: MobileFileTransferUploadTransportInput,
+): Promise<MobileFileTransferUploadTransportOutput> {
+  const expoFs = await import("expo-file-system");
+  return runFileUploadWithExpoFs(expoFs as unknown as NativeUploadFsModuleLike, input);
 }
 
 async function readNativeFileSizeBytes(fileUri: string): Promise<number | null> {

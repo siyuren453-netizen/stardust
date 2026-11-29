@@ -6,6 +6,12 @@ import {
   extractLatestModelFallbackNotice,
   isModelFallbackBannerActive,
 } from "../custom/ModelFallbackBanner";
+import {
+  buildWebFailureRetryTurnInput,
+  findWebRetrySourceUserMessage,
+  formatWebFallbackModelLabel,
+  resolveWebFallbackModelCandidate,
+} from "../custom/FailureDiagnosticCard";
 import { ThreadSwarmBoardDrawer } from "../custom/ThreadSwarmBoardDrawer";
 import { useSplitPaneToolbarTarget } from "../custom/splitPaneControlsPortal";
 import { StardustParticles } from "./chat/StardustParticles";
@@ -105,7 +111,6 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-  DEFAULT_MODEL_FALLBACK_CHAINS,
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
@@ -3409,63 +3414,28 @@ export default function ChatView(props: ChatViewProps) {
     }
   });
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  const webFallbackModelCandidate = (() => {
-    const current = activeRuntimeModelSelection;
-    if (!current) return null;
-    const currentProvider = providerStatuses.find(
-      (provider) => provider.instanceId === current.instanceId,
-    );
-    if (!currentProvider) return null;
-    const buildSelection = (
-      targetModel: (typeof currentProvider.models)[number],
-    ): ModelSelection => {
-      const descriptors = targetModel.capabilities?.optionDescriptors;
-      if (!current.options || current.options.length === 0) {
-        return { instanceId: current.instanceId, model: targetModel.slug };
-      }
-      if (!descriptors) {
-        return {
-          instanceId: current.instanceId,
-          model: targetModel.slug,
-          options: [...current.options],
+  const resolvedWebFallbackModel = resolveWebFallbackModelCandidate({
+    currentModelSelection: activeRuntimeModelSelection,
+    providers: providerStatuses,
+    modelFallbackChains: settings.modelFallbackChains,
+    providerFallbackChains: settings.providerFallbackChains,
+    failure: {
+      errorMessage: timelineThreadError,
+      errorClass: threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null,
+      errorCode: threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null,
+    },
+  });
+  const webFallbackModelCandidate =
+    resolvedWebFallbackModel === null
+      ? null
+      : {
+          ...resolvedWebFallbackModel,
+          label:
+            formatWebFallbackModelLabel(
+              resolvedWebFallbackModel,
+              activeRuntimeModelSelection?.instanceId,
+            ) ?? resolvedWebFallbackModel.label,
         };
-      }
-      const byId = new Map(descriptors.map((descriptor) => [descriptor.id, descriptor]));
-      const compatible = current.options.filter((option) => {
-        const descriptor = byId.get(option.id);
-        if (!descriptor) return false;
-        if (descriptor.type === "boolean") return typeof option.value === "boolean";
-        return (
-          typeof option.value === "string" &&
-          descriptor.options.some((choice) => choice.id === option.value)
-        );
-      });
-      return compatible.length > 0
-        ? { instanceId: current.instanceId, model: targetModel.slug, options: compatible }
-        : { instanceId: current.instanceId, model: targetModel.slug };
-    };
-    const configured = settings.modelFallbackChains;
-    const chain =
-      configured && Object.hasOwn(configured, current.model)
-        ? (configured[current.model] ?? [])
-        : (DEFAULT_MODEL_FALLBACK_CHAINS[current.model] ?? []);
-    for (const slug of chain) {
-      if (slug === current.model) continue;
-      const found = currentProvider.models.find((model) => model.slug === slug);
-      if (found) {
-        return {
-          selection: buildSelection(found),
-          label: found.name.trim() || found.slug,
-        };
-      }
-    }
-    const alternative = currentProvider.models.find((model) => model.slug !== current.model);
-    if (!alternative) return null;
-    return {
-      selection: buildSelection(alternative),
-      label: alternative.name.trim() || alternative.slug,
-    };
-  })();
   const latestUserMessageForRetry = (() => {
     for (let i = timelineMessages.length - 1; i >= 0; i--) {
       const message = timelineMessages[i];
@@ -3475,10 +3445,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     return null;
   })();
-  const latestUserPromptForRetry = (() => {
-    const trimmed = latestUserMessageForRetry?.text.trim() ?? "";
-    return trimmed.length > 0 ? trimmed : null;
-  })();
+  const retrySourceUserMessage = findWebRetrySourceUserMessage(
+    timelineMessages,
+    serverProjection?.runs,
+  );
   const latestAvailableRevertTurnCount = (() => {
     if (!supportsConversationRollback || availableRevertTurnCounts.size === 0) return null;
     let latest = -1;
@@ -3515,31 +3485,46 @@ export default function ChatView(props: ChatViewProps) {
     }
     setDiagnosticBusyAction("switch_fallback_model");
     onProviderModelSelectStable(
-      webFallbackModelCandidate.selection.instanceId,
-      webFallbackModelCandidate.selection.model,
+      webFallbackModelCandidate.instanceId,
+      webFallbackModelCandidate.model,
     );
     setThreadError(activeThreadId, null);
+    const activeInteractionMode =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.interactionMode ??
+      activeThread?.interactionMode ??
+      DEFAULT_INTERACTION_MODE;
+    if (serverThread && activeInteractionMode !== serverThread.interactionMode) {
+      const settingsResult = await persistThreadSettingsForNextTurn({
+        threadId: activeThreadId,
+        createdAt: new Date().toISOString(),
+        runtimeMode,
+        interactionMode: activeInteractionMode,
+      });
+      if (settingsResult._tag === "Failure") {
+        setDiagnosticBusyAction(null);
+        if (!isAtomCommandInterrupted(settingsResult)) {
+          const error = squashAtomCommandFailure(settingsResult);
+          setThreadError(
+            activeThreadId,
+            thrownErrorMessage(error, m) ?? gt("Failed to retry with fallback model."),
+          );
+        }
+        return;
+      }
+    }
     const result = await startThreadTurn({
       environmentId,
-      input: {
+      input: buildWebFailureRetryTurnInput({
         threadId: activeThreadId,
-        ...(canResume && resumableRunId !== null
-          ? { manualContinuationOfRunId: resumableRunId }
-          : {}),
+        messageId: newMessageId(),
         modelSelection: webFallbackModelCandidate.selection,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text:
-            canResume && resumableRunId !== null
-              ? ""
-              : (latestUserPromptForRetry ?? gt("Retry the previous step.")),
-          attachments: [],
-        },
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "start",
-      },
+        interactionMode: activeInteractionMode,
+        resumableRunId,
+        canResume,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
     });
     setDiagnosticBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -3562,27 +3547,51 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     setDiagnosticBusyAction("retry");
-    if (canResume) {
+    const activeInteractionMode =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.interactionMode ??
+      activeThread?.interactionMode ??
+      DEFAULT_INTERACTION_MODE;
+    if (
+      canResume &&
+      (resumableRunId === null || activeInteractionMode === DEFAULT_INTERACTION_MODE)
+    ) {
       await onResume();
       setDiagnosticBusyAction(null);
       return;
     }
     setThreadError(activeThreadId, null);
+    if (serverThread && activeInteractionMode !== serverThread.interactionMode) {
+      const settingsResult = await persistThreadSettingsForNextTurn({
+        threadId: activeThreadId,
+        createdAt: new Date().toISOString(),
+        runtimeMode,
+        interactionMode: activeInteractionMode,
+      });
+      if (settingsResult._tag === "Failure") {
+        setDiagnosticBusyAction(null);
+        if (!isAtomCommandInterrupted(settingsResult)) {
+          const error = squashAtomCommandFailure(settingsResult);
+          setThreadError(
+            activeThreadId,
+            thrownErrorMessage(error, m) ?? gt("Failed to retry the turn."),
+          );
+        }
+        return;
+      }
+    }
     const result = await startThreadTurn({
       environmentId,
-      input: {
+      input: buildWebFailureRetryTurnInput({
         threadId: activeThreadId,
-        ...(activeRuntimeModelSelection ? { modelSelection: activeRuntimeModelSelection } : {}),
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text: latestUserPromptForRetry ?? gt("Retry the previous step."),
-          attachments: [],
-        },
+        messageId: newMessageId(),
+        modelSelection: activeRuntimeModelSelection,
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "start",
-      },
+        interactionMode: activeInteractionMode,
+        resumableRunId,
+        canResume,
+        sourceUserMessage: retrySourceUserMessage,
+        fallbackText: gt("Retry the previous step."),
+      }),
     });
     setDiagnosticBusyAction(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

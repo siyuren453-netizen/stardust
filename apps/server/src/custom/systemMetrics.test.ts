@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Persistent worker lifecycle tests use Node EventEmitter mocks for child stdio streams.
+import * as NodeEvents from "node:events";
+
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -20,9 +23,12 @@ import {
   SYSTEM_METRICS_POLL_LEASE_MS,
   SYSTEM_METRICS_SAMPLE_INTERVAL_MS,
   SystemMetricsService,
+  WINDOWS_PROBE_LINE_PREFIX,
+  buildWindowsPersistentProbeScript,
   classifyLinuxHwmonChip,
   computeCpuUsagePercent,
   computeNetworkSpeed,
+  createWindowsProbeWorker,
   isGlimmerProcess,
   makeSystemMetricsService,
   parseLinuxProcNetDev,
@@ -30,12 +36,14 @@ import {
   parseNvidiaSmiOutput,
   parsePosixPsOutput,
   parseWindowsProbeOutput,
+  parseWindowsWorkerOutputLine,
   type CpuTimesSample,
   type GpuProbeResult,
   type HostBasicInfoSample,
   type OsProbeSampleResult,
   type SystemDiskMetrics,
   type SystemMetricsPayload,
+  type WindowsProbeChildProcessLike,
 } from "./systemMetricsService.ts";
 
 const FIXED_START_MS = 1_760_000_000_000;
@@ -602,5 +610,338 @@ describe("SystemMetrics HTTP routes auth & SSE", () => {
         yield* Effect.promise(() => authorized.dispose());
       }
     }),
+  );
+});
+
+interface FakeWindowsProbeChild extends WindowsProbeChildProcessLike {
+  readonly writtenCommands: string[];
+  readonly stdinEnded: () => boolean;
+  readonly killCount: () => number;
+  readonly waitForKill: () => Promise<void>;
+  readonly emitStdout: (text: string) => void;
+  readonly emitExit: (code?: number | null) => void;
+}
+
+function makeFakeWindowsProbeChild(options?: {
+  readonly autoExitOnExitCommand?: boolean | undefined;
+  readonly onSampleCommand?:
+    | ((input: {
+        readonly seq: number;
+        readonly includeMetadata: boolean;
+        readonly emitStdout: (text: string) => void;
+        readonly emitExit: (code?: number | null) => void;
+      }) => void)
+    | undefined;
+}): FakeWindowsProbeChild {
+  const procEmitter = new NodeEvents.EventEmitter();
+  const stdoutEmitter = new NodeEvents.EventEmitter();
+  const writtenCommands: string[] = [];
+  let ended = false;
+  let killed = false;
+  let exitCode: number | null = null;
+  let killCalls = 0;
+  let resolveKilled!: () => void;
+  const killedPromise = new Promise<void>((resolve) => {
+    resolveKilled = resolve;
+  });
+
+  const emitStdout = (text: string) => {
+    stdoutEmitter.emit("data", text);
+  };
+
+  const emitExit = (code: number | null = 0) => {
+    if (exitCode !== null) return;
+    exitCode = code;
+    stdoutEmitter.emit("end");
+    procEmitter.emit("exit", code, null);
+  };
+
+  return {
+    writtenCommands,
+    stdinEnded: () => ended,
+    killCount: () => killCalls,
+    waitForKill: () => killedPromise,
+    emitStdout,
+    emitExit,
+    get killed() {
+      return killed;
+    },
+    get exitCode() {
+      return exitCode;
+    },
+    stdin: {
+      get destroyed() {
+        return ended || killed;
+      },
+      write(chunk: string) {
+        writtenCommands.push(chunk);
+        const trimmed = chunk.trim();
+        if (trimmed === "EXIT") {
+          if (options?.autoExitOnExitCommand !== false) {
+            queueMicrotask(() => emitExit(0));
+          }
+          return true;
+        }
+        const match = /^SAMPLE\s+(\d+)\s+([01])$/u.exec(trimmed);
+        if (match && options?.onSampleCommand) {
+          const seq = Number.parseInt(match[1]!, 10);
+          const includeMetadata = match[2] === "1";
+          queueMicrotask(() =>
+            options.onSampleCommand!({ seq, includeMetadata, emitStdout, emitExit }),
+          );
+        }
+        return true;
+      },
+      end() {
+        ended = true;
+      },
+    },
+    stdout: {
+      setEncoding() {},
+      on(event, listener) {
+        stdoutEmitter.on(event, listener);
+      },
+      off(event, listener) {
+        stdoutEmitter.off(event, listener);
+      },
+    },
+    kill() {
+      killCalls += 1;
+      killed = true;
+      resolveKilled();
+      emitExit(1);
+      return true;
+    },
+    once(event, listener) {
+      procEmitter.once(event, listener);
+    },
+    off(event, listener) {
+      procEmitter.off(event, listener);
+    },
+  };
+}
+
+describe("Windows persistent PowerShell probe worker", () => {
+  it("builds a persistent stdin/stdout script with temperature source caching and Process Dispose()", () => {
+    const script = buildWindowsPersistentProbeScript({
+      serverPid: 4000,
+      serverPpid: 3000,
+      tempRediscoverIntervalMs: 60_000,
+    });
+
+    expect(script).toContain("[Console]::In.ReadLine()");
+    expect(script).toContain("if ($trimmed -eq 'EXIT') { break }");
+    expect(script).toContain(WINDOWS_PROBE_LINE_PREFIX);
+    expect(script).toContain("`${seq}`".replaceAll("`", ""));
+    expect(script).toContain("tempSource");
+    expect(script).toContain("60000L");
+    expect(script).toContain("Stopwatch]::StartNew()");
+    expect(script).toContain("[System.Diagnostics.Process]::GetProcesses()");
+    expect(script).toContain("$p.Dispose()");
+  });
+
+  it("parses framed worker output lines and ignores unrelated noise", () => {
+    expect(parseWindowsWorkerOutputLine("WARNING: random noise", 4000, 3000)).toBeNull();
+    expect(
+      parseWindowsWorkerOutputLine(`${WINDOWS_PROBE_LINE_PREFIX}bad:{}`, 4000, 3000),
+    ).toBeNull();
+    expect(parseWindowsWorkerOutputLine(`${WINDOWS_PROBE_LINE_PREFIX}0:{}`, 4000, 3000)).toBeNull();
+
+    const emptySample = parseWindowsWorkerOutputLine(
+      `${WINDOWS_PROBE_LINE_PREFIX}7:null`,
+      4000,
+      3000,
+    );
+    expect(emptySample).toEqual({ seq: 7, result: null });
+
+    const validLine = `${WINDOWS_PROBE_LINE_PREFIX}12:${JSON.stringify({
+      rx: 1024,
+      tx: 2048,
+      gMem: 400_000_000,
+      gCnt: 4,
+      procs: [{ p: 4000, n: "Glimmer", m: 300_000_000, c: 2.5, g: true }],
+      cTemp: 58.2,
+      cTempSrc: "cpu_sensor",
+      pCores: 16,
+      drives: [{ d: "C:", l: "OS" }],
+    })}`;
+    const parsed = parseWindowsWorkerOutputLine(validLine, 4000, 3000);
+    expect(parsed?.seq).toBe(12);
+    expect(parsed?.result?.totalRxBytes).toBe(1024);
+    expect(parsed?.result?.totalTxBytes).toBe(2048);
+    expect(parsed?.result?.cpuTemperatureC).toBe(58.2);
+    expect(parsed?.result?.cpuTemperatureSource).toBe("cpu_sensor");
+    expect(parsed?.result?.physicalCores).toBe(16);
+    expect(parsed?.result?.driveLabels).toEqual({ "C:": "OS" });
+  });
+
+  it("reuses a single worker across samples, handles timeout/crash recovery, and terminates cleanly on dispose", async () => {
+    const children: FakeWindowsProbeChild[] = [];
+    let mode: "ok" | "timeout" | "crash" = "ok";
+
+    const worker = createWindowsProbeWorker({
+      timeoutMs: 60,
+      gracefulExitMs: 40,
+      spawnChild: () => {
+        const child = makeFakeWindowsProbeChild({
+          autoExitOnExitCommand: children.length === 0,
+          onSampleCommand: ({ seq, includeMetadata, emitStdout, emitExit }) => {
+            if (mode === "timeout") {
+              return;
+            }
+            if (mode === "crash") {
+              emitExit(1);
+              return;
+            }
+            emitStdout("CLIXML or stray warning line\r\n");
+            emitStdout(
+              `${WINDOWS_PROBE_LINE_PREFIX}${seq}:${JSON.stringify({
+                rx: seq * 1000,
+                tx: seq * 500,
+                gMem: 256_000_000,
+                gCnt: 2,
+                procs: [],
+                cTemp: 55.0,
+                cTempSrc: "thermal_zone",
+                ...(includeMetadata ? { pCores: 8, drives: [{ d: "C:", l: "Sys" }] } : {}),
+              })}\r\n`,
+            );
+          },
+        });
+        children.push(child);
+        return child;
+      },
+    });
+
+    expect(worker.isRunning()).toBe(false);
+
+    // 1. Multiple consecutive probes reuse the exact same child process.
+    const first = await worker.probe({ serverPid: 4000, serverPpid: 3000, includeMetadata: true });
+    const second = await worker.probe({
+      serverPid: 4000,
+      serverPpid: 3000,
+      includeMetadata: false,
+    });
+    expect(children).toHaveLength(1);
+    expect(worker.isRunning()).toBe(true);
+    expect(first?.physicalCores).toBe(8);
+    expect(second?.totalRxBytes).toBe(2000);
+    expect(children[0]?.writtenCommands).toEqual(["SAMPLE 1 1\n", "SAMPLE 2 0\n"]);
+
+    // 2. Timeout kills stuck child and next probe spawns a fresh replacement worker.
+    mode = "timeout";
+    const timedOut = await worker.probe({
+      serverPid: 4000,
+      serverPpid: 3000,
+      includeMetadata: false,
+    });
+    expect(timedOut).toBeNull();
+    expect(children[0]?.killCount()).toBe(1);
+    expect(worker.isRunning()).toBe(false);
+
+    mode = "ok";
+    const recoveredAfterTimeout = await worker.probe({
+      serverPid: 4000,
+      serverPpid: 3000,
+      includeMetadata: false,
+    });
+    expect(children).toHaveLength(2);
+    expect(recoveredAfterTimeout?.totalRxBytes).toBe(4000);
+
+    // 3. Unexpected mid-sample crash resolves null and self-heals on next probe.
+    mode = "crash";
+    const crashed = await worker.probe({
+      serverPid: 4000,
+      serverPpid: 3000,
+      includeMetadata: false,
+    });
+    expect(crashed).toBeNull();
+    expect(worker.isRunning()).toBe(false);
+
+    mode = "ok";
+    const recoveredAfterCrash = await worker.probe({
+      serverPid: 4000,
+      serverPpid: 3000,
+      includeMetadata: false,
+    });
+    expect(children).toHaveLength(3);
+    expect(recoveredAfterCrash?.totalRxBytes).toBe(6000);
+
+    // 4. dispose() sends EXIT, ends stdin, and force-kills if child refuses to exit.
+    const stubbornChild = children[2]!;
+    worker.dispose();
+    expect(worker.isRunning()).toBe(false);
+    expect(stubbornChild.writtenCommands.at(-1)).toBe("EXIT\n");
+    expect(stubbornChild.stdinEnded()).toBe(true);
+
+    await stubbornChild.waitForKill();
+    expect(stubbornChild.killCount()).toBe(1);
+  });
+
+  it.effect(
+    "stops and disposes the persistent Windows worker immediately when unsubscribed or when poll lease expires",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        const spawned: FakeWindowsProbeChild[] = [];
+
+        const service = yield* makeSystemMetricsService({
+          readHostBasicInfo: makeFakeHostReader(),
+          spawnWindowsProbeChild: () => {
+            const child = makeFakeWindowsProbeChild({
+              autoExitOnExitCommand: true,
+              onSampleCommand: ({ seq, includeMetadata, emitStdout }) => {
+                emitStdout(
+                  `${WINDOWS_PROBE_LINE_PREFIX}${seq}:${JSON.stringify({
+                    rx: seq * 2000,
+                    tx: seq * 1000,
+                    gMem: 300_000_000,
+                    gCnt: 3,
+                    procs: [{ p: 4000, n: "Glimmer", m: 300_000_000, c: seq * 0.5, g: true }],
+                    cTemp: 60.5,
+                    cTempSrc: "cpu_sensor",
+                    ...(includeMetadata ? { pCores: 24, drives: [{ d: "C:", l: "OS" }] } : {}),
+                  })}\n`,
+                );
+              },
+            });
+            spawned.push(child);
+            return child;
+          },
+          probeGpuMetrics: async (): Promise<GpuProbeResult> => ({ status: "missing", gpu: null }),
+          readDisks: () => [],
+        });
+
+        // 0 spawns while idle.
+        yield* TestClock.adjust(Duration.seconds(10));
+        expect(spawned).toHaveLength(0);
+
+        // Subscribing spawns 1 worker and reuses it across ticks.
+        const unsub = yield* service.subscribe(() => {});
+        yield* TestClock.adjust(Duration.millis(0));
+        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+        yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0]?.writtenCommands).toEqual([
+          "SAMPLE 1 1\n",
+          "SAMPLE 2 0\n",
+          "SAMPLE 3 0\n",
+        ]);
+
+        // Unsubscribing immediately sends EXIT and closes stdin.
+        yield* unsub;
+        expect(spawned[0]?.writtenCommands.at(-1)).toBe("EXIT\n");
+        expect(spawned[0]?.stdinEnded()).toBe(true);
+
+        // Poll lease starts a fresh worker and disposes it automatically when the 12s lease expires.
+        yield* service.getMetrics({ forceRefresh: true });
+        expect(spawned).toHaveLength(2);
+        for (let tick = 0; tick < 6; tick += 1) {
+          yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+        }
+        expect((yield* service.getRuntimeState).samplingActive).toBe(false);
+        expect(spawned[1]?.writtenCommands.at(-1)).toBe("EXIT\n");
+        expect(spawned[1]?.stdinEnded()).toBe(true);
+      }),
   );
 });

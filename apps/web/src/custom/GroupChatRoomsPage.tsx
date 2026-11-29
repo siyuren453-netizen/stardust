@@ -4,24 +4,15 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
-  type MessageId,
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
   type ProviderInstanceId,
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -41,7 +32,7 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
@@ -70,42 +61,33 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
-import { cn, newMessageId, newThreadId } from "../lib/utils";
+import { cn } from "../lib/utils";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readThreadShell, useProjects, useQuietThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
-import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
-import { environmentThreadStateAtom, threadEnvironment } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
-import type { UiLocale } from "~/i18n";
-import { m } from "~/i18n/messages";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import {
-  collectRunningGroupRoomThreads,
-  stopGroupRoomRuns,
-  type ActiveRoomRunSession,
-} from "./groupRoomRuns";
+  isGroupRoomThreadRunning,
+  resetIdleGroupRoomRun,
+  startGroupRoomRun,
+  stopGroupRoomRun,
+  useGroupRoomRunSnapshot,
+} from "./groupRoomRunManager";
+import { collectRunningGroupRoomThreads } from "./groupRoomRuns";
 import {
-  orchestratorRoomsText,
   useOrchestratorRoomsText,
   type OrchestratorRoomsCopyKey,
 } from "./i18n/orchestratorRoomsText";
 import {
   addGroupRoomParticipant,
-  appendGroupRoomMessage,
   bindGroupRoomParticipantThread,
-  buildRoomTurnPrompt,
-  canAdvanceGroupRoomRound,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
   createGroupRoom,
   deleteGroupRoom,
-  getGroupRoomsSnapshot,
   GROUP_ROOM_DEFAULT_ROUNDS,
   GROUP_ROOM_MAX_PARTICIPANTS,
   GROUP_ROOM_MAX_ROUNDS,
@@ -116,11 +98,9 @@ import {
   resolveMentionedParticipants,
   setActiveGroupRoom,
   updateGroupRoom,
-  updateGroupRoomMessage,
   updateGroupRoomParticipant,
   useGroupChatRoomsState,
   type GroupChatRoom,
-  type GroupRoomMessage,
   type GroupRoomMessageStatus,
   type GroupRoomMode,
   type GroupRoomParticipant,
@@ -136,61 +116,7 @@ interface ModelCatalogOption {
   readonly ready: boolean;
 }
 
-interface TurnWaitResult {
-  readonly outcome: "done" | "error" | "aborted";
-  readonly text: string;
-  readonly runId?: string | undefined;
-  readonly error?: string | undefined;
-  readonly reason?: "timeout" | "offline" | undefined;
-}
-
 const ROUND_BUDGET_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
-const TURN_WAIT_TIMEOUT_MS = 3 * 60 * 1000;
-
-function formatTurnGuardNotice(
-  reason: "timeout" | "offline",
-  locale: UiLocale,
-  participantName?: string,
-): string {
-  if (reason === "offline") {
-    return orchestratorRoomsText("Room environment offline", undefined, locale);
-  }
-  const timedOut = m(msg("Timed out"));
-  const fallback = orchestratorRoomsText("System run failed fallback", undefined, locale);
-  const summary = `${timedOut} (3m) · ${fallback}`;
-  return participantName ? `${participantName}: ${summary}` : summary;
-}
-
-function interruptParticipantThreadBestEffort(ref: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}): Promise<unknown> {
-  if (!readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
-    return Promise.resolve();
-  }
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.interruptTurn,
-    {
-      environmentId: ref.environmentId,
-      input: { threadId: ref.threadId },
-    },
-    { reportFailure: false },
-  ).catch(() => undefined);
-}
-
-function isRunningThread(shell: EnvironmentThreadShell | null | undefined): boolean {
-  return shell != null && classifyPersonalActiveThread(shell)?.kind === "running";
-}
-
-function stopRoomRuns(roomId: string, session: ActiveRoomRunSession | null): Promise<void> {
-  return stopGroupRoomRuns(
-    roomId,
-    session,
-    (ref) => isRunningThread(readThreadShell(ref)),
-    interruptParticipantThreadBestEffort,
-  );
-}
 
 function shortModelName(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -275,203 +201,6 @@ function suggestInitialParticipants(
   });
 }
 
-function extractRunAssistantReply(
-  projection: OrchestrationV2ThreadProjection,
-  runId: string,
-): string {
-  const itemTexts: string[] = [];
-  for (const row of projection.visibleTurnItems) {
-    if (row.item.type === "assistant_message" && row.item.runId === runId) {
-      const trimmed = row.item.text.trim();
-      if (trimmed.length > 0) {
-        itemTexts.push(trimmed);
-      }
-    }
-  }
-  if (itemTexts.length > 0) {
-    return itemTexts.join("\n\n");
-  }
-  const messageTexts: string[] = [];
-  for (const message of projection.messages) {
-    if (message.role === "assistant" && message.runId === runId) {
-      const trimmed = message.text.trim();
-      if (trimmed.length > 0) {
-        messageTexts.push(trimmed);
-      }
-    }
-  }
-  return messageTexts.join("\n\n");
-}
-
-function waitForParticipantTurnOutcome(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly userMessageId: MessageId;
-  readonly signal: AbortSignal;
-  readonly locale: UiLocale;
-  readonly onStreamText: (text: string) => void;
-  readonly onRunId: (runId: string) => void;
-}): Promise<TurnWaitResult> {
-  if (input.signal.aborted) {
-    return Promise.resolve({ outcome: "aborted", text: "" });
-  }
-
-  const stateAtom = environmentThreadStateAtom(input.environmentId, input.threadId);
-  const connectedAtom = environmentSummaries.connectedEnvironmentIdsAtom;
-  const threadRef = scopeThreadRef(input.environmentId, input.threadId);
-
-  return new Promise<TurnWaitResult>((resolve) => {
-    let settled = false;
-    let latestText = "";
-    let trackedRunId: string | undefined;
-    let unsubscribeThread: (() => void) | null = null;
-    let unsubscribeConnected: (() => void) | null = null;
-    let unsubscribeThreadWhenReady = false;
-    let unsubscribeConnectedWhenReady = false;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const finish = (result: TurnWaitResult) => {
-      if (settled) return;
-      settled = true;
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-        timeoutId = null;
-      }
-      input.signal.removeEventListener("abort", handleAbort);
-      if (unsubscribeThread === null) {
-        unsubscribeThreadWhenReady = true;
-      } else {
-        unsubscribeThread();
-      }
-      if (unsubscribeConnected === null) {
-        unsubscribeConnectedWhenReady = true;
-      } else {
-        unsubscribeConnected();
-      }
-      resolve(result);
-    };
-
-    const handleAbort = () => {
-      finish({
-        outcome: "aborted",
-        text: latestText,
-        ...(trackedRunId !== undefined ? { runId: trackedRunId } : {}),
-      });
-    };
-
-    const inspectConnected = (connectedIds: ReadonlyArray<EnvironmentId>) => {
-      if (settled) return;
-      if (!connectedIds.includes(input.environmentId)) {
-        finish({
-          outcome: "error",
-          text: latestText,
-          ...(trackedRunId !== undefined ? { runId: trackedRunId } : {}),
-          error: formatTurnGuardNotice("offline", input.locale),
-          reason: "offline",
-        });
-      }
-    };
-
-    const inspect = (asyncState: AsyncResult.AsyncResult<EnvironmentThreadState, unknown>) => {
-      if (settled) return;
-      if (!AsyncResult.isSuccess(asyncState)) return;
-      const threadState = asyncState.value;
-
-      if (threadState.status === "deleted") {
-        finish({
-          outcome: "error",
-          text: latestText,
-          error: orchestratorRoomsText("System member deleted error"),
-        });
-        return;
-      }
-
-      const projection = Option.getOrNull(threadState.data);
-      if (!projection) return;
-
-      const matchedRun = projection.runs.find(
-        (candidate) => candidate.userMessageId === input.userMessageId,
-      );
-      if (!matchedRun) return;
-
-      if (trackedRunId !== matchedRun.id) {
-        trackedRunId = matchedRun.id;
-        input.onRunId(matchedRun.id);
-      }
-
-      const replyText = extractRunAssistantReply(projection, matchedRun.id);
-      if (replyText.length > 0 && replyText !== latestText) {
-        latestText = replyText;
-        input.onStreamText(replyText);
-      }
-
-      if (matchedRun.status === "completed") {
-        finish({
-          outcome: "done",
-          text: latestText,
-          runId: matchedRun.id,
-        });
-        return;
-      }
-
-      if (matchedRun.status === "failed") {
-        const shell = readThreadShell(threadRef);
-        const sessionError =
-          projection.providerSessions.findLast((session) => session.lastError !== null)
-            ?.lastError ?? undefined;
-        finish({
-          outcome: "error",
-          text: latestText,
-          runId: matchedRun.id,
-          error:
-            shell?.runtime?.lastError ??
-            sessionError ??
-            orchestratorRoomsText("System run failed fallback"),
-        });
-        return;
-      }
-
-      if (
-        matchedRun.status === "interrupted" ||
-        matchedRun.status === "cancelled" ||
-        matchedRun.status === "rolled_back"
-      ) {
-        finish({
-          outcome: "aborted",
-          text: latestText,
-          runId: matchedRun.id,
-        });
-      }
-    };
-
-    timeoutId = setTimeout(() => {
-      finish({
-        outcome: "error",
-        text: latestText,
-        ...(trackedRunId !== undefined ? { runId: trackedRunId } : {}),
-        error: formatTurnGuardNotice("timeout", input.locale),
-        reason: "timeout",
-      });
-    }, TURN_WAIT_TIMEOUT_MS);
-
-    input.signal.addEventListener("abort", handleAbort, { once: true });
-    unsubscribeConnected = appAtomRegistry.subscribe(connectedAtom, inspectConnected);
-    if (unsubscribeConnectedWhenReady) {
-      unsubscribeConnected();
-      return;
-    }
-    inspectConnected(appAtomRegistry.get(connectedAtom));
-    if (settled) return;
-
-    unsubscribeThread = appAtomRegistry.subscribe(stateAtom, inspect);
-    if (unsubscribeThreadWhenReady) {
-      unsubscribeThread();
-      return;
-    }
-    inspect(appAtomRegistry.get(stateAtom));
-  });
-}
-
 function statusBadgeMeta(status: GroupRoomMessageStatus): {
   readonly variant: "secondary" | "info" | "success" | "error" | "warning";
   readonly labelKey: OrchestratorRoomsCopyKey;
@@ -501,14 +230,11 @@ export function GroupChatRoomsPage() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const roomsState = useGroupChatRoomsState();
+  const activeRoomRun = useGroupRoomRunSnapshot(roomsState.activeRoomId);
   const projects = useProjects();
   const threads = useQuietThreadShells();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const serverConfigsByEnv = useAtomValue(environmentServerConfigsAtom);
-
-  const startTurnCommand = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: false,
-  });
 
   const [showParticipantsPanel, setShowParticipantsPanel] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
@@ -525,35 +251,8 @@ export function GroupChatRoomsPage() {
   const [memberModelKey, setMemberModelKey] = useState("");
   const [memberRolePrompt, setMemberRolePrompt] = useState("");
 
-  // Discussion composer & live execution state
+  // Discussion composer state
   const [composerText, setComposerText] = useState("");
-  const [runningRoomId, setRunningRoomId] = useState<string | null>(null);
-  const [currentRound, setCurrentRound] = useState(0);
-  const [stoppingAll, setStoppingAll] = useState(false);
-  const [liveReplyByMessageId, setLiveReplyByMessageId] = useState<
-    Readonly<Record<string, string>>
-  >({});
-
-  const activeSessionRef = useRef<ActiveRoomRunSession | null>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort active round listeners and best-effort interrupt active member threads on unmount so background turns never run unattended.
-  useEffect(() => {
-    return () => {
-      const session = activeSessionRef.current;
-      if (session) {
-        activeSessionRef.current = null;
-        void stopRoomRuns(session.roomId, session);
-        const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === session.roomId);
-        if (latestRoom) {
-          for (const message of latestRoom.messages) {
-            if (message.status === "pending" || message.status === "streaming") {
-              updateGroupRoomMessage(session.roomId, message.id, { status: "aborted" });
-            }
-          }
-        }
-      }
-    };
-  }, []);
 
   const connectedSet = new Set<EnvironmentId>(connectedEnvironmentIds);
   const liveProjects = projects.filter((project) => project.archivedAt == null);
@@ -595,11 +294,14 @@ export function GroupChatRoomsPage() {
       ? memberModelKey
       : (modelCatalog[0]?.key ?? "");
 
-  const isActiveRoomRunning = activeRoom !== null && runningRoomId === activeRoom.id;
+  const isActiveRoomRunning = activeRoom !== null && activeRoomRun.isRunning;
+  const currentRound = activeRoomRun.currentRound;
+  const stoppingAll = activeRoomRun.stopping;
+  const liveReplyByMessageId = activeRoomRun.liveReplyByMessageId;
   const anyMemberThreadRunning =
     activeRoom !== null &&
     collectRunningGroupRoomThreads(activeRoom, (ref) =>
-      isRunningThread(threadShellByKey.get(scopedThreadKey(ref))),
+      isGroupRoomThreadRunning(threadShellByKey.get(scopedThreadKey(ref))),
     ).size > 0;
 
   const openThreadPrimary = (environmentId: EnvironmentId, threadId: ThreadId) => {
@@ -668,13 +370,12 @@ export function GroupChatRoomsPage() {
 
   const handleConfirmDeleteRoom = () => {
     if (!roomPendingDelete) return;
-    const session = activeSessionRef.current;
-    void stopRoomRuns(roomPendingDelete.id, session);
-    if (session?.roomId === roomPendingDelete.id) {
-      activeSessionRef.current = null;
-      setRunningRoomId(null);
-    }
-    deleteGroupRoom(roomPendingDelete.id);
+    const roomId = roomPendingDelete.id;
+    void stopGroupRoomRun(roomId, {
+      appendAbortNotice: false,
+      resetAfterStop: true,
+    });
+    deleteGroupRoom(roomId);
     setRoomPendingDelete(null);
     resetMemberForm();
   };
@@ -779,252 +480,19 @@ export function GroupChatRoomsPage() {
 
   const handleStopAll = async () => {
     if (!activeRoom || stoppingAll) return;
-    setStoppingAll(true);
-
-    await stopRoomRuns(activeRoom.id, activeSessionRef.current);
-
-    const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === activeRoom.id);
-    if (latestRoom) {
-      for (const message of latestRoom.messages) {
-        if (message.status === "pending" || message.status === "streaming") {
-          updateGroupRoomMessage(activeRoom.id, message.id, {
-            status: "aborted",
-            text: liveReplyByMessageId[message.id] ?? message.text,
-          });
-        }
-      }
-      appendGroupRoomMessage(activeRoom.id, {
-        role: "system",
-        authorName: t("System label"),
-        text: t("System aborted notice"),
-        round: currentRound,
-        status: "aborted",
-      });
-    }
-
-    setStoppingAll(false);
+    const stopped = await stopGroupRoomRun(activeRoom.id, {
+      appendAbortNotice: true,
+      locale,
+    });
+    if (!stopped) return;
     toastManager.add({
       type: "info",
       title: t("Stopped all toast"),
     });
   };
 
-  const runSingleParticipantTurn = async (params: {
-    readonly session: ActiveRoomRunSession;
-    readonly roomId: string;
-    readonly roomSnapshot: Pick<GroupChatRoom, "name" | "mode" | "maxRounds" | "participants">;
-    readonly project: EnvironmentProject;
-    readonly participant: GroupRoomParticipant;
-    readonly userMessage: string;
-    readonly roundNumber: number;
-    readonly recentTranscript: readonly GroupRoomMessage[];
-  }): Promise<GroupRoomMessage | null> => {
-    const {
-      session,
-      roomId,
-      roomSnapshot,
-      project,
-      participant,
-      userMessage,
-      roundNumber,
-      recentTranscript,
-    } = params;
-    if (session.aborted) return null;
-
-    const environmentId = project.environmentId;
-    const prompt = buildRoomTurnPrompt({
-      room: roomSnapshot,
-      participant,
-      userMessage,
-      recentTranscript,
-      round: roundNumber,
-      locale,
-    });
-
-    const existingBinding = participant.threadRef;
-    const existingShell =
-      existingBinding && existingBinding.environmentId === environmentId
-        ? readThreadShell(
-            scopeThreadRef(
-              existingBinding.environmentId as EnvironmentId,
-              existingBinding.threadId as ThreadId,
-            ),
-          )
-        : null;
-    // Only reuse a thread that still belongs to the room's current project.
-    const reusableRef =
-      existingBinding && existingShell !== null && existingShell.projectId === project.id
-        ? scopeThreadRef(
-            existingBinding.environmentId as EnvironmentId,
-            existingBinding.threadId as ThreadId,
-          )
-        : null;
-
-    const targetThreadId: ThreadId = reusableRef ? reusableRef.threadId : newThreadId();
-    const targetThreadRef = scopeThreadRef(environmentId, targetThreadId);
-    const threadMapKey = scopedThreadKey(targetThreadRef);
-    session.activeThreads.set(threadMapKey, targetThreadRef);
-
-    const placeholder = appendGroupRoomMessage(roomId, {
-      role: "assistant",
-      participantId: participant.id,
-      authorName: participant.name,
-      handle: participant.handle,
-      model: participant.model,
-      text: "",
-      round: roundNumber,
-      status: "streaming",
-      threadRef: targetThreadRef,
-    });
-    if (!placeholder) {
-      session.activeThreads.delete(threadMapKey);
-      return null;
-    }
-
-    const serverConfig = serverConfigsByEnv.get(environmentId);
-    const projectSettings = resolveProjectSettings(
-      serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
-      project.id,
-      project,
-    );
-    const runtimeMode = projectSettings.settings.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE;
-    const modelSelection: ModelSelection = {
-      instanceId: participant.providerInstanceId as ProviderInstanceId,
-      model: participant.model,
-    };
-    const userMessageId = newMessageId();
-    const createdAt = new Date().toISOString();
-
-    const startResult = await startTurnCommand({
-      environmentId,
-      input: {
-        threadId: targetThreadId,
-        message: {
-          messageId: userMessageId,
-          role: "user",
-          text: prompt,
-          attachments: [],
-        },
-        modelSelection,
-        titleSeed: `[${roomSnapshot.name}] ${participant.name}`,
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        ...(reusableRef === null
-          ? {
-              bootstrap: {
-                createThread: {
-                  projectId: project.id,
-                  title: `[${roomSnapshot.name}] ${participant.name}`,
-                  modelSelection,
-                  runtimeMode,
-                  interactionMode: DEFAULT_INTERACTION_MODE,
-                  branch: null,
-                  worktreePath: null,
-                  createdAt,
-                },
-              },
-            }
-          : {}),
-        createdAt,
-      },
-    });
-
-    if (startResult._tag === "Failure") {
-      session.activeThreads.delete(threadMapKey);
-      if (session.aborted || session.abortController.signal.aborted) {
-        return updateGroupRoomMessage(roomId, placeholder.id, {
-          status: "aborted",
-        });
-      }
-      const error = squashAtomCommandFailure(startResult);
-      const errorText = error instanceof Error ? error.message : t("System run failed fallback");
-      return updateGroupRoomMessage(roomId, placeholder.id, {
-        status: "error",
-        error: errorText,
-      });
-    }
-
-    if (reusableRef === null) {
-      bindGroupRoomParticipantThread(roomId, participant.id, targetThreadRef);
-    }
-
-    // The first interrupt may have arrived before the server created the turn.
-    if (session.aborted || session.abortController.signal.aborted) {
-      session.activeThreads.delete(threadMapKey);
-      await interruptParticipantThreadBestEffort(targetThreadRef);
-      return updateGroupRoomMessage(roomId, placeholder.id, {
-        status: "aborted",
-      });
-    }
-
-    let capturedRunId: string | undefined;
-    const waitResult = await waitForParticipantTurnOutcome({
-      environmentId,
-      threadId: targetThreadId,
-      userMessageId,
-      signal: session.abortController.signal,
-      locale,
-      onRunId: (runId) => {
-        capturedRunId = runId;
-      },
-      onStreamText: (text) => {
-        setLiveReplyByMessageId((prev) =>
-          prev[placeholder.id] === text ? prev : { ...prev, [placeholder.id]: text },
-        );
-      },
-    });
-
-    session.activeThreads.delete(threadMapKey);
-    setLiveReplyByMessageId((prev) => {
-      if (!(placeholder.id in prev)) return prev;
-      const next = { ...prev };
-      delete next[placeholder.id];
-      return next;
-    });
-
-    if (waitResult.reason === "timeout") {
-      void interruptParticipantThreadBestEffort(targetThreadRef);
-      appendGroupRoomMessage(roomId, {
-        role: "system",
-        authorName: t("System label"),
-        text: formatTurnGuardNotice("timeout", locale, participant.name),
-        round: roundNumber,
-        status: "error",
-      });
-    } else if (waitResult.reason === "offline") {
-      session.aborted = true;
-      session.abortController.abort();
-      if (!session.offlineNotified) {
-        session.offlineNotified = true;
-        appendGroupRoomMessage(roomId, {
-          role: "system",
-          authorName: t("System label"),
-          text: formatTurnGuardNotice("offline", locale),
-          round: roundNumber,
-          status: "error",
-        });
-      }
-    }
-
-    const finalText =
-      waitResult.text.trim().length > 0
-        ? waitResult.text.trim()
-        : waitResult.outcome === "done"
-          ? t("Empty reply fallback")
-          : "";
-
-    return updateGroupRoomMessage(roomId, placeholder.id, {
-      text: finalText,
-      status: waitResult.outcome,
-      ...(waitResult.error ? { error: waitResult.error } : {}),
-      ...((waitResult.runId ?? capturedRunId)
-        ? { sourceRunId: waitResult.runId ?? capturedRunId }
-        : {}),
-    });
-  };
-
-  const handleSendRoomMessage = async () => {
-    if (!activeRoom || runningRoomId !== null) return;
+  const handleSendRoomMessage = () => {
+    if (!activeRoom || isActiveRoomRunning) return;
     const trimmed = composerText.trim();
     if (trimmed.length === 0) return;
 
@@ -1064,121 +532,13 @@ export function GroupChatRoomsPage() {
     if (targetParticipants.length === 0) return;
 
     setComposerText("");
-    const userMsg = appendGroupRoomMessage(activeRoom.id, {
-      role: "user",
-      authorName: t("You label"),
-      text: trimmed,
-      round: 0,
-      status: "done",
+    void startGroupRoomRun({
+      room: activeRoom,
+      project,
+      userMessage: trimmed,
+      targetParticipants,
+      locale,
     });
-
-    const effectiveMaxRounds = clampGroupRoomMaxRounds(activeRoom.maxRounds);
-    const session: ActiveRoomRunSession = {
-      roomId: activeRoom.id,
-      aborted: false,
-      offlineNotified: false,
-      abortController: new AbortController(),
-      activeThreads: new Map(),
-    };
-    activeSessionRef.current = session;
-    setRunningRoomId(activeRoom.id);
-    setCurrentRound(0);
-
-    const transcript: GroupRoomMessage[] = [...activeRoom.messages, ...(userMsg ? [userMsg] : [])];
-
-    let completedRounds = 0;
-
-    while (
-      canAdvanceGroupRoomRound({
-        currentRound: completedRounds,
-        maxRounds: effectiveMaxRounds,
-        aborted: session.aborted,
-      })
-    ) {
-      const roundNumber = completedRounds + 1;
-      setCurrentRound(roundNumber);
-
-      // Refresh participant bindings so subsequent rounds reuse threads created in round 1.
-      const latestRoom =
-        getGroupRoomsSnapshot().rooms.find((candidate) => candidate.id === activeRoom.id) ??
-        activeRoom;
-      const activeParticipants = targetParticipants
-        .map(
-          (target) => latestRoom.participants.find((member) => member.id === target.id) ?? target,
-        )
-        .filter((member): member is GroupRoomParticipant => member !== undefined);
-
-      if (latestRoom.mode === "parallel") {
-        const roundBaselineTranscript = [...transcript];
-        const results = await Promise.all(
-          activeParticipants.map((participant) =>
-            runSingleParticipantTurn({
-              session,
-              roomId: latestRoom.id,
-              roomSnapshot: latestRoom,
-              project,
-              participant,
-              userMessage: trimmed,
-              roundNumber,
-              recentTranscript: roundBaselineTranscript,
-            }),
-          ),
-        );
-        for (const reply of results) {
-          if (reply) transcript.push(reply);
-        }
-      } else {
-        for (const participant of activeParticipants) {
-          if (
-            session.aborted ||
-            !canAdvanceGroupRoomRound({
-              currentRound: completedRounds,
-              maxRounds: effectiveMaxRounds,
-              aborted: session.aborted,
-            })
-          ) {
-            break;
-          }
-          const reply = await runSingleParticipantTurn({
-            session,
-            roomId: latestRoom.id,
-            roomSnapshot: latestRoom,
-            project,
-            participant,
-            userMessage: trimmed,
-            roundNumber,
-            recentTranscript: [...transcript],
-          });
-          if (reply) {
-            transcript.push(reply);
-          }
-        }
-      }
-
-      completedRounds = roundNumber;
-      if (session.aborted) break;
-      // Avoid a single targeted model talking to itself across extra rounds.
-      if (activeParticipants.length < 2) break;
-    }
-
-    if (
-      !session.aborted &&
-      completedRounds >= effectiveMaxRounds &&
-      targetParticipants.length >= 2
-    ) {
-      appendGroupRoomMessage(activeRoom.id, {
-        role: "system",
-        authorName: t("System label"),
-        text: t("System budget finished notice", { max: effectiveMaxRounds }),
-        round: completedRounds,
-        status: "done",
-      });
-    }
-
-    if (activeSessionRef.current === session) {
-      activeSessionRef.current = null;
-      setRunningRoomId(null);
-    }
   };
 
   const effectiveMaxRounds = activeRoom
@@ -2026,7 +1386,7 @@ export function GroupChatRoomsPage() {
                         onKeyDown={(event) => {
                           if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                             event.preventDefault();
-                            void handleSendRoomMessage();
+                            handleSendRoomMessage();
                           }
                         }}
                         placeholder={t("Room input placeholder")}
@@ -2043,7 +1403,7 @@ export function GroupChatRoomsPage() {
                         !activeEnvironmentOnline ||
                         !activeEnvironmentOperable
                       }
-                      onClick={() => void handleSendRoomMessage()}
+                      onClick={handleSendRoomMessage}
                     >
                       <SendIcon aria-hidden />
                       <span>
@@ -2095,7 +1455,10 @@ export function GroupChatRoomsPage() {
             <Button
               variant="destructive"
               onClick={() => {
-                if (activeRoom) clearGroupRoomMessages(activeRoom.id);
+                if (activeRoom) {
+                  clearGroupRoomMessages(activeRoom.id);
+                  resetIdleGroupRoomRun(activeRoom.id);
+                }
                 setConfirmClearMessages(false);
               }}
             >

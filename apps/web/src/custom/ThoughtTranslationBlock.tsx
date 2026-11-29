@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
-import { useVialTranslateText } from "./i18n/vialTranslateText";
+import { useVialTranslateText, vialTranslateText } from "./i18n/vialTranslateText";
 import {
   buildThoughtTranslationCacheKey,
   extractUniqueSourcePaths,
@@ -134,14 +134,24 @@ export function ThoughtTranslationBlock({
       config,
       environmentId: threadRef?.environmentId ?? null,
       signal: controller.signal,
-    }).then((result) => {
-      if (!active || controller.signal.aborted) return;
-      if (result.ok) {
-        setSettled({ requestKey, ok: true, text: result.translatedText });
-      } else if (!result.skipped) {
-        setSettled({ requestKey, ok: false, error: result.error });
-      }
-    });
+    })
+      .then((result) => {
+        if (!active || controller.signal.aborted) return;
+        if (result.ok) {
+          setSettled({ requestKey, ok: true, text: result.translatedText });
+        } else if (!result.skipped) {
+          setSettled({ requestKey, ok: false, error: result.error });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        if (error instanceof Error && error.name === "AbortError") return;
+        setSettled({
+          requestKey,
+          ok: false,
+          error: error instanceof Error ? error.message : vialTranslateText("Translation failed"),
+        });
+      });
 
     return () => {
       active = false;
@@ -321,12 +331,14 @@ export function ThoughtTitlePreview({
       config,
       environmentId,
       signal: controller.signal,
-    }).then((result) => {
-      if (!active || controller.signal.aborted) return;
-      if (result.ok) {
-        setResolved({ cacheKey, text: result.translatedText });
-      }
-    });
+    })
+      .then((result) => {
+        if (!active || controller.signal.aborted) return;
+        if (result.ok) {
+          setResolved({ cacheKey, text: result.translatedText });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       controller.abort();

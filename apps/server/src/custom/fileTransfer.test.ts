@@ -11,6 +11,7 @@ import {
   AuthOrchestrationReadScope,
   AuthSessionId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,6 +24,9 @@ import { afterEach, describe } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { makeFileTransferRoutes } from "./fileTransferRoute.ts";
 import {
+  FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES,
+  FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS,
+  FILE_TRANSFER_INLINE_TEXT_MAX_BYTES,
   FILE_TRANSFER_MAX_FILE_BYTES,
   FILE_TRANSFER_MAX_TEXT_BYTES,
   FILE_TRANSFER_RETENTION_DAYS,
@@ -848,5 +852,535 @@ describe("File transfer HTTP routes auth, range download, SVG guard & SSE", () =
       expect(clearJson.ok).toBe(true);
       expect(clearJson.removedCount).toBe(2);
     }),
+  );
+
+  it.effect(
+    "splits >4KB text into standalone .txt files, serves /items/:id/text on demand, keeps short text inline, and cleans up .txt on delete/clear/expire",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        expect(FILE_TRANSFER_INLINE_TEXT_MAX_BYTES).toBe(4 * 1024);
+
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const service = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+        });
+        const unauth = buildTestHandler(service, "none");
+        const readOnly = buildTestHandler(service, "read");
+        const operator = buildTestHandler(service, "operate");
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            await unauth.dispose();
+            await readOnly.dispose();
+            await operator.dispose();
+          }),
+        );
+
+        const shortText = "短文本直接内联兼容移动端与旧客户端";
+        const longText = `长文本首行标题\n${"一二三四五六七八九十".repeat(250)}\n结尾校验标记`;
+        expect(Buffer.byteLength(shortText, "utf8")).toBeLessThanOrEqual(
+          FILE_TRANSFER_INLINE_TEXT_MAX_BYTES,
+        );
+        expect(Buffer.byteLength(longText, "utf8")).toBeGreaterThan(
+          FILE_TRANSFER_INLINE_TEXT_MAX_BYTES,
+        );
+
+        const rShort = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/text", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: shortText, sourceClient: "web" }),
+            }),
+          ),
+        );
+        expect(rShort.status).toBe(201);
+        const shortJson = (yield* Effect.promise(() => rShort.json())) as {
+          readonly item: {
+            readonly id: string;
+            readonly textContent?: string;
+            readonly textPreview?: string;
+            readonly textSizeBytes?: number;
+            readonly hasFullText?: boolean;
+          };
+        };
+        expect(shortJson.item.textContent).toBe(shortText);
+        expect(shortJson.item.textSizeBytes).toBe(Buffer.byteLength(shortText, "utf8"));
+        expect(shortJson.item.hasFullText).toBe(true);
+
+        const rLong = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/text", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ text: longText, title: "会议纪要", sourceClient: "ios" }),
+            }),
+          ),
+        );
+        expect(rLong.status).toBe(201);
+        const longJson = (yield* Effect.promise(() => rLong.json())) as {
+          readonly item: {
+            readonly id: string;
+            readonly textContent?: string;
+            readonly textPreview?: string;
+            readonly textSizeBytes?: number;
+            readonly hasFullText?: boolean;
+          };
+        };
+        expect(longJson.item.textContent).toBeUndefined();
+        expect(longJson.item.textPreview?.startsWith("长文本首行标题")).toBe(true);
+        expect(longJson.item.textSizeBytes).toBe(Buffer.byteLength(longText, "utf8"));
+        expect(longJson.item.hasFullText).toBe(true);
+
+        // index.json must NOT embed the >4KB full text body; .txt file exists in files/.
+        const filesDir = NodePath.resolve(stateDir, "file-transfer", "files");
+        const indexRaw = yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.resolve(stateDir, "file-transfer", "index.json"), "utf8"),
+        );
+        expect(indexRaw).not.toContain("结尾校验标记");
+        expect(indexRaw).toContain(`${longJson.item.id}.txt`);
+        const txtOnDisk = yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(filesDir, `${longJson.item.id}.txt`), "utf8"),
+        );
+        expect(txtOnDisk).toBe(longText);
+
+        // GET /items omits textContent for long text while preserving textContent for short text.
+        const rList = yield* Effect.promise(() =>
+          readOnly.handler(new Request("http://127.0.0.1/api/custom/file-transfer/items")),
+        );
+        expect(rList.status).toBe(200);
+        const listBody = (yield* Effect.promise(() => rList.json())) as {
+          readonly items: ReadonlyArray<{
+            readonly id: string;
+            readonly textContent?: string;
+            readonly textPreview?: string;
+            readonly textSizeBytes?: number;
+            readonly hasFullText?: boolean;
+          }>;
+        };
+        const listedLong = listBody.items.find((entry) => entry.id === longJson.item.id);
+        const listedShort = listBody.items.find((entry) => entry.id === shortJson.item.id);
+        expect(listedLong?.textContent).toBeUndefined();
+        expect(listedLong?.hasFullText).toBe(true);
+        expect(listedLong?.textSizeBytes).toBe(Buffer.byteLength(longText, "utf8"));
+        expect(listedShort?.textContent).toBe(shortText);
+
+        // GET /items/:id/text requires auth, returns full text for both long & short text, rejects file items with 400.
+        const rUnauthText = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(`http://127.0.0.1/api/custom/file-transfer/items/${longJson.item.id}/text`),
+          ),
+        );
+        expect(rUnauthText.status).toBe(401);
+
+        const rFullLong = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request(`http://127.0.0.1/api/custom/file-transfer/items/${longJson.item.id}/text`),
+          ),
+        );
+        expect(rFullLong.status).toBe(200);
+        expect(rFullLong.headers.get("cache-control")).toBe("no-store");
+        const fullLongJson = (yield* Effect.promise(() => rFullLong.json())) as {
+          readonly ok: boolean;
+          readonly textContent: string;
+          readonly textSizeBytes: number;
+        };
+        expect(fullLongJson.ok).toBe(true);
+        expect(fullLongJson.textContent).toBe(longText);
+        expect(fullLongJson.textSizeBytes).toBe(Buffer.byteLength(longText, "utf8"));
+
+        const rFullShort = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request(
+              `http://127.0.0.1/api/custom/file-transfer/items/${shortJson.item.id}/text`,
+            ),
+          ),
+        );
+        expect(rFullShort.status).toBe(200);
+        expect(
+          ((yield* Effect.promise(() => rFullShort.json())) as { readonly textContent: string })
+            .textContent,
+        ).toBe(shortText);
+
+        const rFileUpload = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/upload?name=binary.bin", {
+              method: "POST",
+              body: new Uint8Array([1, 2, 3]),
+            }),
+          ),
+        );
+        expect(rFileUpload.status).toBe(201);
+        const fileCreated = (yield* Effect.promise(() => rFileUpload.json())) as {
+          readonly item: { readonly id: string };
+        };
+        const rTextOnFile = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request(
+              `http://127.0.0.1/api/custom/file-transfer/items/${fileCreated.item.id}/text`,
+            ),
+          ),
+        );
+        expect(rTextOnFile.status).toBe(400);
+
+        // Reloading from disk preserves split text item and still serves full text on demand.
+        const reloaded = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+        });
+        const reloadedFull = yield* reloaded.getTextContent(longJson.item.id);
+        expect(reloadedFull.textContent).toBe(longText);
+
+        // Deleting long text removes its .txt file from disk.
+        yield* service.deleteItem(longJson.item.id);
+        const existsAfterDelete = yield* Effect.promise(() =>
+          NodeFSP.stat(NodePath.join(filesDir, `${longJson.item.id}.txt`))
+            .then(() => true)
+            .catch(() => false),
+        );
+        expect(existsAfterDelete).toBe(false);
+
+        // Clearing all also removes backing .txt files for remaining long text entries.
+        const secondLong = yield* service.createTextItem({ text: longText });
+        yield* service.clearItems("all");
+        const remainingFiles = yield* Effect.promise(() => NodeFSP.readdir(filesDir));
+        expect(remainingFiles).toEqual([]);
+        const missingSecond = yield* service.getTextContent(secondLong.item.id).pipe(Effect.flip);
+        expect(missingSecond).toBeInstanceOf(FileTransferNotFoundError);
+      }),
+  );
+
+  it.effect(
+    "expires download tickets after 90s TTL, revokes dropbox tickets on delete, migrates legacy >4KB inline text, and removes split .txt files on 7-day expiry",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const service = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+          downloadTicketTtlMs: 90_000,
+          downloadTicketMaxUses: 2,
+        });
+
+        const longText = `过期清理测试\n${"甲乙丙丁戊己庚辛".repeat(260)}`;
+        const createdLong = yield* service.createTextItem({ text: longText });
+        const filesDir = NodePath.resolve(stateDir, "file-transfer", "files");
+        const txtFilePath = NodePath.join(filesDir, `${createdLong.item.id}.txt`);
+        expect(
+          yield* Effect.promise(() =>
+            NodeFSP.stat(txtFilePath)
+              .then(() => true)
+              .catch(() => false),
+          ),
+        ).toBe(true);
+
+        const uploaded = yield* service.uploadFileStream({
+          name: "revoke-me.bin",
+          stream: Stream.make(new Uint8Array([1, 2, 3, 4])),
+        });
+        const dropboxTicket = yield* service.issueDownloadTicket({
+          kind: "dropbox",
+          itemId: uploaded.item.id,
+        });
+        const hostTicket = yield* service.issueDownloadTicket({
+          kind: "host-fs",
+          path: txtFilePath,
+        });
+
+        // Deleting the dropbox item immediately revokes its ticket.
+        yield* service.deleteItem(uploaded.item.id);
+        expect(
+          yield* service.consumeDownloadTicket({
+            token: dropboxTicket.ticket,
+            kind: "dropbox",
+            target: uploaded.item.id,
+            consume: true,
+          }),
+        ).toBe(false);
+
+        // Host ticket is valid before 90s and automatically rejected after 90s.
+        yield* TestClock.adjust(Duration.seconds(89));
+        expect(
+          yield* service.consumeDownloadTicket({
+            token: hostTicket.ticket,
+            kind: "host-fs",
+            target: txtFilePath,
+            consume: false,
+          }),
+        ).toBe(true);
+
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect(
+          yield* service.consumeDownloadTicket({
+            token: hostTicket.ticket,
+            kind: "host-fs",
+            target: txtFilePath,
+            consume: true,
+          }),
+        ).toBe(false);
+
+        // Advancing past 7-day retention cleans up expired split .txt files.
+        yield* TestClock.adjust(Duration.millis(FILE_TRANSFER_RETENTION_MS));
+        const listAfterExpiry = yield* service.listItems;
+        expect(listAfterExpiry.items).toEqual([]);
+        expect(
+          yield* Effect.promise(() =>
+            NodeFSP.stat(txtFilePath)
+              .then(() => true)
+              .catch(() => false),
+          ),
+        ).toBe(false);
+
+        // Legacy index.json with inline >4KB text auto-migrates to standalone .txt on load.
+        const legacyDir = yield* Effect.promise(() => makeTempStateDir());
+        const legacyTransferDir = NodePath.join(legacyDir, "file-transfer");
+        yield* Effect.promise(() => NodeFSP.mkdir(legacyTransferDir, { recursive: true }));
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(legacyTransferDir, "index.json"),
+            JSON.stringify({
+              version: 3,
+              items: [
+                {
+                  id: SAMPLE_UUID,
+                  kind: "text",
+                  name: "旧版长文本",
+                  mimeType: "text/plain; charset=utf-8",
+                  sizeBytes: Buffer.byteLength(longText, "utf8"),
+                  textContent: longText,
+                  textPreview: "旧版预览",
+                  isImage: false,
+                  sourceClient: "web",
+                  sourceLabel: "网页端",
+                  createdAt: DateTime.formatIso(DateTime.makeUnsafe(FIXED_START_MS)),
+                  expiresAt: DateTime.formatIso(
+                    DateTime.makeUnsafe(FIXED_START_MS + FILE_TRANSFER_RETENTION_MS * 2),
+                  ),
+                },
+              ],
+            }),
+            "utf8",
+          ),
+        );
+        const migratedService = yield* makeFileTransferServiceForDir(legacyDir, {
+          enableBackgroundCleanup: false,
+        });
+        const migratedList = yield* migratedService.listItems;
+        expect(migratedList.items).toHaveLength(1);
+        expect(migratedList.items[0]?.textContent).toBeUndefined();
+        expect(migratedList.items[0]?.hasFullText).toBe(true);
+        const migratedFull = yield* migratedService.getTextContent(SAMPLE_UUID);
+        expect(migratedFull.textContent).toBe(longText);
+      }),
+  );
+
+  it.effect(
+    "mints short-lived bounded download tickets and streams dropbox + host-fs downloads as attachment without cookies/headers",
+    () =>
+      Effect.gen(function* () {
+        expect(FILE_TRANSFER_DOWNLOAD_TICKET_TTL_MS).toBe(90_000);
+        expect(FILE_TRANSFER_DOWNLOAD_TICKET_MAX_USES).toBe(3);
+
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const hostDir = yield* Effect.promise(() => makeTempStateDir());
+        const hostFilePath = NodePath.join(hostDir, "大安装包 2026.bin");
+        const hostFilePayload = "HOST-FS-STREAM-PAYLOAD-0123456789";
+        yield* Effect.promise(() => NodeFSP.writeFile(hostFilePath, hostFilePayload, "utf8"));
+        const otherHostFile = NodePath.join(hostDir, "other.bin");
+        yield* Effect.promise(() => NodeFSP.writeFile(otherHostFile, "SECRET", "utf8"));
+
+        const service = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+          downloadTicketMaxUses: 2,
+          downloadTicketTtlMs: 90_000,
+        });
+        const unauth = buildTestHandler(service, "none");
+        const readOnly = buildTestHandler(service, "read");
+        const operator = buildTestHandler(service, "operate");
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            await unauth.dispose();
+            await readOnly.dispose();
+            await operator.dispose();
+          }),
+        );
+
+        const rUpload1 = yield* Effect.promise(() =>
+          operator.handler(
+            new Request(
+              "http://127.0.0.1/api/custom/file-transfer/upload?name=photo.png&mimeType=image%2Fpng",
+              {
+                method: "POST",
+                body: new TextEncoder().encode("PNG-STREAM-BYTES-1234"),
+              },
+            ),
+          ),
+        );
+        expect(rUpload1.status).toBe(201);
+        const uploaded = (yield* Effect.promise(() => rUpload1.json())) as {
+          readonly item: { readonly id: string };
+        };
+
+        const rUpload2 = yield* Effect.promise(() =>
+          operator.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/upload?name=other.bin", {
+              method: "POST",
+              body: new TextEncoder().encode("OTHER"),
+            }),
+          ),
+        );
+        expect(rUpload2.status).toBe(201);
+        const secondFile = (yield* Effect.promise(() => rUpload2.json())) as {
+          readonly item: { readonly id: string };
+        };
+
+        // 1) Issuing ticket requires authentication.
+        const rUnauthMint = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/download-ticket", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "dropbox", itemId: uploaded.item.id }),
+            }),
+          ),
+        );
+        expect(rUnauthMint.status).toBe(401);
+
+        // 2) Read-only session can mint dropbox ticket.
+        const rMintDropbox = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/download-ticket", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "dropbox", itemId: uploaded.item.id }),
+            }),
+          ),
+        );
+        expect(rMintDropbox.status).toBe(200);
+        const dropboxTicket = (yield* Effect.promise(() => rMintDropbox.json())) as {
+          readonly ok: boolean;
+          readonly ticket: string;
+          readonly expiresInMs: number;
+          readonly downloadUrl: string;
+        };
+        expect(dropboxTicket.ok).toBe(true);
+        expect(dropboxTicket.ticket.length).toBeGreaterThanOrEqual(32);
+        expect(dropboxTicket.expiresInMs).toBe(90_000);
+
+        // Unauthenticated client can HEAD & GET with valid ticket, always as attachment even with inline=1.
+        const rDropboxHead = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(`http://127.0.0.1${dropboxTicket.downloadUrl}`, { method: "HEAD" }),
+          ),
+        );
+        expect(rDropboxHead.status).toBe(200);
+        expect(rDropboxHead.headers.get("content-disposition")).toMatch(/^attachment;/u);
+
+        const rDropboxDownload1 = yield* Effect.promise(() =>
+          unauth.handler(new Request(`http://127.0.0.1${dropboxTicket.downloadUrl}&inline=1`)),
+        );
+        expect(rDropboxDownload1.status).toBe(200);
+        expect(rDropboxDownload1.headers.get("content-disposition")).toMatch(/^attachment;/u);
+        expect(yield* Effect.promise(() => rDropboxDownload1.text())).toBe("PNG-STREAM-BYTES-1234");
+
+        // Wrong itemId or wrong kind (dropbox ticket on host-fs) must be rejected with 401.
+        const rWrongItem = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(
+              `http://127.0.0.1/api/custom/file-transfer/items/${secondFile.item.id}/download?ticket=${encodeURIComponent(dropboxTicket.ticket)}`,
+            ),
+          ),
+        );
+        expect(rWrongItem.status).toBe(401);
+
+        const rCrossKind = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(
+              `http://127.0.0.1/api/custom/file-transfer/host-fs/download?path=${encodeURIComponent(hostFilePath)}&ticket=${encodeURIComponent(dropboxTicket.ticket)}`,
+            ),
+          ),
+        );
+        expect(rCrossKind.status).toBe(401);
+
+        // Second GET uses remaining budget (maxUses=2); third GET fails with 401.
+        const rDropboxDownload2 = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(`http://127.0.0.1${dropboxTicket.downloadUrl}`, {
+              headers: { range: "bytes=0-2" },
+            }),
+          ),
+        );
+        expect(rDropboxDownload2.status).toBe(206);
+        expect(yield* Effect.promise(() => rDropboxDownload2.text())).toBe("PNG");
+
+        const rDropboxExhausted = yield* Effect.promise(() =>
+          unauth.handler(new Request(`http://127.0.0.1${dropboxTicket.downloadUrl}`)),
+        );
+        expect(rDropboxExhausted.status).toBe(401);
+
+        // 3) Host-fs ticket mint validates path & streams via unauthenticated GET with attachment disposition.
+        const rMintDir = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/download-ticket", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "host-fs", path: hostDir }),
+            }),
+          ),
+        );
+        expect(rMintDir.status).toBe(400);
+
+        const rMintHost = yield* Effect.promise(() =>
+          readOnly.handler(
+            new Request("http://127.0.0.1/api/custom/file-transfer/download-ticket", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ kind: "host-fs", path: hostFilePath }),
+            }),
+          ),
+        );
+        expect(rMintHost.status).toBe(200);
+        const hostTicket = (yield* Effect.promise(() => rMintHost.json())) as {
+          readonly ok: boolean;
+          readonly ticket: string;
+          readonly downloadUrl: string;
+        };
+        expect(hostTicket.ok).toBe(true);
+
+        const rHostInlineBlocked = yield* Effect.promise(() =>
+          unauth.handler(new Request(`http://127.0.0.1${hostTicket.downloadUrl}&inline=1`)),
+        );
+        expect(rHostInlineBlocked.status).toBe(400);
+
+        const rHostWrongPath = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(
+              `http://127.0.0.1/api/custom/file-transfer/host-fs/download?path=${encodeURIComponent(otherHostFile)}&ticket=${encodeURIComponent(hostTicket.ticket)}`,
+            ),
+          ),
+        );
+        expect(rHostWrongPath.status).toBe(401);
+
+        const rHostDownload1 = yield* Effect.promise(() =>
+          unauth.handler(new Request(`http://127.0.0.1${hostTicket.downloadUrl}`)),
+        );
+        expect(rHostDownload1.status).toBe(200);
+        expect(rHostDownload1.headers.get("content-disposition")).toMatch(/^attachment;/u);
+        expect(yield* Effect.promise(() => rHostDownload1.text())).toBe(hostFilePayload);
+
+        const rHostDownload2 = yield* Effect.promise(() =>
+          unauth.handler(
+            new Request(`http://127.0.0.1${hostTicket.downloadUrl}`, {
+              headers: { range: "bytes=0-3" },
+            }),
+          ),
+        );
+        expect(rHostDownload2.status).toBe(206);
+        expect(yield* Effect.promise(() => rHostDownload2.text())).toBe("HOST");
+
+        const rHostExhausted = yield* Effect.promise(() =>
+          unauth.handler(new Request(`http://127.0.0.1${hostTicket.downloadUrl}`)),
+        );
+        expect(rHostExhausted.status).toBe(401);
+      }),
   );
 });

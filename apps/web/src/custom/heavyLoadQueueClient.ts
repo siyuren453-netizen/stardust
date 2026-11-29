@@ -1,17 +1,24 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom heavy-load queue HTTP client returns plain diagnostic fallback messages */
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { DpopProof } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
 
 const HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
 
 const SSE_INITIAL_RETRY_MS = 1_500;
 const SSE_MAX_RETRY_MS = 30_000;
+const SSE_AUTH_INITIAL_BACKOFF_MS = 2_000;
+const SSE_AUTH_MAX_BACKOFF_MS = 60_000;
+const SSE_RECOVERY_DEBOUNCE_MS = 250;
 
 export const DEFAULT_HEAVY_LOAD_MAX_CONCURRENT = 3;
 export const HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -484,6 +491,7 @@ export async function prioritizeHeavyLoadQueueEntry(input: {
         error: readServerError(payload, `HTTP ${response.status}`),
       };
     }
+    publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
     return {
       ok: true,
       found: isRecord(payload) && payload.found === true,
@@ -534,6 +542,7 @@ export async function cancelHeavyLoadQueueEntry(input: {
         error: readServerError(payload, `HTTP ${response.status}`),
       };
     }
+    publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
     return {
       ok: true,
       cancelled: isRecord(payload) && payload.cancelled === true,
@@ -551,23 +560,154 @@ export async function cancelHeavyLoadQueueEntry(input: {
   }
 }
 
+interface EnvironmentReadySignal {
+  readonly targetChanged?: boolean | undefined;
+  readonly authChanged?: boolean | undefined;
+}
+
+export interface SubscribeSharedHeavyLoadQueueOptions {
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly onError?: ((error: string) => void) | undefined;
+  readonly subscribeEnvironmentReady?:
+    | ((onReady: (signal?: EnvironmentReadySignal) => void) => () => void)
+    | undefined;
+  readonly nowMs?: (() => number) | undefined;
+}
+
+function readPreparedConnectionFingerprint(prepared: PreparedConnection | null): {
+  readonly baseUrl: string;
+  readonly authKey: string;
+} {
+  if (!prepared) {
+    return { baseUrl: "", authKey: "none" };
+  }
+  const baseUrl = prepared.httpBaseUrl;
+  const auth = prepared.httpAuthorization;
+  if (auth?._tag === "Bearer") {
+    return { baseUrl, authKey: `bearer:${auth.token}` };
+  }
+  if (auth?._tag === "Dpop") {
+    return { baseUrl, authKey: `dpop:${auth.accessToken}` };
+  }
+  return { baseUrl, authKey: `target:${prepared.target._tag}` };
+}
+
+function subscribeDefaultEnvironmentReady(
+  environmentId: EnvironmentId | null,
+  onReady: (signal?: EnvironmentReadySignal) => void,
+): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  let currentEnvId: EnvironmentId | null = environmentId ?? readPrimaryEnvironmentId();
+  let lastFingerprint = readPreparedConnectionFingerprint(
+    currentEnvId ? readPreparedConnection(currentEnvId) : null,
+  );
+  let unsubscribeEnvAtoms: (() => void) | null = null;
+
+  const detachEnvAtoms = () => {
+    unsubscribeEnvAtoms?.();
+    unsubscribeEnvAtoms = null;
+  };
+
+  const attachEnvAtoms = (targetEnvId: EnvironmentId | null) => {
+    detachEnvAtoms();
+    if (!targetEnvId) return;
+
+    const unsubPrepared = subscribeAtomChanges(
+      environmentSession.preparedConnectionValueAtom(targetEnvId),
+      (preparedOption) => {
+        if (Option.isNone(preparedOption)) {
+          lastFingerprint = { baseUrl: "", authKey: "none" };
+          return;
+        }
+        const nextFingerprint = readPreparedConnectionFingerprint(preparedOption.value);
+        const targetChanged = nextFingerprint.baseUrl !== lastFingerprint.baseUrl;
+        const authChanged = targetChanged || nextFingerprint.authKey !== lastFingerprint.authKey;
+        lastFingerprint = nextFingerprint;
+        onReady({ targetChanged, authChanged });
+      },
+    );
+
+    const unsubSession = subscribeAtomChanges(
+      environmentSession.sessionStateAtom(targetEnvId),
+      (result) => {
+        if (sessionHasScope(result, AuthOrchestrationReadScope)) {
+          onReady({ authChanged: true });
+        }
+      },
+    );
+
+    unsubscribeEnvAtoms = () => {
+      unsubPrepared();
+      unsubSession();
+    };
+  };
+
+  attachEnvAtoms(currentEnvId);
+
+  const unsubPrimary =
+    environmentId === null
+      ? subscribeAtomChanges(primaryEnvironmentIdAtom, (nextPrimaryEnvId) => {
+          if (nextPrimaryEnvId === currentEnvId) return;
+          currentEnvId = nextPrimaryEnvId;
+          lastFingerprint = readPreparedConnectionFingerprint(
+            currentEnvId ? readPreparedConnection(currentEnvId) : null,
+          );
+          attachEnvAtoms(currentEnvId);
+          if (currentEnvId !== null) {
+            onReady({ targetChanged: true, authChanged: true });
+          }
+        })
+      : () => {};
+
+  const handleOnline = () => {
+    onReady({});
+  };
+  const hasWindowListeners =
+    typeof window.addEventListener === "function" &&
+    typeof window.removeEventListener === "function";
+  if (hasWindowListeners) {
+    window.addEventListener("online", handleOnline);
+  }
+
+  return () => {
+    if (hasWindowListeners) {
+      window.removeEventListener("online", handleOnline);
+    }
+    unsubPrimary();
+    detachEnvAtoms();
+  };
+}
+
 function subscribeHeavyLoadQueueEvents(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly onSnapshot: (snapshot: HeavyLoadQueueSnapshot) => void;
   readonly onError?: ((error: string) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly subscribeEnvironmentReady?:
+    | ((onReady: (signal?: EnvironmentReadySignal) => void) => () => void)
+    | undefined;
+  readonly nowMs?: (() => number) | undefined;
 }): () => void {
+  const nowMs = input.nowMs ?? Date.now;
   let disposed = false;
   let retryDelayMs = SSE_INITIAL_RETRY_MS;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let scheduledConnectAtMs: number | null = null;
   let activeController: AbortController | null = null;
+  let authFailureCount = 0;
+  let lastAuthFailureAtMs: number | null = null;
+  let endpointMissing = false;
 
   const clearRetryTimer = () => {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    scheduledConnectAtMs = null;
   };
 
   const abortActiveStream = () => {
@@ -580,15 +720,76 @@ function subscribeHeavyLoadQueueEvents(input: {
   const isDocumentHidden = () =>
     typeof document !== "undefined" && document.visibilityState === "hidden";
 
+  const scheduleConnectAfter = (delayMs: number) => {
+    if (disposed || input.signal?.aborted || isDocumentHidden()) return;
+    const clampedDelayMs = Math.max(0, delayMs);
+    const targetAtMs = nowMs() + clampedDelayMs;
+    if (
+      retryTimer !== null &&
+      scheduledConnectAtMs !== null &&
+      scheduledConnectAtMs <= targetAtMs
+    ) {
+      return;
+    }
+    clearRetryTimer();
+    scheduledConnectAtMs = targetAtMs;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      scheduledConnectAtMs = null;
+      void connect();
+    }, clampedDelayMs);
+  };
+
   const scheduleReconnect = () => {
     if (disposed || input.signal?.aborted || isDocumentHidden()) return;
     clearRetryTimer();
     const delay = retryDelayMs;
     retryDelayMs = Math.min(SSE_MAX_RETRY_MS, retryDelayMs * 2);
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void connect();
-    }, delay);
+    scheduleConnectAfter(delay);
+  };
+
+  const computeAuthBackoffRemainingMs = (): number => {
+    if (authFailureCount === 0 || lastAuthFailureAtMs === null) {
+      return 0;
+    }
+    const backoffMs = Math.min(
+      SSE_AUTH_MAX_BACKOFF_MS,
+      SSE_AUTH_INITIAL_BACKOFF_MS * 2 ** (authFailureCount - 1),
+    );
+    const elapsedMs = Math.max(0, nowMs() - lastAuthFailureAtMs);
+    return Math.max(0, backoffMs - elapsedMs);
+  };
+
+  const requestRecoveryConnect = (
+    reason: "visibility" | "environment-ready",
+    signal?: EnvironmentReadySignal,
+  ) => {
+    if (disposed || input.signal?.aborted || isDocumentHidden()) return;
+    if (signal?.targetChanged) {
+      endpointMissing = false;
+    }
+    if (endpointMissing) return;
+    if (activeController !== null) return;
+
+    if (authFailureCount === 0) {
+      retryDelayMs = SSE_INITIAL_RETRY_MS;
+      if (reason === "visibility") {
+        clearRetryTimer();
+        void connect();
+      } else {
+        scheduleConnectAfter(SSE_RECOVERY_DEBOUNCE_MS);
+      }
+      return;
+    }
+
+    const remainingBackoffMs = computeAuthBackoffRemainingMs();
+    // On the initial boot race where auth settles right after the first 401/403, recover after a
+    // short debounce; subsequent auth failures enforce exponential backoff to prevent spin-loops.
+    const delayMs =
+      reason === "environment-ready" && signal?.authChanged === true && authFailureCount === 1
+        ? SSE_RECOVERY_DEBOUNCE_MS
+        : Math.max(SSE_RECOVERY_DEBOUNCE_MS, remainingBackoffMs);
+    scheduleConnectAfter(delayMs);
   };
 
   const connect = async () => {
@@ -598,81 +799,118 @@ function subscribeHeavyLoadQueueEvents(input: {
     const controller = new AbortController();
     activeController = controller;
 
-    const config = await resolveHeavyLoadQueueRequestConfig({
-      method: "GET",
-      pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/events`,
-      environmentId: input.environmentId,
-      extraHeaders: {
-        Accept: "text/event-stream",
-        "Cache-Control": "no-cache",
-      },
-    });
-    if (disposed || controller.signal.aborted) return;
-
-    const fetchFn = input.fetchImpl ?? fetch;
-    const response = await fetchFn(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
-      signal: controller.signal,
-    }).catch((error: unknown) => {
-      if (!disposed && !controller.signal.aborted) {
-        input.onError?.(error instanceof Error ? error.message : "Queue stream error");
-      }
-      return null;
-    });
-
-    if (disposed || controller.signal.aborted) return;
-    if (!response || !response.ok || !response.body) {
-      if (response && !response.ok) {
-        input.onError?.(`HTTP ${response.status}`);
-        // Do not aggressively retry 401/403/404 when server lacks endpoint or permission.
-        if (response.status === 401 || response.status === 403 || response.status === 404) {
-          return;
-        }
-      }
-      scheduleReconnect();
-      return;
-    }
-
-    retryDelayMs = SSE_INITIAL_RETRY_MS;
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let carry = "";
-
-    const readLoop = async (): Promise<boolean> => {
-      for (;;) {
-        const readResult = await reader.read().catch(() => null);
-        if (disposed || controller.signal.aborted) {
-          return false;
-        }
-        if (readResult === null || readResult.done) {
-          return true;
-        }
-        const chunk = decoder.decode(readResult.value, { stream: true });
-        const parsed = parseHeavyLoadQueueSseFrames(chunk, carry);
-        carry = parsed.rest;
-        for (const frame of parsed.events) {
-          if (frame.event === "snapshot" || frame.event === "message") {
-            let parsedJson: unknown = null;
-            try {
-              parsedJson = JSON.parse(frame.data);
-            } catch {
-              continue;
-            }
-            const snapshot = parseHeavyLoadQueueSnapshot(parsedJson);
-            if (snapshot !== null) {
-              input.onSnapshot(snapshot);
-            }
-          }
-        }
+    const releaseActiveController = () => {
+      if (activeController === controller) {
+        activeController = null;
       }
     };
 
-    const endedUnexpectedly = await readLoop();
-    void reader.cancel().catch(() => undefined);
-    if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
-      scheduleReconnect();
+    try {
+      let configErrorMessage: string | null = null;
+      const config = await resolveHeavyLoadQueueRequestConfig({
+        method: "GET",
+        pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/events`,
+        environmentId: input.environmentId,
+        extraHeaders: {
+          Accept: "text/event-stream",
+          "Cache-Control": "no-cache",
+        },
+      }).catch((error: unknown) => {
+        configErrorMessage = error instanceof Error ? error.message : "Queue stream error";
+        return null;
+      });
+      if (disposed || controller.signal.aborted) return;
+      if (config === null) {
+        releaseActiveController();
+        if (configErrorMessage !== null) {
+          input.onError?.(configErrorMessage);
+        }
+        scheduleReconnect();
+        return;
+      }
+
+      const fetchFn = input.fetchImpl ?? fetch;
+      let fetchErrorMessage: string | null = null;
+      const response = await fetchFn(config.url, {
+        method: "GET",
+        headers: config.headers,
+        credentials: config.credentials,
+        signal: controller.signal,
+      }).catch((error: unknown) => {
+        fetchErrorMessage = error instanceof Error ? error.message : "Queue stream error";
+        return null;
+      });
+
+      if (disposed || controller.signal.aborted) return;
+      if (!response || !response.ok || !response.body) {
+        releaseActiveController();
+        void response?.body?.cancel().catch(() => undefined);
+        if (response && !response.ok) {
+          // Do not auto-loop on 401/403/404; wait for visibility or environment readiness recovery.
+          if (response.status === 401 || response.status === 403) {
+            authFailureCount += 1;
+            lastAuthFailureAtMs = nowMs();
+            input.onError?.(`HTTP ${response.status}`);
+            return;
+          }
+          if (response.status === 404) {
+            endpointMissing = true;
+            input.onError?.(`HTTP ${response.status}`);
+            return;
+          }
+          input.onError?.(`HTTP ${response.status}`);
+        } else if (fetchErrorMessage !== null) {
+          input.onError?.(fetchErrorMessage);
+        }
+        scheduleReconnect();
+        return;
+      }
+
+      retryDelayMs = SSE_INITIAL_RETRY_MS;
+      authFailureCount = 0;
+      lastAuthFailureAtMs = null;
+      endpointMissing = false;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let carry = "";
+
+      const readLoop = async (): Promise<boolean> => {
+        for (;;) {
+          const readResult = await reader.read().catch(() => null);
+          if (disposed || controller.signal.aborted) {
+            return false;
+          }
+          if (readResult === null || readResult.done) {
+            return true;
+          }
+          const chunk = decoder.decode(readResult.value, { stream: true });
+          const parsed = parseHeavyLoadQueueSseFrames(chunk, carry);
+          carry = parsed.rest;
+          for (const frame of parsed.events) {
+            if (frame.event === "snapshot" || frame.event === "message") {
+              let parsedJson: unknown = null;
+              try {
+                parsedJson = JSON.parse(frame.data);
+              } catch {
+                continue;
+              }
+              const snapshot = parseHeavyLoadQueueSnapshot(parsedJson);
+              if (snapshot !== null) {
+                input.onSnapshot(snapshot);
+              }
+            }
+          }
+        }
+      };
+
+      const endedUnexpectedly = await readLoop();
+      releaseActiveController();
+      void reader.cancel().catch(() => undefined);
+      if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+        scheduleReconnect();
+      }
+    } finally {
+      releaseActiveController();
     }
   };
 
@@ -683,21 +921,28 @@ function subscribeHeavyLoadQueueEvents(input: {
       abortActiveStream();
       return;
     }
-    retryDelayMs = SSE_INITIAL_RETRY_MS;
-    if (activeController === null) {
-      void connect();
-    }
+    requestRecoveryConnect("visibility");
+  };
+
+  const handleEnvironmentReady = (signal?: EnvironmentReadySignal) => {
+    if (disposed) return;
+    requestRecoveryConnect("environment-ready", signal);
   };
 
   const handleExternalAbort = () => {
     dispose();
   };
 
+  const unsubscribeEnvironmentReady = input.subscribeEnvironmentReady
+    ? input.subscribeEnvironmentReady(handleEnvironmentReady)
+    : subscribeDefaultEnvironmentReady(input.environmentId ?? null, handleEnvironmentReady);
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     clearRetryTimer();
     abortActiveStream();
+    unsubscribeEnvironmentReady();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     }
@@ -721,16 +966,34 @@ interface SharedQueueSubscription {
 
 const sharedSubscriptions = new Map<string, SharedQueueSubscription>();
 
+function resolveSharedSubscriptionKeys(environmentId: EnvironmentId | null): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const primaryEnvId = readPrimaryEnvironmentId();
+  if (environmentId === null) {
+    keys.add("__primary__");
+    if (primaryEnvId !== null) {
+      keys.add(String(primaryEnvId));
+    }
+  } else {
+    keys.add(String(environmentId));
+    if (primaryEnvId !== null && environmentId === primaryEnvId) {
+      keys.add("__primary__");
+    }
+  }
+  return keys;
+}
+
 function publishSharedHeavyLoadQueueSnapshot(
   environmentId: EnvironmentId | null,
   snapshot: HeavyLoadQueueSnapshot,
 ): void {
-  const key = environmentId ? String(environmentId) : "__primary__";
-  const entry = sharedSubscriptions.get(key);
-  if (!entry) return;
-  entry.latestSnapshot = snapshot;
-  for (const subscriber of Array.from(entry.listeners)) {
-    subscriber(snapshot);
+  for (const key of resolveSharedSubscriptionKeys(environmentId)) {
+    const entry = sharedSubscriptions.get(key);
+    if (!entry) continue;
+    entry.latestSnapshot = snapshot;
+    for (const subscriber of Array.from(entry.listeners)) {
+      subscriber(snapshot);
+    }
   }
 }
 
@@ -740,6 +1003,7 @@ function publishSharedHeavyLoadQueueSnapshot(
 export function subscribeSharedHeavyLoadQueue(
   environmentId: EnvironmentId | null,
   listener: (snapshot: HeavyLoadQueueSnapshot) => void,
+  options?: SubscribeSharedHeavyLoadQueueOptions,
 ): () => void {
   const key = environmentId ? String(environmentId) : "__primary__";
   let entry = sharedSubscriptions.get(key);
@@ -752,6 +1016,12 @@ export function subscribeSharedHeavyLoadQueue(
     };
     const unsubscribe = subscribeHeavyLoadQueueEvents({
       environmentId,
+      ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options?.onError !== undefined ? { onError: options.onError } : {}),
+      ...(options?.subscribeEnvironmentReady !== undefined
+        ? { subscribeEnvironmentReady: options.subscribeEnvironmentReady }
+        : {}),
+      ...(options?.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
       onSnapshot: (snapshot) => {
         created.latestSnapshot = snapshot;
         for (const subscriber of Array.from(listeners)) {

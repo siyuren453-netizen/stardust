@@ -27,6 +27,8 @@ export interface FileTransferItem {
   readonly sizeBytes: number;
   readonly textContent?: string | undefined;
   readonly textPreview?: string | undefined;
+  readonly textSizeBytes?: number | undefined;
+  readonly hasFullText?: boolean | undefined;
   readonly isImage: boolean;
   readonly sourceClient: FileTransferSourceClient;
   readonly sourceLabel: string;
@@ -88,11 +90,16 @@ export type FileTransferRevealResult =
 
 export type FileTransferDownloadResult =
   | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
+export type FileTransferTextContentResult =
   | {
-      readonly ok: false;
-      readonly error: string;
-      readonly suggestReveal?: boolean | undefined;
-    };
+      readonly ok: true;
+      readonly id: string;
+      readonly textContent: string;
+      readonly textSizeBytes: number;
+    }
+  | { readonly ok: false; readonly error: string; readonly aborted?: boolean | undefined };
 
 export type FileTransferImageSrcResult =
   | { readonly ok: true; readonly src: string; readonly revoke: (() => void) | null }
@@ -218,13 +225,11 @@ const FILE_TRANSFER_API_BASE = "/api/custom/file-transfer";
 const HOST_FS_API_BASE = `${FILE_TRANSFER_API_BASE}/host-fs`;
 export const DEFAULT_MAX_FILE_BYTES = 500 * 1024 * 1024;
 export const DEFAULT_HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
-const DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES = 50 * 1024 * 1024;
 const SAVE_FILE_PICKER_STREAM_THRESHOLD_BYTES = 256 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 7;
 const SSE_INITIAL_RETRY_MS = 1_000;
 const SSE_MAX_RETRY_MS = 30_000;
 const FOCUS_REFRESH_THROTTLE_MS = 1_500;
-const OBJECT_URL_REVOKE_DELAY_MS = 10_000;
 
 const VALID_SOURCE_CLIENTS = new Set<FileTransferSourceClient>([
   "windows-desktop",
@@ -274,6 +279,10 @@ function parseFileTransferItem(raw: unknown): FileTransferItem | null {
         : 0,
     ...(typeof record.textContent === "string" ? { textContent: record.textContent } : {}),
     ...(typeof record.textPreview === "string" ? { textPreview: record.textPreview } : {}),
+    ...(typeof record.textSizeBytes === "number" && Number.isFinite(record.textSizeBytes)
+      ? { textSizeBytes: Math.max(0, Math.trunc(record.textSizeBytes)) }
+      : {}),
+    ...(typeof record.hasFullText === "boolean" ? { hasFullText: record.hasFullText } : {}),
     isImage: record.isImage === true,
     sourceClient: normalizeSourceClient(record.sourceClient),
     sourceLabel: typeof record.sourceLabel === "string" ? record.sourceLabel : "",
@@ -370,12 +379,32 @@ export function buildFileTransferDownloadUrl(
   id: string,
   options?: {
     readonly inline?: boolean | undefined;
+    readonly ticket?: string | undefined;
     readonly httpBaseUrl?: string | null | undefined;
     readonly fallbackOrigin?: string | undefined;
   },
 ): string {
-  const suffix = options?.inline ? "?inline=1" : "";
+  const params = new URLSearchParams();
+  if (options?.inline) {
+    params.set("inline", "1");
+  }
+  if (options?.ticket) {
+    params.set("ticket", options.ticket);
+  }
+  const query = params.toString();
+  const suffix = query.length > 0 ? `?${query}` : "";
   const pathname = `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/download${suffix}`;
+  return buildFileTransferUrl(pathname, options?.httpBaseUrl, options?.fallbackOrigin);
+}
+
+export function buildFileTransferTextUrl(
+  id: string,
+  options?: {
+    readonly httpBaseUrl?: string | null | undefined;
+    readonly fallbackOrigin?: string | undefined;
+  },
+): string {
+  const pathname = `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/text`;
   return buildFileTransferUrl(pathname, options?.httpBaseUrl, options?.fallbackOrigin);
 }
 
@@ -647,6 +676,7 @@ export function extractClipboardTransferPayload(
 
 interface ResolvedFileTransferRequestConfig {
   readonly url: string;
+  readonly httpBaseUrl: string | null;
   readonly headers: Record<string, string>;
   readonly credentials: RequestCredentials;
   readonly hasExplicitAuthHeader: boolean;
@@ -689,14 +719,15 @@ async function resolveFileTransferRequestConfig(input: {
 }): Promise<ResolvedFileTransferRequestConfig> {
   const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
   const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-  const url = buildFileTransferUrl(input.pathname, connection?.httpBaseUrl);
+  const httpBaseUrl = connection?.httpBaseUrl ?? null;
+  const url = buildFileTransferUrl(input.pathname, httpBaseUrl);
   const headers: Record<string, string> = {
     ...input.extraHeaders,
   };
 
   if (connection?.httpAuthorization?._tag === "Bearer") {
     headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
-    return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+    return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
   }
 
   if (connection?.httpAuthorization?._tag === "Dpop") {
@@ -707,7 +738,7 @@ async function resolveFileTransferRequestConfig(input: {
     if (proof) {
       headers.DPoP = proof;
     }
-    return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+    return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
   }
 
   if (
@@ -718,11 +749,11 @@ async function resolveFileTransferRequestConfig(input: {
     const token = await readDesktopPrimaryBearerToken().catch(() => null);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
-      return { url, headers, credentials: "omit", hasExplicitAuthHeader: true };
+      return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
     }
   }
 
-  return { url, headers, credentials: "include", hasExplicitAuthHeader: false };
+  return { url, httpBaseUrl, headers, credentials: "include", hasExplicitAuthHeader: false };
 }
 
 export async function listFileTransferItems(options?: {
@@ -1081,6 +1112,115 @@ export async function revealFileTransferItem(
   }
 }
 
+export async function fetchFileTransferItemText(
+  id: string,
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<FileTransferTextContentResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "GET",
+      pathname: buildFileTransferTextUrl(id),
+      environmentId: options?.environmentId,
+      extraHeaders: { Accept: "application/json" },
+    });
+    const response = await fetch(config.url, {
+      method: "GET",
+      headers: config.headers,
+      credentials: config.credentials,
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (
+      !response.ok ||
+      !payload ||
+      payload.ok !== true ||
+      typeof payload.textContent !== "string"
+    ) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("List load error")),
+      };
+    }
+    const textSizeBytes =
+      typeof payload.textSizeBytes === "number" && Number.isFinite(payload.textSizeBytes)
+        ? Math.max(0, Math.trunc(payload.textSizeBytes))
+        : payload.textContent.length;
+    return {
+      ok: true,
+      id: typeof payload.id === "string" ? payload.id : id,
+      textContent: payload.textContent,
+      textSizeBytes,
+    };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, error: "aborted", aborted: true };
+    }
+    return { ok: false, error: fileTransferText("List network error") };
+  }
+}
+
+type DownloadTicketRequestResult =
+  | { readonly ok: true; readonly ticket: string; readonly url: string }
+  | { readonly ok: false; readonly error: string; readonly aborted?: boolean | undefined };
+
+async function requestFileTransferDownloadTicket(
+  target:
+    | { readonly kind: "dropbox"; readonly itemId: string }
+    | { readonly kind: "host-fs"; readonly path: string },
+  options?: {
+    readonly environmentId?: EnvironmentId | null | undefined;
+    readonly signal?: AbortSignal | undefined;
+  },
+): Promise<DownloadTicketRequestResult> {
+  try {
+    const config = await resolveFileTransferRequestConfig({
+      method: "POST",
+      pathname: `${FILE_TRANSFER_API_BASE}/download-ticket`,
+      environmentId: options?.environmentId,
+      extraHeaders: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    });
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: config.headers,
+      credentials: config.credentials,
+      body: JSON.stringify(target),
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const ticket = typeof payload?.ticket === "string" ? payload.ticket.trim() : "";
+    if (!response.ok || !payload || payload.ok !== true || ticket.length === 0) {
+      return {
+        ok: false,
+        error: readServerErrorMessage(payload, fileTransferText("Download failed")),
+      };
+    }
+    const serverDownloadUrl =
+      typeof payload.downloadUrl === "string" && payload.downloadUrl.trim().length > 0
+        ? buildFileTransferUrl(payload.downloadUrl.trim(), config.httpBaseUrl)
+        : target.kind === "dropbox"
+          ? buildFileTransferDownloadUrl(target.itemId, {
+              ticket,
+              httpBaseUrl: config.httpBaseUrl,
+            })
+          : buildHostFsDownloadUrl(target.path, {
+              ticket,
+              httpBaseUrl: config.httpBaseUrl,
+            });
+    return { ok: true, ticket, url: serverDownloadUrl };
+  } catch (error) {
+    if (isAbortLikeError(error, options?.signal)) {
+      return { ok: false, aborted: true, error: fileTransferText("Download canceled") };
+    }
+    return { ok: false, error: fileTransferText("Download failed") };
+  }
+}
+
 function triggerAnchorDownload(href: string, fileName: string): void {
   if (typeof document === "undefined") return;
   const anchor = document.createElement("a");
@@ -1114,36 +1254,15 @@ export async function downloadFileTransferItem(
       return { ok: true };
     }
 
-    const isDesktop = typeof window !== "undefined" && window.desktopBridge !== undefined;
-    if (isDesktop && item.sizeBytes > DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES) {
-      return {
-        ok: false,
-        suggestReveal: true,
-        error: fileTransferText("Desktop large file hint", {
-          limit: formatFileTransferBytes(DESKTOP_BLOB_DOWNLOAD_LIMIT_BYTES),
-        }),
-      };
+    // Mint a short-lived download ticket so Electron and explicit-auth browsers stream directly to disk without buffering Blobs in renderer heap.
+    const ticketResult = await requestFileTransferDownloadTicket(
+      { kind: "dropbox", itemId: item.id },
+      { environmentId: options?.environmentId, signal: options?.signal },
+    );
+    if (!ticketResult.ok) {
+      return { ok: false, error: ticketResult.error };
     }
-
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
-      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
-    });
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      return {
-        ok: false,
-        error: readServerErrorMessage(payload, fileTransferText("Download failed")),
-      };
-    }
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    triggerAnchorDownload(objectUrl, item.name);
-    window.setTimeout(() => {
-      URL.revokeObjectURL(objectUrl);
-    }, OBJECT_URL_REVOKE_DELAY_MS);
+    triggerAnchorDownload(ticketResult.url, item.name);
     return { ok: true };
   } catch (error) {
     if (isAbortLikeError(error, options?.signal)) {
@@ -1521,6 +1640,7 @@ export function buildHostFsDownloadUrl(
   filePath: string,
   options?: {
     readonly inline?: boolean | undefined;
+    readonly ticket?: string | undefined;
     readonly httpBaseUrl?: string | null | undefined;
     readonly fallbackOrigin?: string | undefined;
   },
@@ -1529,6 +1649,9 @@ export function buildHostFsDownloadUrl(
   params.set("path", filePath);
   if (options?.inline) {
     params.set("inline", "1");
+  }
+  if (options?.ticket) {
+    params.set("ticket", options.ticket);
   }
   return buildFileTransferUrl(
     `${HOST_FS_API_BASE}/download?${params.toString()}`,
@@ -1886,6 +2009,21 @@ export function downloadHostFsFile(
         }
       }
 
+      if (!writableStream) {
+        // Without a direct-to-disk writable stream, exchange a short-lived ticket and use the browser/Electron native streaming download pipeline (zero renderer Blob buffering).
+        const ticketResult = await requestFileTransferDownloadTicket(
+          { kind: "host-fs", path: entry.path },
+          { environmentId: options?.environmentId, signal: controller.signal },
+        );
+        if (!ticketResult.ok) {
+          return ticketResult.aborted
+            ? { ok: false, aborted: true, error: ticketResult.error }
+            : { ok: false, error: ticketResult.error };
+        }
+        triggerAnchorDownload(ticketResult.url, entry.name);
+        return { ok: true };
+      }
+
       const response = await fetch(config.url, {
         method: "GET",
         headers: config.headers,
@@ -1894,10 +2032,8 @@ export function downloadHostFsFile(
       });
 
       if (!response.ok) {
-        if (writableStream) {
-          await writableStream.abort?.().catch(() => undefined);
-          writableStream = null;
-        }
+        await writableStream.abort?.().catch(() => undefined);
+        writableStream = null;
         const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
         return {
           ok: false,
@@ -1913,22 +2049,15 @@ export function downloadHostFsFile(
       const total = parsedHeaderLength > 0 ? parsedHeaderLength : Math.max(0, entry.size);
 
       if (!response.body) {
-        const blob = await response.blob();
-        if (writableStream) {
-          await writableStream.write(new Uint8Array(await blob.arrayBuffer()));
-          await writableStream.close();
-          writableStream = null;
-        } else {
-          const objectUrl = URL.createObjectURL(blob);
-          triggerAnchorDownload(objectUrl, entry.name);
-          window.setTimeout(() => URL.revokeObjectURL(objectUrl), OBJECT_URL_REVOKE_DELAY_MS);
-        }
+        const buffer = await response.arrayBuffer();
+        await writableStream.write(new Uint8Array(buffer));
+        await writableStream.close();
+        writableStream = null;
         options?.onProgress?.({ loaded: total, total, percent: 100 });
         return { ok: true };
       }
 
       const reader = response.body.getReader();
-      const chunks: Uint8Array<ArrayBuffer>[] = [];
       let loaded = 0;
 
       for (;;) {
@@ -1936,30 +2065,13 @@ export function downloadHostFsFile(
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         loaded += value.byteLength;
-        if (writableStream) {
-          await writableStream.write(value);
-        } else {
-          const copy = new Uint8Array(new ArrayBuffer(value.byteLength));
-          copy.set(value);
-          chunks.push(copy);
-        }
+        await writableStream.write(value);
         const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null;
         options?.onProgress?.({ loaded, total, percent });
       }
 
-      if (writableStream) {
-        await writableStream.close();
-        writableStream = null;
-        return { ok: true };
-      }
-
-      const mimeType = response.headers.get("content-type") || "application/octet-stream";
-      const blob = new Blob(chunks, { type: mimeType });
-      const objectUrl = URL.createObjectURL(blob);
-      triggerAnchorDownload(objectUrl, entry.name);
-      window.setTimeout(() => {
-        URL.revokeObjectURL(objectUrl);
-      }, OBJECT_URL_REVOKE_DELAY_MS);
+      await writableStream.close();
+      writableStream = null;
       return { ok: true };
     } catch (error) {
       if (writableStream) {

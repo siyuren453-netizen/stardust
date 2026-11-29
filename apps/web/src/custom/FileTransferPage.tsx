@@ -67,6 +67,7 @@ import {
   downloadFileTransferItem,
   downloadHostFsFile,
   extractClipboardTransferPayload,
+  fetchFileTransferItemText,
   fetchHostFsRoots,
   formatFileTransferBytes,
   formatFileTransferRemainingExpiry,
@@ -468,6 +469,8 @@ export function FileTransferPage() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedTextIds, setExpandedTextIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [loadedTextById, setLoadedTextById] = useState<Readonly<Record<string, string>>>({});
+  const [loadingTextIds, setLoadingTextIds] = useState<ReadonlySet<string>>(() => new Set());
   const [busyItemIds, setBusyItemIds] = useState<ReadonlySet<string>>(() => new Set());
   const [clearingScope, setClearingScope] = useState<"expired" | "all" | null>(null);
   const [clearAllDialogOpen, setClearAllDialogOpen] = useState(false);
@@ -503,6 +506,9 @@ export function FileTransferPage() {
   const pendingHostUploadQueueRef = useRef<PendingHostUploadEntry[]>([]);
   const activeHostUploadHandlesRef = useRef<Map<string, HostFsUploadHandle>>(new Map());
   const activeHostDownloadHandlesRef = useRef<Set<HostFsDownloadHandle>>(new Set());
+  const loadedTextByIdRef = useRef<Readonly<Record<string, string>>>({});
+  const textFetchInFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const textFetchAbortRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
   const maxFileBytesRef = useRef(DEFAULT_MAX_FILE_BYTES);
   const lastSyncedVersionRef = useRef<number | null>(null);
@@ -523,6 +529,76 @@ export function FileTransferPage() {
     });
   };
 
+  const setTextLoading = (id: string, busy: boolean) => {
+    setLoadingTextIds((current) => {
+      const next = new Set(current);
+      if (busy) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  };
+
+  const pruneLoadedTexts = (validIds: ReadonlySet<string>) => {
+    const current = loadedTextByIdRef.current;
+    const keys = Object.keys(current);
+    if (keys.every((key) => validIds.has(key))) {
+      return;
+    }
+    const next: Record<string, string> = {};
+    for (const key of keys) {
+      if (validIds.has(key)) {
+        next[key] = current[key]!;
+      }
+    }
+    loadedTextByIdRef.current = next;
+    setLoadedTextById(next);
+  };
+
+  const ensureFullTextLoaded = useStableCallback(
+    async (item: FileTransferItem): Promise<string | null> => {
+      if (item.textContent !== undefined) {
+        return item.textContent;
+      }
+      const cached = loadedTextByIdRef.current[item.id];
+      if (cached !== undefined) {
+        return cached;
+      }
+      if (!item.hasFullText) {
+        return item.textPreview ?? item.name;
+      }
+      const existing = textFetchInFlightRef.current.get(item.id);
+      if (existing) {
+        return existing;
+      }
+      const signal = textFetchAbortRef.current?.signal;
+      setTextLoading(item.id, true);
+      const pending = fetchFileTransferItemText(item.id, { signal }).then((result) => {
+        textFetchInFlightRef.current.delete(item.id);
+        setTextLoading(item.id, false);
+        if (!result.ok) {
+          if (!result.aborted) {
+            toastManager.add({ type: "error", title: result.error });
+          }
+          return null;
+        }
+        loadedTextByIdRef.current = {
+          ...loadedTextByIdRef.current,
+          [item.id]: result.textContent,
+        };
+        setLoadedTextById((current) => ({
+          ...current,
+          [item.id]: result.textContent,
+        }));
+        return result.textContent;
+      });
+      textFetchInFlightRef.current.set(item.id, pending);
+      return pending;
+    },
+  );
+
   const fetchItems = useStableCallback(async (mode: "initial" | "manual" | "silent") => {
     listAbortRef.current?.abort();
     const controller = new AbortController();
@@ -538,6 +614,7 @@ export function FileTransferPage() {
     setNowMs(readNowMs());
     if (result.ok) {
       setItems(result.data.items);
+      pruneLoadedTexts(new Set(result.data.items.map((item) => item.id)));
       setRetentionDays(result.data.retentionDays);
       setMaxFileBytes(result.data.maxFileBytes);
       maxFileBytesRef.current = result.data.maxFileBytes;
@@ -921,12 +998,23 @@ export function FileTransferPage() {
       return;
     }
     if (sendingText) return;
+    const draftSnapshot = textDraft;
     setSendingText(true);
-    const result = await sendFileTransferText({ text: textDraft });
+    const result = await sendFileTransferText({ text: draftSnapshot });
     setSendingText(false);
     if (result.ok) {
       setNowMs(readNowMs());
       lastSyncedVersionRef.current = result.version;
+      if (result.item.textContent === undefined && result.item.hasFullText) {
+        loadedTextByIdRef.current = {
+          ...loadedTextByIdRef.current,
+          [result.item.id]: draftSnapshot,
+        };
+        setLoadedTextById((current) => ({
+          ...current,
+          [result.item.id]: draftSnapshot,
+        }));
+      }
       setItems((current) => mergeTransferItem(current, result.item));
       setTextDraft("");
       toastManager.add({ type: "success", title: t("Text sent") });
@@ -975,6 +1063,7 @@ export function FileTransferPage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, and SSE live updates on mount and tears down active requests on unmount.
   useEffect(() => {
     const abortController = new AbortController();
+    textFetchAbortRef.current = abortController;
     void loadHostRoots(true);
     void fetchItems("initial");
 
@@ -1063,7 +1152,15 @@ export function FileTransferPage() {
   };
 
   const handleCopyTextItem = async (item: FileTransferItem) => {
-    const content = item.textContent ?? item.textPreview ?? item.name;
+    let content: string | null = item.textContent ?? loadedTextByIdRef.current[item.id] ?? null;
+    if (content === null) {
+      content = item.hasFullText
+        ? await ensureFullTextLoaded(item)
+        : (item.textPreview ?? item.name);
+    }
+    if (content === null) {
+      return;
+    }
     const copied = await writeTextToClipboard(content).catch(() => false);
     if (!copied) {
       toastManager.add({ type: "error", title: t("Copy failed") });
@@ -1097,20 +1194,6 @@ export function FileTransferPage() {
     const result = await downloadFileTransferItem(item);
     setItemBusy(item.id, false);
     if (result.ok) return;
-    if (result.suggestReveal && isElectron) {
-      const toastId = toastManager.add({
-        type: "info",
-        title: result.error,
-        actionProps: {
-          children: t("Open folder"),
-          onClick: () => {
-            toastManager.close(toastId);
-            void handleRevealItem(item);
-          },
-        },
-      });
-      return;
-    }
     toastManager.add({ type: "error", title: result.error });
   };
 
@@ -1122,6 +1205,12 @@ export function FileTransferPage() {
     if (result.ok) {
       lastSyncedVersionRef.current = result.version;
       setItems((current) => current.filter((entry) => entry.id !== item.id));
+      if (Object.hasOwn(loadedTextByIdRef.current, item.id)) {
+        const next = { ...loadedTextByIdRef.current };
+        delete next[item.id];
+        loadedTextByIdRef.current = next;
+        setLoadedTextById(next);
+      }
       if (imagePreview?.item.id === item.id) {
         setImagePreview(null);
       }
@@ -1141,6 +1230,8 @@ export function FileTransferPage() {
       if (scope === "all") {
         setClearAllDialogOpen(false);
         setItems([]);
+        loadedTextByIdRef.current = {};
+        setLoadedTextById({});
         setImagePreview(null);
         toastManager.add({ type: "success", title: t("Clear all succeeded") });
       } else if (result.deletedCount > 0) {
@@ -1192,16 +1283,25 @@ export function FileTransferPage() {
     }
   };
 
-  const toggleExpandText = (id: string) => {
+  const toggleExpandText = (item: FileTransferItem) => {
+    const currentlyExpanded = expandedTextIds.has(item.id);
     setExpandedTextIds((current) => {
       const next = new Set(current);
-      if (next.has(id)) {
-        next.delete(id);
+      if (next.has(item.id)) {
+        next.delete(item.id);
       } else {
-        next.add(id);
+        next.add(item.id);
       }
       return next;
     });
+    if (
+      !currentlyExpanded &&
+      item.textContent === undefined &&
+      item.hasFullText &&
+      loadedTextByIdRef.current[item.id] === undefined
+    ) {
+      void ensureFullTextLoaded(item);
+    }
   };
 
   const statusDotClass =
@@ -1935,13 +2035,20 @@ export function FileTransferPage() {
                 <div className="flex flex-col gap-2">
                   {items.map((item) => {
                     const isText = item.kind === "text";
-                    const fullText = isText
-                      ? (item.textContent ?? item.textPreview ?? item.name)
+                    const resolvedFullText = isText
+                      ? (item.textContent ?? loadedTextById[item.id])
+                      : undefined;
+                    const displayText = isText
+                      ? (resolvedFullText ?? item.textPreview ?? item.name)
                       : "";
+                    const needsFullTextFetch =
+                      isText && resolvedFullText === undefined && item.hasFullText === true;
+                    const isLoadingText = loadingTextIds.has(item.id);
                     const canExpand =
                       isText &&
-                      (fullText.length > LONG_TEXT_EXPAND_THRESHOLD ||
-                        fullText.split("\n").length > 4);
+                      (needsFullTextFetch ||
+                        displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
+                        displayText.split("\n").length > 4);
                     const isExpanded = expandedTextIds.has(item.id);
                     const expiry = formatFileTransferRemainingExpiry(item.expiresAt, nowMs, locale);
                     const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
@@ -1955,7 +2062,7 @@ export function FileTransferPage() {
                     const showCustomTextTitle =
                       isText &&
                       item.name.trim().length > 0 &&
-                      !fullText.startsWith(item.name.trim()) &&
+                      !displayText.startsWith(item.name.trim()) &&
                       item.name.trim() !== t("Text badge");
 
                     return (
@@ -1997,15 +2104,19 @@ export function FileTransferPage() {
                                     !isExpanded && "line-clamp-4",
                                   )}
                                 >
-                                  {fullText}
+                                  {displayText}
                                 </p>
                                 {canExpand ? (
                                   <Button
                                     size="micro"
                                     variant="ghost-muted"
-                                    onClick={() => toggleExpandText(item.id)}
+                                    disabled={isLoadingText}
+                                    onClick={() => toggleExpandText(item)}
                                   >
-                                    {isExpanded ? t("Collapse text") : t("Expand text")}
+                                    {isLoadingText ? <Spinner size="xs" /> : null}
+                                    <span>
+                                      {isExpanded ? t("Collapse text") : t("Expand text")}
+                                    </span>
                                   </Button>
                                 ) : null}
                               </div>
@@ -2018,7 +2129,9 @@ export function FileTransferPage() {
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
                               <span className="tabular-nums">
                                 {isText
-                                  ? t("{count} chars", { count: fullText.length })
+                                  ? resolvedFullText !== undefined
+                                    ? t("{count} chars", { count: resolvedFullText.length })
+                                    : formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)
                                   : formatFileTransferBytes(item.sizeBytes)}
                               </span>
                               <Badge size="sm" variant="secondary">
@@ -2047,9 +2160,16 @@ export function FileTransferPage() {
                             <Button
                               size="xs"
                               variant={isCopied ? "secondary" : "outline"}
+                              disabled={isLoadingText}
                               onClick={() => void handleCopyTextItem(item)}
                             >
-                              {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                              {isLoadingText ? (
+                                <Spinner size="xs" />
+                              ) : isCopied ? (
+                                <CheckIcon aria-hidden />
+                              ) : (
+                                <CopyIcon aria-hidden />
+                              )}
                               <span>{isCopied ? t("Copied") : t("Copy text")}</span>
                             </Button>
                           ) : (

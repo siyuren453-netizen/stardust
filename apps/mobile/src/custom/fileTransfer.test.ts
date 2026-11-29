@@ -22,6 +22,7 @@ import {
   buildFileTransferDownloadPath,
   buildFileTransferDownloadUrl,
   buildFileTransferImageSourceAsync,
+  buildFileTransferTextPath,
   buildFileTransferUploadPath,
   buildHostFsDownloadPath,
   buildHostFsListPath,
@@ -31,6 +32,7 @@ import {
   deleteMobileFileTransferItem,
   downloadMobileFileTransferItem,
   downloadMobileHostFsFile,
+  fetchMobileFileTransferItemText,
   fetchMobileHostFsRoots,
   formatFileTransferExpiry,
   formatFileTransferSize,
@@ -39,16 +41,20 @@ import {
   formatHostFsModifiedTime,
   listMobileFileTransferItems,
   listMobileHostFsDirectory,
+  needsFileTransferFullText,
   parseFileTransferItem,
   resolveMobileFileTransferConnection,
   resolveMobileSourceClient,
   runFileDownloadWithExpoFs,
+  runFileUploadWithExpoFs,
   sanitizeFileTransferLocalName,
   sendMobileFileTransferText,
   uploadMobileFileTransferItem,
   uploadMobileHostFsFile,
   waitForMobileFileTransferChange,
   type MobileFileTransferProgress,
+  type NativeUploadFileLike,
+  type NativeUploadFsModuleLike,
   type PersistentDownloadDirectoryLike,
   type PersistentDownloadFileLike,
   type PersistentDownloadFsModuleLike,
@@ -969,5 +975,183 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
     expect(capturedBuckets[0]?.source).toBe("host-fs");
     expect(capturedBuckets[0]?.originPath).toBe("C:\\Builds\\v1\\Glimmer.apk");
     expect(capturedBuckets[1]?.originPath).toBe("D:\\Builds\\v2\\Glimmer.apk");
+  });
+
+  it("always releases native upload task handles on success, network failure, and user abort", async () => {
+    const releaseMock = vi.fn();
+    let behavior: "ok" | "network-error" | "abort" = "ok";
+
+    class FakeUploadFile implements NativeUploadFileLike {
+      readonly uri: string;
+      constructor(uri: string) {
+        this.uri = uri;
+      }
+      createUploadTask(
+        _url: string,
+        options: {
+          signal?: AbortSignal | undefined;
+          onProgress?:
+            | ((progress: { bytesSent: number | bigint; totalBytes: number | bigint }) => void)
+            | undefined;
+        },
+      ) {
+        return {
+          uploadAsync: async () => {
+            if (behavior === "network-error") {
+              throw new Error("socket hang up");
+            }
+            if (behavior === "abort") {
+              const abortError = new Error("Upload cancelled by user");
+              abortError.name = "AbortError";
+              throw abortError;
+            }
+            expect(options.signal?.aborted).toBe(false);
+            options.onProgress?.({ bytesSent: 512n, totalBytes: 1024n });
+            options.onProgress?.({ bytesSent: 1024n, totalBytes: 1024n });
+            return { status: 201, body: JSON.stringify({ ok: true }) };
+          },
+          release: releaseMock,
+        };
+      }
+    }
+
+    const fakeExpoFs: NativeUploadFsModuleLike = {
+      UploadType: { BINARY_CONTENT: 0 },
+      File: FakeUploadFile,
+    };
+
+    const progressEvents: MobileFileTransferProgress[] = [];
+    const okController = new AbortController();
+    const okResult = await runFileUploadWithExpoFs(fakeExpoFs, {
+      url: "https://host.local/api/custom/file-transfer/upload?name=video.mp4",
+      fileUri: "file:///cache/video.mp4",
+      headers: { Authorization: "Bearer tok" },
+      signal: okController.signal,
+      onProgress: (progress) => progressEvents.push(progress),
+    });
+    expect(okResult).toEqual({ status: 201, body: JSON.stringify({ ok: true }) });
+    expect(progressEvents).toHaveLength(2);
+    expect(progressEvents[0]?.fraction).toBe(0.5);
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+
+    behavior = "network-error";
+    await expect(
+      runFileUploadWithExpoFs(fakeExpoFs, {
+        url: "https://host.local/api/custom/file-transfer/upload?name=video.mp4",
+        fileUri: "file:///cache/video.mp4",
+        headers: {},
+      }),
+    ).rejects.toThrow("socket hang up");
+    expect(releaseMock).toHaveBeenCalledTimes(2);
+
+    behavior = "abort";
+    const abortController = new AbortController();
+    abortController.abort();
+    await expect(
+      runFileUploadWithExpoFs(fakeExpoFs, {
+        url: "https://host.local/api/custom/file-transfer/upload?name=video.mp4",
+        fileUri: "file:///cache/video.mp4",
+        headers: {},
+        signal: abortController.signal,
+      }),
+    ).rejects.toThrow("Upload cancelled by user");
+    expect(releaseMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("supports lightweight long-text items with hasFullText and fetches full text on demand", async () => {
+    expect(buildFileTransferTextPath("item/9")).toBe(
+      "/api/custom/file-transfer/items/item%2F9/text",
+    );
+
+    const lightweightItem = parseFileTransferItem({
+      id: "txt-long-1",
+      kind: "text",
+      name: "超长日志",
+      mimeType: "text/plain; charset=utf-8",
+      sizeBytes: 120_000,
+      textPreview: "日志开头预览…",
+      hasFullText: true,
+      isImage: false,
+      sourceClient: "windows-desktop",
+      sourceLabel: "Windows 桌面",
+      createdAt: "2026-11-29T10:00:00.000Z",
+      expiresAt: "2026-12-06T10:00:00.000Z",
+    });
+    expect(lightweightItem).not.toBeNull();
+    expect(lightweightItem?.hasFullText).toBe(true);
+    expect(lightweightItem?.textContent).toBeUndefined();
+    expect(needsFileTransferFullText(lightweightItem!)).toBe(true);
+
+    const inlineItem = parseFileTransferItem({
+      id: "txt-short-1",
+      kind: "text",
+      name: "短文本",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+      textContent: "完整短内容",
+      hasFullText: true,
+      isImage: false,
+      sourceClient: "ios",
+      sourceLabel: "iOS",
+      createdAt: "2026-11-29T10:00:00.000Z",
+      expiresAt: "2026-12-06T10:00:00.000Z",
+    });
+    expect(needsFileTransferFullText(inlineItem!)).toBe(false);
+
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.5:3773",
+      bearerToken: "tok",
+    };
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/items/txt-long-1/text")) {
+        return makeJsonResponse({
+          ok: true,
+          id: "txt-long-1",
+          textContent: "这是完整的超长文本内容\n第二行",
+        });
+      }
+      if (url.endsWith("/items/txt-plain/text")) {
+        return new Response("纯文本响应内容", {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
+      }
+      return makeJsonResponse({ ok: false, error: "记录不存在" }, 404);
+    }) as unknown as typeof fetch;
+
+    const jsonRes = await fetchMobileFileTransferItemText({
+      connection,
+      id: "txt-long-1",
+      fetchImpl,
+    });
+    expect(jsonRes).toEqual({
+      ok: true,
+      id: "txt-long-1",
+      textContent: "这是完整的超长文本内容\n第二行",
+    });
+
+    const plainRes = await fetchMobileFileTransferItemText({
+      connection,
+      id: "txt-plain",
+      fetchImpl,
+    });
+    expect(plainRes).toEqual({
+      ok: true,
+      id: "txt-plain",
+      textContent: "纯文本响应内容",
+    });
+
+    const missingRes = await fetchMobileFileTransferItemText({
+      connection,
+      id: "txt-missing",
+      fetchImpl,
+    });
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) {
+      expect(missingRes.statusCode).toBe(404);
+      expect(missingRes.error).toBe("记录不存在");
+    }
   });
 });

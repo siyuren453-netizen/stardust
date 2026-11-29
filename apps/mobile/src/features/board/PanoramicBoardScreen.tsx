@@ -1,10 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board screen intentionally renders concise Chinese UI copy */
-import type { EnvironmentId } from "@t3tools/contracts";
+import { LegendList } from "@legendapp/list/react-native";
 import { useIsFocused } from "@react-navigation/native";
+import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AppState,
   Keyboard,
   Modal,
   Platform,
@@ -30,6 +31,7 @@ import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
+import { environmentCatalog } from "../../connection/catalog";
 import {
   resolveCustomServerConnectionFromPrepared,
   type CustomServerConnection,
@@ -42,19 +44,25 @@ import {
   partitionSwarmBoards,
   type BoardBucket,
   type BoardChildItem,
+  type BoardCounts,
   type BoardDelegationTree,
   type BoardItem,
+  type BoardProjectOption,
   type BoardRange,
   type BoardRelationKind,
   type BoardStatus,
   type BoardSwarmMember,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
+import { environmentShell } from "../../state/shell";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -82,6 +90,300 @@ const RELATION_LABELS: Readonly<Record<BoardRelationKind, string>> = {
 };
 
 const SWARM_POLL_INTERVAL_MS = 4_000;
+export const TASK_REFRESH_TIMEOUT_MS = 6_000;
+
+export function shouldRunPulseAnimation(input: {
+  readonly isFocused: boolean;
+  readonly appActive: boolean;
+  readonly reduceMotion: boolean;
+}): boolean {
+  return input.isFocused && input.appActive && !input.reduceMotion;
+}
+
+export function selectTaskRefreshEnvironmentIds(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly entry: {
+      readonly enabled: boolean;
+      readonly unsupportedReason?: unknown;
+    };
+  }>,
+): readonly EnvironmentId[] {
+  return environments
+    .filter((item) => item.entry.enabled && item.entry.unsupportedReason === undefined)
+    .map((item) => item.environmentId);
+}
+
+export interface TaskShellObservation {
+  readonly status: EnvironmentShellStatus;
+  readonly generation: number;
+  readonly hasError: boolean;
+}
+
+export function hasTaskShellRefreshSettled(input: {
+  readonly initialGeneration: number;
+  readonly sawSynchronizing: boolean;
+  readonly current: TaskShellObservation;
+}): boolean {
+  if (input.current.hasError) return true;
+  if (input.current.status === "live" && input.current.generation > input.initialGeneration) {
+    return true;
+  }
+  if (input.sawSynchronizing && input.current.status !== "synchronizing") {
+    return true;
+  }
+  return false;
+}
+
+export interface TaskBoardRefreshControllerDeps {
+  readonly readShell: (environmentId: EnvironmentId) => TaskShellObservation;
+  readonly refreshShell: (environmentId: EnvironmentId) => void;
+  readonly subscribeShell: (
+    environmentId: EnvironmentId,
+    listener: (observation: TaskShellObservation) => void,
+  ) => () => void;
+  readonly onRefreshingChange: (refreshing: boolean) => void;
+  readonly onTimestamp: (nowMs: number) => void;
+  readonly now?: (() => number) | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+export interface TaskBoardRefreshController {
+  readonly start: (input: {
+    readonly environmentIds: readonly EnvironmentId[];
+    readonly retryEnvironment: (environmentId: EnvironmentId) => Promise<unknown>;
+  }) => void;
+  readonly dispose: () => void;
+}
+
+export function createTaskBoardRefreshController(
+  deps: TaskBoardRefreshControllerDeps,
+): TaskBoardRefreshController {
+  const now = deps.now ?? Date.now;
+  const timeoutMs = deps.timeoutMs ?? TASK_REFRESH_TIMEOUT_MS;
+  let requestSeq = 0;
+  let disposed = false;
+  let activeCleanup: (() => void) | null = null;
+
+  const cleanupActive = () => {
+    const cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup?.();
+  };
+
+  return {
+    start: ({ environmentIds, retryEnvironment }) => {
+      if (disposed) return;
+      cleanupActive();
+      const seq = requestSeq + 1;
+      requestSeq = seq;
+      deps.onTimestamp(now());
+
+      const uniqueIds = Array.from(new Set(environmentIds));
+      if (uniqueIds.length === 0) {
+        deps.onRefreshingChange(false);
+        return;
+      }
+
+      deps.onRefreshingChange(true);
+      const pending = new Set<EnvironmentId>(uniqueIds);
+      const initialGenerations = new Map<EnvironmentId, number>();
+      const sawSynchronizing = new Set<EnvironmentId>();
+      const unsubscribes: Array<() => void> = [];
+      let retriesDone = false;
+
+      const finishIfCurrent = () => {
+        if (disposed || seq !== requestSeq) return;
+        cleanupActive();
+        deps.onTimestamp(now());
+        deps.onRefreshingChange(false);
+      };
+
+      const maybeFinish = () => {
+        if (retriesDone && pending.size === 0) {
+          finishIfCurrent();
+        }
+      };
+
+      const inspectObservation = (
+        environmentId: EnvironmentId,
+        observation: TaskShellObservation,
+      ) => {
+        if (disposed || seq !== requestSeq || !pending.has(environmentId)) return;
+        if (observation.status === "synchronizing") {
+          sawSynchronizing.add(environmentId);
+        }
+        if (
+          hasTaskShellRefreshSettled({
+            initialGeneration: initialGenerations.get(environmentId) ?? 0,
+            sawSynchronizing: sawSynchronizing.has(environmentId),
+            current: observation,
+          })
+        ) {
+          pending.delete(environmentId);
+          maybeFinish();
+        }
+      };
+
+      for (const environmentId of uniqueIds) {
+        initialGenerations.set(environmentId, deps.readShell(environmentId).generation);
+        unsubscribes.push(
+          deps.subscribeShell(environmentId, (observation) => {
+            inspectObservation(environmentId, observation);
+          }),
+        );
+      }
+
+      const timeout = setTimeout(() => {
+        finishIfCurrent();
+      }, timeoutMs);
+
+      activeCleanup = () => {
+        clearTimeout(timeout);
+        for (const unsubscribe of unsubscribes) {
+          unsubscribe();
+        }
+      };
+
+      for (const environmentId of uniqueIds) {
+        deps.refreshShell(environmentId);
+      }
+
+      void Promise.allSettled(
+        uniqueIds.map((environmentId) => retryEnvironment(environmentId)),
+      ).then(() => {
+        if (disposed || seq !== requestSeq) return;
+        retriesDone = true;
+        for (const environmentId of pending) {
+          inspectObservation(environmentId, deps.readShell(environmentId));
+        }
+        maybeFinish();
+      });
+    },
+    dispose: () => {
+      disposed = true;
+      requestSeq += 1;
+      cleanupActive();
+    },
+  };
+}
+
+export type SwarmSnapshotFetchResult =
+  | { readonly ok: true; readonly boards: readonly BoardSwarmSummary[] }
+  | { readonly ok: false; readonly error: string };
+
+export interface SwarmSnapshotControllerDeps {
+  readonly fetchSnapshot: (input: {
+    readonly connection: CustomServerConnection;
+    readonly limit: number;
+    readonly boardTail: number;
+    readonly signal: AbortSignal;
+  }) => Promise<SwarmSnapshotFetchResult>;
+  readonly onLoadingStart: (connectionKey: string) => void;
+  readonly onLoadingCancel: () => void;
+  readonly onResult: (payload: {
+    readonly connectionKey: string;
+    readonly nowMs: number;
+    readonly result: SwarmSnapshotFetchResult;
+  }) => void;
+  readonly now?: (() => number) | undefined;
+}
+
+export interface SwarmSnapshotController {
+  readonly load: (input: {
+    readonly connection: CustomServerConnection | null;
+    readonly connectionKey: string | null;
+    readonly manual: boolean;
+  }) => Promise<void>;
+  readonly cancel: (options?: { readonly clearLoading?: boolean | undefined }) => void;
+  readonly dispose: () => void;
+}
+
+export function createSwarmSnapshotController(
+  deps: SwarmSnapshotControllerDeps,
+): SwarmSnapshotController {
+  const now = deps.now ?? Date.now;
+  let requestSeq = 0;
+  let activeController: AbortController | null = null;
+  let disposed = false;
+
+  return {
+    load: ({ connection, connectionKey, manual }) => {
+      if (disposed) return Promise.resolve();
+      activeController?.abort();
+      activeController = null;
+      const seq = requestSeq + 1;
+      requestSeq = seq;
+
+      if (connection === null || connectionKey === null) {
+        if (manual) {
+          deps.onLoadingCancel();
+        }
+        return Promise.resolve();
+      }
+
+      const controller = new AbortController();
+      activeController = controller;
+      if (manual) {
+        deps.onLoadingStart(connectionKey);
+      }
+
+      return deps
+        .fetchSnapshot({
+          connection,
+          limit: 12,
+          boardTail: 8,
+          signal: controller.signal,
+        })
+        .then(
+          (result) => {
+            if (disposed || seq !== requestSeq || controller.signal.aborted) return;
+            if (activeController === controller) {
+              activeController = null;
+            }
+            deps.onResult({
+              connectionKey,
+              nowMs: now(),
+              result,
+            });
+          },
+          () => {
+            if (disposed || seq !== requestSeq || controller.signal.aborted) return;
+            if (activeController === controller) {
+              activeController = null;
+            }
+            deps.onResult({
+              connectionKey,
+              nowMs: now(),
+              result: { ok: false, error: "无法连接协作服务" },
+            });
+          },
+        );
+    },
+    cancel: (options) => {
+      requestSeq += 1;
+      activeController?.abort();
+      activeController = null;
+      if (options?.clearLoading === true && !disposed) {
+        deps.onLoadingCancel();
+      }
+    },
+    dispose: () => {
+      disposed = true;
+      requestSeq += 1;
+      activeController?.abort();
+      activeController = null;
+    },
+  };
+}
+
+function taskCardKeyExtractor(item: BoardItem): string {
+  return item.threadKey;
+}
+
+function TaskCardSeparator() {
+  return <View className="h-2" />;
+}
 
 interface BoardCardSurface {
   readonly isRainyWindow: boolean;
@@ -161,11 +463,11 @@ function statusColors(status: BoardStatus, isDark: boolean) {
 function PulseStatusDot(props: {
   readonly color: string;
   readonly pulsing: boolean;
+  readonly active: boolean;
   readonly size?: number | undefined;
 }) {
   const size = props.size ?? 7;
-  const reduceMotion = useReduceMotionEnabled();
-  const shouldPulse = props.pulsing && !reduceMotion;
+  const shouldPulse = props.pulsing && props.active;
   const progress = useSharedValue(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a Reanimated shared value pulse for active running indicators without React state updates
@@ -183,6 +485,7 @@ function PulseStatusDot(props: {
     );
     return () => {
       cancelAnimation(progress);
+      progress.value = 0;
     };
   }, [progress, shouldPulse]);
 
@@ -324,6 +627,7 @@ function BoardTaskCard(props: {
   readonly item: BoardItem;
   readonly nowMs: number;
   readonly surface: BoardCardSurface;
+  readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { item, surface } = props;
@@ -365,7 +669,12 @@ function BoardTaskCard(props: {
       ]}
     >
       <View className="flex-row items-center gap-2">
-        <PulseStatusDot color={palette.dot} pulsing={item.status === "running"} size={7} />
+        <PulseStatusDot
+          color={palette.dot}
+          pulsing={item.status === "running"}
+          active={props.pulseActive}
+          size={7}
+        />
         <AppText
           textRole="body"
           numberOfLines={1}
@@ -413,6 +722,7 @@ function DelegationChildRow(props: {
   readonly child: BoardChildItem;
   readonly nowMs: number;
   readonly surface: BoardCardSurface;
+  readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { child, surface } = props;
@@ -437,7 +747,12 @@ function DelegationChildRow(props: {
       )}
       style={[surface.subtleCardStyle, indent > 0 ? { marginLeft: indent } : undefined]}
     >
-      <PulseStatusDot color={palette.dot} pulsing={child.status === "running"} size={6} />
+      <PulseStatusDot
+        color={palette.dot}
+        pulsing={child.status === "running"}
+        active={props.pulseActive}
+        size={6}
+      />
       <View className="min-w-0 flex-1">
         <AppText textRole="footnote" numberOfLines={1} className="font-t3-medium text-foreground">
           {child.thread.title}
@@ -460,6 +775,7 @@ function DelegationTreeCard(props: {
   readonly tree: BoardDelegationTree;
   readonly nowMs: number;
   readonly surface: BoardCardSurface;
+  readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { tree, surface } = props;
@@ -486,7 +802,12 @@ function DelegationTreeCard(props: {
         onPress={() => props.onOpenThread(tree.root.thread.environmentId, tree.root.thread.id)}
         className="flex-row items-center gap-2 active:opacity-75"
       >
-        <PulseStatusDot color={rootPalette.dot} pulsing={tree.root.status === "running"} size={7} />
+        <PulseStatusDot
+          color={rootPalette.dot}
+          pulsing={tree.root.status === "running"}
+          active={props.pulseActive}
+          size={7}
+        />
         <View className="min-w-0 flex-1">
           <AppText textRole="body" numberOfLines={1} className="font-t3-semibold text-foreground">
             {tree.root.thread.title}
@@ -516,6 +837,7 @@ function DelegationTreeCard(props: {
             child={child}
             nowMs={props.nowMs}
             surface={surface}
+            pulseActive={props.pulseActive}
             onOpenThread={props.onOpenThread}
           />
         ))}
@@ -583,6 +905,7 @@ function ActiveSwarmCard(props: {
   readonly swarm: BoardSwarmSummary;
   readonly nowMs: number;
   readonly surface: BoardCardSurface;
+  readonly pulseActive: boolean;
 }) {
   const { swarm, surface } = props;
   const [showAllMembers, setShowAllMembers] = useState(false);
@@ -614,7 +937,12 @@ function ActiveSwarmCard(props: {
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <PulseStatusDot color={headerPalette.dot} pulsing={hasRunning} size={8} />
+          <PulseStatusDot
+            color={headerPalette.dot}
+            pulsing={hasRunning}
+            active={props.pulseActive}
+            size={8}
+          />
           <AppText
             textRole="body"
             numberOfLines={1}
@@ -807,6 +1135,205 @@ function CompletedSwarmRow(props: {
   );
 }
 
+function TasksListHeader(props: {
+  readonly counts: BoardCounts;
+  readonly projectOptions: readonly BoardProjectOption[];
+  readonly bucket: BoardBucket;
+  readonly selectedProjectKey: string | null;
+  readonly query: string;
+  readonly range: BoardRange;
+  readonly currentRangeOption: (typeof RANGE_OPTIONS)[number];
+  readonly surface: BoardCardSurface;
+  readonly isRainyWindow: boolean;
+  readonly runningDotColor: string;
+  readonly needsYouDotColor: string;
+  readonly errorDotColor: string;
+  readonly doneDotColor: string;
+  readonly onSelectBucket: (target: BoardBucket) => void;
+  readonly onChangeQuery: (value: string) => void;
+  readonly onSelectProjectKey: (projectKey: string | null) => void;
+  readonly onOpenRangeMenu: () => void;
+}) {
+  const { surface } = props;
+  const isCustomRange = props.range !== "all";
+  return (
+    <View className="gap-2.5 pb-3">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerClassName="flex-row items-center gap-1.5"
+      >
+        <StatusFilterPill
+          label="全部"
+          count={props.counts.total}
+          selected={props.bucket === "all"}
+          surface={surface}
+          onPress={() => props.onSelectBucket("all")}
+        />
+        <StatusFilterPill
+          label="运行中"
+          count={props.counts.running}
+          dotColor={props.runningDotColor}
+          selected={props.bucket === "running"}
+          surface={surface}
+          onPress={() => props.onSelectBucket("running")}
+        />
+        <StatusFilterPill
+          label="待确认"
+          count={props.counts.needsYou}
+          dotColor={props.needsYouDotColor}
+          selected={props.bucket === "needs_you"}
+          surface={surface}
+          onPress={() => props.onSelectBucket("needs_you")}
+        />
+        <StatusFilterPill
+          label="报错"
+          count={props.counts.error}
+          dotColor={props.errorDotColor}
+          selected={props.bucket === "error"}
+          surface={surface}
+          onPress={() => props.onSelectBucket("error")}
+        />
+        <StatusFilterPill
+          label="已完成"
+          count={props.counts.done}
+          dotColor={props.doneDotColor}
+          selected={props.bucket === "done"}
+          surface={surface}
+          onPress={() => props.onSelectBucket("done")}
+        />
+      </ScrollView>
+
+      <View
+        className={cn(
+          "flex-row items-center gap-2 rounded-xl border px-3",
+          !props.isRainyWindow && "border-input-border bg-input",
+        )}
+        style={surface.inputStyle}
+      >
+        <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
+        <AppTextInput
+          accessibilityLabel="搜索任务标题、项目或模型"
+          value={props.query}
+          onChangeText={props.onChangeQuery}
+          placeholder="搜索任务、项目或模型"
+          returnKeyType="search"
+          className="min-h-9 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
+        />
+        {props.query.length > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="清空搜索"
+            onPress={() => props.onChangeQuery("")}
+            hitSlop={8}
+            className="p-0.5 active:opacity-60"
+          >
+            <SymbolView name="xmark.circle.fill" size={15} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        ) : null}
+      </View>
+
+      <View className="flex-row items-center gap-2">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="min-w-0 flex-1"
+          contentContainerClassName="flex-row items-center gap-1.5 pr-1"
+        >
+          <CompactFilterPill
+            label="全部"
+            selected={props.selectedProjectKey === null}
+            surface={surface}
+            onPress={() => props.onSelectProjectKey(null)}
+          />
+          {props.projectOptions.map((option) => (
+            <CompactFilterPill
+              key={option.projectKey}
+              label={option.name}
+              count={option.count}
+              selected={props.selectedProjectKey === option.projectKey}
+              surface={surface}
+              onPress={() =>
+                props.onSelectProjectKey(
+                  props.selectedProjectKey === option.projectKey ? null : option.projectKey,
+                )
+              }
+            />
+          ))}
+        </ScrollView>
+
+        <View className="h-4 w-px bg-border-subtle" />
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`切换时间范围，当前${props.currentRangeOption.label}`}
+          onPress={props.onOpenRangeMenu}
+          className={cn(
+            "h-[30px] shrink-0 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
+            isCustomRange
+              ? "border-primary/45 bg-primary/12"
+              : !props.isRainyWindow && "border-border-subtle bg-subtle",
+          )}
+          style={!isCustomRange ? surface.pillStyle : undefined}
+        >
+          <AppText
+            textRole="micro"
+            className={cn(
+              "font-t3-medium",
+              isCustomRange ? "text-primary-text" : "text-foreground-muted",
+            )}
+          >
+            {props.currentRangeOption.shortLabel}
+          </AppText>
+          <SymbolView
+            name="chevron.down"
+            size={10}
+            tintColorClassName={isCustomRange ? "accent-primary" : "accent-icon-muted"}
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function TasksEmptyState(props: {
+  readonly hasActiveFilter: boolean;
+  readonly isRainyWindow: boolean;
+  readonly surface: BoardCardSurface;
+  readonly onResetFilters: () => void;
+}) {
+  return (
+    <View
+      className={cn(
+        "items-center justify-center gap-2 rounded-xl border px-5 py-8",
+        !props.isRainyWindow && "border-border-subtle bg-card",
+      )}
+      style={props.surface.cardStyle}
+    >
+      <SymbolView name="square.grid.2x2" size={22} tintColorClassName="accent-icon-muted" />
+      <AppText textRole="footnote" className="font-t3-medium text-foreground">
+        当前条件下没有任务
+      </AppText>
+      <AppText textRole="caption" className="text-center text-foreground-muted">
+        {props.hasActiveFilter
+          ? "试试放宽时间范围、切换状态或清空搜索关键词。"
+          : "开始一次对话后，所有任务的实时状态会汇总在这里。"}
+      </AppText>
+      {props.hasActiveFilter ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onResetFilters}
+          className="mt-1 rounded-full bg-primary px-3.5 py-1.5 active:opacity-75"
+        >
+          <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
+            重置筛选
+          </AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 interface SwarmPollState {
   readonly connectionKey: string | null;
   readonly boards: readonly BoardSwarmSummary[];
@@ -814,8 +1341,75 @@ interface SwarmPollState {
   readonly error: string | null;
 }
 
+function readTaskShellObservation(environmentId: EnvironmentId): TaskShellObservation {
+  const shell = appAtomRegistry.get(environmentShell.stateValueAtom(environmentId));
+  return {
+    status: shell.status,
+    generation: shell.generation,
+    hasError: Option.isSome(shell.error),
+  };
+}
+
+function createScreenTaskRefreshController(
+  setTaskRefreshing: (refreshing: boolean) => void,
+  setNowMs: (nowMs: number) => void,
+): TaskBoardRefreshController {
+  return createTaskBoardRefreshController({
+    readShell: readTaskShellObservation,
+    refreshShell: (environmentId) => {
+      appAtomRegistry.refresh(environmentShell.stateAtom(environmentId));
+    },
+    subscribeShell: (environmentId, listener) =>
+      appAtomRegistry.subscribe(environmentShell.stateValueAtom(environmentId), (shell) => {
+        listener({
+          status: shell.status,
+          generation: shell.generation,
+          hasError: Option.isSome(shell.error),
+        });
+      }),
+    onRefreshingChange: setTaskRefreshing,
+    onTimestamp: setNowMs,
+  });
+}
+
+function createScreenSwarmController(
+  setSwarmState: (updater: (previous: SwarmPollState) => SwarmPollState) => void,
+  setNowMs: (nowMs: number) => void,
+): SwarmSnapshotController {
+  return createSwarmSnapshotController({
+    fetchSnapshot: fetchSwarmBoardsSnapshot,
+    onLoadingStart: (requestConnectionKey) => {
+      setSwarmState((previous) => ({
+        connectionKey: requestConnectionKey,
+        boards: previous.connectionKey === requestConnectionKey ? previous.boards : [],
+        loading: true,
+        error: previous.connectionKey === requestConnectionKey ? previous.error : null,
+      }));
+    },
+    onLoadingCancel: () => {
+      setSwarmState((previous) => (previous.loading ? { ...previous, loading: false } : previous));
+    },
+    onResult: ({ connectionKey: requestConnectionKey, nowMs: completedAt, result }) => {
+      setNowMs(completedAt);
+      setSwarmState((previous) => ({
+        connectionKey: requestConnectionKey,
+        boards: result.ok
+          ? result.boards
+          : previous.connectionKey === requestConnectionKey
+            ? previous.boards
+            : [],
+        loading: false,
+        error: result.ok ? null : result.error,
+      }));
+    },
+  });
+}
+
 export function PanoramicBoardScreen() {
   const isFocused = useIsFocused();
+  const appActive = useAppActive();
+  const reduceMotion = useReduceMotionEnabled();
+  const pulseActive = shouldRunPulseAnimation({ isFocused, appActive, reduceMotion });
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const contentBottomInset = useContentBottomInset();
@@ -823,6 +1417,7 @@ export function PanoramicBoardScreen() {
   const selectDetail = useSelectWorkspaceDetail();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const { environments } = useEnvironments();
+  const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const threads = useThreadShells();
   const projects = useProjects();
 
@@ -834,7 +1429,7 @@ export function PanoramicBoardScreen() {
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const [taskRefreshing, setTaskRefreshing] = useState(false);
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
@@ -865,59 +1460,49 @@ export function PanoramicBoardScreen() {
     error: null,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to AppState so swarm polling pauses while the app is backgrounded
+  const taskRefreshControllerRef = useRef<TaskBoardRefreshController | null>(null);
+  const swarmControllerRef = useRef<SwarmSnapshotController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes active task-refresh subscriptions and in-flight swarm requests on unmount
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppActive(nextState === "active");
-    });
-    return () => subscription.remove();
+    return () => {
+      taskRefreshControllerRef.current?.dispose();
+      taskRefreshControllerRef.current = null;
+      swarmControllerRef.current?.dispose();
+      swarmControllerRef.current = null;
+    };
   }, []);
 
   const shouldPollSwarm =
     segment === "collaboration" && isFocused && appActive && customConnection !== null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls /api/custom/swarm-boards while the Collaboration view is visible and active, aborting on blur or unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls /api/custom/swarm-boards while the Collaboration view is visible and active, aborting on blur, env switch, or unmount
   useEffect(() => {
     if (!shouldPollSwarm || customConnection === null) {
+      swarmControllerRef.current?.cancel({ clearLoading: true });
       return;
     }
 
-    let cancelled = false;
-    let activeController: AbortController | null = null;
-
-    const loadSnapshot = async () => {
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-      const result = await fetchSwarmBoardsSnapshot({
-        connection: customConnection,
-        limit: 12,
-        boardTail: 8,
-        signal: controller.signal,
-      });
-      if (cancelled || controller.signal.aborted) return;
-      setNowMs(Date.now());
-      setSwarmState((previous) => ({
-        connectionKey,
-        boards: result.ok
-          ? result.boards
-          : previous.connectionKey === connectionKey
-            ? previous.boards
-            : [],
-        loading: false,
-        error: result.ok ? null : result.error,
-      }));
-    };
-
-    void loadSnapshot();
+    if (swarmControllerRef.current === null) {
+      swarmControllerRef.current = createScreenSwarmController(setSwarmState, setNowMs);
+    }
+    const controller = swarmControllerRef.current;
+    void controller.load({
+      connection: customConnection,
+      connectionKey,
+      manual: false,
+    });
     const timer = setInterval(() => {
-      void loadSnapshot();
+      void controller.load({
+        connection: customConnection,
+        connectionKey,
+        manual: false,
+      });
     }, SWARM_POLL_INTERVAL_MS);
 
     return () => {
-      cancelled = true;
-      activeController?.abort();
       clearInterval(timer);
+      controller.cancel();
     };
   }, [connectionKey, customConnection, shouldPollSwarm]);
 
@@ -937,6 +1522,8 @@ export function PanoramicBoardScreen() {
 
   const visibleSwarmBoards = swarmState.connectionKey === connectionKey ? swarmState.boards : [];
   const swarmError = swarmState.connectionKey === connectionKey ? swarmState.error : null;
+  const swarmRefreshing =
+    shouldPollSwarm && swarmState.connectionKey === connectionKey && swarmState.loading;
   const { active: activeSwarms, completed: completedSwarms } = useMemo(
     () => partitionSwarmBoards(visibleSwarmBoards),
     [visibleSwarmBoards],
@@ -991,26 +1578,28 @@ export function PanoramicBoardScreen() {
     setQuery("");
   };
 
-  const triggerManualRefresh = () => {
+  const handleTaskRefresh = () => {
+    if (taskRefreshControllerRef.current === null) {
+      taskRefreshControllerRef.current = createScreenTaskRefreshController(
+        setTaskRefreshing,
+        setNowMs,
+      );
+    }
+    taskRefreshControllerRef.current.start({
+      environmentIds: selectTaskRefreshEnvironmentIds(environments),
+      retryEnvironment,
+    });
+  };
+
+  const handleSwarmRefresh = () => {
     setNowMs(Date.now());
-    if (!customConnection) return;
-    setSwarmState((previous) => ({ ...previous, loading: true }));
-    void fetchSwarmBoardsSnapshot({
+    if (swarmControllerRef.current === null) {
+      swarmControllerRef.current = createScreenSwarmController(setSwarmState, setNowMs);
+    }
+    void swarmControllerRef.current.load({
       connection: customConnection,
-      limit: 12,
-      boardTail: 8,
-    }).then((result) => {
-      setNowMs(Date.now());
-      setSwarmState((previous) => ({
-        connectionKey,
-        boards: result.ok
-          ? result.boards
-          : previous.connectionKey === connectionKey
-            ? previous.boards
-            : [],
-        loading: false,
-        error: result.ok ? null : result.error,
-      }));
+      connectionKey,
+      manual: true,
     });
   };
 
@@ -1018,6 +1607,18 @@ export function PanoramicBoardScreen() {
   const needsYouPalette = statusColors("needs_you", isDark);
   const errorPalette = statusColors("error", isDark);
   const donePalette = statusColors("done", isDark);
+  const taskListExtraData = `${nowMs}:${pulseActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}`;
+  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 14 : isRainyWindow ? 18 : 12;
+  const emptySwarmTitle = swarmError
+    ? "暂时无法读取协作状态"
+    : customConnection === null
+      ? "未连接到主机环境"
+      : "当前没有运行中的协作团队";
+  const emptySwarmDetail = swarmError
+    ? swarmError
+    : customConnection === null
+      ? "连接主机后即可实时追踪多智能体协作动态。"
+      : "发起新的协作任务时，活跃成员和进度会实时出现在这里。";
 
   return (
     <View className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}>
@@ -1028,7 +1629,7 @@ export function PanoramicBoardScreen() {
       <View
         className="px-4 pb-2.5"
         style={{
-          paddingTop: Platform.OS === "ios" ? barOverlap + 14 : isRainyWindow ? 18 : 12,
+          paddingTop: headerTopPadding,
         }}
       >
         <SegmentedControl
@@ -1041,200 +1642,69 @@ export function PanoramicBoardScreen() {
       </View>
 
       {segment === "tasks" ? (
-        <ScrollView
+        <LegendList
           className="flex-1"
+          renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+          data={board.items}
+          extraData={taskListExtraData}
+          keyExtractor={taskCardKeyExtractor}
+          estimatedItemSize={76}
+          drawDistance={500}
+          recycleItems
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerClassName="gap-2.5 px-4 pt-0.5"
-          contentContainerStyle={{ paddingBottom: bottomPadding }}
-          refreshControl={<RefreshControl refreshing={false} onRefresh={triggerManualRefresh} />}
-        >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="flex-row items-center gap-1.5"
-          >
-            <StatusFilterPill
-              label="全部"
-              count={board.counts.total}
-              selected={bucket === "all"}
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 2,
+            paddingBottom: bottomPadding,
+          }}
+          ItemSeparatorComponent={TaskCardSeparator}
+          refreshControl={
+            <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
+          }
+          ListHeaderComponent={
+            <TasksListHeader
+              counts={board.counts}
+              projectOptions={board.projectOptions}
+              bucket={bucket}
+              selectedProjectKey={selectedProjectKey}
+              query={query}
+              range={range}
+              currentRangeOption={currentRangeOption}
               surface={surface}
-              onPress={() => selectBucket("all")}
-            />
-            <StatusFilterPill
-              label="运行中"
-              count={board.counts.running}
-              dotColor={runningPalette.dot}
-              selected={bucket === "running"}
-              surface={surface}
-              onPress={() => selectBucket("running")}
-            />
-            <StatusFilterPill
-              label="待确认"
-              count={board.counts.needsYou}
-              dotColor={needsYouPalette.dot}
-              selected={bucket === "needs_you"}
-              surface={surface}
-              onPress={() => selectBucket("needs_you")}
-            />
-            <StatusFilterPill
-              label="报错"
-              count={board.counts.error}
-              dotColor={errorPalette.dot}
-              selected={bucket === "error"}
-              surface={surface}
-              onPress={() => selectBucket("error")}
-            />
-            <StatusFilterPill
-              label="已完成"
-              count={board.counts.done}
-              dotColor={donePalette.dot}
-              selected={bucket === "done"}
-              surface={surface}
-              onPress={() => selectBucket("done")}
-            />
-          </ScrollView>
-
-          <View
-            className={cn(
-              "flex-row items-center gap-2 rounded-xl border px-3",
-              !isRainyWindow && "border-input-border bg-input",
-            )}
-            style={surface.inputStyle}
-          >
-            <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
-            <AppTextInput
-              accessibilityLabel="搜索任务标题、项目或模型"
-              value={query}
-              onChangeText={setQuery}
-              placeholder="搜索任务、项目或模型"
-              returnKeyType="search"
-              className="min-h-9 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
-            />
-            {query.length > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="清空搜索"
-                onPress={() => setQuery("")}
-                hitSlop={8}
-                className="p-0.5 active:opacity-60"
-              >
-                <SymbolView
-                  name="xmark.circle.fill"
-                  size={15}
-                  tintColorClassName="accent-icon-muted"
-                />
-              </Pressable>
-            ) : null}
-          </View>
-
-          <View className="flex-row items-center gap-2">
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="min-w-0 flex-1"
-              contentContainerClassName="flex-row items-center gap-1.5 pr-1"
-            >
-              <CompactFilterPill
-                label="全部"
-                selected={selectedProjectKey === null}
-                surface={surface}
-                onPress={() => setSelectedProjectKey(null)}
-              />
-              {board.projectOptions.map((option) => (
-                <CompactFilterPill
-                  key={option.projectKey}
-                  label={option.name}
-                  count={option.count}
-                  selected={selectedProjectKey === option.projectKey}
-                  surface={surface}
-                  onPress={() =>
-                    setSelectedProjectKey((current) =>
-                      current === option.projectKey ? null : option.projectKey,
-                    )
-                  }
-                />
-              ))}
-            </ScrollView>
-
-            <View className="h-4 w-px bg-border-subtle" />
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`切换时间范围，当前${currentRangeOption.label}`}
-              onPress={() => {
+              isRainyWindow={isRainyWindow}
+              runningDotColor={runningPalette.dot}
+              needsYouDotColor={needsYouPalette.dot}
+              errorDotColor={errorPalette.dot}
+              doneDotColor={donePalette.dot}
+              onSelectBucket={selectBucket}
+              onChangeQuery={setQuery}
+              onSelectProjectKey={setSelectedProjectKey}
+              onOpenRangeMenu={() => {
                 Keyboard.dismiss();
                 setRangeMenuOpen(true);
               }}
-              className={cn(
-                "h-[30px] shrink-0 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
-                range !== "all"
-                  ? "border-primary/45 bg-primary/12"
-                  : !isRainyWindow && "border-border-subtle bg-subtle",
-              )}
-              style={range === "all" ? surface.pillStyle : undefined}
-            >
-              <AppText
-                textRole="micro"
-                className={cn(
-                  "font-t3-medium",
-                  range !== "all" ? "text-primary-text" : "text-foreground-muted",
-                )}
-              >
-                {currentRangeOption.shortLabel}
-              </AppText>
-              <SymbolView
-                name="chevron.down"
-                size={10}
-                tintColorClassName={range !== "all" ? "accent-primary" : "accent-icon-muted"}
-              />
-            </Pressable>
-          </View>
-
-          {board.items.length > 0 ? (
-            <View className="gap-2 pt-0.5">
-              {board.items.map((item) => (
-                <BoardTaskCard
-                  key={item.threadKey}
-                  item={item}
-                  nowMs={nowMs}
-                  surface={surface}
-                  onOpenThread={openThread}
-                />
-              ))}
-            </View>
-          ) : (
-            <View
-              className={cn(
-                "items-center justify-center gap-2 rounded-xl border px-5 py-8",
-                !isRainyWindow && "border-border-subtle bg-card",
-              )}
-              style={surface.cardStyle}
-            >
-              <SymbolView name="square.grid.2x2" size={22} tintColorClassName="accent-icon-muted" />
-              <AppText textRole="footnote" className="font-t3-medium text-foreground">
-                当前条件下没有任务
-              </AppText>
-              <AppText textRole="caption" className="text-center text-foreground-muted">
-                {hasActiveFilter
-                  ? "试试放宽时间范围、切换状态或清空搜索关键词。"
-                  : "开始一次对话后，所有任务的实时状态会汇总在这里。"}
-              </AppText>
-              {hasActiveFilter ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={resetAllFilters}
-                  className="mt-1 rounded-full bg-primary px-3.5 py-1.5 active:opacity-75"
-                >
-                  <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
-                    重置筛选
-                  </AppText>
-                </Pressable>
-              ) : null}
-            </View>
+            />
+          }
+          ListEmptyComponent={
+            <TasksEmptyState
+              hasActiveFilter={hasActiveFilter}
+              isRainyWindow={isRainyWindow}
+              surface={surface}
+              onResetFilters={resetAllFilters}
+            />
+          }
+          renderItem={({ item }) => (
+            <BoardTaskCard
+              item={item}
+              nowMs={nowMs}
+              surface={surface}
+              pulseActive={pulseActive}
+              onOpenThread={openThread}
+            />
           )}
-        </ScrollView>
+        />
       ) : (
         <ScrollView
           className="flex-1"
@@ -1244,7 +1714,7 @@ export function PanoramicBoardScreen() {
           contentContainerClassName="gap-3 px-4 pt-0.5"
           contentContainerStyle={{ paddingBottom: bottomPadding }}
           refreshControl={
-            <RefreshControl refreshing={swarmState.loading} onRefresh={triggerManualRefresh} />
+            <RefreshControl refreshing={swarmRefreshing} onRefresh={handleSwarmRefresh} />
           }
         >
           <View className="gap-2">
@@ -1271,11 +1741,11 @@ export function PanoramicBoardScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="刷新协作状态"
-                onPress={triggerManualRefresh}
+                onPress={handleSwarmRefresh}
                 hitSlop={8}
                 className="flex-row items-center gap-1 rounded-full px-2 py-1 active:opacity-65"
               >
-                {swarmState.loading ? (
+                {swarmRefreshing ? (
                   <AppActivityIndicator colorClassName="accent-primary" />
                 ) : (
                   <SymbolView
@@ -1298,6 +1768,7 @@ export function PanoramicBoardScreen() {
                     swarm={swarm}
                     nowMs={nowMs}
                     surface={surface}
+                    pulseActive={pulseActive}
                   />
                 ))}
               </View>
@@ -1311,18 +1782,10 @@ export function PanoramicBoardScreen() {
               >
                 <SymbolView name="person.2" size={20} tintColorClassName="accent-icon-muted" />
                 <AppText textRole="footnote" className="font-t3-medium text-foreground">
-                  {swarmError
-                    ? "暂时无法读取协作状态"
-                    : customConnection === null
-                      ? "未连接到主机环境"
-                      : "当前没有运行中的协作团队"}
+                  {emptySwarmTitle}
                 </AppText>
                 <AppText textRole="micro" className="text-center text-foreground-muted">
-                  {swarmError
-                    ? swarmError
-                    : customConnection === null
-                      ? "连接主机后即可实时追踪多智能体协作动态。"
-                      : "发起新的协作任务时，活跃成员和进度会实时出现在这里。"}
+                  {emptySwarmDetail}
                 </AppText>
               </View>
             )}
@@ -1346,6 +1809,7 @@ export function PanoramicBoardScreen() {
                     tree={tree}
                     nowMs={nowMs}
                     surface={surface}
+                    pulseActive={pulseActive}
                     onOpenThread={openThread}
                   />
                 ))}
