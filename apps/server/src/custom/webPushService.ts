@@ -18,12 +18,12 @@ import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 
-const DEFAULT_VAPID_SUBJECT = "mailto:glimmer@localhost";
+const DEFAULT_VAPID_SUBJECT = "mailto:notifications@glimmer.app";
 const DEFAULT_VAPID_EXPIRATION_SECONDS = 11 * 60 * 60; // Strictly within 12 hours.
 const MAX_VAPID_EXPIRATION_SECONDS = 12 * 60 * 60;
 const DEFAULT_RECORD_SIZE = 4096;
 const MAX_WEB_PUSH_PLAINTEXT_BYTES = 3800;
-const DEFAULT_PUSH_TIMEOUT_MS = 10_000;
+const DEFAULT_PUSH_TIMEOUT_MS = 20_000;
 const VAPID_FILE_NAME = "web-push-vapid.json";
 const SUBSCRIPTIONS_FILE_NAME = "web-push-subscriptions.json";
 
@@ -796,51 +796,60 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     const requestBody = new Uint8Array(prepared.encryptedBody);
     const authorization = prepared.authorization;
     const outcome = yield* Effect.promise(async (): Promise<WebPushDeliveryResult> => {
-      try {
-        const response = await fetchImpl(subscription.endpoint, {
-          method: "POST",
-          headers: {
-            TTL: "300",
-            Urgency: "high",
-            "Content-Encoding": "aes128gcm",
-            "Content-Type": "application/octet-stream",
-            Authorization: authorization,
-          },
-          body: requestBody,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (response.ok) {
+      const attemptDelivery = async (): Promise<WebPushDeliveryResult> => {
+        try {
+          const response = await fetchImpl(subscription.endpoint, {
+            method: "POST",
+            headers: {
+              TTL: "300",
+              Urgency: "high",
+              "Content-Encoding": "aes128gcm",
+              "Content-Type": "application/octet-stream",
+              Authorization: authorization,
+            },
+            body: requestBody,
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          if (response.ok) {
+            return {
+              endpoint: subscription.endpoint,
+              ok: true,
+              statusCode: response.status,
+              removed: false,
+            };
+          }
+          const expired = response.status === 404 || response.status === 410;
+          const responseText = await response
+            .text()
+            .then((text) => text.trim().slice(0, 200))
+            .catch(() => "");
           return {
             endpoint: subscription.endpoint,
-            ok: true,
+            ok: false,
             statusCode: response.status,
+            removed: expired,
+            error:
+              responseText.length > 0
+                ? `Push service returned HTTP ${response.status}: ${responseText}`
+                : `Push service returned HTTP ${response.status}.`,
+          };
+        } catch (error) {
+          return {
+            endpoint: subscription.endpoint,
+            ok: false,
+            statusCode: null,
             removed: false,
+            error: error instanceof Error ? error.message : "Web Push delivery failed.",
           };
         }
-        const expired = response.status === 404 || response.status === 410;
-        const responseText = await response
-          .text()
-          .then((text) => text.trim().slice(0, 200))
-          .catch(() => "");
-        return {
-          endpoint: subscription.endpoint,
-          ok: false,
-          statusCode: response.status,
-          removed: expired,
-          error:
-            responseText.length > 0
-              ? `Push service returned HTTP ${response.status}: ${responseText}`
-              : `Push service returned HTTP ${response.status}.`,
-        };
-      } catch (error) {
-        return {
-          endpoint: subscription.endpoint,
-          ok: false,
-          statusCode: null,
-          removed: false,
-          error: error instanceof Error ? error.message : "Web Push delivery failed.",
-        };
+      };
+
+      const first = await attemptDelivery();
+      // Retry once on transient transport/timeout errors (statusCode === null).
+      if (!first.ok && first.statusCode === null) {
+        return attemptDelivery();
       }
+      return first;
     });
 
     if (outcome.removed) {

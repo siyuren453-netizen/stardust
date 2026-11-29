@@ -16,6 +16,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
+import { isMobileWakeupEnvironment } from "../../connection/mobileWakeups";
 import {
   useEnvironmentDisconnectDelay,
   useEnvironmentStateHeldFor,
@@ -82,11 +83,14 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentConnectionPhase === "reconnecting"
       ? (activeEnvironment?.environmentId ?? null)
       : null;
+  const mobileResumeGraceMs = isMobileWakeupEnvironment()
+    ? Math.max(ENVIRONMENT_RECONNECT_WARNING_GRACE_MS, 5_000)
+    : ENVIRONMENT_RECONNECT_WARNING_GRACE_MS;
   // Each reconnect attempt gets its own grace period, including a later one to
   // the same environment.
   const reconnectWarningGraceElapsed = useEnvironmentStateHeldFor(
     activeReconnectingEnvironmentId,
-    ENVIRONMENT_RECONNECT_WARNING_GRACE_MS,
+    mobileResumeGraceMs,
   );
   const handleReconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     // A retry does nothing while the environment is switched off.

@@ -204,7 +204,8 @@ describe("RFC 8291 aes128gcm encryption & RFC 8292 VAPID ES256 signing", () => {
     >;
     expect(parsedHeader).toEqual({ typ: "JWT", alg: "ES256" });
     expect(parsedPayload.aud).toBe("https://web.push.apple.com");
-    expect(parsedPayload.sub).toBe("mailto:glimmer@localhost");
+    expect(parsedPayload.sub).toBe("mailto:notifications@glimmer.app");
+    expect(String(parsedPayload.sub)).not.toContain("@localhost");
     expect(Number(parsedPayload.exp) - 1_700_000_000).toBeLessThanOrEqual(12 * 60 * 60);
 
     const signature = fromBase64Url(encodedSig!)!;

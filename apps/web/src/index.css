@@ -1997,6 +1997,10 @@ body {
   overflow: hidden;
 }
 
+#ios-pwa-statusbar-shield {
+  display: none;
+}
+
 #root {
   height: 100%;
   width: 100%;
@@ -3030,11 +3034,31 @@ html:not([data-theme-id])
     --workspace-titlebar-scroll-fade-height: 0px;
   }
   @media (display-mode: standalone) {
+    /* Solid full-width fixed element at y=0 grounds iOS 26/27 WebKit's status-bar
+       sampler and prevents the system progressive blur from washing out the header. */
+    #ios-pwa-statusbar-shield {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      width: 100%;
+      height: calc(max(env(safe-area-inset-top), 20px) + 14px);
+      background-color: var(--toolbar-background, var(--background));
+      z-index: 45;
+      pointer-events: none;
+    }
     #root {
-      padding-top: calc(max(env(safe-area-inset-top), 0px) + 4px);
+      padding-top: calc(max(env(safe-area-inset-top), 0px) + 14px);
     }
     :root:not(.wco) {
-      --workspace-controls-top: calc(max(env(safe-area-inset-top), 0px) + 4px);
+      --workspace-controls-top: calc(max(env(safe-area-inset-top), 0px) + 14px);
+    }
+    [data-chat-header],
+    [data-liquid-workspace-header] {
+      position: sticky;
+      top: 0;
+      z-index: 30;
     }
   }
   [data-chat-header],

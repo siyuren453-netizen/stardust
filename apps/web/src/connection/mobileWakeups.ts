@@ -2,9 +2,9 @@ import type { Wakeups } from "@t3tools/client-runtime/connection";
 
 import { browserClientOs, type BrowserIdentity } from "./clientMetadata";
 
-export const MOBILE_LONG_BACKGROUND_AFTER_MS = 3_000;
+export const MOBILE_LONG_BACKGROUND_AFTER_MS = 12_000;
 export const MOBILE_WAKEUP_DEDUPE_WINDOW_MS = 300;
-export const MOBILE_RESUME_TOAST_SUPPRESSION_MS = 3_500;
+export const MOBILE_RESUME_TOAST_SUPPRESSION_MS = 5_000;
 
 export type MobileApplicationActiveWakeup = Extract<
   Wakeups.ConnectionWakeup,

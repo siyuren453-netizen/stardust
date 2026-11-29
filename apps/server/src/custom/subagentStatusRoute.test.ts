@@ -49,8 +49,8 @@ async function runWithDb(
   );
   const routeLayer = createSubagentStatusRouteLayer();
   const appLayer = Layer.merge(routeLayer, seedLayer).pipe(
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(makeAuthLayer(auth)),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(makeAuthLayer(auth)),
   );
   const { handler, dispose } = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
   try {

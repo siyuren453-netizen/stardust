@@ -286,6 +286,29 @@ function startWindowBlurPerformanceMode(): void {
 }
 
 /**
+ * Forces a single-frame composition refresh on iOS standalone PWA cold start so
+ * WebKit recalculates the top safe-area sampling and clears stuck top-edge blur.
+ */
+function startIosStandaloneCompositionRefresh(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const standalone =
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { readonly standalone?: boolean }).standalone === true;
+  if (!standalone) return;
+  const refresh = () => {
+    document.body.style.transform = "translateZ(0)";
+    window.requestAnimationFrame(() => {
+      document.body.style.transform = "";
+    });
+  };
+  if (document.readyState === "complete") {
+    window.requestAnimationFrame(refresh);
+  } else {
+    window.addEventListener("load", refresh, { once: true });
+  }
+}
+
+/**
  * Starts every app-lifetime service once, before the first render, and returns the router.
  * They run for the life of the page, so their disposers are dropped here.
  */
@@ -307,6 +330,7 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startWindowBlurPerformanceMode();
+  if (!isElectron) startIosStandaloneCompositionRefresh();
   startI18n();
   startDocumentTitle(router);
   startHostEnvironmentLookup();
