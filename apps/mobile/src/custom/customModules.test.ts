@@ -723,4 +723,48 @@ describe("mobile assistant hub profiles & mapping", () => {
     expect(filteredDelegated.presets).toHaveLength(0);
     expect(filteredDelegated.tasks).toHaveLength(1);
   });
+
+  it("excludes subagent and delegated child threads from configured assistants even with inherited assistantProfile", () => {
+    const butlerProfile = {
+      kind: "butler" as const,
+      role: "统筹跨项目目标与委派",
+      preset: "butler" as const,
+    };
+    const hub = buildMobileAssistantCards({
+      environmentId: ENV_ID,
+      threads: [
+        {
+          id: "t-butler",
+          environmentId: ENV_ID,
+          title: "常驻管家",
+          createdAt: "2026-11-29T01:00:00.000Z",
+          updatedAt: "2026-11-29T02:00:00.000Z",
+          assistantProfile: butlerProfile,
+        },
+        {
+          id: "t-swarm-worker",
+          environmentId: ENV_ID,
+          title: "@board-dev",
+          createdAt: "2026-11-29T02:01:00.000Z",
+          updatedAt: "2026-11-29T02:05:00.000Z",
+          assistantProfile: butlerProfile,
+          lineage: { parentThreadId: "t-butler", relationshipToParent: "subagent" },
+        },
+        {
+          id: "t-delegated-child",
+          environmentId: ENV_ID,
+          title: "代码开发：临时任务",
+          createdAt: "2026-11-29T02:02:00.000Z",
+          updatedAt: "2026-11-29T02:06:00.000Z",
+          assistantProfile: butlerProfile,
+          delegatedFrom: { environmentId: ENV_ID, threadId: "t-butler" } as never,
+        },
+      ],
+    });
+    expect(hub.configured.map((item) => item.thread.id)).toEqual(["t-butler"]);
+    expect(hub.tasks.map((item) => item.thread.id)).toEqual([
+      "t-delegated-child",
+      "t-swarm-worker",
+    ]);
+  });
 });

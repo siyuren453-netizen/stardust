@@ -54,6 +54,8 @@ export function isAvailableAssistant(thread: HubThread, environmentId: Environme
   return (
     thread.environmentId === environmentId &&
     thread.assistantProfile !== undefined &&
+    thread.lineage?.relationshipToParent !== "subagent" &&
+    thread.delegatedFrom == null &&
     thread.deletedAt == null &&
     thread.archivedAt == null
   );

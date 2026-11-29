@@ -157,4 +157,24 @@ describe("assistant hub", () => {
     expect(latestAssistantReplyPreview([emptyNewest, older, newer])).toBe("第一行总结 第二行补充");
     expect(latestAssistantReplyPreview([emptyNewest])).toBeNull();
   });
+
+  it("excludes subagent and delegated threads even when they inherit an assistantProfile", () => {
+    const butler = thread("butler", {
+      assistantProfile: createAssistantPreset("butler", "zh").profile,
+    });
+    const swarmWorker = thread("swarm-worker", {
+      assistantProfile: butler.assistantProfile,
+      lineage: {
+        parentThreadId: butler.id,
+        rootThreadId: butler.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const delegatedChild = thread("delegated-child", {
+      assistantProfile: butler.assistantProfile,
+      delegatedFrom: { environmentId: local, threadId: butler.id, title: butler.title },
+    });
+    const groups = buildAssistantGroups([butler, swarmWorker, delegatedChild], local);
+    expect(groups.map(({ assistant }) => assistant.id)).toEqual([butler.id]);
+  });
 });
