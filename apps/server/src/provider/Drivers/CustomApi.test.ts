@@ -516,6 +516,64 @@ describe("CustomApiClient security & protocol parsing", () => {
     expect(spyFetch).not.toHaveBeenCalled();
   });
 
+  it("allows TUN proxy Fake-IP (198.18.0.0/15) DNS results for model scan and chat while blocking mixed private or metadata IPs", async () => {
+    const fakeIpDns: CustomApiDnsLookup = async () => [{ address: "198.18.0.23", family: 4 }];
+    const scanFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ id: "gpt-4o-mini" }] }),
+    );
+    const models = await scanCustomApiModels({
+      protocol: "openai-compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      dnsLookup: fakeIpDns,
+      fetchImpl: scanFetch,
+    });
+    expect(models).toEqual([{ slug: "gpt-4o-mini", name: "gpt-4o-mini" }]);
+    expect(scanFetch).toHaveBeenCalledTimes(1);
+
+    const chatResult = await streamCustomApiChat({
+      protocol: "openai-compatible",
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "sk-test",
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      dnsLookup: async () => [{ address: "198.19.0.8", family: 4 }],
+      fetchImpl: async () =>
+        makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"hello over tun"}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+    });
+    expect(chatResult.text).toBe("hello over tun");
+
+    const blockedFetch = vi.fn<typeof fetch>();
+    await expect(
+      scanCustomApiModels({
+        protocol: "openai-compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+        dnsLookup: async () => [
+          { address: "198.18.0.23", family: 4 },
+          { address: "169.254.169.254", family: 4 },
+        ],
+        fetchImpl: blockedFetch,
+      }),
+    ).rejects.toMatchObject({ code: "ssrf_blocked", status: 400 });
+
+    await expect(
+      scanCustomApiModels({
+        protocol: "openai-compatible",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "sk-test",
+        dnsLookup: async () => {
+          throw new Error("ENOTFOUND");
+        },
+        fetchImpl: blockedFetch,
+      }),
+    ).rejects.toMatchObject({ code: "ssrf_blocked", status: 400 });
+    expect(blockedFetch).not.toHaveBeenCalled();
+  });
+
   it("recognizes Node fetch redirect: 'error' TypeError cause chain and returns a clear Chinese block message", async () => {
     const nodeRedirectErr = new TypeError("fetch failed", {
       cause: new Error("unexpected redirect"),

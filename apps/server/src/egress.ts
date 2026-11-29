@@ -37,6 +37,9 @@ for (const [network, prefix] of [
   notGlobalV6.addSubnet(network, prefix, "ipv6");
 }
 
+const proxyFakeIpV4 = new NodeNet.BlockList();
+proxyFakeIpV4.addSubnet("198.18.0.0", 15, "ipv4");
+
 export const isGloballyRoutable = (address: string): boolean => {
   const family = NodeNet.isIP(address);
   if (family === 4) return !notGlobalV4.check(address, "ipv4");
@@ -44,6 +47,10 @@ export const isGloballyRoutable = (address: string): boolean => {
     family === 6 && globalUnicastV6.check(address, "ipv6") && !notGlobalV6.check(address, "ipv6")
   );
 };
+
+// RFC 2544 benchmark subnet commonly assigned by local TUN/Fake-IP proxies (Clash/Mihomo/Sing-box).
+export const isProxyFakeIpV4 = (address: string): boolean =>
+  NodeNet.isIP(address) === 4 && proxyFakeIpV4.check(address, "ipv4");
 
 export function allAddressesMatch(
   addresses: ReadonlyArray<{ readonly address: string }>,
@@ -106,15 +113,35 @@ export type EgressDnsLookup = (
 export const lookupEgressAddresses: EgressDnsLookup = (hostname) =>
   NodeDnsPromises.lookup(hostname, { all: true, verbatim: true });
 
+function isAllowedEndpointAddress(address: string, allowProxyFakeIp: boolean): boolean {
+  if (isPublicEndpointAddress(address)) return true;
+  return allowProxyFakeIp && isProxyFakeIpV4(address);
+}
+
+export interface CheckEndpointDnsOptions {
+  readonly allowProxyFakeIp?: boolean | undefined;
+  readonly allowLookupError?: boolean | undefined;
+}
+
 export async function checkEndpointDns(
   hostname: string,
   lookup: EgressDnsLookup = lookupEgressAddresses,
+  options?: CheckEndpointDnsOptions,
 ): Promise<"allowed" | "empty" | "blocked" | "failed"> {
+  const isSystemLookup = lookup === lookupEgressAddresses;
+  const allowProxyFakeIp = options?.allowProxyFakeIp ?? isSystemLookup;
+  const allowLookupError = options?.allowLookupError ?? isSystemLookup;
   try {
     const addresses = await lookup(hostname);
-    if (addresses.length === 0) return "empty";
-    return allAddressesMatch(addresses, isPublicEndpointAddress) ? "allowed" : "blocked";
+    if (addresses.length === 0) {
+      return allowLookupError ? "allowed" : "empty";
+    }
+    return allAddressesMatch(addresses, (address) =>
+      isAllowedEndpointAddress(address, allowProxyFakeIp),
+    )
+      ? "allowed"
+      : "blocked";
   } catch {
-    return "failed";
+    return allowLookupError ? "allowed" : "failed";
   }
 }

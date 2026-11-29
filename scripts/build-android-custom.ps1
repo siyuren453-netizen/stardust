@@ -1,0 +1,412 @@
+﻿#requires -Version 5.1
+<#
+.SYNOPSIS
+    在 Windows 本机直接编译并签名「微光」(Glimmer) Android Release APK。
+.DESCRIPTION
+    自动接入本机 D:\ai\tools\（jdk21 / android-sdk / gradle-home），复用与云端一致的
+    expo prebuild + Gradle :app:assembleRelease + zipalign(16KB) + apksigner(v1/v2/v3) 流水线，
+    并自动递增本地构建版本号（T3CODE_MOBILE_VERSION / T3CODE_ANDROID_VERSION_CODE）。
+
+    常用参数：
+      -PackageId       Android 包名，默认 com.siyu.glimmer
+      -Version         显式指定 versionName（默认自动递增为 2.4.<BuildNumber>）
+      -VersionCode     显式指定 versionCode（默认 20400 + BuildNumber）
+      -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
+      -OutApk          输出 APK 路径（默认 $env:USERPROFILE\Downloads\Glimmer-Android.apk）
+      -KeystorePath    固定签名 keystore 路径（可选；不传则使用临时正式证书签名）
+      -KeyAlias        keystore 别名，默认 glimmer
+      -SkipPrebuild    复用已有 apps/mobile/android 工程加速二次增量编译
+      -CleanAndroid    编译完成后删除 apps/mobile/android 生成目录（默认保留以便下次增量加速）
+#>
+[CmdletBinding()]
+param(
+    [string]$PackageId = "com.siyu.glimmer",
+
+    [string]$Version = "",
+
+    [int]$VersionCode = 0,
+
+    [ValidateSet("arm64-v8a", "universal")]
+    [string]$Abi = "arm64-v8a",
+
+    [string]$OutApk = "",
+
+    [string]$JavaHome = "",
+
+    [string]$AndroidSdk = "",
+
+    [string]$GradleHome = "",
+
+    [string]$KeystorePath = "",
+
+    [string]$KeyAlias = "glimmer",
+
+    [switch]$SkipPrebuild,
+
+    [switch]$CleanAndroid
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$TotalTimer = [System.Diagnostics.Stopwatch]::StartNew()
+$RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$MobileDir = Join-Path $RepoRoot "apps\mobile"
+$AndroidDir = Join-Path $MobileDir "android"
+$CustomHomeDir = Join-Path $env:USERPROFILE ".stardust-custom"
+
+if (-not (Test-Path -LiteralPath $MobileDir -PathType Container)) {
+    throw "未找到移动端目录：$MobileDir"
+}
+if ($PackageId -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$') {
+    throw "无效的 Android 包名：$PackageId"
+}
+
+function Resolve-ToolDir {
+    param(
+        [string]$Explicit,
+        [string[]]$EnvNames,
+        [string[]]$Defaults,
+        [string]$Label
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Explicit)) {
+        if (-not (Test-Path -LiteralPath $Explicit -PathType Container)) {
+            throw "指定的 $Label 目录不存在：$Explicit"
+        }
+        return (Resolve-Path -LiteralPath $Explicit).Path
+    }
+    foreach ($EnvName in $EnvNames) {
+        $Val = [System.Environment]::GetEnvironmentVariable($EnvName, "Process")
+        if ([string]::IsNullOrWhiteSpace($Val)) {
+            $Val = [System.Environment]::GetEnvironmentVariable($EnvName, "User")
+        }
+        if ([string]::IsNullOrWhiteSpace($Val)) {
+            $Val = [System.Environment]::GetEnvironmentVariable($EnvName, "Machine")
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Val) -and (Test-Path -LiteralPath $Val -PathType Container)) {
+            return (Resolve-Path -LiteralPath $Val).Path
+        }
+    }
+    foreach ($DefaultPath in $Defaults) {
+        if (Test-Path -LiteralPath $DefaultPath -PathType Container) {
+            return (Resolve-Path -LiteralPath $DefaultPath).Path
+        }
+    }
+    throw "未找到 $Label 目录，请通过参数或环境变量指定。"
+}
+
+function Resolve-BuildNumber {
+    param([string]$HomeDir)
+    if (-not (Test-Path -LiteralPath $HomeDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $HomeDir -Force | Out-Null
+    }
+    $CounterFile = Join-Path $HomeDir "android-local-build-number.txt"
+    $NextNumber = 100
+    if (Test-Path -LiteralPath $CounterFile -PathType Leaf) {
+        $Raw = (Get-Content -LiteralPath $CounterFile -Raw -ErrorAction SilentlyContinue)
+        $Parsed = 0
+        if ($null -ne $Raw -and [int]::TryParse($Raw.Trim(), [ref]$Parsed) -and $Parsed -ge 1) {
+            $NextNumber = $Parsed + 1
+        }
+    }
+    Set-Content -LiteralPath $CounterFile -Value ([string]$NextNumber) -NoNewline -Encoding ASCII
+    return $NextNumber
+}
+
+function Resolve-ExpoCommand {
+    param([string]$RootDir, [string]$MobileRoot)
+    foreach ($Candidate in @(
+        (Join-Path $MobileRoot "node_modules\.bin\expo.cmd"),
+        (Join-Path $RootDir "node_modules\.bin\expo.cmd")
+    )) {
+        if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
+            return $Candidate
+        }
+    }
+    $Cmd = Get-Command expo.cmd -ErrorAction SilentlyContinue
+    if ($null -ne $Cmd) { return $Cmd.Source }
+    throw "未找到 expo.cmd，请先在仓库目录安装依赖。"
+}
+
+$ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @("D:\ai\tools\jdk21", "D:\ai\tools\jdk17") -Label "JDK"
+$ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("D:\ai\tools\android-sdk", "$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
+$ResolvedGradleHome = ""
+if (-not [string]::IsNullOrWhiteSpace($GradleHome)) {
+    $ResolvedGradleHome = $GradleHome
+} elseif (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
+    $ResolvedGradleHome = "D:\ai\tools\gradle-home"
+}
+
+$BuildNumber = Resolve-BuildNumber -HomeDir $CustomHomeDir
+$ResolvedVersion = if (-not [string]::IsNullOrWhiteSpace($Version)) { $Version } else { "2.4.$BuildNumber" }
+$ResolvedVersionCode = if ($VersionCode -gt 0) { $VersionCode } else { 20400 + $BuildNumber }
+$AndroidAbis = if ($Abi -eq "universal") { "armeabi-v7a,arm64-v8a" } else { "arm64-v8a" }
+$ResolvedOutApk = if (-not [string]::IsNullOrWhiteSpace($OutApk)) {
+    if ([System.IO.Path]::IsPathRooted($OutApk)) { $OutApk } else { [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutApk)) }
+} else {
+    Join-Path $env:USERPROFILE "Downloads\Glimmer-Android.apk"
+}
+
+$WorkDir = Join-Path (Split-Path -Path $RepoRoot -Parent) ("tmp-android-apk-" + $PID)
+
+$EnvKeys = @(
+    "PATH", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "GRADLE_USER_HOME",
+    "APP_VARIANT", "NODE_ENV", "EXPO_NO_GIT_STATUS", "NODE_OPTIONS",
+    "T3CODE_ANDROID_CUSTOM_PACKAGE_ID", "T3CODE_MOBILE_VERSION", "T3CODE_ANDROID_VERSION_CODE",
+    "ORG_GRADLE_PROJECT_reactNativeArchitectures", "SIGN_KEYSTORE_PASSWORD", "SIGN_KEY_PASSWORD"
+)
+$OriginalEnv = @{}
+foreach ($Key in $EnvKeys) {
+    $OriginalEnv[$Key] = [System.Environment]::GetEnvironmentVariable($Key, "Process")
+}
+
+try {
+    $UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+    $MachinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+    $PathParts = @(
+        (Join-Path $ResolvedJavaHome "bin"),
+        (Join-Path $ResolvedAndroidSdk "platform-tools"),
+        (Join-Path $MobileDir "node_modules\.bin"),
+        (Join-Path $RepoRoot "node_modules\.bin")
+    )
+    if (-not [string]::IsNullOrWhiteSpace($UserPath)) { $PathParts += $UserPath }
+    if (-not [string]::IsNullOrWhiteSpace($MachinePath)) { $PathParts += $MachinePath }
+    [System.Environment]::SetEnvironmentVariable("PATH", ($PathParts -join ";"), "Process")
+    [System.Environment]::SetEnvironmentVariable("JAVA_HOME", $ResolvedJavaHome, "Process")
+    [System.Environment]::SetEnvironmentVariable("ANDROID_HOME", $ResolvedAndroidSdk, "Process")
+    [System.Environment]::SetEnvironmentVariable("ANDROID_SDK_ROOT", $ResolvedAndroidSdk, "Process")
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedGradleHome)) {
+        [System.Environment]::SetEnvironmentVariable("GRADLE_USER_HOME", $ResolvedGradleHome, "Process")
+    }
+    [System.Environment]::SetEnvironmentVariable("APP_VARIANT", "production", "Process")
+    [System.Environment]::SetEnvironmentVariable("EXPO_NO_GIT_STATUS", "1", "Process")
+    [System.Environment]::SetEnvironmentVariable("NODE_OPTIONS", "--max-old-space-size=6144", "Process")
+    [System.Environment]::SetEnvironmentVariable("T3CODE_ANDROID_CUSTOM_PACKAGE_ID", $PackageId, "Process")
+    [System.Environment]::SetEnvironmentVariable("T3CODE_MOBILE_VERSION", $ResolvedVersion, "Process")
+    [System.Environment]::SetEnvironmentVariable("T3CODE_ANDROID_VERSION_CODE", ([string]$ResolvedVersionCode), "Process")
+    [System.Environment]::SetEnvironmentVariable("ORG_GRADLE_PROJECT_reactNativeArchitectures", $AndroidAbis, "Process")
+
+    Write-Host "[微光 Android 本地构建] 参数确认：" -ForegroundColor Cyan
+    Write-Host "  包名：$PackageId | 版本：$ResolvedVersion (versionCode=$ResolvedVersionCode)"
+    Write-Host "  架构：$AndroidAbis ($Abi)"
+    Write-Host "  JDK ：$ResolvedJavaHome"
+    Write-Host "  SDK ：$ResolvedAndroidSdk"
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedGradleHome)) {
+        Write-Host "  Gradle 缓存：$ResolvedGradleHome"
+    }
+    Write-Host "  输出 APK：$ResolvedOutApk"
+
+    if (-not $SkipPrebuild -or -not (Test-Path -LiteralPath $AndroidDir -PathType Container)) {
+        Write-Host "[1/4] 正在生成 Android 工程 (expo prebuild --clean --platform android)..." -ForegroundColor Cyan
+        $ExpoCmd = Resolve-ExpoCommand -RootDir $RepoRoot -MobileRoot $MobileDir
+        Push-Location $MobileDir
+        try {
+            & $ExpoCmd prebuild --clean --platform android --no-install
+            if ($LASTEXITCODE -ne 0) {
+                throw "expo prebuild 失败，退出码：$LASTEXITCODE"
+            }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Host "[1/4] 复用已有 apps/mobile/android 工程 (-SkipPrebuild)。" -ForegroundColor Yellow
+    }
+
+    Write-Host "[2/4] 正在写入 local.properties 并核对 SDK/NDK/CMake 组件..." -ForegroundColor Cyan
+    $EscapedSdkDir = $ResolvedAndroidSdk.Replace("\", "\\").Replace(":", "\:")
+    Set-Content -LiteralPath (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$EscapedSdkDir" -Encoding ASCII
+
+    $BuildGradle = Get-Content -LiteralPath (Join-Path $AndroidDir "build.gradle") -Raw
+    $CompileSdk = if ($BuildGradle -match "compileSdkVersion\s*=\s*(?:Integer\.parseInt\([^)]*\?:\s*['""](\d+)['""]\)|(\d+))") {
+        if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    } else { "" }
+    $BuildToolsVer = if ($BuildGradle -match "buildToolsVersion\s*=\s*(?:findProperty\([^)]*\)\s*\?:\s*)?['""]([0-9.]+)['""]") {
+        $Matches[1]
+    } else { "" }
+    $NdkVer = if ($BuildGradle -match "ndkVersion\s*=\s*(?:findProperty\([^)]*\)\s*\?:\s*)?['""]([0-9.]+)['""]") {
+        $Matches[1]
+    } else { "" }
+    Write-Host "  工程需求：compileSdk=$CompileSdk | buildTools=$BuildToolsVer | ndk=$NdkVer"
+
+    $MissingPkgs = @()
+    if (-not (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "cmake\3.22.1") -PathType Container)) {
+        $MissingPkgs += "cmake;3.22.1"
+    }
+    if ($CompileSdk -and -not (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "platforms\android-$CompileSdk") -PathType Container)) {
+        $MissingPkgs += "platforms;android-$CompileSdk"
+    }
+    if ($BuildToolsVer -and -not (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "build-tools\$BuildToolsVer") -PathType Container)) {
+        $MissingPkgs += "build-tools;$BuildToolsVer"
+    }
+    if ($NdkVer -and -not (Test-Path -LiteralPath (Join-Path $ResolvedAndroidSdk "ndk\$NdkVer") -PathType Container)) {
+        $MissingPkgs += "ndk;$NdkVer"
+    }
+    if ($MissingPkgs.Count -gt 0) {
+        $SdkManager = Join-Path $ResolvedAndroidSdk "cmdline-tools\latest\bin\sdkmanager.bat"
+        if (-not (Test-Path -LiteralPath $SdkManager -PathType Leaf)) {
+            throw "缺少 Android SDK 组件（$($MissingPkgs -join ', ')），且未找到 sdkmanager.bat：$SdkManager"
+        }
+        Write-Host "  正在补齐缺失 SDK 组件：$($MissingPkgs -join ', ')" -ForegroundColor Yellow
+        & $SdkManager "--sdk_root=$ResolvedAndroidSdk" @MissingPkgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "sdkmanager 安装组件失败，退出码：$LASTEXITCODE"
+        }
+    }
+
+    Write-Host "[3/4] 正在执行 Gradle :app:assembleRelease..." -ForegroundColor Cyan
+    [System.Environment]::SetEnvironmentVariable("NODE_ENV", "production", "Process")
+    Push-Location $AndroidDir
+    try {
+        & ".\gradlew.bat" ":app:assembleRelease" `
+            "-x" "lintVitalAnalyzeRelease" `
+            "-x" "lintVitalRelease" `
+            "-PreactNativeArchitectures=$AndroidAbis" `
+            "--no-daemon" `
+            "--stacktrace"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Gradle :app:assembleRelease 失败，退出码：$LASTEXITCODE"
+        }
+    } finally {
+        Pop-Location
+    }
+
+    Write-Host "[4/4] 正在对齐、签名并校验 Release APK..." -ForegroundColor Cyan
+    $ApkOutDir = Join-Path $AndroidDir "app\build\outputs\apk\release"
+    $RawApk = ""
+    foreach ($Name in @("app-release.apk", "app-release-unsigned.apk")) {
+        $Candidate = Join-Path $ApkOutDir $Name
+        if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
+            $RawApk = $Candidate
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($RawApk)) {
+        $AnyApk = Get-ChildItem -LiteralPath $ApkOutDir -Filter "*.apk" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $AnyApk) { $RawApk = $AnyApk.FullName }
+    }
+    if ([string]::IsNullOrWhiteSpace($RawApk) -or -not (Test-Path -LiteralPath $RawApk -PathType Leaf)) {
+        throw "Gradle 完成但未在 $ApkOutDir 中找到输出 APK。"
+    }
+
+    $BuildToolsDir = Get-ChildItem -LiteralPath (Join-Path $ResolvedAndroidSdk "build-tools") -Directory |
+        Sort-Object Name -Descending |
+        Select-Object -First 1
+    if ($null -eq $BuildToolsDir) {
+        throw "未在 $ResolvedAndroidSdk\build-tools 中找到可用工具目录。"
+    }
+    $ZipalignBin = Join-Path $BuildToolsDir.FullName "zipalign.exe"
+    $ApksignerBin = Join-Path $BuildToolsDir.FullName "apksigner.bat"
+    $Aapt2Bin = Join-Path $BuildToolsDir.FullName "aapt2.exe"
+    $KeytoolBin = Join-Path $ResolvedJavaHome "bin\keytool.exe"
+
+    New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+    $UnsignedApk = Join-Path $WorkDir "glimmer-unsigned.apk"
+    $AlignedApk = Join-Path $WorkDir "glimmer-aligned.apk"
+    $TempKeystore = Join-Path $WorkDir "glimmer-ephemeral.keystore"
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Copy-Item -LiteralPath $RawApk -Destination $UnsignedApk -Force
+    $ZipArchive = [System.IO.Compression.ZipFile]::Open($UnsignedApk, [System.IO.Compression.ZipArchiveMode]::Update)
+    try {
+        $ToRemove = @($ZipArchive.Entries | Where-Object { $_.FullName -match '^META-INF/([^/]+\.(SF|RSA|DSA|EC)|MANIFEST\.MF)$' })
+        foreach ($Entry in $ToRemove) {
+            $Entry.Delete()
+        }
+    } finally {
+        $ZipArchive.Dispose()
+    }
+
+    & $ZipalignBin -f -P 16 4 $UnsignedApk $AlignedApk
+    if ($LASTEXITCODE -ne 0) { throw "zipalign 失败，退出码：$LASTEXITCODE" }
+    & $ZipalignBin -c -P 16 4 $AlignedApk
+    if ($LASTEXITCODE -ne 0) { throw "zipalign 16KB 校验失败，退出码：$LASTEXITCODE" }
+
+    $SigningKeystore = ""
+    $SigningAlias = $KeyAlias
+    if (-not [string]::IsNullOrWhiteSpace($KeystorePath) -and (Test-Path -LiteralPath $KeystorePath -PathType Leaf)) {
+        $SigningKeystore = (Resolve-Path -LiteralPath $KeystorePath).Path
+        $KsPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEYSTORE_PASSWORD", "Process")
+        $KPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEY_PASSWORD", "Process")
+        if ([string]::IsNullOrWhiteSpace($KsPass) -or [string]::IsNullOrWhiteSpace($KPass)) {
+            throw "使用固定 keystore 时请通过环境变量 GLIMMER_ANDROID_KEYSTORE_PASSWORD 与 GLIMMER_ANDROID_KEY_PASSWORD 提供口令。"
+        }
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $KsPass, "Process")
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $KPass, "Process")
+        Write-Host "  签名模式：本地固定证书 ($SigningKeystore)"
+    } else {
+        $RngBytes = New-Object byte[] 24
+        $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        $Rng.GetBytes($RngBytes)
+        $Rng.Dispose()
+        $EphemeralPass = -join ($RngBytes | ForEach-Object { $_.ToString("x2") })
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $EphemeralPass, "Process")
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $EphemeralPass, "Process")
+        $SigningKeystore = $TempKeystore
+        & $KeytoolBin -genkeypair `
+            -storetype PKCS12 `
+            -keystore $SigningKeystore `
+            -alias $SigningAlias `
+            -keyalg RSA `
+            -keysize 2048 `
+            -validity 10000 `
+            -storepass:env SIGN_KEYSTORE_PASSWORD `
+            -keypass:env SIGN_KEY_PASSWORD `
+            -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "生成临时签名证书失败，退出码：$LASTEXITCODE" }
+        Write-Host "  签名模式：临时正式证书（v1/v2/v3）"
+    }
+
+    $OutDir = Split-Path -Path $ResolvedOutApk -Parent
+    if (-not [string]::IsNullOrWhiteSpace($OutDir) -and -not (Test-Path -LiteralPath $OutDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $ResolvedOutApk -PathType Leaf) {
+        Remove-Item -LiteralPath $ResolvedOutApk -Force
+    }
+
+    & $ApksignerBin sign `
+        --ks $SigningKeystore `
+        --ks-key-alias $SigningAlias `
+        --ks-pass env:SIGN_KEYSTORE_PASSWORD `
+        --key-pass env:SIGN_KEY_PASSWORD `
+        --v1-signing-enabled true `
+        --v2-signing-enabled true `
+        --v3-signing-enabled true `
+        --out $ResolvedOutApk `
+        $AlignedApk
+    if ($LASTEXITCODE -ne 0) { throw "apksigner sign 失败，退出码：$LASTEXITCODE" }
+
+    $VerifyOut = (& $ApksignerBin verify --verbose --print-certs $ResolvedOutApk 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw "apksigner verify 失败：$VerifyOut" }
+    if ($VerifyOut -notmatch 'Verified using v2 scheme \(APK Signature Scheme v2\): true' -or
+        $VerifyOut -notmatch 'Verified using v3 scheme \(APK Signature Scheme v3\): true') {
+        throw "APK v2/v3 签名校验未通过：$VerifyOut"
+    }
+
+    $CheckZip = [System.IO.Compression.ZipFile]::OpenRead($ResolvedOutApk)
+    try {
+        $HasBundle = $null -ne ($CheckZip.Entries | Where-Object { $_.FullName -eq "assets/index.android.bundle" } | Select-Object -First 1)
+        if (-not $HasBundle) {
+            throw "输出 APK 缺少 assets/index.android.bundle"
+        }
+    } finally {
+        $CheckZip.Dispose()
+    }
+
+    $Badging = (& $Aapt2Bin dump badging $ResolvedOutApk 2>&1 | Select-Object -First 3 | Out-String).Trim()
+    $TotalTimer.Stop()
+    $FinalItem = Get-Item -LiteralPath $ResolvedOutApk
+    Write-Host ""
+    Write-Host ("[完成] 微光 Android APK 本地构建成功：{0} ({1:N2} MB，耗时 {2:N1} 秒)" -f $FinalItem.FullName, ($FinalItem.Length / 1MB), $TotalTimer.Elapsed.TotalSeconds) -ForegroundColor Green
+    Write-Host "  $Badging"
+} finally {
+    foreach ($Key in $EnvKeys) {
+        [System.Environment]::SetEnvironmentVariable($Key, $OriginalEnv[$Key], "Process")
+    }
+    if (Test-Path -LiteralPath $WorkDir) {
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($CleanAndroid -and (Test-Path -LiteralPath $AndroidDir)) {
+        Remove-Item -LiteralPath $AndroidDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}

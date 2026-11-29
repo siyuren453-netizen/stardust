@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translator service intentionally uses concise Chinese status and error copy */
 import { useSyncExternalStore } from "react";
 
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
@@ -14,6 +15,13 @@ export interface ThoughtTranslatorConfig {
   readonly baseUrl: string;
   readonly model: string;
 }
+
+export interface ThoughtTranslatorStorageAdapter {
+  readonly read: () => Promise<string | null> | string | null;
+  readonly write: (serialized: string) => Promise<void> | void;
+}
+
+export const THOUGHT_TRANSLATOR_STORAGE_FILE = "mobile-thought-translator.json";
 
 /**
  * Matches the server route registered in `apps/server/src/custom/thoughtTranslateRoute.ts`.
@@ -35,8 +43,15 @@ const MAX_CACHE_ENTRIES = 300;
 const MAX_THOUGHT_TITLE_LENGTH = 240;
 
 const configListeners = new Set<() => void>();
+const apiKeyListeners = new Set<() => void>();
+const cacheListeners = new Set<() => void>();
 let currentConfig: ThoughtTranslatorConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
 let currentApiKey = "";
+let storageAdapter: ThoughtTranslatorStorageAdapter | null = null;
+let hydrated = false;
+let hasLocalMutation = false;
+let hydratePromise: Promise<ThoughtTranslatorConfig> | null = null;
+let persistChain: Promise<void> = Promise.resolve();
 
 const translationCache = new Map<string, string>();
 const inFlightTranslations = new Map<string, Promise<ThoughtTranslationResult>>();
@@ -61,12 +76,142 @@ function emitConfigChange(): void {
   }
 }
 
+function emitApiKeyChange(): void {
+  for (const listener of apiKeyListeners) {
+    listener();
+  }
+}
+
+function emitCacheChange(): void {
+  for (const listener of cacheListeners) {
+    listener();
+  }
+}
+
+export function serializeThoughtTranslatorConfig(config: ThoughtTranslatorConfig): string {
+  return JSON.stringify({
+    version: 1,
+    mode: config.mode,
+    view: config.view,
+    translateTitles: config.translateTitles,
+    targetLang: config.targetLang,
+    baseUrl: config.baseUrl,
+    model: config.model,
+  });
+}
+
+export function parseThoughtTranslatorConfigJson(
+  raw: string | null,
+): ThoughtTranslatorConfig | null {
+  if (raw === null || raw.trim().length === 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    const root = parsed as Record<string, unknown>;
+    const source =
+      typeof root.config === "object" && root.config !== null && !Array.isArray(root.config)
+        ? (root.config as Record<string, unknown>)
+        : root;
+
+    const targetLang =
+      normalizeString(source.targetLang, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang) ||
+      DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang;
+
+    return Object.freeze({
+      mode: normalizeMode(source.mode),
+      view: normalizeView(source.view),
+      translateTitles:
+        typeof source.translateTitles === "boolean"
+          ? source.translateTitles
+          : DEFAULT_THOUGHT_TRANSLATOR_CONFIG.translateTitles,
+      targetLang,
+      baseUrl: normalizeString(source.baseUrl, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.baseUrl),
+      model: normalizeString(source.model, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.model),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function resolveDefaultFileStorage(): Promise<ThoughtTranslatorStorageAdapter | null> {
+  try {
+    const { File, Paths } = await import("expo-file-system");
+    const targetFile = new File(Paths.document, THOUGHT_TRANSLATOR_STORAGE_FILE);
+    return {
+      read: async () => {
+        if (!targetFile.exists) return null;
+        return await targetFile.text();
+      },
+      write: async (serialized: string) => {
+        targetFile.create({ intermediates: true, overwrite: true });
+        await targetFile.write(serialized);
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function enqueuePersistConfig(config: ThoughtTranslatorConfig): Promise<void> {
+  const serialized = serializeThoughtTranslatorConfig(config);
+  const pinnedAdapter = storageAdapter;
+  const runWrite = async (): Promise<void> => {
+    const resolved = pinnedAdapter ?? (await resolveDefaultFileStorage());
+    if (!resolved) return;
+    await resolved.write(serialized);
+  };
+  persistChain = persistChain
+    .catch(() => undefined)
+    .then(runWrite)
+    .catch(() => undefined);
+  return persistChain;
+}
+
+export function configureThoughtTranslatorStorage(
+  adapter: ThoughtTranslatorStorageAdapter | null,
+): void {
+  storageAdapter = adapter;
+  hydrated = false;
+  hydratePromise = null;
+}
+
+export async function hydrateThoughtTranslatorConfig(): Promise<ThoughtTranslatorConfig> {
+  if (hydrated) return currentConfig;
+  if (hydratePromise) return hydratePromise;
+  hydratePromise = (async () => {
+    try {
+      const adapter = storageAdapter ?? (await resolveDefaultFileStorage());
+      const raw = adapter ? await adapter.read() : null;
+      const parsed = parseThoughtTranslatorConfigJson(raw);
+      if (parsed !== null && !hasLocalMutation) {
+        currentConfig = parsed;
+        emitConfigChange();
+      }
+    } catch {
+      // Keep default in-memory config usable when local disk storage is unavailable.
+    }
+    hydrated = true;
+    hydratePromise = null;
+    return currentConfig;
+  })();
+  return hydratePromise;
+}
+
+export async function flushThoughtTranslatorPersistence(): Promise<void> {
+  await persistChain;
+}
+
 export function getThoughtTranslatorConfigSnapshot(): ThoughtTranslatorConfig {
   return currentConfig;
 }
 
 function subscribeThoughtTranslatorConfig(listener: () => void): () => void {
   configListeners.add(listener);
+  if (!hydrated && !hydratePromise) {
+    void hydrateThoughtTranslatorConfig();
+  }
   return () => {
     configListeners.delete(listener);
   };
@@ -110,7 +255,9 @@ export function updateThoughtTranslatorConfig(
     return currentConfig;
   }
 
+  hasLocalMutation = true;
   currentConfig = next;
+  void enqueuePersistConfig(next);
   emitConfigChange();
   return next;
 }
@@ -119,8 +266,28 @@ export function getThoughtTranslatorApiKey(): string {
   return currentApiKey;
 }
 
+function subscribeThoughtTranslatorApiKey(listener: () => void): () => void {
+  apiKeyListeners.add(listener);
+  return () => {
+    apiKeyListeners.delete(listener);
+  };
+}
+
+export function useThoughtTranslatorApiKey(): string {
+  return useSyncExternalStore(
+    subscribeThoughtTranslatorApiKey,
+    getThoughtTranslatorApiKey,
+    () => "",
+  );
+}
+
 export function setThoughtTranslatorApiKey(apiKey: string): string {
-  currentApiKey = apiKey.trim();
+  const normalized = apiKey.trim();
+  if (normalized === currentApiKey) {
+    return currentApiKey;
+  }
+  currentApiKey = normalized;
+  emitApiKeyChange();
   return currentApiKey;
 }
 
@@ -153,6 +320,21 @@ export function getThoughtTranslationCacheSize(): number {
   return translationCache.size;
 }
 
+function subscribeThoughtTranslationCache(listener: () => void): () => void {
+  cacheListeners.add(listener);
+  return () => {
+    cacheListeners.delete(listener);
+  };
+}
+
+export function useThoughtTranslationCacheSize(): number {
+  return useSyncExternalStore(
+    subscribeThoughtTranslationCache,
+    getThoughtTranslationCacheSize,
+    () => 0,
+  );
+}
+
 function storeCachedThoughtTranslation(cacheKey: string, translatedText: string): void {
   if (translationCache.has(cacheKey)) {
     translationCache.delete(cacheKey);
@@ -164,11 +346,16 @@ function storeCachedThoughtTranslation(cacheKey: string, translatedText: string)
       translationCache.delete(oldestKey);
     }
   }
+  emitCacheChange();
 }
 
 export function clearThoughtTranslationCache(): void {
+  const hadEntries = translationCache.size > 0;
   translationCache.clear();
   inFlightTranslations.clear();
+  if (hadEntries) {
+    emitCacheChange();
+  }
 }
 
 function sliceWithoutSplittingSurrogatePair(text: string, maxLength: number): string {
@@ -279,7 +466,9 @@ export async function requestThoughtTranslation(input: {
   const cacheKey = buildThoughtTranslationCacheKey({ config, text, kind, endpointPath });
 
   if (input.forceRetry) {
-    translationCache.delete(cacheKey);
+    if (translationCache.delete(cacheKey)) {
+      emitCacheChange();
+    }
   } else {
     const cached = getCachedThoughtTranslation(cacheKey);
     if (cached !== null) {
@@ -482,8 +671,14 @@ export function extractUniqueSourcePaths(
 }
 
 export function __resetThoughtTranslatorStateForTests(): void {
+  storageAdapter = null;
+  hydrated = false;
+  hasLocalMutation = false;
+  hydratePromise = null;
+  persistChain = Promise.resolve();
   currentConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
   currentApiKey = "";
   clearThoughtTranslationCache();
+  emitApiKeyChange();
   emitConfigChange();
 }

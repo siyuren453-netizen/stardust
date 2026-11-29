@@ -221,7 +221,9 @@ async function verifyCustomApiDnsTarget(
   const { host, kind } = classifyEndpointHost(url);
   if (kind !== "dns") return;
 
-  const result = await checkEndpointDns(url.hostname, dnsLookup);
+  const result = await checkEndpointDns(url.hostname, dnsLookup, {
+    allowProxyFakeIp: true,
+  });
   if (result === "allowed") return;
 
   const messages = {

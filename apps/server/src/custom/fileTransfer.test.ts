@@ -35,6 +35,7 @@ import {
   FileTransferStorageError,
   FileTransferTooLargeError,
   FileTransferValidationError,
+  UPLOAD_RENAME_RETRY_DELAYS_MS,
   clampFileTransferWaitTimeoutMs,
   extractSafeFileExtension,
   isValidFileTransferId,
@@ -406,6 +407,86 @@ describe("FileTransferService streaming, limits, expiry, clear & notifications",
       const timedOut = yield* Fiber.join(timeoutFiber);
       expect(timedOut).toEqual({ changed: false, version: created.version });
     }),
+  );
+
+  it.live(
+    "retries transient Windows EPERM/EACCES/EBUSY rename locks up to 4 times with 50/100/200/400ms backoff and cleans up on fatal errors",
+    () =>
+      Effect.gen(function* () {
+        expect(UPLOAD_RENAME_RETRY_DELAYS_MS).toEqual([50, 100, 200, 400]);
+
+        const stateDir = yield* Effect.promise(() => makeTempStateDir());
+        const transientCodes = ["EPERM", "EACCES", "EBUSY", "EPERM"] as const;
+        let renameAttempts = 0;
+
+        const flakyService = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+          renameImpl: async (oldPath, newPath) => {
+            renameAttempts += 1;
+            const code = transientCodes[renameAttempts - 1];
+            if (code !== undefined) {
+              throw Object.assign(new Error(`locked (${code})`), { code });
+            }
+            await NodeFSP.rename(oldPath, newPath);
+          },
+        });
+
+        const saved = yield* flakyService.uploadFileStream({
+          name: "defender-scanned.bin",
+          mimeType: "application/octet-stream",
+          sourceClient: "windows-desktop",
+          stream: Stream.make(new TextEncoder().encode("locked-then-ready")),
+        });
+        expect(renameAttempts).toBe(5);
+        expect(saved.item.name).toBe("defender-scanned.bin");
+        expect(saved.item.sizeBytes).toBe(17);
+
+        const download = yield* flakyService.resolveDownloadFile(saved.item.id);
+        expect(yield* Effect.promise(() => NodeFSP.readFile(download.filePath, "utf8"))).toBe(
+          "locked-then-ready",
+        );
+
+        // Exhausting all 4 retries fails with FileTransferStorageError and removes the .part file.
+        let alwaysLockedAttempts = 0;
+        const alwaysLockedService = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+          renameRetryDelaysMs: [5, 10, 20, 40],
+          renameImpl: async () => {
+            alwaysLockedAttempts += 1;
+            throw Object.assign(new Error("still locked"), { code: "EPERM" });
+          },
+        });
+        const exhaustedErr = yield* alwaysLockedService
+          .uploadFileStream({
+            name: "stuck.bin",
+            stream: Stream.make(new Uint8Array([1, 2, 3])),
+          })
+          .pipe(Effect.flip);
+        expect(exhaustedErr).toBeInstanceOf(FileTransferStorageError);
+        expect(alwaysLockedAttempts).toBe(5);
+
+        // Non-retryable errors fail on the very first attempt without waiting.
+        let fatalAttempts = 0;
+        const fatalService = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+          renameImpl: async () => {
+            fatalAttempts += 1;
+            throw Object.assign(new Error("missing target dir"), { code: "ENOENT" });
+          },
+        });
+        const fatalErr = yield* fatalService
+          .uploadFileStream({
+            name: "fatal.bin",
+            stream: Stream.make(new Uint8Array([4, 5])),
+          })
+          .pipe(Effect.flip);
+        expect(fatalErr).toBeInstanceOf(FileTransferStorageError);
+        expect(fatalAttempts).toBe(1);
+
+        const filesDir = NodePath.resolve(stateDir, "file-transfer", "files");
+        const remaining = yield* Effect.promise(() => NodeFSP.readdir(filesDir));
+        expect(remaining.filter((name) => name.endsWith(".part"))).toEqual([]);
+      }),
   );
 });
 

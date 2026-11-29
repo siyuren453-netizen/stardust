@@ -176,6 +176,65 @@ describe("thoughtTranslateRoute authentication & SSRF protection", () => {
     },
   );
 
+  it("allows TUN proxy Fake-IP (198.18.0.0/15) DNS targets for LLM translation while blocking mixed private or metadata IPs", async () => {
+    const fakeIpDns: DnsLookupFn = async () => [{ address: "198.18.0.42", family: 4 }];
+    await expect(
+      validateUpstreamTargetUrl("https://api.openai.com/v1", fakeIpDns),
+    ).resolves.toMatchObject({
+      ok: true,
+      isLoopback: false,
+    });
+
+    await expect(
+      validateUpstreamTargetUrl("https://api.openai.com/v1", fakeIpDns, {
+        allowProxyFakeIp: false,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      errorCode: "ssrf_blocked",
+    });
+
+    await expect(
+      validateUpstreamTargetUrl("https://api.openai.com/v1", async () => [
+        { address: "198.18.0.42", family: 4 },
+        { address: "127.0.0.1", family: 4 },
+      ]),
+    ).resolves.toMatchObject({
+      ok: false,
+      errorCode: "ssrf_blocked",
+    });
+
+    const fetchSpy = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "通过 TUN 代理翻译成功。" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const { handler, dispose } = buildHandler("operate", {
+      fetchImpl: fetchSpy,
+      dnsLookup: async () => [{ address: "198.19.4.5", family: 4 }],
+    });
+    try {
+      const response = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Translate via TUN proxy",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          apiKey: "sk-test",
+        }),
+      );
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as { ok: boolean; translatedText: string };
+      expect(json).toMatchObject({ ok: true, translatedText: "通过 TUN 代理翻译成功。" });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      await dispose();
+    }
+  });
+
   it("allows local localhost and 127.0.0.1 Ollama endpoints without an API key", async () => {
     const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
       const headers = new Headers(init?.headers);

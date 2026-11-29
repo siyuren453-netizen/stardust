@@ -1,8 +1,10 @@
 // 共享自定义 HTTP 鉴权辅助工具
 export {
+  __setDefaultDpopTokenRefresherForTests,
   buildCustomApiUrl,
   buildCustomAuthHeaders,
   buildCustomRequestHeadersAsync,
+  createDefaultMobileDpopRefresher,
   fetchCustomApi,
   resolveCustomServerConnectionFromPrepared,
   type CustomDpopAuthorizationContext,
@@ -10,6 +12,7 @@ export {
   type CustomDpopTokenRefresher,
   type CustomHttpMethod,
   type CustomServerConnection,
+  type DefaultMobileDpopTokenRefresher,
 } from "./customHttp";
 
 // 1. 原生像素小宠物模块
@@ -91,27 +94,36 @@ export {
   DEFAULT_THOUGHT_DIAGNOSE_ENDPOINT,
   DEFAULT_THOUGHT_TRANSLATE_ENDPOINT,
   DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+  THOUGHT_TRANSLATOR_STORAGE_FILE,
   __resetThoughtTranslatorStateForTests,
   buildThoughtTranslationCacheKey,
   clearThoughtTranslationCache,
+  configureThoughtTranslatorStorage,
   extractUniqueSourcePaths,
+  flushThoughtTranslatorPersistence,
   getCachedThoughtTranslation,
   getThoughtTranslationCacheSize,
   getThoughtTranslatorApiKey,
   getThoughtTranslatorConfigSnapshot,
+  hydrateThoughtTranslatorConfig,
   isAlreadyTargetChinese,
   normalizeThoughtTitleSource,
   parseSourcePathSpans,
+  parseThoughtTranslatorConfigJson,
   requestThoughtTranslation,
+  serializeThoughtTranslatorConfig,
   setThoughtTranslatorApiKey,
   shouldTranslateThoughtTitle,
   updateThoughtTranslatorConfig,
+  useThoughtTranslationCacheSize,
+  useThoughtTranslatorApiKey,
   useThoughtTranslatorConfig,
   type SourcePathSpan,
   type ThoughtTranslationKind,
   type ThoughtTranslationResult,
   type ThoughtTranslatorConfig,
   type ThoughtTranslatorMode,
+  type ThoughtTranslatorStorageAdapter,
   type ThoughtTranslatorView,
 } from "./thoughtTranslator";
 
@@ -119,6 +131,11 @@ export {
   ThoughtTranslationBlock,
   type ThoughtTranslationBlockProps,
 } from "./ThoughtTranslationBlock";
+
+export {
+  ThoughtTranslatorSettingsCard,
+  type ThoughtTranslatorSettingsCardProps,
+} from "./ThoughtTranslatorSettingsCard";
 
 // 3. 手机端 Bark 推送设置卡片
 export {
@@ -190,14 +207,18 @@ export {
   addMobileQuickPrompt,
   appendQuickPromptToDraft,
   configureQuickPromptsStorage,
+  flushMobileQuickPromptsPersistence,
   getMobileQuickPromptsSnapshot,
   hydrateMobileQuickPrompts,
   parseQuickPromptsJson,
   removeMobileQuickPrompt,
   resetMobileQuickPrompts,
+  updateMobileQuickPrompt,
+  updateMobileQuickPromptInList,
   useMobileQuickPrompts,
   type MobileQuickPrompt,
   type QuickPromptsStorageAdapter,
+  type UpdateMobileQuickPromptInput,
 } from "./quickPrompts";
 
 export { QuickPromptsSheet, type QuickPromptsSheetProps } from "./QuickPromptsSheet";

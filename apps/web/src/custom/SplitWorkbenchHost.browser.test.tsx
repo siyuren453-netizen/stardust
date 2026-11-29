@@ -9,6 +9,8 @@ import "../index.css";
 
 const navigateSpy = vi.hoisted(() => vi.fn());
 const newThreadCounter = vi.hoisted(() => ({ current: 0 }));
+const secondaryMountCounter = vi.hoisted(() => ({ current: 0 }));
+const useVisibleThreadShellsSpy = vi.hoisted(() => vi.fn());
 const handleNewThreadSpy = vi.hoisted(() =>
   vi.fn(async (projectRef: { environmentId: string; projectId: string }, _options?: unknown) => {
     newThreadCounter.current += 1;
@@ -102,12 +104,15 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 vi.mock(import("../components/ChatView"), async () => {
-  const [{ use: useContextValue }, { createPortal: renderPortal }, { scopeThreadRef: makeRef }] =
-    await Promise.all([
-      import("react"),
-      import("react-dom"),
-      import("@t3tools/client-runtime/environment"),
-    ]);
+  const [
+    { use: useContextValue, useState: useReactState },
+    { createPortal: renderPortal },
+    { scopeThreadRef: makeRef },
+  ] = await Promise.all([
+    import("react"),
+    import("react-dom"),
+    import("@t3tools/client-runtime/environment"),
+  ]);
   const [
     { SplitManagedHeaderContext: ManagedHeaderCtx },
     { PanelLayoutControls: Controls },
@@ -135,6 +140,10 @@ vi.mock(import("../components/ChatView"), async () => {
     readonly draftId?: string;
     readonly embedded?: unknown;
   }) {
+    const [mountId] = useReactState(() => {
+      secondaryMountCounter.current += 1;
+      return secondaryMountCounter.current;
+    });
     const managedHeader = useContextValue(ManagedHeaderCtx);
     const toolbarTarget = useToolbarTarget();
     const threadRef = makeRef(environmentId, threadId);
@@ -181,6 +190,8 @@ vi.mock(import("../components/ChatView"), async () => {
           : null}
         <div
           data-testid={`mock-secondary-chat-${threadId}`}
+          data-environment-id={environmentId}
+          data-mount-id={String(mountId)}
           data-managed-header={managedHeader ? "true" : "false"}
           data-route-kind={routeKind ?? "server"}
           data-draft-id={draftId ?? ""}
@@ -228,10 +239,21 @@ vi.mock(import("../hooks/useMediaQuery"), () => ({
 }));
 
 vi.mock(import("../state/entities"), () => ({
-  useVisibleThreadShells: () => mockThreads as never,
+  useVisibleThreadShells: () => {
+    useVisibleThreadShellsSpy();
+    return mockThreads as never;
+  },
   useProjects: () => [{ id: "proj-1", environmentId: "env-local", title: "Stardust" }] as never,
-  useQuietThreadShell: (ref: { readonly threadId: string } | null) =>
-    (ref ? (mockThreads.find((t) => t.id === ref.threadId) ?? null) : null) as never,
+  useQuietThreadShell: (
+    ref: { readonly environmentId: string; readonly threadId: string } | null,
+  ) =>
+    (ref
+      ? (mockThreads.find((t) => t.environmentId === ref.environmentId && t.id === ref.threadId) ??
+        null)
+      : null) as never,
+  readThreadShell: (ref: { readonly environmentId: string; readonly threadId: string }) =>
+    (mockThreads.find((t) => t.environmentId === ref.environmentId && t.id === ref.threadId) ??
+      null) as never,
 }));
 
 vi.mock(import("../state/environments"), () => ({
@@ -316,7 +338,9 @@ function setupSplitTest() {
   resetPanelStores();
   navigateSpy.mockReset();
   handleNewThreadSpy.mockClear();
+  useVisibleThreadShellsSpy.mockClear();
   newThreadCounter.current = 0;
+  secondaryMountCounter.current = 0;
   mockDraftSessions.clear();
   endThreadContextDrag();
   return {
@@ -882,6 +906,108 @@ describe("SplitWorkbenchHost browser interactions", () => {
       threadPanelOpen: !initialSecondary.threadPanelOpen,
       terminalOpen: !initialSecondary.terminalOpen,
       rightPanelOpen: !initialSecondary.rightPanelOpen,
+    });
+  });
+
+  it("remounts SplitPaneThreadBody when switching environments or draftIds with the same threadId", async () => {
+    using _cleanup = setupSplitTest();
+    await page.viewport(1280, 800);
+    await using _screen = await render(renderHost(t1), { router: false });
+
+    const remoteEnvId = EnvironmentId.make("env-remote");
+    const sharedThreadId = ThreadId.make("thread-shared");
+
+    openInSplitPane({
+      environmentId: envId,
+      threadId: sharedThreadId,
+      title: "Local shared",
+    });
+
+    const firstMountId = await vi.waitFor(() => {
+      const chat = document.querySelector<HTMLElement>(
+        `[data-testid="mock-secondary-chat-${sharedThreadId}"]`,
+      );
+      expect(chat).not.toBeNull();
+      expect(chat?.getAttribute("data-environment-id")).toBe(envId);
+      return chat!.getAttribute("data-mount-id")!;
+    });
+
+    // Switching to another environment with the exact same threadId must remount cleanly.
+    openTabInPane(
+      "pane-1",
+      {
+        environmentId: remoteEnvId,
+        threadId: sharedThreadId,
+        title: "Remote shared",
+      },
+      { newTab: false },
+    );
+
+    const secondMountId = await vi.waitFor(() => {
+      const chat = document.querySelector<HTMLElement>(
+        `[data-testid="mock-secondary-chat-${sharedThreadId}"]`,
+      );
+      expect(chat).not.toBeNull();
+      expect(chat?.getAttribute("data-environment-id")).toBe(remoteEnvId);
+      return chat!.getAttribute("data-mount-id")!;
+    });
+    expect(secondMountId).not.toBe(firstMountId);
+
+    // Switching to a draft with the same environmentId + threadId but distinct draftId also remounts.
+    mockDraftSessions.set("draft-shared-1", {
+      draftId: "draft-shared-1",
+      environmentId: remoteEnvId,
+      projectId: "proj-1",
+      threadId: sharedThreadId,
+    });
+    openTabInPane(
+      "pane-1",
+      {
+        environmentId: remoteEnvId,
+        threadId: sharedThreadId,
+        draftId: "draft-shared-1",
+        title: "Draft shared",
+      },
+      { newTab: false },
+    );
+
+    const thirdMountId = await vi.waitFor(() => {
+      const chat = document.querySelector<HTMLElement>(
+        `[data-testid="mock-secondary-chat-${sharedThreadId}"]`,
+      );
+      expect(chat).not.toBeNull();
+      expect(chat?.getAttribute("data-draft-id")).toBe("draft-shared-1");
+      return chat!.getAttribute("data-mount-id")!;
+    });
+    expect(thirdMountId).not.toBe(secondMountId);
+  });
+
+  it("avoids subscribing to useVisibleThreadShells on mounted active panes until an empty picker pane opens", async () => {
+    using _cleanup = setupSplitTest();
+    await page.viewport(1280, 800);
+    await using _screen = await render(renderHost(t1), { router: false });
+
+    // Single pane with active primary thread must not subscribe to the full thread list.
+    expect(useVisibleThreadShellsSpy).not.toHaveBeenCalled();
+
+    // Opening a secondary pane with an active thread also skips useVisibleThreadShells.
+    openInSplitPane({ environmentId: envId, threadId: t2, title: "副对话二" });
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector<HTMLElement>('[data-testid="mock-secondary-chat-thread-2"]'),
+      ).not.toBeNull();
+    });
+    expect(useVisibleThreadShellsSpy).not.toHaveBeenCalled();
+
+    // Opening an empty landing pane mounts SplitThreadPickerList and subscribes on demand.
+    const splitRightBtn = document.querySelector<HTMLButtonElement>(
+      '[data-pane-split-right="pane-1"]',
+    )!;
+    await userEvent.click(splitRightBtn);
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="split-pane-landing"]')).not.toBeNull();
+      expect(useVisibleThreadShellsSpy).toHaveBeenCalled();
     });
   });
 });

@@ -106,6 +106,7 @@ import {
   filterHomeThreadsByAssistantVisibility,
   findHomeProjectScope,
   isAssistantOwnedThread,
+  isAssistantThreadActive,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -640,7 +641,8 @@ export function HomeScreen(props: HomeScreenProps) {
             (thread) =>
               thread.archivedAt === null &&
               (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId) &&
-              isAssistantOwnedThread(thread),
+              isAssistantOwnedThread(thread) &&
+              !isAssistantThreadActive(thread),
           ).length,
     [selectedEnvironmentId, showAssistants, threads],
   );

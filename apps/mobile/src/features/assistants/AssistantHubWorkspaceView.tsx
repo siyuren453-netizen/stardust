@@ -1,10 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub workspace view intentionally renders concise Chinese UI copy */
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -13,13 +17,14 @@ import {
   ThreadId,
   type AssistantPreset,
   type ModelSelection,
+  type OrchestrationV2RunStatus,
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
 import {
   AppState,
   BackHandler,
@@ -29,9 +34,12 @@ import {
   Pressable,
   ScrollView,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type ViewStyle,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -56,6 +64,7 @@ import {
   recordMobileLocalVisit,
   type AssistantMood,
 } from "../../custom/assistantProfiles";
+import { classifyBoardStatus } from "../../custom/panoramicBoard";
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import {
@@ -152,6 +161,168 @@ function formatRunDurationText(
   return `处理了 ${mins}m${String(secs).padStart(2, "0")}s`;
 }
 
+export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
+
+export interface AssistantScrollMetrics {
+  readonly contentOffsetY: number;
+  readonly layoutHeight: number;
+  readonly contentHeight: number;
+  readonly thresholdPx?: number | undefined;
+}
+
+export function isAssistantScrollNearBottom(metrics: AssistantScrollMetrics): boolean {
+  const threshold = metrics.thresholdPx ?? ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX;
+  const distanceFromBottom =
+    metrics.contentHeight - (metrics.contentOffsetY + metrics.layoutHeight);
+  return distanceFromBottom <= threshold;
+}
+
+export function resolveAssistantStickToBottom(input: {
+  readonly currentStick: boolean;
+  readonly nearBottom: boolean;
+  readonly userDragging: boolean;
+  readonly contentOffsetY: number;
+  readonly previousOffsetY: number;
+}): boolean {
+  if (input.nearBottom) return true;
+  if (input.userDragging || input.contentOffsetY < input.previousOffsetY - 2) {
+    return false;
+  }
+  return input.currentStick;
+}
+
+export interface AssistantRuntimeStatusInput {
+  readonly threadShell: EnvironmentThreadShell | null | undefined;
+  readonly activeRunStatus?: OrchestrationV2RunStatus | null | undefined;
+  readonly pendingRequestKind?: "approval" | "user_input" | null | undefined;
+  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
+  readonly feed?: ReadonlyArray<ThreadFeedEntry> | undefined;
+}
+
+export interface AssistantRuntimeStatusPresentation {
+  readonly label: string;
+  readonly tone: "active" | "waiting" | "warning";
+  readonly spinning: boolean;
+}
+
+function isRunStatusActive(status: OrchestrationV2RunStatus | null | undefined): boolean {
+  return (
+    status === "preparing" ||
+    status === "queued" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting"
+  );
+}
+
+function resolveLiveFeedPhaseLabel(
+  feed: ReadonlyArray<ThreadFeedEntry> | undefined,
+): string | null {
+  if (!feed || feed.length === 0) return null;
+  for (let index = feed.length - 1; index >= 0; index -= 1) {
+    const entry = feed[index];
+    if (!entry) continue;
+    if (entry.type === "message" && entry.message.role === "assistant" && entry.message.streaming) {
+      return "正在输出回复…";
+    }
+    if (entry.type === "thinking") {
+      return entry.providerStartingLabel ? "正在启动…" : "正在思考…";
+    }
+    if (entry.type === "activity-group") {
+      for (let subIndex = entry.activities.length - 1; subIndex >= 0; subIndex -= 1) {
+        const activity = entry.activities[subIndex];
+        if (!activity || activity.live !== true) continue;
+        if (activity.projectedItem.item.type === "reasoning") {
+          return "正在思考…";
+        }
+        if (activity.toolLike) {
+          return "正在执行工具…";
+        }
+      }
+    }
+    if (entry.type === "work-toggle" && entry.live) {
+      if (
+        entry.hiddenCount === 0 &&
+        typeof entry.thought === "string" &&
+        entry.thought.trim().length > 0
+      ) {
+        return "正在思考…";
+      }
+      return "正在执行工具…";
+    }
+  }
+  return null;
+}
+
+export function resolveAssistantRuntimeStatus(
+  input: AssistantRuntimeStatusInput,
+): AssistantRuntimeStatusPresentation | null {
+  if (input.connectionPhase === "reconnecting") {
+    return { label: "重连中…", tone: "warning", spinning: true };
+  }
+  if (input.connectionPhase === "connecting") {
+    return { label: "连接主机中…", tone: "warning", spinning: true };
+  }
+  if (input.connectionPhase === "offline") {
+    return { label: "当前已离线，等待网络恢复", tone: "warning", spinning: false };
+  }
+  if (input.connectionPhase === "error") {
+    return { label: "连接中断，等待重连…", tone: "warning", spinning: false };
+  }
+
+  const pendingApproval =
+    input.pendingRequestKind === "approval" ||
+    input.threadShell?.hasPendingApprovals === true ||
+    input.threadShell?.pendingSubagentRequest === "approval";
+  if (pendingApproval) {
+    return { label: "等待审批…", tone: "waiting", spinning: true };
+  }
+
+  const pendingUserInput =
+    input.pendingRequestKind === "user_input" ||
+    input.threadShell?.hasPendingUserInput === true ||
+    input.threadShell?.pendingSubagentRequest === "user_input";
+  if (pendingUserInput) {
+    return { label: "等待你的回复…", tone: "waiting", spinning: true };
+  }
+
+  const boardStatus = input.threadShell ? classifyBoardStatus(input.threadShell) : null;
+  const runtimeActive =
+    threadRuntimeIsActive(input.threadShell?.runtime) ||
+    isRunStatusActive(input.activeRunStatus) ||
+    boardStatus?.status === "running";
+  if (!runtimeActive) {
+    return null;
+  }
+
+  const phase = input.threadShell?.runtime?.status ?? input.activeRunStatus ?? null;
+  if (phase === "preparing") {
+    return { label: "准备环境中…", tone: "active", spinning: true };
+  }
+  if (phase === "starting") {
+    return { label: "正在启动…", tone: "active", spinning: true };
+  }
+  if (phase === "queued") {
+    return { label: "排队等待中…", tone: "active", spinning: true };
+  }
+  if (phase === "waiting" || input.threadShell?.blockedOnThreadWait === true) {
+    return { label: "等待响应中…", tone: "waiting", spinning: true };
+  }
+
+  const liveFeedPhase = resolveLiveFeedPhaseLabel(input.feed);
+  if (liveFeedPhase !== null) {
+    return { label: liveFeedPhase, tone: "active", spinning: true };
+  }
+
+  if (phase === "running") {
+    return { label: "正在思考…", tone: "active", spinning: true };
+  }
+  if (boardStatus?.status === "running") {
+    return { label: `${boardStatus.label}…`, tone: "active", spinning: true };
+  }
+  return { label: "正在处理…", tone: "active", spinning: true };
+}
+
 type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
 
 function isVisibleChatBubbleEntry(entry: ThreadFeedEntry): entry is MobileChatBubbleEntry {
@@ -164,6 +335,7 @@ function isVisibleChatBubbleEntry(entry: ThreadFeedEntry): entry is MobileChatBu
 function MobileAssistantConversationView(props: {
   readonly mode: "workspace" | "route";
   readonly chat: ActiveMobileAssistantChat;
+  readonly connectionPhase: EnvironmentConnectionPhase | null;
   readonly isRainyWindow: boolean;
   readonly themeAppearance: "light" | "dark";
   readonly cardStyle: ViewStyle | undefined;
@@ -185,6 +357,11 @@ function MobileAssistantConversationView(props: {
   const [sending, setSending] = useState(false);
   const [feedCache] = useState(() => createThreadFeedCache());
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const stickToBottomRef = useRef(true);
+  const userDraggingRef = useRef(false);
+  const lastScrollOffsetYRef = useRef(0);
+  const hasInitialScrolledRef = useRef(false);
+  const pendingScrollFrameRef = useRef<number | null>(null);
 
   const projection = Option.getOrNull(threadState.data);
   const feed = projection
@@ -214,21 +391,55 @@ function MobileAssistantConversationView(props: {
     ) ?? null;
   const runtimeActive = threadRuntimeIsActive(threadShell?.runtime) || activeRun !== null;
   const activeRunId = threadShell?.runtime?.activeRunId ?? activeRun?.id ?? null;
+  const pendingRuntimeRequest =
+    projection?.runtimeRequests.find((req) => req.status === "pending") ?? null;
+  const pendingRequestKind: "approval" | "user_input" | null =
+    pendingRuntimeRequest === null
+      ? null
+      : pendingRuntimeRequest.kind === "user_input"
+        ? "user_input"
+        : "approval";
   const hasPendingApproval =
-    (projection?.runtimeRequests.some((req) => req.status === "pending") ?? false) ||
+    pendingRuntimeRequest !== null ||
     threadShell?.hasPendingApprovals === true ||
     threadShell?.hasPendingUserInput === true;
+  const runtimeStatus = resolveAssistantRuntimeStatus({
+    threadShell,
+    activeRunStatus: activeRun?.status ?? null,
+    pendingRequestKind,
+    connectionPhase: props.connectionPhase,
+    feed,
+  });
+  const runtimeStatusIndicatorColor =
+    runtimeStatus?.tone === "warning" || runtimeStatus?.tone === "waiting"
+      ? "accent-warning-foreground"
+      : "accent-icon-muted";
+  const runtimeStatusTextClassName =
+    runtimeStatus?.tone === "warning" || runtimeStatus?.tone === "waiting"
+      ? "text-warning-foreground"
+      : "text-foreground-muted";
   const chatBubbles = feed.filter(isVisibleChatBubbleEntry);
-  const bubbleCount = chatBubbles.length;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to the newest message whenever the conversation feed grows
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame on unmount
   useEffect(() => {
-    if (bubbleCount === 0) return;
-    const timer = setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [bubbleCount]);
+    const frameRef = pendingScrollFrameRef;
+    return () => {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
+    };
+  }, []);
+
+  const scheduleScrollToBottom = (animated: boolean) => {
+    if (pendingScrollFrameRef.current !== null) {
+      cancelAnimationFrame(pendingScrollFrameRef.current);
+    }
+    pendingScrollFrameRef.current = requestAnimationFrame(() => {
+      pendingScrollFrameRef.current = null;
+      scrollRef.current?.scrollToEnd({ animated });
+    });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- maps Android hardware back to closing the inline assistant conversation back to the list
   useEffect(() => {
@@ -239,6 +450,68 @@ function MobileAssistantConversationView(props: {
     });
     return () => sub.remove();
   }, [onBack]);
+
+  const handleScrollBeginDrag = () => {
+    userDraggingRef.current = true;
+  };
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const nearBottom = isAssistantScrollNearBottom({
+      contentOffsetY: contentOffset.y,
+      layoutHeight: layoutMeasurement.height,
+      contentHeight: contentSize.height,
+    });
+    stickToBottomRef.current = resolveAssistantStickToBottom({
+      currentStick: stickToBottomRef.current,
+      nearBottom,
+      userDragging: userDraggingRef.current,
+      contentOffsetY: contentOffset.y,
+      previousOffsetY: lastScrollOffsetYRef.current,
+    });
+    lastScrollOffsetYRef.current = contentOffset.y;
+  };
+
+  const handleScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    const nearBottom = isAssistantScrollNearBottom({
+      contentOffsetY: contentOffset.y,
+      layoutHeight: layoutMeasurement.height,
+      contentHeight: contentSize.height,
+    });
+    stickToBottomRef.current = resolveAssistantStickToBottom({
+      currentStick: stickToBottomRef.current,
+      nearBottom,
+      userDragging: true,
+      contentOffsetY: contentOffset.y,
+      previousOffsetY: lastScrollOffsetYRef.current,
+    });
+    lastScrollOffsetYRef.current = contentOffset.y;
+    userDraggingRef.current = false;
+  };
+
+  const handleMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    stickToBottomRef.current = isAssistantScrollNearBottom({
+      contentOffsetY: contentOffset.y,
+      layoutHeight: layoutMeasurement.height,
+      contentHeight: contentSize.height,
+    });
+    lastScrollOffsetYRef.current = contentOffset.y;
+    userDraggingRef.current = false;
+  };
+
+  const handleContentSizeChange = (_width: number, height: number) => {
+    if (height <= 0 || projection === null) return;
+    if (!hasInitialScrolledRef.current) {
+      hasInitialScrolledRef.current = true;
+      stickToBottomRef.current = true;
+      scheduleScrollToBottom(false);
+      return;
+    }
+    if (!stickToBottomRef.current) return;
+    scheduleScrollToBottom(true);
+  };
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -251,6 +524,9 @@ function MobileAssistantConversationView(props: {
     }
     setSending(true);
     setDraft("");
+    stickToBottomRef.current = true;
+    userDraggingRef.current = false;
+    scheduleScrollToBottom(true);
     const result = await startTurn({
       environmentId: props.chat.environmentId,
       input: {
@@ -298,6 +574,27 @@ function MobileAssistantConversationView(props: {
     props.mode === "workspace"
       ? Math.max(insets.bottom + 12, props.bottomClearance)
       : Math.max(insets.bottom + 12, 16);
+  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const composerContainerStyle = useAnimatedStyle(() => {
+    const keyboardHeight = Math.max(0, -keyboardTranslation.value);
+    return {
+      paddingBottom: Math.max(composerBottomPad, keyboardHeight + 8),
+    };
+  });
+  const handleKeyboardShow = useEffectEvent(() => {
+    if (stickToBottomRef.current) {
+      scheduleScrollToBottom(true);
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest assistant messages above the keyboard when it opens
+  useEffect(() => {
+    const eventName = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const sub = Keyboard.addListener(eventName, () => {
+      handleKeyboardShow();
+    });
+    return () => sub.remove();
+  }, []);
 
   return (
     <View
@@ -333,12 +630,7 @@ function MobileAssistantConversationView(props: {
         />
       ) : null}
 
-      <KeyboardAvoidingView
-        automaticOffset
-        behavior="padding"
-        className="flex-1"
-        style={{ paddingTop: showCustomIosBar ? props.topOverlap : 0 }}
-      >
+      <View className="flex-1" style={{ paddingTop: showCustomIosBar ? props.topOverlap : 0 }}>
         {showCustomIosBar ? (
           <View className="flex-row items-center justify-between border-b border-border-subtle/50 px-3 py-2">
             <View className="min-w-0 flex-1 flex-row items-center gap-2">
@@ -394,6 +686,12 @@ function MobileAssistantConversationView(props: {
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={handleScroll}
+          onScrollBeginDrag={handleScrollBeginDrag}
+          onScrollEndDrag={handleScrollEndDrag}
+          onMomentumScrollEnd={handleMomentumScrollEnd}
+          onContentSizeChange={handleContentSizeChange}
           contentContainerClassName="gap-4 px-4 py-4"
         >
           {projection === null ? (
@@ -504,17 +802,25 @@ function MobileAssistantConversationView(props: {
             </Pressable>
           ) : null}
 
-          {runtimeActive ? (
+          {runtimeStatus ? (
             <View className="flex-row items-center gap-2 pl-10">
-              <AppActivityIndicator colorClassName="accent-icon-muted" />
-              <AppText textRole="caption" className="text-foreground-muted">
-                正在处理…
+              {runtimeStatus.spinning ? (
+                <AppActivityIndicator colorClassName={runtimeStatusIndicatorColor} />
+              ) : (
+                <SymbolView
+                  name="exclamationmark.triangle"
+                  size={13}
+                  tintColorClassName={runtimeStatusIndicatorColor}
+                />
+              )}
+              <AppText textRole="caption" className={runtimeStatusTextClassName}>
+                {runtimeStatus.label}
               </AppText>
             </View>
           ) : null}
         </ScrollView>
 
-        <View className="px-3.5 pt-2" style={{ paddingBottom: composerBottomPad }}>
+        <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
           <View
             className={cn(
               "flex-row items-end gap-2 rounded-3xl border px-3 py-2",
@@ -575,8 +881,8 @@ function MobileAssistantConversationView(props: {
               </Pressable>
             )}
           </View>
-        </View>
-      </KeyboardAvoidingView>
+        </Animated.View>
+      </View>
     </View>
   );
 }
@@ -836,10 +1142,15 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       : Math.max(insets.bottom + 28, 36);
 
   if (activeChat !== null) {
+    const activeChatEnvironment =
+      environments.find((entry) => entry.environmentId === activeChat.environmentId) ??
+      activeEnvironment;
     return (
       <MobileAssistantConversationView
+        key={`${activeChat.environmentId}:${activeChat.conversationThreadId}`}
         mode={props.mode}
         chat={activeChat}
+        connectionPhase={activeChatEnvironment?.connection.phase ?? null}
         isRainyWindow={isRainyWindow}
         themeAppearance={themeAppearance}
         cardStyle={surfaceStyles.cardStyle}

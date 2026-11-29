@@ -18,11 +18,13 @@ import { Input } from "../components/ui/input";
 import { Separator } from "../components/ui/separator";
 import { Switch } from "../components/ui/switch";
 import { toastManager } from "../components/ui/toast";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { cn } from "../lib/utils";
-import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import {
+  buildWebCustomApiUrl,
+  fetchWebCustomApi,
+  resolveWebCustomApiTarget,
+} from "./customHttpClient";
 import { overviewText, useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
 import { useSwarmNativeText } from "./i18n/swarmNativeText";
 import { formatCompactRelativeTime } from "./panoramicDashboard.logic";
@@ -187,48 +189,6 @@ export function resolveSwarmBoardStatus(
   return "active";
 }
 
-async function resolveCustomEndpointAndInit(
-  pathname: string,
-  environmentId?: EnvironmentId | null,
-): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1";
-      url = new URL(pathname, new URL(connection.httpBaseUrl, base)).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  let token =
-    connection?.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-  if (
-    !token &&
-    connection?.target._tag === "PrimaryConnectionTarget" &&
-    typeof window !== "undefined" &&
-    window.desktopBridge
-  ) {
-    try {
-      token = await readDesktopPrimaryBearerToken();
-    } catch {
-      token = null;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    return { url, init: { credentials: "omit", headers } };
-  }
-  return { url, init: { credentials: "include", headers } };
-}
-
 export async function fetchSwarmBoards(input?: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly limit?: number | undefined;
@@ -245,13 +205,10 @@ export async function fetchSwarmBoards(input?: {
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
-    const { url, init } = await resolveCustomEndpointAndInit(
-      `${SWARM_BOARDS_ENDPOINT}${query}`,
-      input?.environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi(`${SWARM_BOARDS_ENDPOINT}${query}`, {
       method: "GET",
+      environmentId: input?.environmentId,
+      headers: { Accept: "application/json" },
       ...(input?.signal !== undefined ? { signal: input.signal } : {}),
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -287,13 +244,10 @@ export async function fetchSubagentStatuses(input?: {
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
-    const { url, init } = await resolveCustomEndpointAndInit(
-      `${SUBAGENT_STATUSES_ENDPOINT}${query}`,
-      input?.environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi(`${SUBAGENT_STATUSES_ENDPOINT}${query}`, {
       method: "GET",
+      environmentId: input?.environmentId,
+      headers: { Accept: "application/json" },
       ...(input?.signal !== undefined ? { signal: input.signal } : {}),
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -331,11 +285,14 @@ async function openSwarmNativeBoard(input: {
 }): Promise<OpenSwarmNativeBoardResult> {
   const signal = input.signal !== undefined ? { signal: input.signal } : {};
   try {
-    const { url, init } = await resolveCustomEndpointAndInit(
-      `${SWARM_NATIVE_ENDPOINT}/ticket`,
-      input.environmentId,
-    );
-    const response = await fetch(url, { ...init, method: "POST", ...signal });
+    const target = resolveWebCustomApiTarget(input.environmentId);
+    const ticketPath = `${SWARM_NATIVE_ENDPOINT}/ticket`;
+    const response = await fetchWebCustomApi(ticketPath, {
+      method: "POST",
+      target,
+      headers: { Accept: "application/json" },
+      ...signal,
+    });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     const ticket = typeof raw?.ticket === "string" ? raw.ticket : null;
     if (!response.ok || !ticket) {
@@ -345,9 +302,11 @@ async function openSwarmNativeBoard(input: {
       };
     }
 
+    const ticketUrl =
+      response.url || buildWebCustomApiUrl(ticketPath, target.httpBaseUrl, window.location.href);
     const frameUrl = new URL(
       `${SWARM_NATIVE_ENDPOINT}/${encodeURIComponent(input.rootKey)}/`,
-      new URL(url, window.location.href),
+      new URL(ticketUrl, window.location.href),
     );
     // Starts the native sidecar and proves the whole chain answers before the iframe points at it.
     const probeUrl = new URL("api/swarm", frameUrl);
@@ -455,11 +414,13 @@ function isToggleConversationMessage(
 function SwarmNativeFrame({
   rootKey,
   conversationId,
+  environmentId,
   onFailed,
   onOpenConversation,
 }: {
   readonly rootKey: string;
   readonly conversationId: string;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly onFailed: (message: string) => void;
   readonly onOpenConversation: (conversationId: string) => void;
 }) {
@@ -472,15 +433,18 @@ function SwarmNativeFrame({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches a short-lived server ticket and warms the native sidecar before pointing the iframe at it
   useEffect(() => {
     const controller = new AbortController();
-    void openSwarmNativeBoard({ rootKey, conversationId, signal: controller.signal }).then(
-      (result) => {
-        if (controller.signal.aborted) return;
-        if (result.ok) setSrc(result.src);
-        else reportFailure(result.error);
-      },
-    );
+    void openSwarmNativeBoard({
+      rootKey,
+      conversationId,
+      environmentId,
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.ok) setSrc(result.src);
+      else reportFailure(result.error);
+    });
     return () => controller.abort();
-  }, [rootKey, conversationId]);
+  }, [rootKey, conversationId, environmentId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors host theme tokens into the native board iframe document whenever the app theme or skin changes
   useEffect(() => {
@@ -609,6 +573,7 @@ function getSwarmSectionCopy(locale: "zh-CN" | "en") {
 /* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
 
 export function SwarmBoardView({
+  environmentId,
   payload,
   loading,
   error,
@@ -618,6 +583,7 @@ export function SwarmBoardView({
   nowMs,
   preferredSwarmId,
 }: {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly payload: SwarmBoardsPayload | null;
   readonly loading: boolean;
   readonly error: string | null;
@@ -661,7 +627,9 @@ export function SwarmBoardView({
   const nativeRootKey =
     activeBoard?.nativeAvailable === true && activeBoard.rootKey ? activeBoard.rootKey : null;
   const nativeKey =
-    activeBoard && nativeRootKey ? `${nativeRootKey}:${activeBoard.conversationId}` : null;
+    activeBoard && nativeRootKey
+      ? `${environmentId ?? "primary"}:${nativeRootKey}:${activeBoard.conversationId}`
+      : null;
   const nativeFailed = nativeKey !== null && nativeFailure?.key === nativeKey;
   const showNative = nativeKey !== null && !preferClassic && !nativeFailed;
   const showBoardList = activeBoard !== null && (!showNative || boards.length > 1);
@@ -1072,6 +1040,7 @@ export function SwarmBoardView({
                   key={`${nativeKey}:${nativeAttempt}`}
                   rootKey={nativeRootKey}
                   conversationId={activeBoard.conversationId}
+                  environmentId={environmentId}
                   onFailed={handleNativeFailed}
                   onOpenConversation={handleOpenNativeConversation}
                 />

@@ -2,11 +2,9 @@ import type { AnyRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryServerConfigAtom } from "../state/server";
-import { readPreparedConnection } from "../state/session";
+import { fetchWebCustomApi } from "./customHttpClient";
 import { webPushText } from "./i18n/webPushText";
 
 const SERVICE_WORKER_URL = "/sw.js";
@@ -228,49 +226,6 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
-async function resolveWebPushEndpointAndInit(
-  pathname: string,
-  environmentId?: EnvironmentId | null,
-): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1";
-      url = new URL(pathname, new URL(connection.httpBaseUrl, base)).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  let token =
-    connection?.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-  if (
-    !token &&
-    connection?.target._tag === "PrimaryConnectionTarget" &&
-    typeof window !== "undefined" &&
-    window.desktopBridge
-  ) {
-    try {
-      token = await readDesktopPrimaryBearerToken();
-    } catch {
-      token = null;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    return { url, init: { credentials: "omit", headers } };
-  }
-  return { url, init: { credentials: "include", headers } };
-}
-
 async function registerWebPushServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     throw new Error(webPushText("Service Worker registration failed."));
@@ -283,11 +238,11 @@ async function fetchServerWebPushConfig(
   environmentId?: EnvironmentId | null,
 ): Promise<{ readonly vapidPublicKey: string; readonly subscriptionCount: number } | null> {
   try {
-    const { url, init } = await resolveWebPushEndpointAndInit(
-      "/api/custom/web-push/config",
+    const response = await fetchWebCustomApi("/api/custom/web-push/config", {
+      method: "GET",
       environmentId,
-    );
-    const response = await fetch(url, { ...init, method: "GET" });
+      headers: { Accept: "application/json" },
+    });
     if (!response.ok) return null;
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!payload || payload.ok !== true || typeof payload.vapidPublicKey !== "string") {
@@ -360,13 +315,13 @@ async function uploadSubscriptionToServer(
   }
 
   try {
-    const { url, init } = await resolveWebPushEndpointAndInit(
-      "/api/custom/web-push/subscribe",
-      environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi("/api/custom/web-push/subscribe", {
       method: "POST",
+      environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       body: JSON.stringify({
         endpoint: json.endpoint,
         expirationTime: json.expirationTime ?? null,
@@ -512,13 +467,13 @@ export async function unsubscribeWebPush(options?: {
 
     if (endpoint) {
       try {
-        const { url, init } = await resolveWebPushEndpointAndInit(
-          "/api/custom/web-push/unsubscribe",
-          options?.environmentId,
-        );
-        const response = await fetch(url, {
-          ...init,
+        const response = await fetchWebCustomApi("/api/custom/web-push/unsubscribe", {
           method: "POST",
+          environmentId: options?.environmentId,
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
           body: JSON.stringify({ endpoint }),
         });
         const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -563,13 +518,13 @@ export async function sendTestWebPush(options?: {
     const browserSub = await getCurrentBrowserSubscription();
     const endpoint = browserSub?.endpoint ?? stateSnapshot.endpoint ?? undefined;
 
-    const { url, init } = await resolveWebPushEndpointAndInit(
-      "/api/custom/web-push/test",
-      options?.environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi("/api/custom/web-push/test", {
       method: "POST",
+      environmentId: options?.environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       body: JSON.stringify(endpoint ? { endpoint } : {}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;

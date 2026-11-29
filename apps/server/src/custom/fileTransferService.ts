@@ -196,6 +196,8 @@ export interface FileTransferRuntimeOptions {
   readonly retentionMs?: number | undefined;
   readonly cleanupInterval?: Duration.Input | undefined;
   readonly enableBackgroundCleanup?: boolean | undefined;
+  readonly renameImpl?: ((oldPath: string, newPath: string) => Promise<void>) | undefined;
+  readonly renameRetryDelaysMs?: ReadonlyArray<number> | undefined;
   readonly revealFileImpl?:
     | ((
         filePath: string,
@@ -566,6 +568,8 @@ function resolveContainedFilePath(filesDirResolved: string, storedFileName: stri
   return candidate;
 }
 
+export const UPLOAD_RENAME_RETRY_DELAYS_MS: ReadonlyArray<number> = [50, 100, 200, 400];
+
 function isWindowsRenamePermissionError(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) {
     return false;
@@ -573,6 +577,39 @@ function isWindowsRenamePermissionError(error: unknown): boolean {
   const code = (error as { readonly code?: unknown }).code;
   return code === "EPERM" || code === "EACCES";
 }
+
+function isTransientUploadRenameError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  const code = (error as { readonly code?: unknown }).code;
+  return code === "EPERM" || code === "EACCES" || code === "EBUSY";
+}
+
+const renameUploadedPartWithRetry = Effect.fn("FileTransferService.renameUploadedPart")(function* (
+  partPath: string,
+  targetPath: string,
+  renameImpl: (oldPath: string, newPath: string) => Promise<void>,
+  retryDelaysMs: ReadonlyArray<number>,
+) {
+  let attempt = 0;
+  while (true) {
+    const outcome = yield* Effect.tryPromise({
+      try: () => renameImpl(partPath, targetPath),
+      catch: (cause) => new FileTransferStorageError({ operation: "upload.rename", cause }),
+    }).pipe(Effect.result);
+    if (outcome._tag === "Success") {
+      return;
+    }
+    const error = outcome.failure;
+    const delayMs = retryDelaysMs[attempt];
+    if (!isTransientUploadRenameError(error.cause) || delayMs === undefined) {
+      return yield* error;
+    }
+    attempt += 1;
+    yield* Effect.sleep(Duration.millis(delayMs));
+  }
+});
 
 async function writeJsonAtomically(filePath: string, payload: unknown): Promise<void> {
   const directory = NodePath.dirname(filePath);
@@ -962,6 +999,8 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const retentionMs = Math.max(1, Math.trunc(options.retentionMs ?? FILE_TRANSFER_RETENTION_MS));
   const retentionDays = Math.max(1, Math.round(retentionMs / (24 * 60 * 60 * 1000)));
   const cleanupInterval = options.cleanupInterval ?? DEFAULT_CLEANUP_INTERVAL;
+  const renameImpl = options.renameImpl ?? NodeFSP.rename;
+  const renameRetryDelaysMs = options.renameRetryDelaysMs ?? UPLOAD_RENAME_RETRY_DELAYS_MS;
 
   const baseDir = NodePath.resolve(stateDir, "file-transfer");
   const filesDirResolved = NodePath.resolve(baseDir, "files");
@@ -1208,10 +1247,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
             },
           );
           yield* finishWriteStream(writeStream);
-          yield* Effect.tryPromise({
-            try: () => NodeFSP.rename(partPath, targetPath),
-            catch: (cause) => new FileTransferStorageError({ operation: "upload.rename", cause }),
-          });
+          yield* renameUploadedPartWithRetry(partPath, targetPath, renameImpl, renameRetryDelaysMs);
           promoted = true;
         }),
       (writeStream) =>

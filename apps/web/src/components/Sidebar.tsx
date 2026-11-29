@@ -406,15 +406,54 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+function isActiveAssistantSidebarThread(thread: {
+  readonly runtime?: { readonly status?: string | null } | null;
+  readonly latestRun?: { readonly status?: string | null } | null;
+  readonly hasPendingApprovals?: boolean;
+  readonly hasPendingUserInput?: boolean;
+  readonly hasActionableProposedPlan?: boolean;
+  readonly blockedOnThreadWait?: boolean;
+  readonly pendingSubagentRequest?: unknown;
+  readonly pendingBackgroundTasks?: ReadonlyArray<unknown>;
+}): boolean {
+  const isActiveStatus = (status: string | null | undefined) =>
+    status === "preparing" ||
+    status === "queued" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting";
+  return (
+    isActiveStatus(thread.runtime?.status) ||
+    isActiveStatus(thread.latestRun?.status) ||
+    thread.hasPendingApprovals === true ||
+    thread.hasPendingUserInput === true ||
+    thread.hasActionableProposedPlan === true ||
+    thread.blockedOnThreadWait === true ||
+    thread.pendingSubagentRequest != null ||
+    (thread.pendingBackgroundTasks?.length ?? 0) > 0
+  );
+}
+
 function isAssistantHubOnlyThread(thread: {
   readonly assistantProfile?: unknown;
   readonly assistantConversationOf?: unknown;
   readonly delegatedFrom?: unknown;
+  readonly runtime?: { readonly status?: string | null } | null;
+  readonly latestRun?: { readonly status?: string | null } | null;
+  readonly hasPendingApprovals?: boolean;
+  readonly hasPendingUserInput?: boolean;
+  readonly hasActionableProposedPlan?: boolean;
+  readonly blockedOnThreadWait?: boolean;
+  readonly pendingSubagentRequest?: unknown;
+  readonly pendingBackgroundTasks?: ReadonlyArray<unknown>;
 }): boolean {
-  return (
-    (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
-    thread.delegatedFrom == null
-  );
+  if (
+    (thread.assistantProfile === undefined && thread.assistantConversationOf === undefined) ||
+    thread.delegatedFrom != null
+  ) {
+    return false;
+  }
+  return !isActiveAssistantSidebarThread(thread);
 }
 
 const NO_DRAGGED_ORDER: readonly string[] = [];

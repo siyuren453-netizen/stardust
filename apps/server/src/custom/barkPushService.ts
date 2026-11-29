@@ -17,13 +17,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
-import {
-  checkEndpointDns,
-  classifyEndpointHost,
-  isGloballyRoutable,
-  lookupEgressAddresses,
-  type EgressDnsLookup,
-} from "../egress.ts";
+import { checkEndpointDns, classifyEndpointHost, type EgressDnsLookup } from "../egress.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -105,11 +99,6 @@ function truncateText(text: string, maxLength: number): string {
     return normalized;
   }
   return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
-}
-
-function isProxyFakeIpV4(address: string): boolean {
-  // RFC 2544 benchmark block commonly used by local TUN/Fake-IP proxy clients.
-  return /^198\.(?:18|19)\./u.test(address);
 }
 
 /**
@@ -416,43 +405,23 @@ async function verifyBarkTargetDns(
     return { ok: true };
   }
 
-  if (options.dnsLookup) {
-    const dnsResult = await checkEndpointDns(parsed.hostname, options.dnsLookup);
-    if (dnsResult === "allowed") {
-      return { ok: true };
-    }
-    const messages = {
-      empty: `无法解析 Bark 目标域名（${host}），出于安全已拦截推送请求。`,
-      blocked: `Bark 目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截推送请求。`,
-      failed: `无法校验 Bark 目标域名 DNS 结果（${host}），出于安全已拦截推送请求。`,
-    };
-    return { ok: false, error: messages[dnsResult] };
-  }
-
   // Avoid real system DNS calls when tests inject a mocked fetch implementation without dnsLookup.
-  if (options.hasCustomFetch) {
+  if (!options.dnsLookup && options.hasCustomFetch) {
     return { ok: true };
   }
 
-  try {
-    const addresses = await lookupEgressAddresses(parsed.hostname);
-    if (addresses.length === 0) {
-      return { ok: true };
-    }
-    const hasBlockedAddress = addresses.some(
-      ({ address }) => !isGloballyRoutable(address) && !isProxyFakeIpV4(address),
-    );
-    if (hasBlockedAddress) {
-      return {
-        ok: false,
-        error: `Bark 目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截推送请求。`,
-      };
-    }
-    return { ok: true };
-  } catch {
-    // Allow fetch to attempt resolution (e.g. when outbound traffic uses an HTTP proxy).
+  const dnsResult = await checkEndpointDns(parsed.hostname, options.dnsLookup, {
+    allowProxyFakeIp: true,
+  });
+  if (dnsResult === "allowed") {
     return { ok: true };
   }
+  const messages = {
+    empty: `无法解析 Bark 目标域名（${host}），出于安全已拦截推送请求。`,
+    blocked: `Bark 目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截推送请求。`,
+    failed: `无法校验 Bark 目标域名 DNS 结果（${host}），出于安全已拦截推送请求。`,
+  };
+  return { ok: false, error: messages[dnsResult] };
 }
 
 function toPublicConfig(config: BarkConfig): BarkPublicConfig {

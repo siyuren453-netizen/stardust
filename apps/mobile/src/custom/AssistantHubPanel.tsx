@@ -328,6 +328,12 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       : rawFiltered;
 
   const showSearch = props.showSearch === true;
+  const activeDelegatedTasks = filtered.tasks.filter(
+    (task) => task.status === "running" || task.status === "waiting",
+  );
+  const idleDelegatedTasks = filtered.tasks.filter(
+    (task) => task.status !== "running" && task.status !== "waiting",
+  );
   const showDelegatedList = delegatedExpanded || hasQuery;
   const showInlinePresets =
     filtered.presets.length > 0 &&
@@ -336,16 +342,12 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     filtered.configured.length > 0 || filtered.presets.length > 0 || filtered.tasks.length > 0;
 
   let delegatedDotColor: string | null = null;
-  for (const task of filtered.tasks) {
-    if (task.status === "waiting") {
-      delegatedDotColor = "#F59E0B";
-      break;
-    }
+  for (const task of idleDelegatedTasks) {
     if (task.status === "error") {
       delegatedDotColor = "#EF4444";
-    } else if (task.status === "running" && delegatedDotColor !== "#EF4444") {
-      delegatedDotColor = "#10B981";
-    } else if (task.unread && delegatedDotColor === null) {
+      break;
+    }
+    if (task.unread && delegatedDotColor === null) {
       delegatedDotColor = "#6366F1";
     }
   }
@@ -488,7 +490,72 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         </View>
       ) : null}
 
-      {filtered.tasks.length > 0 ? (
+      {activeDelegatedTasks.length > 0 ? (
+        <View className="mt-4 px-4">
+          <View className="flex-row items-center gap-2 py-2">
+            <View className="h-2 w-2 rounded-full" style={{ backgroundColor: "#10B981" }} />
+            <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
+              进行中的交办任务 · {activeDelegatedTasks.length}
+            </AppText>
+          </View>
+          <View
+            className={cn(
+              "mt-1 overflow-hidden rounded-2xl border",
+              !props.cardStyle && "border-border-subtle/70 bg-card/75",
+            )}
+            style={props.cardStyle}
+          >
+            {activeDelegatedTasks.map((task, index) => {
+              const statusMeta = DELEGATED_STATUS_META[task.status];
+              return (
+                <Pressable
+                  key={task.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                  onPress={() =>
+                    props.onOpenDelegatedTask?.({
+                      threadId: task.thread.id,
+                      environmentId: task.thread.environmentId,
+                      thread: task.thread,
+                      assistant: task.assistant,
+                    })
+                  }
+                  className={cn(
+                    "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-70",
+                    index > 0 && "border-t border-border-subtle/60",
+                  )}
+                >
+                  <View
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: statusMeta.dotColor }}
+                  />
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <AppText
+                      textRole="footnote"
+                      numberOfLines={1}
+                      className="font-t3-medium text-foreground"
+                    >
+                      {task.thread.title}
+                    </AppText>
+                    <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
+                      {task.assistant.title} · {statusMeta.label}
+                    </AppText>
+                  </View>
+                  {task.unread ? (
+                    <View
+                      accessibilityLabel="未读交办更新"
+                      className="h-2 w-2 rounded-full bg-primary"
+                    />
+                  ) : null}
+                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
+      {idleDelegatedTasks.length > 0 ? (
         <View className="mt-4 px-4">
           <Pressable
             accessibilityRole="button"
@@ -499,7 +566,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             <View className="flex-row items-center gap-2">
               <SymbolView name="list.number" size={14} tintColorClassName="accent-icon-muted" />
               <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-                交办任务 · {filtered.tasks.length}
+                {activeDelegatedTasks.length > 0
+                  ? `历史交办任务 · ${idleDelegatedTasks.length}`
+                  : `交办任务 · ${idleDelegatedTasks.length}`}
               </AppText>
               {delegatedDotColor ? (
                 <View
@@ -523,7 +592,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               )}
               style={props.cardStyle}
             >
-              {filtered.tasks.map((task, index) => {
+              {idleDelegatedTasks.map((task, index) => {
                 const statusMeta = DELEGATED_STATUS_META[task.status];
                 return (
                   <Pressable

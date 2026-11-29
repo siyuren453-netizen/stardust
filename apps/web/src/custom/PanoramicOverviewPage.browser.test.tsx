@@ -9,7 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { overviewText } from "./i18n/overviewText";
 import { PanoramicOverviewPage } from "./PanoramicOverviewPage";
 
@@ -711,6 +711,99 @@ describe("PanoramicOverviewPage", () => {
       // Opening the compact Filters popover reveals agent and archived controls cleanly.
       await screen.getByRole("button", { name: overviewText("Filters") }).click();
       await expect.element(screen.getByText(overviewText("Include archived"))).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+      mockState.threads = [];
+      mockState.projects = [];
+    }
+  });
+
+  it("stops 8s swarm/subagent polling on non-swarm tabs after initial load and resumes only on the swarm tab", async () => {
+    const swarmCalls: string[] = [];
+    const subagentCalls: string[] = [];
+    mockState.projects = [makeProject(PROJ_ALPHA, "Glimmer Repo")];
+    mockState.threads = [
+      makeThread({
+        id: ThreadId.make("sess-quiet"),
+        title: "Quiet session",
+      }),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/api/custom/swarm-boards")) {
+          swarmCalls.push(url);
+          return Response.json({
+            scannedAt: "2026-11-29T14:00:00.000Z",
+            boards: [],
+          });
+        }
+        if (url.includes("/api/custom/subagent-statuses")) {
+          subagentCalls.push(url);
+          return Response.json({
+            scannedAt: "2026-11-29T14:00:00.000Z",
+            subagents: [],
+          });
+        }
+        return Response.json({});
+      }),
+    );
+
+    try {
+      using _timers = fakeTimers();
+      await using screen = await render(
+        <div className="h-[720px] w-[1180px]">
+          <PanoramicOverviewPage />
+        </div>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(swarmCalls).toHaveLength(1);
+      expect(subagentCalls).toHaveLength(1);
+
+      // Staying on the default Sessions tab must not fire 8s polls.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(32_000);
+      });
+      expect(swarmCalls).toHaveLength(1);
+      expect(subagentCalls).toHaveLength(1);
+
+      // Switching to Assistants tab also stays idle without polling.
+      const assistantsTab =
+        screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+      await act(async () => {
+        assistantsTab.click();
+        await vi.advanceTimersByTimeAsync(24_000);
+      });
+      expect(swarmCalls).toHaveLength(1);
+      expect(subagentCalls).toHaveLength(1);
+
+      // Switching to the Swarm tab triggers a fresh fetch (stale > 8s) and starts 8s polling.
+      const swarmTab = screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2]!;
+      await act(async () => {
+        swarmTab.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(swarmCalls).toHaveLength(2);
+      expect(subagentCalls).toHaveLength(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8_100);
+      });
+      expect(swarmCalls).toHaveLength(3);
+      expect(subagentCalls).toHaveLength(3);
+
+      // Returning to Sessions stops active polling immediately.
+      const sessionsTab = screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0]!;
+      await act(async () => {
+        sessionsTab.click();
+        await vi.advanceTimersByTimeAsync(24_000);
+      });
+      expect(swarmCalls).toHaveLength(3);
+      expect(subagentCalls).toHaveLength(3);
     } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];

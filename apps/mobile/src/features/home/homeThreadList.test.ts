@@ -297,10 +297,42 @@ describe("home project scopes", () => {
       title: "管家新对话",
       assistantConversationOf: ThreadId.make("butler"),
     });
-    const all = [regular, delegated, delegatedInheritedProfile, butler, butlerChat];
+    const activeButler = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("butler-running"),
+      title: "活跃管家",
+      assistantProfile: { kind: "butler", preset: "butler", role: "统筹" },
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        providerInstanceId: regular.providerInstanceId,
+        providerName: "Antigravity",
+        lastError: null,
+        updatedAt: "2026-04-12T10:00:00.000Z",
+      },
+    });
+    const waitingAssistant = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("assistant-waiting"),
+      title: "待审批助手",
+      assistantConversationOf: ThreadId.make("butler"),
+      hasPendingApprovals: true,
+    });
+    const all = [
+      regular,
+      delegated,
+      delegatedInheritedProfile,
+      butler,
+      butlerChat,
+      activeButler,
+      waitingAssistant,
+    ];
 
     expect(isAssistantOwnedThread(butler)).toBe(true);
     expect(isAssistantOwnedThread(butlerChat)).toBe(true);
+    expect(isAssistantOwnedThread(activeButler)).toBe(true);
     expect(isAssistantOwnedThread(regular)).toBe(false);
     expect(isAssistantOwnedThread(delegated)).toBe(false);
     expect(isAssistantOwnedThread(delegatedInheritedProfile)).toBe(false);
@@ -309,6 +341,8 @@ describe("home project scopes", () => {
       regular.id,
       delegated.id,
       delegatedInheritedProfile.id,
+      activeButler.id,
+      waitingAssistant.id,
     ]);
     expect(filterHomeThreadsByAssistantVisibility(all, true).map((t) => t.id)).toEqual([
       regular.id,
@@ -316,6 +350,8 @@ describe("home project scopes", () => {
       delegatedInheritedProfile.id,
       butler.id,
       butlerChat.id,
+      activeButler.id,
+      waitingAssistant.id,
     ]);
   });
 });

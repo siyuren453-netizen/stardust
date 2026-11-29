@@ -1,12 +1,17 @@
-import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  parseScopedThreadKey,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import type { AtomRegistry } from "effect/reactivity";
 import { T } from "gt-react";
 import { PlusIcon, WifiOffIcon } from "lucide-react";
-import { type PointerEvent as ReactPointerEvent, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, use, useState, useSyncExternalStore } from "react";
 
 import ChatView from "../components/ChatView";
 import {
@@ -31,7 +36,7 @@ import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
 import { SplitPaneToolbarTargetContext } from "./splitPaneControlsPortal";
-import { SplitPaneTabBar } from "./SplitPaneTabBar";
+import { SplitPaneTabBar, type SplitPaneTabBarProps } from "./SplitPaneTabBar";
 import {
   isSameSplitPaneTarget,
   type SplitDirection,
@@ -138,10 +143,114 @@ function rankThreadChoices(
   return { prioritized, recent };
 }
 
+const EMPTY_TAB_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
+const EMPTY_THREAD_BY_KEY: ReadonlyMap<string, EnvironmentThreadShell> = new Map();
+
+function parseTabRefsSignature(signature: string): ReadonlyArray<ScopedThreadRef> {
+  if (signature.length === 0) return EMPTY_TAB_REFS;
+  const refs: ScopedThreadRef[] = [];
+  for (const key of signature.split("\0")) {
+    const ref = parseScopedThreadKey(key);
+    if (ref !== null) {
+      refs.push(ref);
+    }
+  }
+  return refs;
+}
+
+function createScopedTabShellMapStore(registry: AtomRegistry.AtomRegistry, tabsSignature: string) {
+  const refs = parseTabRefsSignature(tabsSignature);
+  let cachedShells: Array<EnvironmentThreadShell | null> | null = null;
+  let cachedMap: ReadonlyMap<string, EnvironmentThreadShell> = EMPTY_THREAD_BY_KEY;
+  const getAtom =
+    typeof environmentThreadShells?.quietThreadShellAtom === "function"
+      ? environmentThreadShells.quietThreadShellAtom
+      : null;
+
+  const subscribe = (onStoreChange: () => void) => {
+    if (getAtom === null || refs.length === 0) return () => {};
+    const unsubscribes = refs.map((ref) => {
+      const atom = getAtom(ref);
+      const unsubscribe = registry.subscribe(atom, onStoreChange);
+      registry.get(atom);
+      return unsubscribe;
+    });
+    return () => {
+      for (const unsubscribe of unsubscribes) {
+        unsubscribe();
+      }
+    };
+  };
+
+  const getSnapshot = (): ReadonlyMap<string, EnvironmentThreadShell> => {
+    if (getAtom === null || refs.length === 0) {
+      return EMPTY_THREAD_BY_KEY;
+    }
+    let unchanged = cachedShells !== null && cachedShells.length === refs.length;
+    const nextShells: Array<EnvironmentThreadShell | null> = new Array(refs.length);
+    for (let i = 0; i < refs.length; i += 1) {
+      const shell = registry.get(getAtom(refs[i]!));
+      nextShells[i] = shell;
+      if (unchanged && !Object.is(cachedShells![i], shell)) {
+        unchanged = false;
+      }
+    }
+    if (unchanged) {
+      return cachedMap;
+    }
+    cachedShells = nextShells;
+    const nextMap = new Map<string, EnvironmentThreadShell>();
+    for (let i = 0; i < refs.length; i += 1) {
+      const shell = nextShells[i];
+      if (shell !== null && shell !== undefined) {
+        nextMap.set(`${refs[i]!.environmentId}:${refs[i]!.threadId}`, shell);
+      }
+    }
+    cachedMap = nextMap;
+    return nextMap;
+  };
+
+  return { subscribe, getSnapshot };
+}
+
+function useScopedTabShellMap(tabsSignature: string): ReadonlyMap<string, EnvironmentThreadShell> {
+  const registry = use(RegistryContext);
+  const store = createScopedTabShellMapStore(registry, tabsSignature);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+export function SplitPaneTabBarWithShells({
+  activeShellRef,
+  activeShell,
+  tabs,
+  ...rest
+}: Omit<SplitPaneTabBarProps, "threadByKey"> & {
+  readonly activeShellRef: ScopedThreadRef | null;
+  readonly activeShell: EnvironmentThreadShell | null;
+}) {
+  const activeShellKey = activeShellRef !== null ? scopedThreadKey(activeShellRef) : null;
+  const otherTabKeys: string[] = [];
+  for (const tab of tabs) {
+    const key = `${tab.environmentId}:${tab.threadId}`;
+    if (key !== activeShellKey) {
+      otherTabKeys.push(key);
+    }
+  }
+  const otherTabsSignature = otherTabKeys.join("\0");
+  const otherThreadByKey = useScopedTabShellMap(otherTabsSignature);
+
+  let threadByKey: ReadonlyMap<string, EnvironmentThreadShell> = otherThreadByKey;
+  if (activeShellKey !== null && activeShell !== null) {
+    const merged = new Map(otherThreadByKey);
+    merged.set(activeShellKey, activeShell);
+    threadByKey = merged;
+  }
+
+  return <SplitPaneTabBar {...rest} tabs={tabs} threadByKey={threadByKey} />;
+}
+
 function SplitThreadPickerList({
-  threads,
   projectTitleByKey,
-  connectedEnvironmentIds,
   currentTarget,
   primaryTarget,
   allSecondarySlots,
@@ -149,9 +258,7 @@ function SplitThreadPickerList({
   onSelect,
   onClear,
 }: {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
-  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly currentTarget: SplitPaneTarget | null;
   readonly primaryTarget: SplitPaneTarget | null;
   readonly allSecondarySlots: ReadonlyArray<SplitPaneSlot>;
@@ -160,11 +267,14 @@ function SplitThreadPickerList({
   readonly onClear?: (() => void) | undefined;
 }) {
   const { t } = useSplitWorkbenchText();
+  const threads = useVisibleThreadShells();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const connectedSet = new Set(connectedEnvironmentIds);
   const [query, setQuery] = useState("");
   const { prioritized, recent } = rankThreadChoices(
     threads,
     projectTitleByKey,
-    connectedEnvironmentIds,
+    connectedSet,
     query,
   );
   const totalMatches = prioritized.length + recent.length;
@@ -507,9 +617,7 @@ export function SplitPaneCard({
 }: SplitPaneCardProps) {
   const { t } = useSplitWorkbenchText();
   const [toolbarSlotEl, setToolbarSlotEl] = useState<HTMLDivElement | null>(null);
-  const threads = useVisibleThreadShells();
   const projects = useProjects();
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
 
   const activeTab = group.tabs[group.activeTabIndex] ?? group.tabs[0] ?? null;
   const targetRef =
@@ -519,13 +627,9 @@ export function SplitPaneCard({
   const threadShell = useQuietThreadShell(targetRef);
   const isDuplicatePrimary = isSameSplitPaneTarget(primaryTarget, activeTab);
 
-  const threadByKey = new Map(
-    threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const),
-  );
   const projectTitleByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
   );
-  const connectedSet = new Set(connectedEnvironmentIds);
   const glowTone = resolveSemanticEdgeGlowTone(threadShell);
 
   return (
@@ -549,10 +653,12 @@ export function SplitPaneCard({
         onFocusCapture={() => onFocusPane(group.id)}
         className="@container relative flex min-h-0 flex-1 flex-col bg-background outline-none"
       >
-        <SplitPaneTabBar
+        <SplitPaneTabBarWithShells
           paneId={group.id}
           tabs={group.tabs}
           activeTabIndex={group.activeTabIndex}
+          activeShellRef={targetRef}
+          activeShell={threadShell}
           isActive={isActive}
           isSplitActive
           isMaximized={isMaximized}
@@ -561,7 +667,6 @@ export function SplitPaneCard({
           canCreateNewThread={canCreateNewThread}
           reserveTitlebarControlsRight={reserveTitlebarControlsRight}
           reserveSidebarControlLeft={reserveSidebarControlLeft}
-          threadByKey={threadByKey}
           projectTitleByKey={projectTitleByKey}
           tabInsertIndex={tabInsertIndex}
           onToolbarSlotElement={setToolbarSlotEl}
@@ -612,9 +717,7 @@ export function SplitPaneCard({
                 <div className="h-px bg-border/60" />
 
                 <SplitThreadPickerList
-                  threads={threads}
                   projectTitleByKey={projectTitleByKey}
-                  connectedEnvironmentIds={connectedSet}
                   currentTarget={null}
                   primaryTarget={primaryTarget}
                   allSecondarySlots={allSecondarySlots}
@@ -640,7 +743,7 @@ export function SplitPaneCard({
           <SplitManagedHeaderContext value={true}>
             <SplitPaneToolbarTargetContext value={toolbarSlotEl}>
               <SplitPaneThreadBody
-                key={activeTab.threadId}
+                key={`${activeTab.environmentId}:${activeTab.threadId}:${activeTab.draftId ?? ""}`}
                 slotId={group.id}
                 environmentId={activeTab.environmentId as EnvironmentId}
                 threadId={activeTab.threadId as ThreadId}

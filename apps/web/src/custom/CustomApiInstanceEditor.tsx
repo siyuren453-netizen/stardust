@@ -11,8 +11,6 @@ import {
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { Loader2Icon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
-import { readPreparedConnection } from "../state/session";
 import { Button } from "../components/ui/button";
 import { DraftInput } from "../components/ui/draft-input";
 import { Input } from "../components/ui/input";
@@ -26,6 +24,7 @@ import {
 import { SecretInput } from "../components/settings/SecretInput";
 import { SecretSourceInput, useSecretSources } from "../components/settings/SecretSourceInput";
 import { SettingsRow } from "../components/settings/settingsLayout";
+import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 import { useCustomApiText, type CustomApiCopyKey } from "./i18n/customApiText";
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
@@ -335,32 +334,9 @@ async function scanModelsViaServer(input: {
   readonly instanceId: ProviderInstanceId | undefined;
   readonly t: (key: CustomApiCopyKey, values?: Readonly<Record<string, unknown>>) => string;
 }): Promise<ScanModelsOutcome> {
-  let targetUrl = "/api/custom/scan-models";
-  let credentials: RequestCredentials = "include";
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json",
-  };
-
-  if (input.environmentId) {
-    const connection = readPreparedConnection(input.environmentId);
-    if (!connection) {
-      return { ok: false, error: input.t("Connection unavailable. Reconnect and try again.") };
-    }
-    targetUrl = new URL("/api/custom/scan-models", connection.httpBaseUrl).href;
-    let token =
-      connection.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-    if (!token && connection.target._tag === "PrimaryConnectionTarget" && window.desktopBridge) {
-      try {
-        token = await readDesktopPrimaryBearerToken();
-      } catch {
-        return { ok: false, error: input.t("Authorization expired. Reconnect and try again.") };
-      }
-    }
-    if (token) {
-      credentials = "omit";
-      headers.authorization = `Bearer ${token}`;
-    }
+  const target = resolveWebCustomApiTarget(input.environmentId);
+  if (input.environmentId && !target.connection) {
+    return { ok: false, error: input.t("Connection unavailable. Reconnect and try again.") };
   }
 
   const urlDraft = normalizeCustomApiBaseUrlDraft(input.protocol, input.baseUrl);
@@ -383,10 +359,13 @@ async function scanModelsViaServer(input: {
 
   let response: Response;
   try {
-    response = await fetch(targetUrl, {
+    response = await fetchWebCustomApi("/api/custom/scan-models", {
       method: "POST",
-      credentials,
-      headers,
+      target,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
       body: JSON.stringify(payload),
     });
   } catch {

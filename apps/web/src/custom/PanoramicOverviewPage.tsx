@@ -72,6 +72,12 @@ const ALL_AGENTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
 const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = Object.freeze([]);
 
+function isDocumentVisible(): boolean {
+  return (
+    typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden")
+  );
+}
+
 const TIME_RANGE_ITEMS: readonly {
   readonly id: PanoramicTimeRange;
   readonly labelKey: OverviewCopyKey;
@@ -341,30 +347,55 @@ export function PanoramicOverviewPage() {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep Swarm boards and native subagent statuses fresh with visibility-aware 8s polling.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetch Swarm/subagent snapshots once for initial overview enrichment and only poll every 8s while the Swarm tab is active.
   useEffect(() => {
     const triggerFetch = () => {
-      void requestSwarmBoards({
-        abortRef: swarmAbortRef,
-        inFlightRef: swarmInFlightRef,
-        lastFetchedAtRef: swarmLastFetchedAtRef,
-        showLoading: false,
-        onNowMs: setNowMs,
-        onPayload: setSwarmPayload,
-        onError: setSwarmError,
-        onLoadingChange: setSwarmLoading,
-      });
-      void requestSubagentStatuses({
-        abortRef: subagentAbortRef,
-        inFlightRef: subagentInFlightRef,
-        onSubagents: setSubagentStatuses,
-      });
+      if (!swarmInFlightRef.current) {
+        void requestSwarmBoards({
+          abortRef: swarmAbortRef,
+          inFlightRef: swarmInFlightRef,
+          lastFetchedAtRef: swarmLastFetchedAtRef,
+          showLoading: false,
+          onNowMs: setNowMs,
+          onPayload: setSwarmPayload,
+          onError: setSwarmError,
+          onLoadingChange: setSwarmLoading,
+        });
+      }
+      if (!subagentInFlightRef.current) {
+        void requestSubagentStatuses({
+          abortRef: subagentAbortRef,
+          inFlightRef: subagentInFlightRef,
+          onSubagents: setSubagentStatuses,
+        });
+      }
     };
 
     const lastFetchedAt = swarmLastFetchedAtRef.current;
+
+    if (activeTab !== "swarm") {
+      if (lastFetchedAt !== null) {
+        return;
+      }
+      if (isDocumentVisible()) {
+        triggerFetch();
+        return;
+      }
+      const handleInitialVisibility = () => {
+        if (isDocumentVisible() && swarmLastFetchedAtRef.current === null) {
+          triggerFetch();
+          document.removeEventListener("visibilitychange", handleInitialVisibility);
+        }
+      };
+      document.addEventListener("visibilitychange", handleInitialVisibility);
+      return () => {
+        document.removeEventListener("visibilitychange", handleInitialVisibility);
+      };
+    }
+
     const isFresh = lastFetchedAt !== null && Date.now() - lastFetchedAt < SWARM_POLL_INTERVAL_MS;
 
-    if (!swarmInFlightRef.current && (lastFetchedAt === null || !isFresh)) {
+    if (isDocumentVisible() && (lastFetchedAt === null || !isFresh)) {
       triggerFetch();
     }
 
@@ -373,13 +404,13 @@ export function PanoramicOverviewPage() {
     }
 
     const tick = () => {
-      if (document.visibilityState === "visible" && !swarmInFlightRef.current) {
+      if (isDocumentVisible()) {
         triggerFetch();
       }
     };
     const timer = window.setInterval(tick, SWARM_POLL_INTERVAL_MS);
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible" && !swarmInFlightRef.current) {
+      if (isDocumentVisible()) {
         triggerFetch();
       }
     };
@@ -388,7 +419,7 @@ export function PanoramicOverviewPage() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [swarmAutoRefresh]);
+  }, [activeTab, swarmAutoRefresh]);
 
   const providerEntriesByEnv = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {

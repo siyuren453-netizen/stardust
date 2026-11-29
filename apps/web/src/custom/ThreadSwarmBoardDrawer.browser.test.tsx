@@ -91,6 +91,9 @@ function stubBoardsFetch(responder: (url: string) => SwarmBoardsPayload) {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (!url.includes("/api/custom/swarm-boards")) {
+        return new Response(null, { status: 404 });
+      }
       calls.push(url);
       return Response.json(responder(url));
     }),
@@ -398,5 +401,54 @@ describe("ThreadSwarmBoardDrawer", () => {
         delete (document as unknown as Record<string, unknown>).visibilityState;
       }
     }
+  });
+
+  it("shares a single poller per environment across multiple mounted panes and backs off to 30s when idle", async () => {
+    let returnActiveBoard = true;
+    using fetchStub = stubBoardsFetch(() => ({
+      scannedAt: "2026-11-29T08:15:00.000Z",
+      boards: returnActiveBoard ? [makeBoard()] : [],
+    }));
+
+    using _timers = fakeTimers();
+    const envId = EnvironmentId.make("env-shared-test");
+    await using screen = await render(
+      <div>
+        <ThreadSwarmBoardDrawer environmentId={envId} candidateIds={["conv-coord-1"]} />
+        <ThreadSwarmBoardDrawer environmentId={envId} candidateIds={["conv-worker-web"]} />
+        <ThreadSwarmBoardDrawer environmentId={envId} candidateIds={["conv-unrelated"]} />
+      </div>,
+    );
+
+    // Flush initial shared fetch across all three mounted drawers.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchStub.calls).toEqual([expect.stringContaining("/api/custom/swarm-boards")]);
+    expect(screen.container.querySelectorAll('[data-slot="thread-swarm-trigger"]')).toHaveLength(3);
+
+    // Active closed polling stays at 12s and sends only 1 request for all 3 drawers.
+    returnActiveBoard = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_500);
+    });
+    expect(fetchStub.calls).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(fetchStub.calls).toHaveLength(2);
+    expect(screen.container.querySelectorAll('[data-slot="thread-swarm-trigger"]')).toHaveLength(0);
+
+    // With no active Swarm, polling automatically backs off to 30s.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29_000);
+    });
+    expect(fetchStub.calls).toHaveLength(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500);
+    });
+    expect(fetchStub.calls).toHaveLength(3);
   });
 });

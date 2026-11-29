@@ -1,0 +1,320 @@
+import * as NodeCrypto from "node:crypto";
+
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import { verifyDpopProof } from "@t3tools/shared/dpop";
+import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
+
+import {
+  __setDefaultDpopTokenRefresherForTests,
+  fetchCustomApi,
+  resolveCustomServerConnectionFromPrepared,
+  type CustomDpopProofGenerator,
+  type CustomServerConnection,
+} from "./customHttp";
+
+const ENV_ID = EnvironmentId.make("env-mobile-dpop-test");
+const FIXED_EPOCH_MS = Date.parse("2026-11-30T03:00:00.000Z");
+const FIXED_EPOCH_SECONDS = Math.floor(FIXED_EPOCH_MS / 1_000);
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function createTestDpopProofGenerator(): CustomDpopProofGenerator {
+  const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
+    namedCurve: "P-256",
+  });
+  const publicJwk = publicKey.export({ format: "jwk" }) as {
+    kty: "EC";
+    crv: "P-256";
+    x: string;
+    y: string;
+  };
+  const encodeB64UrlJson = (value: unknown) =>
+    Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+
+  return async ({ method, url, accessToken }) => {
+    const htu = normalizeDpopHtu(url);
+    if (htu === null) {
+      throw new Error("Invalid DPoP URL");
+    }
+    const header = encodeB64UrlJson({
+      typ: "dpop+jwt",
+      alg: "ES256",
+      jwk: { kty: "EC", crv: "P-256", x: publicJwk.x, y: publicJwk.y },
+    });
+    const ath = NodeCrypto.createHash("sha256").update(accessToken, "utf8").digest("base64url");
+    const payload = encodeB64UrlJson({
+      htm: method.toUpperCase(),
+      htu,
+      jti: NodeCrypto.randomUUID(),
+      iat: FIXED_EPOCH_SECONDS,
+      ath,
+    });
+    const signature = NodeCrypto.sign("sha256", Buffer.from(`${header}.${payload}`, "utf8"), {
+      key: privateKey,
+      dsaEncoding: "ieee-p1363",
+    }).toString("base64url");
+    return `${header}.${payload}.${signature}`;
+  };
+}
+
+afterEach(() => {
+  __setDefaultDpopTokenRefresherForTests(null);
+});
+
+describe("customHttp default mobile DPoP refresher", () => {
+  it("attaches a default refreshDpopToken callback on resolved DPoP connections without altering Bearer connections", () => {
+    const dpopConn = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "dpop-tok-initial",
+        expiresAtEpochMs: FIXED_EPOCH_MS + 60_000,
+      },
+    });
+    expect(dpopConn).not.toBeNull();
+    expect(typeof dpopConn?.refreshDpopToken).toBe("function");
+    expect(dpopConn).toEqual({
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP dpop-tok-initial",
+      dpop: {
+        accessToken: "dpop-tok-initial",
+        environmentId: ENV_ID,
+      },
+    });
+
+    const bearerConn = resolveCustomServerConnectionFromPrepared({
+      httpBaseUrl: "http://192.168.1.20:3773",
+      httpAuthorization: { _tag: "Bearer", token: "lan-bearer" },
+    });
+    expect(bearerConn).toEqual({
+      httpBaseUrl: "http://192.168.1.20:3773",
+      bearerToken: "lan-bearer",
+    });
+    expect(bearerConn?.refreshDpopToken).toBeUndefined();
+
+    const plainConn = resolveCustomServerConnectionFromPrepared({
+      httpBaseUrl: "http://127.0.0.1:3773",
+      httpAuthorization: null,
+    });
+    expect(plainConn).toEqual({ httpBaseUrl: "http://127.0.0.1:3773" });
+    expect(plainConn?.refreshDpopToken).toBeUndefined();
+    expect(resolveCustomServerConnectionFromPrepared(null)).toBeNull();
+  });
+
+  it("refreshes expired DPoP tokens via the default refresher on 401 and replays with a fresh proof and updated base URL", async () => {
+    const createDpopProof = createTestDpopProofGenerator();
+    const defaultRefresher = vi.fn(async ({ rejectedAccessToken, dpop, fallbackHttpBaseUrl }) => {
+      expect(rejectedAccessToken).toBe("expired-dpop-token");
+      expect(dpop.environmentId).toBe(ENV_ID);
+      expect(fallbackHttpBaseUrl).toBe("https://old-host.tail.ts.net");
+      return {
+        accessToken: "renewed-dpop-token",
+        httpBaseUrl: "https://new-host.tail.ts.net",
+      };
+    });
+    __setDefaultDpopTokenRefresherForTests(defaultRefresher);
+
+    const prepared = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://old-host.tail.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "expired-dpop-token",
+        expiresAtEpochMs: FIXED_EPOCH_MS + 60_000,
+      },
+    })!;
+
+    // Shallow-copied connection without an explicit refreshDpopToken still uses the default refresher.
+    const connection: CustomServerConnection = {
+      ...prepared,
+      createDpopProof,
+    };
+
+    const seenAttempts: Array<{
+      readonly url: string;
+      readonly token: string;
+      readonly jti: string;
+    }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = init?.headers as Record<string, string>;
+      const token = headers.Authorization!.slice("DPoP ".length);
+      const verified = verifyDpopProof({
+        proof: headers.DPoP!,
+        method: "POST",
+        url,
+        nowEpochSeconds: FIXED_EPOCH_SECONDS,
+        expectedAccessToken: token,
+      });
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        seenAttempts.push({ url, token, jti: verified.jti });
+      }
+      if (seenAttempts.length === 1) {
+        return makeJsonResponse({ ok: false, error: "token expired" }, 401);
+      }
+      return makeJsonResponse({ ok: true, translatedText: "翻译完成" }, 200);
+    }) as unknown as typeof fetch;
+
+    const response = await fetchCustomApi({
+      connection,
+      pathname: "/api/custom/translate",
+      method: "POST",
+      includeJsonContentType: true,
+      body: JSON.stringify({ mode: "machine", text: "Hello world" }),
+      fetchImpl,
+    });
+
+    expect(response.status).toBe(200);
+    expect(defaultRefresher).toHaveBeenCalledTimes(1);
+    expect(seenAttempts).toHaveLength(2);
+    expect(seenAttempts[0]?.url).toBe("https://old-host.tail.ts.net/api/custom/translate");
+    expect(seenAttempts[0]?.token).toBe("expired-dpop-token");
+    expect(seenAttempts[1]?.url).toBe("https://new-host.tail.ts.net/api/custom/translate");
+    expect(seenAttempts[1]?.token).toBe("renewed-dpop-token");
+    expect(seenAttempts[0]?.jti).not.toBe(seenAttempts[1]?.jti);
+  });
+
+  it("keeps explicit refreshDpopToken overrides backwards compatible without invoking the default refresher", async () => {
+    const createDpopProof = createTestDpopProofGenerator();
+    const defaultRefresher = vi.fn(async () => ({ accessToken: "should-not-be-used" }));
+    const customRefresher = vi.fn(async ({ rejectedAccessToken }) => {
+      expect(rejectedAccessToken).toBe("stale-custom-token");
+      return { accessToken: "custom-fresh-token" };
+    });
+    __setDefaultDpopTokenRefresherForTests(defaultRefresher);
+
+    const prepared = resolveCustomServerConnectionFromPrepared({
+      environmentId: ENV_ID,
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "stale-custom-token",
+        expiresAtEpochMs: FIXED_EPOCH_MS + 60_000,
+      },
+    })!;
+
+    let attempt = 0;
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      attempt += 1;
+      const headers = init?.headers as Record<string, string>;
+      if (attempt === 1) {
+        return makeJsonResponse({ ok: false }, 401);
+      }
+      expect(headers.Authorization).toBe("DPoP custom-fresh-token");
+      return makeJsonResponse({ ok: true }, 200);
+    }) as unknown as typeof fetch;
+
+    const response = await fetchCustomApi({
+      connection: {
+        ...prepared,
+        createDpopProof,
+        refreshDpopToken: customRefresher,
+      },
+      pathname: "/api/custom/swarm-boards",
+      method: "GET",
+      fetchImpl,
+    });
+
+    expect(response.status).toBe(200);
+    expect(customRefresher).toHaveBeenCalledTimes(1);
+    expect(defaultRefresher).not.toHaveBeenCalled();
+  });
+
+  it("returns the original 401 response gracefully when refresh returns null, blank token, or throws", async () => {
+    const createDpopProof = createTestDpopProofGenerator();
+    const baseConnection: CustomServerConnection = {
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP expired-token",
+      dpop: { accessToken: "expired-token", environmentId: ENV_ID },
+      createDpopProof,
+    };
+
+    const cases: ReadonlyArray<{
+      readonly label: string;
+      readonly refresher: () => Promise<{ readonly accessToken: string } | null>;
+    }> = [
+      { label: "null result", refresher: async () => null },
+      { label: "blank token", refresher: async () => ({ accessToken: "   " }) },
+      {
+        label: "thrown error",
+        refresher: async () => {
+          throw new Error("relay refresh unavailable");
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const refresherSpy = vi.fn(testCase.refresher);
+      __setDefaultDpopTokenRefresherForTests(refresherSpy);
+
+      const fetchImpl = vi.fn(async () =>
+        makeJsonResponse({ ok: false, error: testCase.label }, 401),
+      ) as unknown as typeof fetch;
+
+      const response = await fetchCustomApi({
+        connection: baseConnection,
+        pathname: "/api/custom/heavy-load-queue",
+        method: "GET",
+        fetchImpl,
+      });
+
+      expect(response.status).toBe(401);
+      expect(refresherSpy).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("skips refresh for non-401 responses, Bearer connections, and aborted signals", async () => {
+    const createDpopProof = createTestDpopProofGenerator();
+    const defaultRefresher = vi.fn(async () => ({ accessToken: "unused" }));
+    __setDefaultDpopTokenRefresherForTests(defaultRefresher);
+
+    const dpopConn: CustomServerConnection = {
+      httpBaseUrl: "https://desktop.tail.ts.net",
+      authorizationHeader: "DPoP active-token",
+      dpop: { accessToken: "active-token", environmentId: ENV_ID },
+      createDpopProof,
+    };
+
+    const forbiddenRes = await fetchCustomApi({
+      connection: dpopConn,
+      pathname: "/api/custom/bark-push",
+      method: "GET",
+      fetchImpl: vi.fn(async () => makeJsonResponse({ ok: false }, 403)) as unknown as typeof fetch,
+    });
+    expect(forbiddenRes.status).toBe(403);
+    expect(defaultRefresher).not.toHaveBeenCalled();
+
+    const bearerRes = await fetchCustomApi({
+      connection: { httpBaseUrl: "http://192.168.1.20:3773", bearerToken: "lan-token" },
+      pathname: "/api/custom/bark-push",
+      method: "GET",
+      fetchImpl: vi.fn(async () => makeJsonResponse({ ok: false }, 401)) as unknown as typeof fetch,
+    });
+    expect(bearerRes.status).toBe(401);
+    expect(defaultRefresher).not.toHaveBeenCalled();
+
+    const controller = new AbortController();
+    const abortedFetch = vi.fn(async () => {
+      controller.abort();
+      return makeJsonResponse({ ok: false }, 401);
+    }) as unknown as typeof fetch;
+    const abortedRes = await fetchCustomApi({
+      connection: dpopConn,
+      pathname: "/api/custom/bark-push",
+      method: "GET",
+      signal: controller.signal,
+      fetchImpl: abortedFetch,
+    });
+    expect(abortedRes.status).toBe(401);
+    expect(defaultRefresher).not.toHaveBeenCalled();
+  });
+});

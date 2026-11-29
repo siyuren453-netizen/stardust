@@ -1,9 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
-import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { fetchWebCustomApi } from "./customHttpClient";
 import { vialTranslateText } from "./i18n/vialTranslateText";
 
 export type ThoughtTranslatorMode = "off" | "machine" | "llm";
@@ -382,49 +380,6 @@ export interface ThoughtDiagnoseResult {
   readonly message: string;
 }
 
-async function resolveTranslateEndpointAndInit(
-  pathname: string,
-  environmentId: EnvironmentId | null | undefined,
-): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1";
-      url = new URL(pathname, new URL(connection.httpBaseUrl, base)).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  let token =
-    connection?.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-  if (
-    !token &&
-    connection?.target._tag === "PrimaryConnectionTarget" &&
-    typeof window !== "undefined" &&
-    window.desktopBridge
-  ) {
-    try {
-      token = await readDesktopPrimaryBearerToken();
-    } catch {
-      token = null;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    return { url, init: { credentials: "omit", headers } };
-  }
-  return { url, init: { credentials: "include", headers } };
-}
-
 export async function requestThoughtTranslation(input: {
   readonly text: string;
   readonly kind?: ThoughtTranslationKind | undefined;
@@ -479,13 +434,14 @@ export async function requestThoughtTranslation(input: {
 
   const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
     try {
-      const { url, init } = await resolveTranslateEndpointAndInit(
-        "/api/custom/translate",
-        input.environmentId,
-      );
-      const response = await fetchImpl(url, {
-        ...init,
+      const response = await fetchWebCustomApi("/api/custom/translate", {
         method: "POST",
+        environmentId: input.environmentId,
+        fetchImpl,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
         body: JSON.stringify({
           mode: config.mode,
@@ -547,13 +503,14 @@ export async function diagnoseThoughtTranslator(input: {
   const startedAt = Date.now();
 
   try {
-    const { url, init } = await resolveTranslateEndpointAndInit(
-      "/api/custom/translate/diagnose",
-      input.environmentId,
-    );
-    const response = await fetchImpl(url, {
-      ...init,
+    const response = await fetchWebCustomApi("/api/custom/translate/diagnose", {
       method: "POST",
+      environmentId: input.environmentId,
+      fetchImpl,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       body: JSON.stringify({
         mode,

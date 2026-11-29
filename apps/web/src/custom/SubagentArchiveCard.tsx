@@ -4,10 +4,8 @@ import { useEffect, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { formatBytes } from "../lib/formatBytes";
-import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { fetchWebCustomApi } from "./customHttpClient";
 import { useWindowsStorageText } from "./i18n/windowsStorageText";
 
 interface SubagentCandidateItem {
@@ -44,48 +42,6 @@ const ARCHIVES_ENDPOINT = "/api/custom/subagent-archives";
 const ARCHIVE_ACTION_ENDPOINT = "/api/custom/subagent-archives/archive";
 const RESTORE_ACTION_ENDPOINT = "/api/custom/subagent-archives/restore";
 
-async function resolveEndpointAndInit(
-  pathname: string,
-  environmentId?: EnvironmentId | null,
-): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1";
-      url = new URL(pathname, new URL(connection.httpBaseUrl, base)).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  let token =
-    connection?.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-  if (
-    !token &&
-    connection?.target._tag === "PrimaryConnectionTarget" &&
-    typeof window !== "undefined" &&
-    window.desktopBridge
-  ) {
-    try {
-      token = await readDesktopPrimaryBearerToken();
-    } catch {
-      token = null;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    return { url, init: { credentials: "omit", headers } };
-  }
-  return { url, init: { credentials: "include", headers } };
-}
-
 function formatArchiveDate(iso: string, locale: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
@@ -108,10 +64,10 @@ async function fetchArchiveInventory(
   signal?: AbortSignal,
 ): Promise<InventoryFetchResult> {
   try {
-    const { url, init } = await resolveEndpointAndInit(ARCHIVES_ENDPOINT, environmentId);
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi(ARCHIVES_ENDPOINT, {
       method: "GET",
+      environmentId,
+      headers: { Accept: "application/json" },
       ...(signal !== undefined ? { signal } : {}),
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -145,12 +101,11 @@ async function postArchiveJson(
     }
 > {
   try {
-    const { url, init } = await resolveEndpointAndInit(endpoint, environmentId);
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi(endpoint, {
       method: "POST",
+      environmentId,
       headers: {
-        ...init.headers,
+        Accept: "application/json",
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),

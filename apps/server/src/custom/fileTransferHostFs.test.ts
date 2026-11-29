@@ -16,18 +16,22 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
-import { afterEach, describe } from "vite-plus/test";
+import { afterEach, describe, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import {
+  DEFAULT_HOST_FS_LIST_LIMIT,
   HOST_FS_BASE_PATH,
   HostFsTooLargeError,
   buildHostFsBreadcrumbs,
   buildNonCollidingFileNameCandidate,
+  clearWindowsDrivesCache,
   detectHostFsRoots,
   isSafeRasterImageFileName,
   isWindowsReservedDeviceName,
+  listHostFsDirectory,
   makeHostFsRoutes,
+  probeDefaultWindowsDrives,
   uploadToHostFsDirectory,
   validateAndResolveHostPath,
   validateAndSanitizeUploadFileName,
@@ -45,6 +49,8 @@ async function makeTempDir(prefix = "stardust-host-fs-"): Promise<string> {
 }
 
 afterEach(async () => {
+  clearWindowsDrivesCache();
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await NodeFSP.rm(dir, { recursive: true, force: true });
@@ -740,6 +746,248 @@ describe("fileTransferHostFs HTTP routes", () => {
         expect(filesOnDisk.filter((name) => name.endsWith(".part"))).toEqual([]);
 
         yield* Effect.promise(() => testApp.dispose());
+      }),
+  );
+
+  it("isolates hung Windows drives with per-drive timeout, coalesces concurrent probes, and caches for 20s TTL", async () => {
+    let nowMs = 1_000;
+    let includeDriveE = false;
+    const probeCalls: string[] = [];
+
+    const isReadableDir = vi.fn(async (drivePath: string): Promise<boolean> => {
+      probeCalls.push(drivePath);
+      if (drivePath === "C:\\" || drivePath === "D:\\") {
+        return true;
+      }
+      if (drivePath === "E:\\") {
+        return includeDriveE;
+      }
+      if (drivePath === "Z:\\") {
+        // Simulate a disconnected SMB mapped drive or sleeping external HDD that hangs indefinitely.
+        return await new Promise<boolean>(() => undefined);
+      }
+      return false;
+    });
+
+    const [first, concurrent] = await Promise.all([
+      probeDefaultWindowsDrives({
+        letters: ["C", "D", "E", "Z"],
+        isReadableDir,
+        timeoutMs: 40,
+        cacheTtlMs: 20_000,
+        now: () => nowMs,
+      }),
+      probeDefaultWindowsDrives({
+        letters: ["C", "D", "E", "Z"],
+        isReadableDir,
+        timeoutMs: 40,
+        cacheTtlMs: 20_000,
+        now: () => nowMs,
+      }),
+    ]);
+
+    expect(first.map((root) => root.id)).toEqual(["drive-c", "drive-d"]);
+    expect(concurrent).toEqual(first);
+    expect(probeCalls).toEqual(["C:\\", "D:\\", "E:\\", "Z:\\"]);
+
+    // Within the 20s TTL window, cached results return immediately without re-probing.
+    nowMs += 19_999;
+    includeDriveE = true;
+    const cached = await probeDefaultWindowsDrives({
+      letters: ["C", "D", "E", "Z"],
+      isReadableDir,
+      timeoutMs: 40,
+      cacheTtlMs: 20_000,
+      now: () => nowMs,
+    });
+    expect(cached.map((root) => root.id)).toEqual(["drive-c", "drive-d"]);
+    expect(probeCalls).toHaveLength(4);
+
+    // Once the 20s TTL expires, probes run again and pick up newly available drives.
+    nowMs += 1;
+    const refreshed = await probeDefaultWindowsDrives({
+      letters: ["C", "D", "E", "Z"],
+      isReadableDir,
+      timeoutMs: 40,
+      cacheTtlMs: 20_000,
+      now: () => nowMs,
+    });
+    expect(refreshed.map((root) => root.id)).toEqual(["drive-c", "drive-d", "drive-e"]);
+    expect(probeCalls).toHaveLength(8);
+  });
+
+  it.effect(
+    "caps default listings at 500 entries, supports limit/offset pagination, and bounds stat calls on large directories",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+
+        // 1) Pagination over HTTP /list route with directories first and mtime descending.
+        const smallDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-page-"));
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(smallDir, "dir-old"));
+          await NodeFSP.mkdir(NodePath.join(smallDir, "dir-new"));
+          await NodeFSP.writeFile(NodePath.join(smallDir, "a-old.txt"), "1");
+          await NodeFSP.writeFile(NodePath.join(smallDir, "b-mid.txt"), "2");
+          await NodeFSP.writeFile(NodePath.join(smallDir, "c-new.txt"), "3");
+
+          await NodeFSP.utimes(NodePath.join(smallDir, "dir-old"), 1_700_000_001, 1_700_000_001);
+          await NodeFSP.utimes(NodePath.join(smallDir, "dir-new"), 1_700_000_005, 1_700_000_005);
+          await NodeFSP.utimes(NodePath.join(smallDir, "a-old.txt"), 1_700_000_002, 1_700_000_002);
+          await NodeFSP.utimes(NodePath.join(smallDir, "b-mid.txt"), 1_700_000_003, 1_700_000_003);
+          await NodeFSP.utimes(NodePath.join(smallDir, "c-new.txt"), 1_700_000_010, 1_700_000_010);
+        });
+
+        const testApp = buildHostFsTestHandler("read", { homeDir: smallDir });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        const page1Res = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/list?path=${encodeURIComponent(smallDir)}&limit=2&offset=0`,
+            ),
+          ),
+        );
+        expect(page1Res.status).toBe(200);
+        const page1 = (yield* Effect.promise(() => page1Res.json())) as {
+          entries: Array<{ name: string; kind: string }>;
+          totalCount: number;
+          truncated: boolean;
+          hasMore: boolean;
+          limit: number;
+          offset: number;
+        };
+        expect(page1.entries.map((entry) => entry.name)).toEqual(["dir-new", "dir-old"]);
+        expect(page1.totalCount).toBe(5);
+        expect(page1.truncated).toBe(true);
+        expect(page1.hasMore).toBe(true);
+        expect(page1.limit).toBe(2);
+        expect(page1.offset).toBe(0);
+
+        const page2Res = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/list?path=${encodeURIComponent(smallDir)}&limit=2&offset=2`,
+            ),
+          ),
+        );
+        const page2 = (yield* Effect.promise(() => page2Res.json())) as typeof page1;
+        expect(page2.entries.map((entry) => entry.name)).toEqual(["c-new.txt", "b-mid.txt"]);
+        expect(page2.totalCount).toBe(5);
+        expect(page2.truncated).toBe(true);
+        expect(page2.hasMore).toBe(true);
+
+        const page3Res = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/list?path=${encodeURIComponent(smallDir)}&limit=2&offset=4`,
+            ),
+          ),
+        );
+        const page3 = (yield* Effect.promise(() => page3Res.json())) as typeof page1;
+        expect(page3.entries.map((entry) => entry.name)).toEqual(["a-old.txt"]);
+        expect(page3.totalCount).toBe(5);
+        expect(page3.truncated).toBe(false);
+        expect(page3.hasMore).toBe(false);
+
+        // 2) Default 500 cap on a >500-entry directory with folders prioritized.
+        const bigDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-big-"));
+        yield* Effect.promise(() =>
+          Promise.all([
+            ...Array.from({ length: 5 }, (_, index) =>
+              NodeFSP.mkdir(NodePath.join(bigDir, `folder-${index}`)),
+            ),
+            ...Array.from({ length: 500 }, (_, index) =>
+              NodeFSP.writeFile(
+                NodePath.join(bigDir, `file-${String(index).padStart(3, "0")}.txt`),
+                "x",
+              ),
+            ),
+          ]),
+        );
+
+        const defaultPage = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: bigDir,
+            platform,
+          }),
+        );
+        expect(defaultPage.ok).toBe(true);
+        if (defaultPage.ok) {
+          expect(defaultPage.data.limit).toBe(DEFAULT_HOST_FS_LIST_LIMIT);
+          expect(defaultPage.data.entries).toHaveLength(DEFAULT_HOST_FS_LIST_LIMIT);
+          expect(defaultPage.data.totalCount).toBe(505);
+          expect(defaultPage.data.truncated).toBe(true);
+          expect(defaultPage.data.hasMore).toBe(true);
+          expect(
+            defaultPage.data.entries.slice(0, 5).every((entry) => entry.kind === "directory"),
+          ).toBe(true);
+        }
+
+        const tailPage = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: bigDir,
+            offset: 500,
+            platform,
+          }),
+        );
+        expect(tailPage.ok).toBe(true);
+        if (tailPage.ok) {
+          expect(tailPage.data.entries).toHaveLength(5);
+          expect(tailPage.data.totalCount).toBe(505);
+          expect(tailPage.data.truncated).toBe(false);
+          expect(tailPage.data.hasMore).toBe(false);
+        }
+
+        // 3) Stat budget caps child stat() calls on huge directories (both mtime and name sort).
+        const statSpy = vi.fn((targetPath: string) => NodeFSP.stat(targetPath));
+        const cappedMtime = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: bigDir,
+            limit: 10,
+            offset: 0,
+            maxStatEntries: 20,
+            statImpl: statSpy,
+            platform,
+          }),
+        );
+        expect(cappedMtime.ok).toBe(true);
+        if (cappedMtime.ok) {
+          expect(cappedMtime.data.entries).toHaveLength(10);
+          expect(cappedMtime.data.totalCount).toBe(505);
+          expect(cappedMtime.data.truncated).toBe(true);
+          expect(
+            cappedMtime.data.entries.slice(0, 5).every((entry) => entry.kind === "directory"),
+          ).toBe(true);
+        }
+        // 1 dir stat + at most 20 child stats (nowhere near 505).
+        expect(statSpy.mock.calls.length).toBeLessThanOrEqual(21);
+
+        statSpy.mockClear();
+        const pagedName = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: bigDir,
+            sort: "name",
+            limit: 5,
+            offset: 10,
+            statImpl: statSpy,
+            platform,
+          }),
+        );
+        expect(pagedName.ok).toBe(true);
+        if (pagedName.ok) {
+          expect(pagedName.data.entries.map((entry) => entry.name)).toEqual([
+            "file-005.txt",
+            "file-006.txt",
+            "file-007.txt",
+            "file-008.txt",
+            "file-009.txt",
+          ]);
+          expect(pagedName.data.totalCount).toBe(505);
+          expect(pagedName.data.truncated).toBe(true);
+        }
+        // Name sort stats only the requested 5 entries + 1 parent directory stat.
+        expect(statSpy.mock.calls.length).toBeLessThanOrEqual(6);
       }),
   );
 });

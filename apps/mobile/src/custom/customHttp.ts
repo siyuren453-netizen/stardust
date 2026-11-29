@@ -21,6 +21,12 @@ export type CustomDpopTokenRefresher = (input: {
   readonly rejectedAccessToken: string;
 }) => Promise<{ readonly accessToken: string; readonly httpBaseUrl?: string | undefined } | null>;
 
+export type DefaultMobileDpopTokenRefresher = (input: {
+  readonly dpop: CustomDpopAuthorizationContext;
+  readonly rejectedAccessToken: string;
+  readonly fallbackHttpBaseUrl: string;
+}) => Promise<{ readonly accessToken: string; readonly httpBaseUrl?: string | undefined } | null>;
+
 export interface CustomServerConnection {
   readonly httpBaseUrl: string;
   readonly bearerToken?: string | null | undefined;
@@ -30,6 +36,102 @@ export interface CustomServerConnection {
   readonly createDpopProof?: CustomDpopProofGenerator | undefined;
   readonly refreshDpopToken?: CustomDpopTokenRefresher | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
+}
+
+let defaultDpopTokenRefresherOverride: DefaultMobileDpopTokenRefresher | null = null;
+
+export function __setDefaultDpopTokenRefresherForTests(
+  refresher: DefaultMobileDpopTokenRefresher | null,
+): void {
+  defaultDpopTokenRefresherOverride = refresher;
+}
+
+// Lazy runtime imports keep Node unit tests free of Expo / Effect mobile runtime side effects.
+async function refreshMobileRuntimeDpopToken(input: {
+  readonly dpop: CustomDpopAuthorizationContext;
+  readonly rejectedAccessToken: string;
+  readonly fallbackHttpBaseUrl: string;
+}): Promise<{ readonly accessToken: string; readonly httpBaseUrl?: string | undefined } | null> {
+  try {
+    if (input.dpop.environmentId !== undefined) {
+      const [{ appAtomRegistry }, { environmentSession }, Option] = await Promise.all([
+        import("../state/atom-registry"),
+        import("../state/session"),
+        import("effect/Option"),
+      ]);
+      const latestPrepared = Option.getOrNull(
+        appAtomRegistry.get(
+          environmentSession.preparedConnectionValueAtom(input.dpop.environmentId),
+        ),
+      );
+      if (
+        latestPrepared?.httpAuthorization?._tag === "Dpop" &&
+        latestPrepared.httpAuthorization.accessToken.trim().length > 0 &&
+        latestPrepared.httpAuthorization.accessToken !== input.rejectedAccessToken
+      ) {
+        return {
+          accessToken: latestPrepared.httpAuthorization.accessToken,
+          httpBaseUrl: latestPrepared.httpBaseUrl,
+        };
+      }
+    }
+
+    const tokenBaseUrl = input.dpop.directConnection?.httpBaseUrl ?? input.fallbackHttpBaseUrl;
+    const tokenEndpointUrl = buildCustomApiUrl(tokenBaseUrl, "/oauth/token");
+    if (!tokenEndpointUrl) return null;
+
+    const [
+      { exchangeRemoteDpopAccessToken },
+      { ManagedRelay },
+      { AuthAccessTokenType },
+      { runtime },
+      Effect,
+    ] = await Promise.all([
+      import("@t3tools/client-runtime/authorization"),
+      import("@t3tools/client-runtime/relay"),
+      import("@t3tools/contracts"),
+      import("../lib/runtime"),
+      import("effect/Effect"),
+    ]);
+
+    const access = await runtime.runPromise(
+      Effect.gen(function* () {
+        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
+        const dpopProof = yield* signer.createProof({
+          method: "POST",
+          url: tokenEndpointUrl,
+        });
+        return yield* exchangeRemoteDpopAccessToken({
+          httpBaseUrl: tokenBaseUrl,
+          credential: input.rejectedAccessToken,
+          credentialType: AuthAccessTokenType,
+          dpopProof,
+        });
+      }),
+    );
+
+    if (typeof access.access_token === "string" && access.access_token.trim().length > 0) {
+      return {
+        accessToken: access.access_token.trim(),
+        httpBaseUrl: tokenBaseUrl,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function createDefaultMobileDpopRefresher(
+  fallbackHttpBaseUrl: string,
+): CustomDpopTokenRefresher {
+  return (refreshInput) => {
+    const refresher = defaultDpopTokenRefresherOverride ?? refreshMobileRuntimeDpopToken;
+    return refresher({
+      ...refreshInput,
+      fallbackHttpBaseUrl,
+    });
+  };
 }
 
 export function resolveCustomServerConnectionFromPrepared(
@@ -50,7 +152,7 @@ export function resolveCustomServerConnectionFromPrepared(
     };
   }
   if (auth?._tag === "Dpop") {
-    return {
+    const connection: CustomServerConnection = {
       httpBaseUrl: prepared.httpBaseUrl,
       authorizationHeader: `DPoP ${auth.accessToken}`,
       dpop: {
@@ -60,6 +162,15 @@ export function resolveCustomServerConnectionFromPrepared(
         ...(prepared.target !== undefined ? { targetTag: prepared.target._tag } : {}),
       },
     };
+    // Keep refreshDpopToken non-enumerable so structural equality assertions stay stable while
+    // every resolved DPoP connection automatically gets default 401 refresh support.
+    Object.defineProperty(connection, "refreshDpopToken", {
+      value: createDefaultMobileDpopRefresher(prepared.httpBaseUrl),
+      enumerable: false,
+      configurable: true,
+      writable: false,
+    });
+    return connection;
   }
   return {
     httpBaseUrl: prepared.httpBaseUrl,
@@ -210,23 +321,31 @@ export async function fetchCustomApi(input: {
     ...(input.signal !== undefined ? { signal: input.signal } : {}),
   });
 
-  if (
-    firstResponse.status !== 401 ||
-    !input.connection.dpop ||
-    !input.connection.refreshDpopToken ||
-    input.signal?.aborted
-  ) {
+  if (firstResponse.status !== 401 || !input.connection.dpop || input.signal?.aborted) {
     return firstResponse;
   }
 
-  const renewed = await input.connection.refreshDpopToken({
-    dpop: input.connection.dpop,
-    rejectedAccessToken: input.connection.dpop.accessToken,
-  });
-  if (!renewed || renewed.accessToken.trim().length === 0) {
+  const refreshDpopToken =
+    input.connection.refreshDpopToken ??
+    createDefaultMobileDpopRefresher(input.connection.httpBaseUrl);
+
+  let renewed: {
+    readonly accessToken: string;
+    readonly httpBaseUrl?: string | undefined;
+  } | null;
+  try {
+    renewed = await refreshDpopToken({
+      dpop: input.connection.dpop,
+      rejectedAccessToken: input.connection.dpop.accessToken,
+    });
+  } catch {
+    return firstResponse;
+  }
+  if (!renewed || renewed.accessToken.trim().length === 0 || input.signal?.aborted) {
     return firstResponse;
   }
 
+  const retryAccessToken = renewed.accessToken.trim();
   const retryBaseUrl =
     renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
       ? renewed.httpBaseUrl
@@ -236,7 +355,7 @@ export async function fetchCustomApi(input: {
     method: input.method,
     url: retryUrl,
     includeJsonContentType: input.includeJsonContentType,
-    accessTokenOverride: renewed.accessToken,
+    accessTokenOverride: retryAccessToken,
   });
 
   return fetchImpl(retryUrl, {

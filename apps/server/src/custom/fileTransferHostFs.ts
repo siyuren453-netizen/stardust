@@ -9,6 +9,7 @@ import * as NodeStream from "@effect/platform-node/NodeStream";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,6 +27,14 @@ const HOST_FS_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_UPLOAD_FILENAME_LENGTH = 200;
 const MAX_COLLISION_ATTEMPTS = 9_999;
 const STAT_BATCH_CONCURRENCY = 32;
+export const DEFAULT_HOST_FS_LIST_LIMIT = 500;
+const MAX_HOST_FS_LIST_LIMIT = 2_000;
+const DEFAULT_HOST_FS_STAT_CAP = 2_000;
+const WINDOWS_DRIVE_CACHE_TTL_MS = 20_000;
+const WINDOWS_DRIVE_PROBE_TIMEOUT_MS = 800;
+const WINDOWS_DRIVE_LETTERS: readonly string[] = Array.from({ length: 26 }, (_, index) =>
+  String.fromCharCode(65 + index),
+);
 
 const WINDOWS_RESERVED_DEVICE_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const WINDOWS_DEVICE_NAMESPACE_PATTERN = /^[/\\]{2}[.?](?:[/\\]|$)/;
@@ -87,6 +96,10 @@ export interface HostFsListResult {
   readonly entries: readonly HostFsEntry[];
   readonly totalCount: number;
   readonly skippedCount: number;
+  readonly truncated: boolean;
+  readonly limit: number;
+  readonly offset: number;
+  readonly hasMore: boolean;
 }
 
 export interface HostFsUploadResult {
@@ -98,6 +111,7 @@ export interface HostFsRuntimeOptions {
   readonly platform?: NodeJS.Platform | undefined;
   readonly homeDir?: string | undefined;
   readonly maxUploadBytes?: number | undefined;
+  readonly maxStatEntries?: number | undefined;
   readonly probeWindowsDrives?: (() => Promise<readonly HostFsRoot[]>) | undefined;
   readonly probePosixMounts?: (() => Promise<readonly HostFsRoot[]>) | undefined;
 }
@@ -449,23 +463,124 @@ async function isReadableDirectory(dirPath: string): Promise<boolean> {
   }
 }
 
-async function probeDefaultWindowsDrives(): Promise<readonly HostFsRoot[]> {
-  const letters = Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index));
-  const results = await Promise.all(
-    letters.map(async (letter): Promise<HostFsRoot | null> => {
-      const drivePath = `${letter}:\\`;
-      if (!(await isReadableDirectory(drivePath))) {
-        return null;
-      }
-      return {
-        id: `drive-${letter.toLowerCase()}`,
-        label: `${letter}:`,
-        path: drivePath,
-        kind: "drive",
+export interface ProbeWindowsDrivesOptions {
+  readonly letters?: readonly string[] | undefined;
+  readonly isReadableDir?: ((dirPath: string) => Promise<boolean>) | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly cacheTtlMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
+  readonly bypassCache?: boolean | undefined;
+}
+
+interface WindowsDrivesCacheEntry {
+  readonly cachedAtMs: number;
+  readonly roots: readonly HostFsRoot[];
+}
+
+let defaultWindowsDrivesCache: WindowsDrivesCacheEntry | null = null;
+let defaultWindowsDrivesInFlight: Promise<readonly HostFsRoot[]> | null = null;
+
+export function clearWindowsDrivesCache(): void {
+  defaultWindowsDrivesCache = null;
+  defaultWindowsDrivesInFlight = null;
+}
+
+function probeWithTimeout(probe: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  if (timeoutMs <= 0) {
+    return probe().catch(() => false);
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    // @effect-diagnostics-next-line globalTimers:off -- Per-drive timeout isolation runs inside async probeDefaultWindowsDrives outside Effect runtime.
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    }, timeoutMs);
+    timer.unref?.();
+    probe()
+      .then((ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      })
+      .catch(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(false);
+      });
+  });
+}
+
+export async function probeDefaultWindowsDrives(
+  options?: ProbeWindowsDrivesOptions,
+): Promise<readonly HostFsRoot[]> {
+  const letters = options?.letters ?? WINDOWS_DRIVE_LETTERS;
+  const probeDir = options?.isReadableDir ?? isReadableDirectory;
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.max(0, Math.trunc(options.timeoutMs))
+      : WINDOWS_DRIVE_PROBE_TIMEOUT_MS;
+  const cacheTtlMs =
+    typeof options?.cacheTtlMs === "number" && Number.isFinite(options.cacheTtlMs)
+      ? Math.max(0, Math.trunc(options.cacheTtlMs))
+      : WINDOWS_DRIVE_CACHE_TTL_MS;
+  const nowFn = options?.now ?? (() => DateTime.toEpochMillis(DateTime.nowUnsafe()));
+  const useSharedCache = options?.bypassCache !== true && cacheTtlMs > 0;
+
+  if (useSharedCache) {
+    const nowMs = nowFn();
+    if (
+      defaultWindowsDrivesCache !== null &&
+      nowMs >= defaultWindowsDrivesCache.cachedAtMs &&
+      nowMs - defaultWindowsDrivesCache.cachedAtMs < cacheTtlMs
+    ) {
+      return defaultWindowsDrivesCache.roots;
+    }
+    if (defaultWindowsDrivesInFlight !== null) {
+      return defaultWindowsDrivesInFlight;
+    }
+  }
+
+  const runProbe = async (): Promise<readonly HostFsRoot[]> => {
+    const results = await Promise.all(
+      letters.map(async (letter): Promise<HostFsRoot | null> => {
+        const upper = letter.toUpperCase();
+        const drivePath = `${upper}:\\`;
+        if (!(await probeWithTimeout(() => probeDir(drivePath), timeoutMs))) {
+          return null;
+        }
+        return {
+          id: `drive-${upper.toLowerCase()}`,
+          label: `${upper}:`,
+          path: drivePath,
+          kind: "drive",
+        };
+      }),
+    );
+    const roots = results.filter((entry): entry is HostFsRoot => entry !== null);
+    if (useSharedCache) {
+      defaultWindowsDrivesCache = {
+        cachedAtMs: nowFn(),
+        roots,
       };
-    }),
-  );
-  return results.filter((entry): entry is HostFsRoot => entry !== null);
+    }
+    return roots;
+  };
+
+  if (!useSharedCache) {
+    return runProbe();
+  }
+
+  const pending = runProbe().finally(() => {
+    if (defaultWindowsDrivesInFlight === pending) {
+      defaultWindowsDrivesInFlight = null;
+    }
+  });
+  defaultWindowsDrivesInFlight = pending;
+  return pending;
 }
 
 async function probeDefaultPosixMounts(): Promise<readonly HostFsRoot[]> {
@@ -593,64 +708,27 @@ export async function detectHostFsRoots(
   return { roots, defaultPath };
 }
 
-async function listHostFsDirectory(input: {
-  readonly rawPath: string | null | undefined;
-  readonly query?: string | null | undefined;
-  readonly sort?: string | null | undefined;
-  readonly platform: NodeJS.Platform;
-}): Promise<
-  | { readonly ok: true; readonly data: HostFsListResult }
-  | { readonly ok: false; readonly error: HostFsError }
-> {
-  const platform = input.platform;
-  const pathMod = platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const validated = validateAndResolveHostPath(input.rawPath, platform);
-  if (!validated.ok) {
-    return { ok: false, error: new HostFsValidationError({ message: validated.message }) };
-  }
-
-  const resolvedPath = validated.path;
-  let dirStat: NodeFS.Stats;
-  try {
-    dirStat = await NodeFSP.stat(resolvedPath);
-  } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取目录信息。") };
-  }
-
-  if (!dirStat.isDirectory()) {
-    return {
-      ok: false,
-      error: new HostFsValidationError({ message: "目标路径不是文件夹。" }),
-    };
-  }
-
-  let dirents: NodeFS.Dirent[];
-  try {
-    dirents = await NodeFSP.readdir(resolvedPath, { withFileTypes: true });
-  } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取该文件夹内容。") };
-  }
-
-  const normalizedQuery = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
-  const matchingDirents =
-    normalizedQuery.length > 0
-      ? dirents.filter((dirent) => dirent.name.toLowerCase().includes(normalizedQuery))
-      : dirents;
-
+async function statDirentsBatch(
+  dirents: readonly NodeFS.Dirent[],
+  resolvedPath: string,
+  pathMod: typeof NodePath.win32 | typeof NodePath.posix,
+  statImpl: (targetPath: string) => Promise<NodeFS.Stats>,
+): Promise<{
+  readonly entries: HostFsEntry[];
+  readonly skippedCount: number;
+  readonly ignoredCount: number;
+}> {
   const entries: HostFsEntry[] = [];
   let skippedCount = 0;
+  let ignoredCount = 0;
 
-  for (
-    let startIndex = 0;
-    startIndex < matchingDirents.length;
-    startIndex += STAT_BATCH_CONCURRENCY
-  ) {
-    const batch = matchingDirents.slice(startIndex, startIndex + STAT_BATCH_CONCURRENCY);
+  for (let startIndex = 0; startIndex < dirents.length; startIndex += STAT_BATCH_CONCURRENCY) {
+    const batch = dirents.slice(startIndex, startIndex + STAT_BATCH_CONCURRENCY);
     const results = await Promise.all(
       batch.map(async (dirent): Promise<HostFsEntry | "skip" | "ignore"> => {
         const childPath = pathMod.join(resolvedPath, dirent.name);
         try {
-          const childStat = await NodeFSP.stat(childPath);
+          const childStat = await statImpl(childPath);
           if (childStat.isDirectory()) {
             return {
               name: dirent.name,
@@ -681,15 +759,192 @@ async function listHostFsDirectory(input: {
     for (const item of results) {
       if (item === "skip") {
         skippedCount += 1;
-      } else if (item !== "ignore") {
+      } else if (item === "ignore") {
+        ignoredCount += 1;
+      } else {
         entries.push(item);
       }
     }
   }
 
+  return { entries, skippedCount, ignoredCount };
+}
+
+export async function listHostFsDirectory(input: {
+  readonly rawPath: string | null | undefined;
+  readonly query?: string | null | undefined;
+  readonly sort?: string | null | undefined;
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
+  readonly maxStatEntries?: number | undefined;
+  readonly statImpl?: ((targetPath: string) => Promise<NodeFS.Stats>) | undefined;
+  readonly platform: NodeJS.Platform;
+}): Promise<
+  | { readonly ok: true; readonly data: HostFsListResult }
+  | { readonly ok: false; readonly error: HostFsError }
+> {
+  const platform = input.platform;
+  const pathMod = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const statImpl = input.statImpl ?? ((targetPath: string) => NodeFSP.stat(targetPath));
+  const validated = validateAndResolveHostPath(input.rawPath, platform);
+  if (!validated.ok) {
+    return { ok: false, error: new HostFsValidationError({ message: validated.message }) };
+  }
+
+  const resolvedPath = validated.path;
+  let dirStat: NodeFS.Stats;
+  try {
+    dirStat = await statImpl(resolvedPath);
+  } catch (error) {
+    return { ok: false, error: mapFsError(error, "无法读取目录信息。") };
+  }
+
+  if (!dirStat.isDirectory()) {
+    return {
+      ok: false,
+      error: new HostFsValidationError({ message: "目标路径不是文件夹。" }),
+    };
+  }
+
+  let dirents: NodeFS.Dirent[];
+  try {
+    dirents = await NodeFSP.readdir(resolvedPath, { withFileTypes: true });
+  } catch (error) {
+    return { ok: false, error: mapFsError(error, "无法读取该文件夹内容。") };
+  }
+
+  const normalizedQuery = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
+  const matchingDirents =
+    normalizedQuery.length > 0
+      ? dirents.filter((dirent) => dirent.name.toLowerCase().includes(normalizedQuery))
+      : dirents;
+
   const sort: HostFsSort = input.sort === "name" ? "name" : "mtime";
-  const sortedEntries = sortHostFsEntries(entries, sort);
+  const resolvedLimit =
+    typeof input.limit === "number" && Number.isFinite(input.limit)
+      ? Math.max(1, Math.min(MAX_HOST_FS_LIST_LIMIT, Math.trunc(input.limit)))
+      : DEFAULT_HOST_FS_LIST_LIMIT;
+  const resolvedOffset =
+    typeof input.offset === "number" && Number.isFinite(input.offset)
+      ? Math.max(0, Math.trunc(input.offset))
+      : 0;
+  const statCap =
+    typeof input.maxStatEntries === "number" && Number.isFinite(input.maxStatEntries)
+      ? Math.max(1, Math.trunc(input.maxStatEntries))
+      : DEFAULT_HOST_FS_STAT_CAP;
+
+  const dirDirents: NodeFS.Dirent[] = [];
+  const fileDirents: NodeFS.Dirent[] = [];
+  const otherDirents: NodeFS.Dirent[] = [];
+  for (const dirent of matchingDirents) {
+    if (dirent.isDirectory()) {
+      dirDirents.push(dirent);
+    } else if (dirent.isFile()) {
+      fileDirents.push(dirent);
+    } else {
+      otherDirents.push(dirent);
+    }
+  }
+
   const { parentPath, breadcrumbs } = buildHostFsBreadcrumbs(resolvedPath, platform);
+
+  // Name sort with no symlinks can order directly from readdir and stat only the requested window.
+  if (sort === "name" && otherDirents.length === 0) {
+    const compareDirentName = (left: NodeFS.Dirent, right: NodeFS.Dirent) =>
+      NAME_COLLATOR.compare(left.name, right.name);
+    const orderedDirents = [
+      ...dirDirents.toSorted(compareDirentName),
+      ...fileDirents.toSorted(compareDirentName),
+    ];
+    const entries: HostFsEntry[] = [];
+    let skippedCount = 0;
+    let ignoredCount = 0;
+    let cursor = resolvedOffset;
+    let statBudgetRemaining = statCap;
+
+    while (
+      cursor < orderedDirents.length &&
+      entries.length < resolvedLimit &&
+      statBudgetRemaining > 0
+    ) {
+      const needed = Math.min(
+        resolvedLimit - entries.length,
+        statBudgetRemaining,
+        orderedDirents.length - cursor,
+      );
+      const slice = orderedDirents.slice(cursor, cursor + needed);
+      cursor += slice.length;
+      statBudgetRemaining -= slice.length;
+      const batchResult = await statDirentsBatch(slice, resolvedPath, pathMod, statImpl);
+      entries.push(...batchResult.entries);
+      skippedCount += batchResult.skippedCount;
+      ignoredCount += batchResult.ignoredCount;
+    }
+
+    const totalCount = Math.max(
+      entries.length,
+      orderedDirents.length - skippedCount - ignoredCount,
+    );
+    const hasMore = cursor < orderedDirents.length;
+
+    return {
+      ok: true,
+      data: {
+        path: resolvedPath,
+        parentPath,
+        breadcrumbs,
+        entries,
+        totalCount,
+        skippedCount,
+        truncated: hasMore,
+        limit: resolvedLimit,
+        offset: resolvedOffset,
+        hasMore,
+      },
+    };
+  }
+
+  const prioritizedDirents = [...dirDirents, ...otherDirents, ...fileDirents];
+
+  if (prioritizedDirents.length <= statCap) {
+    const statted = await statDirentsBatch(prioritizedDirents, resolvedPath, pathMod, statImpl);
+    const sortedEntries = sortHostFsEntries(statted.entries, sort);
+    const pagedEntries = sortedEntries.slice(resolvedOffset, resolvedOffset + resolvedLimit);
+    const totalCount = sortedEntries.length;
+    const hasMore = resolvedOffset + pagedEntries.length < totalCount;
+
+    return {
+      ok: true,
+      data: {
+        path: resolvedPath,
+        parentPath,
+        breadcrumbs,
+        entries: pagedEntries,
+        totalCount,
+        skippedCount: statted.skippedCount,
+        truncated: hasMore,
+        limit: resolvedLimit,
+        offset: resolvedOffset,
+        hasMore,
+      },
+    };
+  }
+
+  // Cap stat syscalls on massive directories (e.g. Downloads/node_modules) while keeping directories first.
+  const windowFitsInCap = resolvedOffset + resolvedLimit <= statCap;
+  const targetSlice = windowFitsInCap
+    ? prioritizedDirents.slice(0, statCap)
+    : prioritizedDirents.slice(resolvedOffset, resolvedOffset + Math.min(resolvedLimit, statCap));
+  const statted = await statDirentsBatch(targetSlice, resolvedPath, pathMod, statImpl);
+  const sortedEntries = sortHostFsEntries(statted.entries, sort);
+  const pagedEntries = windowFitsInCap
+    ? sortedEntries.slice(resolvedOffset, resolvedOffset + resolvedLimit)
+    : sortedEntries;
+  const totalCount = Math.max(
+    pagedEntries.length,
+    prioritizedDirents.length - statted.skippedCount - statted.ignoredCount,
+  );
+  const hasMore = resolvedOffset + pagedEntries.length < totalCount;
 
   return {
     ok: true,
@@ -697,9 +952,13 @@ async function listHostFsDirectory(input: {
       path: resolvedPath,
       parentPath,
       breadcrumbs,
-      entries: sortedEntries,
-      totalCount: sortedEntries.length,
-      skippedCount,
+      entries: pagedEntries,
+      totalCount,
+      skippedCount: statted.skippedCount,
+      truncated: hasMore,
+      limit: resolvedLimit,
+      offset: resolvedOffset,
+      hasMore,
     },
   };
 }
@@ -1365,12 +1624,17 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
       const rawPath = searchParams.get("path");
       const query = searchParams.get("q");
       const sort = searchParams.get("sort");
+      const limit = parseOptionalNonNegativeInt(searchParams.get("limit"));
+      const offset = parseOptionalNonNegativeInt(searchParams.get("offset"));
 
       const result = yield* Effect.promise(() =>
         listHostFsDirectory({
           rawPath,
           query,
           sort,
+          limit,
+          offset,
+          maxStatEntries: options.maxStatEntries,
           platform,
         }),
       );

@@ -1828,6 +1828,14 @@ function ThreadDetailBody(
     latestRunStatus: petLatestRunStatus,
   });
 
+  const quickPillsCollapsed = isKeyboardVisible || composerSlotHidden;
+  const quickPillsContainerStyle = quickPillsCollapsed
+    ? { maxWidth: contentMaxWidth, height: 0, opacity: 0, overflow: "hidden" as const }
+    : { maxWidth: contentMaxWidth };
+  const quickPillsRowClassName = quickPillsCollapsed
+    ? "flex-row items-center justify-between gap-2"
+    : "flex-row items-center justify-between gap-2 pb-1";
+
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
       pageX: event.nativeEvent.pageX,
@@ -2349,12 +2357,12 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       {!props.draftMode && !isKeyboardVisible && !composerSlotHidden ? (
-                        <View
-                          className="w-full self-center px-3"
-                          style={{ maxWidth: contentMaxWidth }}
-                          pointerEvents="box-none"
-                        >
-                          {petPreferences.enabled ? (
+                        petPreferences.enabled ? (
+                          <View
+                            className="w-full self-center px-3"
+                            style={{ maxWidth: contentMaxWidth }}
+                            pointerEvents="box-none"
+                          >
                             <PixelPetStage
                               status={petSessionStatus}
                               provider={petProvider}
@@ -2366,13 +2374,26 @@ function ThreadDetailBody(
                               themeVariables={themeVariables}
                               obscured={!showContent || isKeyboardVisible || composerSlotHidden}
                             />
-                          ) : null}
+                          </View>
+                        ) : null
+                      ) : null}
+                      {!props.draftMode ? (
+                        <View
+                          className="w-full self-center px-3"
+                          style={quickPillsContainerStyle}
+                          pointerEvents={quickPillsCollapsed ? "none" : "box-none"}
+                          accessibilityElementsHidden={quickPillsCollapsed}
+                          importantForAccessibility={
+                            quickPillsCollapsed ? "no-hide-descendants" : "auto"
+                          }
+                        >
                           <View
-                            className="flex-row items-center justify-between gap-2 pb-1"
-                            pointerEvents="box-none"
+                            className={quickPillsRowClassName}
+                            pointerEvents={quickPillsCollapsed ? "none" : "box-none"}
                           >
                             <ScrollView
                               horizontal
+                              scrollEnabled={!quickPillsCollapsed}
                               showsHorizontalScrollIndicator={false}
                               keyboardShouldPersistTaps="handled"
                               contentContainerStyle={{ alignItems: "center", gap: 6 }}

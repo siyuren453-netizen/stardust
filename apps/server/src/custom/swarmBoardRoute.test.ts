@@ -604,12 +604,30 @@ describe("GET /api/custom/swarm-boards", () => {
       expect(body3.scannedAt).not.toBe(body1.scannedAt);
       expect(scanCalls).toBe(2);
 
+      // Explicit ?fresh=1 also bypasses cache and updates stored value
+      const resFresh = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20&fresh=1`),
+      );
+      const bodyFresh = (await resFresh.json()) as SwarmBoardsResponse;
+      expect(resFresh.status).toBe(200);
+      expect(bodyFresh.scannedAt).not.toBe(body3.scannedAt);
+      expect(scanCalls).toBe(3);
+
+      // Subsequent normal request receives the snapshot written by ?fresh=1
+      const resAfterFresh = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      const bodyAfterFresh = (await resAfterFresh.json()) as SwarmBoardsResponse;
+      expect(resAfterFresh.status).toBe(200);
+      expect(bodyAfterFresh.scannedAt).toBe(bodyFresh.scannedAt);
+      expect(scanCalls).toBe(3);
+
       // Different limit uses distinct cache key
       const res4 = await handler(
         new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=5&boardTail=20`),
       );
       expect(res4.status).toBe(200);
-      expect(scanCalls).toBe(3);
+      expect(scanCalls).toBe(4);
     } finally {
       await dispose();
     }
@@ -1009,5 +1027,120 @@ describe("GET /api/custom/swarm-boards", () => {
     expect(
       (includeStaleRes.json as unknown as SwarmBoardsResponse).boards.map((board) => board.swarmId),
     ).toEqual(["swarm-live", "swarm-recent-done", "swarm-stale-done"]);
+  });
+
+  it("coalesces concurrent scans in-flight, caches snapshots for the 2.5s default TTL, bypasses with ?fresh=1, and recovers cleanly after scan failure", async () => {
+    const root = await makeTempDir("swarm-coalesce-");
+    let currentTimeMs = Date.parse("2026-11-30T00:00:00.000Z");
+
+    let scanCalls = 0;
+    let shouldFailNext = false;
+    const releaseGates: Array<() => void> = [];
+    let gateReady!: () => void;
+    let firstScanEntered = new Promise<void>((resolve) => {
+      gateReady = resolve;
+    });
+
+    const controlledScanner: typeof scanSwarmBoards = async () => {
+      scanCalls += 1;
+      const callNumber = scanCalls;
+      if (callNumber === 1 || shouldFailNext) {
+        const failThisCall = shouldFailNext;
+        shouldFailNext = false;
+        gateReady();
+        await new Promise<void>((resolve) => {
+          releaseGates.push(resolve);
+        });
+        if (failThisCall) {
+          throw new Error("transient disk failure");
+        }
+      }
+      return {
+        scannedAt: `snapshot-${callNumber}`,
+        boards: [],
+        truncated: false,
+      };
+    };
+
+    const routeLayer = createSwarmBoardRouteLayer({
+      scanRoots: [root],
+      scanBoards: controlledScanner,
+      now: () => currentTimeMs,
+    }).pipe(Layer.provideMerge(makeAuthLayer("read")));
+
+    const { handler, dispose } = HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+    try {
+      // 1) Four simultaneous requests coalesce into a single in-flight disk scan.
+      const burst = Array.from({ length: 4 }, () =>
+        handler(new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`)),
+      );
+      await firstScanEntered;
+      expect(scanCalls).toBe(1);
+      releaseGates.shift()?.();
+
+      const burstResponses = await Promise.all(burst);
+      const burstBodies = (await Promise.all(
+        burstResponses.map((res) => res.json()),
+      )) as SwarmBoardsResponse[];
+      expect(burstResponses.every((res) => res.status === 200)).toBe(true);
+      expect(burstBodies.map((body) => body.scannedAt)).toEqual([
+        "snapshot-1",
+        "snapshot-1",
+        "snapshot-1",
+        "snapshot-1",
+      ]);
+      expect(scanCalls).toBe(1);
+
+      // 2) Within the 2.5s default TTL, subsequent requests hit the memory snapshot cache.
+      currentTimeMs += 2_499;
+      const cachedRes = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      expect(cachedRes.status).toBe(200);
+      expect(((await cachedRes.json()) as SwarmBoardsResponse).scannedAt).toBe("snapshot-1");
+      expect(scanCalls).toBe(1);
+
+      // 3) Explicit ?fresh=1 bypasses the 2.5s cache immediately.
+      const freshRes = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20&fresh=1`),
+      );
+      expect(freshRes.status).toBe(200);
+      expect(((await freshRes.json()) as SwarmBoardsResponse).scannedAt).toBe("snapshot-2");
+      expect(scanCalls).toBe(2);
+
+      // 4) At >= 2.5s elapsed, the snapshot expires and triggers a new scan.
+      currentTimeMs += 2_500;
+      const expiredRes = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      expect(expiredRes.status).toBe(200);
+      expect(((await expiredRes.json()) as SwarmBoardsResponse).scannedAt).toBe("snapshot-3");
+      expect(scanCalls).toBe(3);
+
+      // 5) Failed in-flight scan propagates 500 to coalesced waiters and clears inFlight so retries succeed.
+      currentTimeMs += 2_500;
+      shouldFailNext = true;
+      firstScanEntered = new Promise<void>((resolve) => {
+        gateReady = resolve;
+      });
+      const failingBurst = [
+        handler(new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`)),
+        handler(new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`)),
+      ];
+      await firstScanEntered;
+      expect(scanCalls).toBe(4);
+      releaseGates.shift()?.();
+      const failedResponses = await Promise.all(failingBurst);
+      expect(failedResponses.map((res) => res.status)).toEqual([500, 500]);
+
+      const recoveredRes = await handler(
+        new Request(`http://127.0.0.1:3773${SWARM_BOARDS_PATH}?limit=10&boardTail=20`),
+      );
+      expect(recoveredRes.status).toBe(200);
+      expect(((await recoveredRes.json()) as SwarmBoardsResponse).scannedAt).toBe("snapshot-5");
+      expect(scanCalls).toBe(5);
+    } finally {
+      await dispose();
+    }
   });
 });

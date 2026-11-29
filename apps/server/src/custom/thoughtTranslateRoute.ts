@@ -8,6 +8,7 @@ import {
   checkEndpointDns,
   classifyEndpointHost,
   lookupEgressAddresses,
+  type CheckEndpointDnsOptions,
   type EgressDnsLookup,
 } from "../egress.ts";
 import { authenticateRawRouteWithScope } from "../http.ts";
@@ -68,6 +69,7 @@ const MACHINE_TRANSLATE_ENDPOINT = "https://translate.googleapis.com/translate_a
 export async function validateUpstreamTargetUrl(
   rawUrl: string,
   dnsLookup: DnsLookupFn = lookupEgressAddresses,
+  dnsOptions?: CheckEndpointDnsOptions,
 ): Promise<UpstreamTargetValidationResult | UpstreamTargetValidationFailure> {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
@@ -130,7 +132,10 @@ export async function validateUpstreamTargetUrl(
         message: `Blocked internal or reserved IP target: ${host}`,
       };
     case "dns": {
-      const result = await checkEndpointDns(parsed.hostname, dnsLookup);
+      const result = await checkEndpointDns(parsed.hostname, dnsLookup, {
+        allowProxyFakeIp: true,
+        ...dnsOptions,
+      });
       if (result === "allowed") return { ok: true, url: parsed, isLoopback: false };
       const messages = {
         empty: `Could not resolve endpoint host safely: ${host}`,

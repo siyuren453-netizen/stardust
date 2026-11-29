@@ -1,6 +1,12 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  parseScopedThreadKey,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -11,9 +17,7 @@ import {
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
-import { useAtomValue } from "@effect/atom-react";
-import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import { Atom } from "effect/reactivity";
+import type { AtomRegistry } from "effect/reactivity";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -23,7 +27,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { Badge } from "../components/ui/badge";
@@ -81,26 +85,77 @@ import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 import { useOverviewText } from "./i18n/overviewText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
-const taskFamilyStatusAtom = Atom.family((key: string) =>
-  Atom.make((get) => {
-    const roots = JSON.parse(key) as ScopedThreadRef[];
-    const statuses = roots.map(({ environmentId, threadId }) =>
-      threadFamilyRead(get(threadFamilies.familyAtom(environmentId, threadId))),
+const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
+
+function parseTaskRootsSignature(signature: string): ReadonlyArray<ScopedThreadRef> {
+  if (signature.length === 0) return EMPTY_TASK_ROOTS;
+  const refs: ScopedThreadRef[] = [];
+  for (const key of signature.split("\0")) {
+    const ref = parseScopedThreadKey(key);
+    if (ref !== null) {
+      refs.push(ref);
+    }
+  }
+  return refs;
+}
+
+function readTaskFamilyStatus(
+  registry: AtomRegistry.AtomRegistry,
+  roots: ReadonlyArray<ScopedThreadRef>,
+): ThreadFamilyRead {
+  let hasPending = false;
+  let hasFailed = false;
+  for (const { environmentId, threadId } of roots) {
+    const status = threadFamilyRead(
+      registry.get(threadFamilies.familyAtom(environmentId, threadId)),
     );
-    return statuses.includes("pending")
-      ? "pending"
-      : statuses.includes("failed")
-        ? "failed"
-        : "settled";
-  }),
-);
+    if (status === "pending") {
+      hasPending = true;
+    } else if (status === "failed") {
+      hasFailed = true;
+    }
+  }
+  return hasPending ? "pending" : hasFailed ? "failed" : "settled";
+}
+
+function useTaskFamilyStatus(
+  roots: ReadonlyArray<ScopedThreadRef>,
+  enabled: boolean,
+): ThreadFamilyRead {
+  const rootsSignature = enabled ? roots.map(scopedThreadKey).join("\0") : "";
+  const registry = use(RegistryContext);
+
+  const subscribe = (onStoreChange: () => void) => {
+    const refs = parseTaskRootsSignature(rootsSignature);
+    if (refs.length === 0) return () => {};
+    const unsubscribes = refs.map(({ environmentId, threadId }) => {
+      const atom = threadFamilies.familyAtom(environmentId, threadId);
+      const unsubscribe = registry.subscribe(atom, onStoreChange);
+      registry.get(atom);
+      return unsubscribe;
+    });
+    return () => {
+      for (const unsubscribe of unsubscribes) {
+        unsubscribe();
+      }
+    };
+  };
+
+  const getSnapshot = (): ThreadFamilyRead => {
+    const refs = parseTaskRootsSignature(rootsSignature);
+    if (refs.length === 0) return "settled";
+    return readTaskFamilyStatus(registry, refs);
+  };
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 function MountedTaskFamily({ root }: { root: ScopedThreadRef }) {
   useOpenThreadFamily(root, true);
   return null;
 }
 
-function TaskFamilyState({
+export function TaskFamilyState({
   roots,
   empty,
   showStatus,
@@ -110,7 +165,7 @@ function TaskFamilyState({
   showStatus: boolean;
 }) {
   const t = useAssistantText();
-  const status = useAtomValue(taskFamilyStatusAtom(JSON.stringify(roots)));
+  const status = useTaskFamilyStatus(roots, showStatus);
   const label = !showStatus
     ? null
     : status === "failed"

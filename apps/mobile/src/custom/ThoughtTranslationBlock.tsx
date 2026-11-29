@@ -1,10 +1,12 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translation block renders concise Chinese status and action copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { usePreparedConnection } from "../state/session";
 import {
   resolveCustomServerConnectionFromPrepared,
@@ -25,7 +27,45 @@ import {
 
 type SettledState =
   | { readonly requestKey: string; readonly ok: true; readonly text: string }
-  | { readonly requestKey: string; readonly ok: false };
+  | { readonly requestKey: string; readonly ok: false; readonly error: string };
+
+const RAINY_WINDOW_TRANSLATION_SURFACE = {
+  light: {
+    cardBackground: "rgba(246, 242, 234, 0.72)",
+    cardBorder: "rgba(120, 108, 92, 0.18)",
+    dividerBorder: "rgba(120, 108, 92, 0.14)",
+    chipBackground: "rgba(255, 252, 246, 0.76)",
+    chipBorder: "rgba(120, 108, 92, 0.2)",
+    errorBackground: "rgba(248, 236, 234, 0.74)",
+    errorBorder: "rgba(185, 76, 68, 0.24)",
+    retryButtonBackground: "rgba(255, 252, 246, 0.82)",
+  },
+  dark: {
+    cardBackground: "rgba(24, 27, 51, 0.72)",
+    cardBorder: "rgba(165, 178, 225, 0.2)",
+    dividerBorder: "rgba(165, 178, 225, 0.15)",
+    chipBackground: "rgba(38, 43, 78, 0.72)",
+    chipBorder: "rgba(165, 178, 225, 0.24)",
+    errorBackground: "rgba(46, 26, 44, 0.72)",
+    errorBorder: "rgba(248, 113, 113, 0.28)",
+    retryButtonBackground: "rgba(38, 43, 78, 0.8)",
+  },
+} as const;
+
+function resolveRainyWindowSurface(isRainyWindow: boolean, themeAppearance: "light" | "dark") {
+  if (!isRainyWindow) return null;
+  return themeAppearance === "dark"
+    ? RAINY_WINDOW_TRANSLATION_SURFACE.dark
+    : RAINY_WINDOW_TRANSLATION_SURFACE.light;
+}
+
+function formatCompactErrorDetail(error: string): string {
+  const cleaned = error.trim().replace(/\s+/gu, " ");
+  if (cleaned.length === 0 || cleaned === "翻译失败") {
+    return "";
+  }
+  return cleaned.length > 64 ? `${cleaned.slice(0, 63)}…` : cleaned;
+}
 
 export interface ThoughtTranslationBlockProps {
   /** 原始思考文本 */
@@ -56,7 +96,11 @@ export interface ThoughtTranslationBlockProps {
 
 export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
   const globalConfig = useThoughtTranslatorConfig();
+  const { themeId, themeAppearance } = useAppearancePreferences();
   const preparedOption = usePreparedConnection(props.environmentId ?? null);
+
+  const isRainyWindow = themeId === "rainy-window";
+  const rainySurface = resolveRainyWindowSurface(isRainyWindow, themeAppearance);
 
   const resolvedConnection = useMemo<CustomServerConnection | null>(() => {
     if (props.connection !== undefined) return props.connection;
@@ -128,8 +172,8 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
       if (!mounted || controller.signal.aborted) return;
       if (result.ok) {
         setSettled({ requestKey, ok: true, text: result.translatedText });
-      } else {
-        setSettled({ requestKey, ok: false });
+      } else if (!result.skipped) {
+        setSettled({ requestKey, ok: false, error: result.error });
       }
     });
 
@@ -151,15 +195,84 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
     trimmedText,
   ]);
 
+  const handleRetry = () => {
+    setSettled(null);
+    setRetryCounter((count) => count + 1);
+  };
+
   const fallbackOriginal = props.originalNode ?? (
     <AppText selectable textRole="footnote" className="leading-relaxed text-foreground-secondary">
       {props.text}
     </AppText>
   );
 
-  // 未开启、已是中文、无连接或网络/接口失败时静默降级回原文。
-  if (!activeMode || resolvedConnection === null || matchingSettled?.ok === false) {
+  // 未开启、已是中文或当前未连接服务端时直接展示原文。
+  if (!activeMode || resolvedConnection === null) {
     return <>{fallbackOriginal}</>;
+  }
+
+  const resolvedError = matchingSettled?.ok === false ? matchingSettled.error : null;
+  if (resolvedError !== null) {
+    const compactDetail = formatCompactErrorDetail(resolvedError);
+    const errorCardClassName = rainySurface
+      ? "flex-row items-center justify-between gap-2 rounded-xl px-3 py-2"
+      : "flex-row items-center justify-between gap-2 rounded-xl border border-border-subtle bg-subtle px-3 py-2";
+    const errorCardStyle = rainySurface
+      ? {
+          backgroundColor: rainySurface.errorBackground,
+          borderColor: rainySurface.errorBorder,
+          borderWidth: StyleSheet.hairlineWidth,
+        }
+      : undefined;
+    const retryButtonClassName = rainySurface
+      ? "flex-row items-center gap-1 rounded-lg px-2 py-1 active:opacity-70"
+      : "flex-row items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 active:opacity-70";
+    const retryButtonStyle = rainySurface
+      ? {
+          backgroundColor: rainySurface.retryButtonBackground,
+          borderColor: rainySurface.chipBorder,
+          borderWidth: StyleSheet.hairlineWidth,
+        }
+      : undefined;
+
+    return (
+      <View className="gap-1.5">
+        {fallbackOriginal}
+        <View className={errorCardClassName} style={errorCardStyle}>
+          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <SymbolView
+              name="exclamationmark.triangle"
+              size={12}
+              tintColorClassName="accent-danger-foreground"
+            />
+            <View className="min-w-0 flex-1">
+              <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+                翻译失败
+              </AppText>
+              {compactDetail.length > 0 ? (
+                <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
+                  {compactDetail}
+                </AppText>
+              ) : null}
+            </View>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="重试翻译"
+            onPress={handleRetry}
+            hitSlop={8}
+            className={retryButtonClassName}
+            style={retryButtonStyle}
+          >
+            <SymbolView name="arrow.clockwise" size={11} tintColorClassName="accent-primary" />
+            <AppText textRole="micro" className="font-t3-medium text-primary-text">
+              重试
+            </AppText>
+          </Pressable>
+        </View>
+      </View>
+    );
   }
 
   const resolvedText = cachedText ?? (matchingSettled?.ok === true ? matchingSettled.text : null);
@@ -186,11 +299,41 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
     ? extractUniqueSourcePaths(`${trimmedText}\n${resolvedText}`)
     : [];
 
+  const translationCardClassName = rainySurface
+    ? "gap-1.5 rounded-xl px-3 py-2"
+    : "gap-1.5 rounded-xl border border-border-subtle bg-subtle px-3 py-2";
+  const translationCardStyle = rainySurface
+    ? {
+        backgroundColor: rainySurface.cardBackground,
+        borderColor: rainySurface.cardBorder,
+        borderWidth: StyleSheet.hairlineWidth,
+      }
+    : undefined;
+  const sourcePathsRowClassName = rainySurface
+    ? "mt-0.5 flex-row flex-wrap gap-1.5 pt-1.5"
+    : "mt-0.5 flex-row flex-wrap gap-1.5 border-t border-border-subtle pt-1.5";
+  const sourcePathsRowStyle = rainySurface
+    ? {
+        borderTopColor: rainySurface.dividerBorder,
+        borderTopWidth: StyleSheet.hairlineWidth,
+      }
+    : undefined;
+  const sourceChipClassName = rainySurface
+    ? "flex-row items-center gap-1 rounded-lg px-2 py-0.5 active:opacity-70"
+    : "flex-row items-center gap-1 rounded-lg border border-border bg-card px-2 py-0.5 active:opacity-70";
+  const sourceChipStyle = rainySurface
+    ? {
+        backgroundColor: rainySurface.chipBackground,
+        borderColor: rainySurface.chipBorder,
+        borderWidth: StyleSheet.hairlineWidth,
+      }
+    : undefined;
+
   return (
     <View className="gap-2">
       {showOriginal ? fallbackOriginal : null}
 
-      <View className="gap-1.5 rounded-xl border border-border-subtle bg-subtle px-3 py-2">
+      <View className={translationCardClassName} style={translationCardStyle}>
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-row items-center gap-1.5">
             <SymbolView name="globe" size={12} tintColorClassName="accent-primary" />
@@ -216,7 +359,7 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="重新翻译"
-              onPress={() => setRetryCounter((count) => count + 1)}
+              onPress={handleRetry}
               hitSlop={8}
               className="rounded-md p-0.5 active:opacity-65"
             >
@@ -230,14 +373,15 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
         </AppText>
 
         {sourcePaths.length > 0 && props.onPressSourcePath ? (
-          <View className="mt-0.5 flex-row flex-wrap gap-1.5 border-t border-border-subtle pt-1.5">
+          <View className={sourcePathsRowClassName} style={sourcePathsRowStyle}>
             {sourcePaths.map((span) => (
               <Pressable
                 key={span.raw}
                 accessibilityRole="button"
                 accessibilityLabel={`打开文件 ${span.raw}`}
                 onPress={() => props.onPressSourcePath?.(span)}
-                className="flex-row items-center gap-1 rounded-lg border border-border bg-card px-2 py-0.5 active:opacity-70"
+                className={sourceChipClassName}
+                style={sourceChipStyle}
               >
                 <SymbolView name="doc.text" size={11} tintColorClassName="accent-primary" />
                 <AppText textRole="micro" className="font-mono text-primary-text">

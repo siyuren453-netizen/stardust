@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -21,6 +22,22 @@ import {
 
 const SWARM_IDLE_POLL_MS = 10_000;
 const SWARM_OPEN_POLL_MS = 4_000;
+const SWARM_MESSAGE_COLLAPSED_LINES = 4;
+const SWARM_LONG_MESSAGE_CHAR_THRESHOLD = 96;
+const SWARM_COPIED_FEEDBACK_MS = 1_800;
+
+function isLongSwarmMessage(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length > SWARM_LONG_MESSAGE_CHAR_THRESHOLD) return true;
+  let lineBreaks = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed.charCodeAt(i) === 10) {
+      lineBreaks += 1;
+      if (lineBreaks >= SWARM_MESSAGE_COLLAPSED_LINES) return true;
+    }
+  }
+  return false;
+}
 
 export interface ThreadSwarmPillProps {
   readonly environmentId: EnvironmentId;
@@ -48,6 +65,53 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [showKilledMembers, setShowKilledMembers] = useState(false);
+  const [expandedMessageKeys, setExpandedMessageKeys] = useState<Readonly<Record<string, true>>>(
+    {},
+  );
+  const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the temporary copied feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggleMessageExpanded = (messageKey: string) => {
+    void Haptics.selectionAsync();
+    setExpandedMessageKeys((current) => {
+      if (current[messageKey]) {
+        const next = { ...current };
+        delete next[messageKey];
+        return next;
+      }
+      return { ...current, [messageKey]: true };
+    });
+  };
+
+  const handleCopyMessage = async (messageKey: string, text: string) => {
+    let copiedOk = false;
+    try {
+      await Clipboard.setStringAsync(text);
+      copiedOk = true;
+    } catch {
+      copiedOk = false;
+    }
+    if (!copiedOk) return;
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    setCopiedMessageKey(messageKey);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopiedMessageKey((current) => (current === messageKey ? null : current));
+    }, SWARM_COPIED_FEEDBACK_MS);
+  };
 
   const connectionKey =
     httpBaseUrl !== null ? `${httpBaseUrl}\0${authorizationHeader ?? bearerToken ?? ""}` : null;
@@ -200,6 +264,12 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
             setSelectedSwarmId(null);
             setHistoryExpanded(false);
             setShowKilledMembers(false);
+            setExpandedMessageKeys({});
+            setCopiedMessageKey(null);
+            if (copiedTimerRef.current !== null) {
+              clearTimeout(copiedTimerRef.current);
+              copiedTimerRef.current = null;
+            }
           }}
         >
           <ScrollView
@@ -424,34 +494,106 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
                     </View>
                   ) : (
                     <View className="gap-2">
-                      {recentMessages.map((entry) => (
-                        <View
-                          key={entry.seq}
-                          className="gap-1 rounded-xl border border-border-subtle bg-card px-3 py-2.5"
-                          style={{ borderWidth: StyleSheet.hairlineWidth }}
-                        >
-                          <View className="flex-row items-center justify-between gap-2">
-                            <AppText textRole="micro" className="font-t3-semibold text-foreground">
-                              #{entry.seq} @{entry.agent}
-                            </AppText>
-                            {entry.time.length > 0 ? (
+                      {recentMessages.map((entry) => {
+                        const messageKey = `${activeBoard.swarmId}:${entry.seq}`;
+                        const isLong = isLongSwarmMessage(entry.text);
+                        const isExpanded = expandedMessageKeys[messageKey] === true;
+                        const isCopied = copiedMessageKey === messageKey;
+                        const collapsedLines = isExpanded
+                          ? undefined
+                          : SWARM_MESSAGE_COLLAPSED_LINES;
+                        const toggleHintLabel = isExpanded ? "收起" : "展开全文";
+                        const toggleIconName = isExpanded ? "chevron.up" : "chevron.down";
+                        const copyIconName = isCopied ? "checkmark" : "doc.on.doc";
+                        const copyIconTint = isCopied ? "accent-primary" : "accent-icon-muted";
+                        const copyTextClass = isCopied
+                          ? "font-t3-medium text-primary-text"
+                          : "font-t3-medium text-foreground-muted";
+                        return (
+                          <View
+                            key={messageKey}
+                            className="gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5"
+                            style={{ borderWidth: StyleSheet.hairlineWidth }}
+                          >
+                            <View className="flex-row items-center justify-between gap-2">
                               <AppText
                                 textRole="micro"
-                                className="tabular-nums text-foreground-secondary"
+                                numberOfLines={1}
+                                className="min-w-0 flex-1 font-t3-semibold text-foreground"
                               >
-                                {entry.time}
+                                #{entry.seq} @{entry.agent}
                               </AppText>
-                            ) : null}
+                              <View className="shrink-0 flex-row items-center gap-2">
+                                {entry.time.length > 0 ? (
+                                  <AppText
+                                    textRole="micro"
+                                    className="tabular-nums text-foreground-secondary"
+                                  >
+                                    {entry.time}
+                                  </AppText>
+                                ) : null}
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={
+                                    isCopied ? "已复制消息内容" : `复制 #${entry.seq} 消息`
+                                  }
+                                  onPress={() => void handleCopyMessage(messageKey, entry.text)}
+                                  hitSlop={6}
+                                  className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5 active:opacity-70"
+                                >
+                                  <SymbolView
+                                    name={copyIconName}
+                                    size={11}
+                                    tintColorClassName={copyIconTint}
+                                  />
+                                  <AppText textRole="micro" className={copyTextClass}>
+                                    {isCopied ? "已复制" : "复制"}
+                                  </AppText>
+                                </Pressable>
+                              </View>
+                            </View>
+                            {isLong ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={isExpanded ? "收起消息正文" : "展开消息全文"}
+                                accessibilityState={{ expanded: isExpanded }}
+                                onPress={() => handleToggleMessageExpanded(messageKey)}
+                                className="gap-1 active:opacity-80"
+                              >
+                                <AppText
+                                  textRole="caption"
+                                  selectable={isExpanded}
+                                  numberOfLines={collapsedLines}
+                                  className="leading-5 text-foreground-secondary"
+                                >
+                                  {entry.text}
+                                </AppText>
+                                <View className="flex-row items-center gap-0.5 self-start pt-0.5">
+                                  <AppText
+                                    textRole="micro"
+                                    className="font-t3-medium text-primary-text"
+                                  >
+                                    {toggleHintLabel}
+                                  </AppText>
+                                  <SymbolView
+                                    name={toggleIconName}
+                                    size={10}
+                                    tintColorClassName="accent-primary"
+                                  />
+                                </View>
+                              </Pressable>
+                            ) : (
+                              <AppText
+                                textRole="caption"
+                                selectable
+                                className="leading-5 text-foreground-secondary"
+                              >
+                                {entry.text}
+                              </AppText>
+                            )}
                           </View>
-                          <AppText
-                            textRole="caption"
-                            numberOfLines={4}
-                            className="leading-5 text-foreground-secondary"
-                          >
-                            {entry.text}
-                          </AppText>
-                        </View>
-                      ))}
+                        );
+                      })}
                     </View>
                   )}
                 </View>

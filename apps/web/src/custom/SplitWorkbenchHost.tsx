@@ -3,7 +3,6 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -35,14 +34,13 @@ import { getClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
 import { THREAD_PLACEMENT_DRAG_TYPE } from "../sidebarThreadPlacement";
-import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../state/entities";
+import { readThreadShell, useProjects, useQuietThreadShell } from "../state/entities";
 import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
 import { SplitPaneToolbarTargetContext } from "./splitPaneControlsPortal";
-import { SplitPaneCard } from "./SplitPaneCard";
-import { SplitPaneTabBar } from "./SplitPaneTabBar";
+import { SplitPaneCard, SplitPaneTabBarWithShells } from "./SplitPaneCard";
 import {
   compareStablePaneIds,
   computeSplitLayoutGeometry,
@@ -452,7 +450,6 @@ export function SplitWorkbenchHost({
   const [primaryToolbarSlotEl, setPrimaryToolbarSlotEl] = useState<HTMLDivElement | null>(null);
   const [rawExternalDrop, setRawExternalDrop] = useState<ResolvedStageDrop | null>(null);
 
-  const threads = useVisibleThreadShells();
   const projects = useProjects();
   const handleNewThreadCommand = useNewThreadHandler();
 
@@ -524,9 +521,6 @@ export function SplitWorkbenchHost({
         : [];
   const resolvedPrimaryActiveIdx = primaryGroup.tabs.length > 0 ? primaryGroup.activeTabIndex : 0;
 
-  const threadByKey = new Map<string, EnvironmentThreadShell>(
-    threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread] as const),
-  );
   const projectTitleByKey = new Map<string, string>(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
   );
@@ -534,7 +528,9 @@ export function SplitWorkbenchHost({
   const resolveProjectRefForPane = (paneId: string) => {
     const activeTab = getActivePaneTab(getSplitWorkbenchSnapshot(), paneId);
     if (activeTab) {
-      const shell = threadByKey.get(`${activeTab.environmentId}:${activeTab.threadId}`);
+      const shell = readThreadShell(
+        scopeThreadRef(activeTab.environmentId as EnvironmentId, activeTab.threadId as ThreadId),
+      );
       if (shell) {
         return scopeProjectRef(shell.environmentId, shell.projectId);
       }
@@ -1134,10 +1130,12 @@ export function SplitWorkbenchHost({
             className="min-h-0 min-w-0 flex-1"
           >
             {showWorkbenchChrome ? (
-              <SplitPaneTabBar
+              <SplitPaneTabBarWithShells
                 paneId={PRIMARY_PANE_ID}
                 tabs={resolvedPrimaryTabs}
                 activeTabIndex={resolvedPrimaryActiveIdx}
+                activeShellRef={primaryRef}
+                activeShell={primaryShell}
                 isActive={isPrimaryActive}
                 isSplitActive={isSplitActive}
                 isMaximized={isPrimaryMaximized}
@@ -1146,7 +1144,6 @@ export function SplitWorkbenchHost({
                 canCreateNewThread={canCreateNewThread}
                 reserveTitlebarControlsRight={primaryReserveTopRight}
                 reserveSidebarControlLeft={primaryReserveTopLeft}
-                threadByKey={threadByKey}
                 projectTitleByKey={projectTitleByKey}
                 tabInsertIndex={
                   activeTabbarDrop?.paneId === PRIMARY_PANE_ID ? activeTabbarDrop.insertIndex : null

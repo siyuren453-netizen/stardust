@@ -1,9 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
-import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { fetchWebCustomApi } from "./customHttpClient";
 import { barkPushText } from "./i18n/barkPushText";
 
 export interface BarkPushConfigSnapshot {
@@ -77,49 +75,6 @@ export function useBarkPushConfigState(): BarkPushStoreState {
   return useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSnapshot);
 }
 
-async function resolveBarkEndpointAndInit(
-  pathname: string,
-  environmentId?: EnvironmentId | null,
-): Promise<{ readonly url: string; readonly init: RequestInit }> {
-  const resolvedEnvId = environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-
-  let url = pathname;
-  if (connection?.httpBaseUrl) {
-    try {
-      const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1";
-      url = new URL(pathname, new URL(connection.httpBaseUrl, base)).toString();
-    } catch {
-      url = pathname;
-    }
-  }
-
-  let token =
-    connection?.httpAuthorization?._tag === "Bearer" ? connection.httpAuthorization.token : null;
-  if (
-    !token &&
-    connection?.target._tag === "PrimaryConnectionTarget" &&
-    typeof window !== "undefined" &&
-    window.desktopBridge
-  ) {
-    try {
-      token = await readDesktopPrimaryBearerToken();
-    } catch {
-      token = null;
-    }
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-    return { url, init: { credentials: "omit", headers } };
-  }
-  return { url, init: { credentials: "include", headers } };
-}
-
 function readErrorMessage(payload: Record<string, unknown> | null, fallback: string): string {
   if (payload) {
     if (typeof payload.error === "string" && payload.error.trim().length > 0) {
@@ -146,11 +101,11 @@ async function fetchBarkPushConfig(
   environmentId?: EnvironmentId | null,
 ): Promise<BarkPushConfigResult> {
   try {
-    const { url, init } = await resolveBarkEndpointAndInit(
-      "/api/custom/bark-push/config",
+    const response = await fetchWebCustomApi("/api/custom/bark-push/config", {
+      method: "GET",
       environmentId,
-    );
-    const response = await fetch(url, { ...init, method: "GET" });
+      headers: { Accept: "application/json" },
+    });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !payload || payload.ok !== true) {
       return {
@@ -200,13 +155,13 @@ export async function saveBarkPushConfig(
   environmentId?: EnvironmentId | null,
 ): Promise<BarkPushConfigResult> {
   try {
-    const { url, init } = await resolveBarkEndpointAndInit(
-      "/api/custom/bark-push/config",
-      environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi("/api/custom/bark-push/config", {
       method: "POST",
+      environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       body: JSON.stringify({
         enabled: input.enabled,
         serverUrl: input.serverUrl,
@@ -242,13 +197,13 @@ export async function sendTestBarkPush(
   environmentId?: EnvironmentId | null,
 ): Promise<BarkPushTestResult> {
   try {
-    const { url, init } = await resolveBarkEndpointAndInit(
-      "/api/custom/bark-push/test",
-      environmentId,
-    );
-    const response = await fetch(url, {
-      ...init,
+    const response = await fetchWebCustomApi("/api/custom/bark-push/test", {
       method: "POST",
+      environmentId,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
       body: JSON.stringify({}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;

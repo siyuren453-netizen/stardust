@@ -3,6 +3,7 @@ import {
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -92,12 +93,59 @@ export function isAssistantOwnedThread(
   return thread.assistantProfile !== undefined;
 }
 
+function isRunStatusActive(status: string | null | undefined): boolean {
+  return (
+    status === "preparing" ||
+    status === "queued" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting"
+  );
+}
+
+/**
+ * Active assistant threads (running, waiting for approval/input, actionable plan,
+ * blocked on a child, or holding background tasks) stay visible even when idle
+ * assistant threads are folded away.
+ */
+export function isAssistantThreadActive(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "runtime"
+    | "latestRun"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "hasActionableProposedPlan"
+    | "pendingBackgroundTasks"
+  > &
+    Partial<Pick<EnvironmentThreadShell, "blockedOnThreadWait" | "pendingSubagentRequest">>,
+): boolean {
+  if (threadRuntimeIsActive(thread.runtime)) return true;
+  if (thread.latestRun !== null && isRunStatusActive(thread.latestRun.status)) return true;
+  if (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.hasActionableProposedPlan
+  ) {
+    return true;
+  }
+  if (thread.blockedOnThreadWait === true || thread.pendingSubagentRequest != null) {
+    return true;
+  }
+  if ((thread.pendingBackgroundTasks?.length ?? 0) > 0) {
+    return true;
+  }
+  return false;
+}
+
 export function filterHomeThreadsByAssistantVisibility(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   includeAssistants: boolean,
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (includeAssistants) return threads;
-  return threads.filter((thread) => !isAssistantOwnedThread(thread));
+  return threads.filter(
+    (thread) => !isAssistantOwnedThread(thread) || isAssistantThreadActive(thread),
+  );
 }
 
 /** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */

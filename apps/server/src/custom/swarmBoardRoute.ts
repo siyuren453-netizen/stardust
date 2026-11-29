@@ -23,7 +23,7 @@ const MAX_BOARD_TAIL = 100;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_MESSAGE_TEXT_CHARS = 2_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
-const DEFAULT_CACHE_TTL_MS = 3_000;
+const DEFAULT_CACHE_TTL_MS = 2_500;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_PROFILES_PER_ROOT = 64;
 const MAX_BRAINS_PER_PROFILE = 500;
@@ -937,6 +937,7 @@ export function createSwarmBoardRouteLayer(options?: {
   readonly cacheTtlMs?: number | undefined;
   readonly scanBoards?: typeof scanSwarmBoards | undefined;
   readonly nowMs?: number | undefined;
+  readonly now?: (() => number) | undefined;
 }) {
   const cacheTtlMs =
     typeof options?.cacheTtlMs === "number" && Number.isFinite(options.cacheTtlMs)
@@ -944,6 +945,27 @@ export function createSwarmBoardRouteLayer(options?: {
       : DEFAULT_CACHE_TTL_MS;
   const runScan = options?.scanBoards ?? scanSwarmBoards;
   const cache = new Map<string, SwarmBoardCacheEntry>();
+  const inFlight = new Map<string, Promise<SwarmBoardsResponse>>();
+
+  const writeCache = (cacheKey: string, cachedAtMs: number, payload: SwarmBoardsResponse) => {
+    if (cacheTtlMs <= 0) return;
+    for (const [key, entry] of cache) {
+      if (cachedAtMs < entry.cachedAtMs || cachedAtMs - entry.cachedAtMs >= cacheTtlMs) {
+        cache.delete(key);
+      }
+    }
+    const existing = cache.get(cacheKey);
+    if (existing !== undefined && cachedAtMs < existing.cachedAtMs) {
+      return;
+    }
+    cache.delete(cacheKey);
+    cache.set(cacheKey, { cachedAtMs, payload });
+    while (cache.size > MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
+  };
 
   return HttpRouter.add(
     "GET",
@@ -959,12 +981,16 @@ export function createSwarmBoardRouteLayer(options?: {
         0,
         MAX_BOARD_TAIL,
       );
-      const bypassCache = parseBooleanQueryParam(parsedUrl.searchParams.get("refresh"));
+      const bypassCache =
+        parseBooleanQueryParam(parsedUrl.searchParams.get("fresh")) ||
+        parseBooleanQueryParam(parsedUrl.searchParams.get("refresh"));
       const activeOnly = parseBooleanQueryParam(parsedUrl.searchParams.get("activeOnly"));
       const includeStale = parseBooleanQueryParam(parsedUrl.searchParams.get("includeStale"));
 
       const sources = yield* resolveSwarmScanSources(options);
-      const nowMs = options?.nowMs ?? (yield* Clock.currentTimeMillis);
+      const nowMs = options?.now
+        ? options.now()
+        : (options?.nowMs ?? (yield* Clock.currentTimeMillis));
       const cacheKey = buildSwarmBoardCacheKey(sources, limit, boardTail, activeOnly, includeStale);
 
       if (cacheTtlMs > 0 && !bypassCache) {
@@ -981,33 +1007,43 @@ export function createSwarmBoardRouteLayer(options?: {
         }
       }
 
+      const existingScan = bypassCache ? undefined : inFlight.get(cacheKey);
+      let scanPromise: Promise<SwarmBoardsResponse>;
+      if (existingScan !== undefined) {
+        scanPromise = existingScan;
+      } else {
+        let settled = false;
+        const started = Promise.resolve()
+          .then(() =>
+            runScan(sources.roots, {
+              appDataRoots: sources.appDataRoots,
+              limit,
+              boardTail,
+              nowMs,
+              activeOnly,
+              includeStale,
+            }),
+          )
+          .then((payload) => {
+            writeCache(cacheKey, nowMs, payload);
+            return payload;
+          })
+          .finally(() => {
+            settled = true;
+            if (inFlight.get(cacheKey) === started) {
+              inFlight.delete(cacheKey);
+            }
+          });
+        if (!settled) {
+          inFlight.set(cacheKey, started);
+        }
+        scanPromise = started;
+      }
+
       const payload = yield* Effect.tryPromise({
-        try: () =>
-          runScan(sources.roots, {
-            appDataRoots: sources.appDataRoots,
-            limit,
-            boardTail,
-            nowMs,
-            activeOnly,
-            includeStale,
-          }),
+        try: () => scanPromise,
         catch: (cause) => new SwarmScanError(cause),
       });
-
-      if (cacheTtlMs > 0) {
-        for (const [key, entry] of cache) {
-          if (nowMs < entry.cachedAtMs || nowMs - entry.cachedAtMs >= cacheTtlMs) {
-            cache.delete(key);
-          }
-        }
-        cache.delete(cacheKey);
-        cache.set(cacheKey, { cachedAtMs: nowMs, payload });
-        while (cache.size > MAX_CACHE_ENTRIES) {
-          const oldestKey = cache.keys().next().value;
-          if (oldestKey === undefined) break;
-          cache.delete(oldestKey);
-        }
-      }
 
       return HttpServerResponse.jsonUnsafe(payload, { status: 200, headers: JSON_HEADERS });
     }).pipe(

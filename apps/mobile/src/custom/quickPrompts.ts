@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile quick prompts intentionally provide concise Chinese built-in templates */
 import { useSyncExternalStore } from "react";
 
 export interface MobileQuickPrompt {
@@ -11,6 +12,13 @@ export interface MobileQuickPrompt {
 export interface QuickPromptsStorageAdapter {
   readonly read: () => Promise<string | null> | string | null;
   readonly write: (serialized: string) => Promise<void> | void;
+}
+
+export interface UpdateMobileQuickPromptInput {
+  readonly title: string;
+  readonly prompt?: string | undefined;
+  readonly content?: string | undefined;
+  readonly tag?: string | undefined;
 }
 
 export const QUICK_PROMPTS_STORAGE_FILE = "mobile-quick-prompts.json";
@@ -66,6 +74,12 @@ export const DEFAULT_MOBILE_QUICK_PROMPTS: ReadonlyArray<MobileQuickPrompt> = Ob
   }),
 ]);
 
+interface PersistQuickPromptsJob {
+  readonly serialized: string;
+  readonly adapter: QuickPromptsStorageAdapter | null;
+  readonly generation: number;
+}
+
 const MAX_CUSTOM_PROMPTS = 60;
 const listeners = new Set<() => void>();
 let cachedPrompts: ReadonlyArray<MobileQuickPrompt> = DEFAULT_MOBILE_QUICK_PROMPTS;
@@ -74,6 +88,25 @@ let hydrated = false;
 let hasLocalMutation = false;
 let hydratePromise: Promise<ReadonlyArray<MobileQuickPrompt>> | null = null;
 let sequenceCounter = 0;
+let persistGeneration = 0;
+let persistRunning = false;
+const persistPendingJobs: PersistQuickPromptsJob[] = [];
+const persistIdleWaiters = new Set<() => void>();
+
+function notifyPersistIdleIfDone(): void {
+  if (persistRunning || persistPendingJobs.length > 0) return;
+  for (const resolve of persistIdleWaiters) {
+    resolve();
+  }
+  persistIdleWaiters.clear();
+}
+
+function resetPersistQueue(): void {
+  persistGeneration += 1;
+  persistPendingJobs.length = 0;
+  persistRunning = false;
+  notifyPersistIdleIfDone();
+}
 
 function emitChange(): void {
   for (const listener of listeners) {
@@ -142,17 +175,73 @@ async function resolveDefaultFileStorage(): Promise<QuickPromptsStorageAdapter |
   }
 }
 
+function executePersistJob(job: PersistQuickPromptsJob): Promise<void> | void {
+  if (job.generation !== persistGeneration) return;
+  if (job.adapter !== null) {
+    try {
+      const writeResult = job.adapter.write(job.serialized);
+      if (writeResult && typeof (writeResult as PromiseLike<void>).then === "function") {
+        return Promise.resolve(writeResult).then(
+          () => undefined,
+          () => undefined,
+        );
+      }
+    } catch {
+      // Ignore storage write errors so in-memory quick prompts remain usable.
+    }
+    return;
+  }
+  return resolveDefaultFileStorage()
+    .then(async (resolved) => {
+      if (!resolved || job.generation !== persistGeneration) return;
+      await resolved.write(job.serialized);
+    })
+    .catch(() => undefined);
+}
+
+function pumpPersistQueue(): void {
+  if (persistRunning) return;
+  persistRunning = true;
+  const runGeneration = persistGeneration;
+  while (persistPendingJobs.length > 0) {
+    const nextJob = persistPendingJobs.shift();
+    if (!nextJob) break;
+    const pendingPromise = executePersistJob(nextJob);
+    if (pendingPromise) {
+      void pendingPromise.then(() => {
+        if (runGeneration !== persistGeneration) return;
+        persistRunning = false;
+        pumpPersistQueue();
+      });
+      return;
+    }
+  }
+  if (runGeneration === persistGeneration) {
+    persistRunning = false;
+    notifyPersistIdleIfDone();
+  }
+}
+
 function persistPrompts(prompts: ReadonlyArray<MobileQuickPrompt>): void {
-  const serialized = JSON.stringify({ version: 1, prompts });
-  const writeWith = async (adapter: QuickPromptsStorageAdapter | null) => {
-    const resolved = adapter ?? (await resolveDefaultFileStorage());
-    if (!resolved) return;
-    await resolved.write(serialized);
-  };
-  void writeWith(storageAdapter).catch(() => undefined);
+  persistPendingJobs.push({
+    serialized: JSON.stringify({ version: 1, prompts }),
+    adapter: storageAdapter,
+    generation: persistGeneration,
+  });
+  pumpPersistQueue();
+}
+
+export function flushMobileQuickPromptsPersistence(): Promise<void> {
+  if (!persistRunning && persistPendingJobs.length === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    persistIdleWaiters.add(resolve);
+  });
 }
 
 export function configureQuickPromptsStorage(adapter: QuickPromptsStorageAdapter | null): void {
+  resetPersistQueue();
   storageAdapter = adapter;
   hydrated = false;
   hydratePromise = null;
@@ -225,6 +314,48 @@ export function addMobileQuickPrompt(input: {
   return created;
 }
 
+export function updateMobileQuickPromptInList(
+  prompts: ReadonlyArray<MobileQuickPrompt>,
+  id: string,
+  input: UpdateMobileQuickPromptInput,
+): {
+  readonly prompts: ReadonlyArray<MobileQuickPrompt>;
+  readonly updated: MobileQuickPrompt | null;
+} {
+  const trimmedId = id.trim();
+  const title = input.title.trim();
+  const content = (input.content ?? input.prompt ?? "").trim();
+  if (trimmedId.length === 0 || title.length === 0 || content.length === 0) {
+    return { prompts, updated: null };
+  }
+  const targetIndex = prompts.findIndex((item) => item.id === trimmedId);
+  if (targetIndex < 0) {
+    return { prompts, updated: null };
+  }
+  const existing = prompts[targetIndex]!;
+  const tag = input.tag !== undefined ? input.tag.trim() : existing.tag;
+  const updated: MobileQuickPrompt = Object.freeze(
+    existing.builtin === true
+      ? { id: existing.id, title, tag, content, builtin: true }
+      : { id: existing.id, title, tag, content },
+  );
+  const next = prompts.map((item, index) => (index === targetIndex ? updated : item));
+  return { prompts: Object.freeze(next), updated };
+}
+
+export function updateMobileQuickPrompt(
+  id: string,
+  input: UpdateMobileQuickPromptInput,
+): MobileQuickPrompt | null {
+  const result = updateMobileQuickPromptInList(cachedPrompts, id, input);
+  if (result.updated === null) return null;
+  hasLocalMutation = true;
+  cachedPrompts = result.prompts;
+  persistPrompts(cachedPrompts);
+  emitChange();
+  return result.updated;
+}
+
 export function removeMobileQuickPrompt(id: string): boolean {
   const next = cachedPrompts.filter((item) => item.id !== id);
   if (next.length === cachedPrompts.length) return false;
@@ -252,6 +383,7 @@ export function appendQuickPromptToDraft(currentDraft: string, promptContent: st
 }
 
 export function __resetQuickPromptsForTests(): void {
+  resetPersistQueue();
   storageAdapter = null;
   cachedPrompts = DEFAULT_MOBILE_QUICK_PROMPTS;
   hydrated = false;
