@@ -18,7 +18,12 @@ import { useGuideRunStore, type GuideRunWatch } from "./guideRunStore";
 import { m } from "~/i18n/messages";
 
 const RUN_POLL_MS = 5_000;
+const HIDDEN_RUN_POLL_MS = 30_000;
 const UNSEEN_RUN_MS = 60_000;
+
+function isPageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState === "visible";
+}
 
 // The detail panel marks the guide tab it has on screen.
 function isGuideShown(runKey: string): boolean {
@@ -30,28 +35,44 @@ export function startGuideRunNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
-  const running = new Map<string, () => void>();
+  const running = new Map<string, { readonly stop: () => void; readonly refresh: () => void }>();
   const sync = (watches: Readonly<Record<string, GuideRunWatch>>) => {
     for (const [key, stop] of running) {
       if (watches[key] !== undefined) continue;
       running.delete(key);
-      stop();
+      stop.stop();
     }
     for (const [key, watch] of Object.entries(watches)) {
       if (running.has(key)) continue;
-      const stop = watchGuideRun(registry, router, key, watch);
+      const watched = watchGuideRun(registry, router, key, watch);
       // The first read can settle the run before it is recorded as running.
-      if (useGuideRunStore.getState().watches[key] === watch) running.set(key, stop);
-      else stop();
+      if (useGuideRunStore.getState().watches[key] === watch) running.set(key, watched);
+      else watched.stop();
     }
   };
   sync(useGuideRunStore.getState().watches);
   const unsubscribe = useGuideRunStore.subscribe((state, previous) => {
     if (state.watches !== previous.watches) sync(state.watches);
   });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refreshAll = () => {
+    for (const watched of running.values()) watched.refresh();
+    timer = setTimeout(refreshAll, isPageVisible() ? RUN_POLL_MS : HIDDEN_RUN_POLL_MS);
+  };
+  timer = setTimeout(refreshAll, RUN_POLL_MS);
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      for (const watched of running.values()) watched.refresh();
+    }
+  };
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", onVisibilityChange);
   return () => {
     unsubscribe();
-    for (const stop of running.values()) stop();
+    if (timer !== undefined) clearTimeout(timer);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    for (const watched of running.values()) watched.stop();
     running.clear();
   };
 }
@@ -61,7 +82,7 @@ function watchGuideRun(
   router: AnyRouter,
   runKey: string,
   watch: GuideRunWatch,
-): () => void {
+): { readonly stop: () => void; readonly refresh: () => void } {
   const atom = pullRequestEnvironment.reviewGuide({
     environmentId: watch.environmentId,
     input: watch.reference,
@@ -169,9 +190,10 @@ function watchGuideRun(
     { immediate: true },
   );
   subscribing = false;
-  const timer = setInterval(() => registry.refresh(atom), RUN_POLL_MS);
-  return () => {
-    clearInterval(timer);
-    unsubscribe();
+  return {
+    refresh: () => void registry.refresh(atom),
+    stop: () => {
+      unsubscribe();
+    },
   };
 }

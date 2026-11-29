@@ -307,7 +307,11 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const debouncedTargetKey = useDebouncedValue(
+    JSON.stringify(normalizedTarget),
+    PROJECT_PATH_SEARCH_DEBOUNCE_MS,
+  );
+  const debouncedTarget = JSON.parse(debouncedTargetKey) as typeof normalizedTarget;
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =

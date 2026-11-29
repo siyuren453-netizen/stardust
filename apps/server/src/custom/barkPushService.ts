@@ -1,0 +1,725 @@
+// @effect-diagnostics nodeBuiltinImport:off - Bark push config persistence and SSRF protection require Node filesystem, crypto, and DNS APIs.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import type { MilestoneEvent } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import {
+  checkEndpointDns,
+  classifyEndpointHost,
+  isGloballyRoutable,
+  lookupEgressAddresses,
+  type EgressDnsLookup,
+} from "../egress.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { forkParked } from "../serverActivation.ts";
+
+const BARK_CONFIG_FILE_NAME = "bark-push.json";
+const DEFAULT_BARK_TIMEOUT_MS = 15_000;
+const BARK_GROUP_NAME = "微光";
+const MAX_BARK_URL_LENGTH = 2048;
+
+export class BarkPushValidationError extends Schema.TaggedError<BarkPushValidationError>()(
+  "BarkPushValidationError",
+  {
+    message: Schema.String,
+  },
+) {}
+
+const isBarkPushValidationError = Schema.is(BarkPushValidationError);
+
+const BarkWirePayloadJson = Schema.fromJsonString(
+  Schema.Struct({
+    title: Schema.String,
+    body: Schema.String,
+    group: Schema.String,
+    url: Schema.String,
+    isArchive: Schema.Number,
+  }),
+);
+const encodeBarkWirePayloadJson = Schema.encodeSync(BarkWirePayloadJson);
+
+export interface BarkConfig {
+  readonly enabled: boolean;
+  readonly serverUrl: string;
+  readonly updatedAt: string;
+}
+
+export interface BarkPublicConfig extends BarkConfig {
+  readonly configured: boolean;
+  readonly maskedUrl: string;
+}
+
+export interface BarkNotification {
+  readonly title: string;
+  readonly body: string;
+  readonly url: string;
+}
+
+export interface BarkDeliveryResult {
+  readonly ok: boolean;
+  readonly statusCode: number | null;
+  readonly error?: string | undefined;
+}
+
+export interface BarkPushRuntimeOptions {
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly dnsLookup?: EgressDnsLookup | undefined;
+}
+
+export interface BarkPushServiceOptions extends BarkPushRuntimeOptions {
+  readonly stateDir: string;
+}
+
+function nowIsoString(): string {
+  return DateTime.formatIso(DateTime.nowUnsafe());
+}
+
+function truncateText(text: string, maxLength: number): string {
+  const normalized = text.trim().replace(/\s+/gu, " ");
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
+
+function isProxyFakeIpV4(address: string): boolean {
+  // RFC 2544 benchmark block commonly used by local TUN/Fake-IP proxy clients.
+  return /^198\.(?:18|19)\./u.test(address);
+}
+
+/**
+ * Validates and normalizes a Bark push endpoint URL.
+ * Requires http:// or https://, blocks private/loopback/metadata hosts (SSRF),
+ * rejects embedded credentials/query/hash, requires a non-empty device key path segment,
+ * and strips trailing slashes.
+ */
+export function validateBarkServerUrl(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.length === 0) {
+    throw new BarkPushValidationError({
+      message: "请填写 Bark 推送地址。",
+    });
+  }
+  if (trimmed.length > MAX_BARK_URL_LENGTH) {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址过长，请检查输入。",
+    });
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址格式无效，请填写完整的 http:// 或 https:// 地址。",
+    });
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址仅支持 http:// 或 https:// 协议。",
+    });
+  }
+
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址不能包含用户名或密码。",
+    });
+  }
+
+  if (parsed.search.length > 0 || parsed.hash.length > 0) {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址只需填写到设备 Key 为止，不需要附加查询参数或锚点。",
+    });
+  }
+
+  const { kind } = classifyEndpointHost(parsed);
+  if (kind === "missing") {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址缺少有效主机名。",
+    });
+  }
+  if (kind === "loopback") {
+    throw new BarkPushValidationError({
+      message: "出于安全考虑，不允许使用本机回环地址作为 Bark 推送目标。",
+    });
+  }
+  if (kind === "blocked_host") {
+    throw new BarkPushValidationError({
+      message: "出于安全考虑，不允许使用内网或云元数据主机名作为 Bark 推送目标。",
+    });
+  }
+  if (kind === "blocked_ip") {
+    throw new BarkPushValidationError({
+      message: "出于安全考虑，不允许使用内网、回环或保留 IP 地址作为 Bark 推送目标。",
+    });
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/u, "");
+  if (cleanPath.length === 0 || cleanPath.includes("//")) {
+    throw new BarkPushValidationError({
+      message:
+        "Bark 推送地址必须包含有效的设备 Key 路径段（例如 https://api.day.app/你的设备Key）。",
+    });
+  }
+
+  const segments = cleanPath.split("/").slice(1);
+  if (segments.length === 0) {
+    throw new BarkPushValidationError({
+      message: "Bark 推送地址必须包含有效的设备 Key 路径段。",
+    });
+  }
+
+  for (const segment of segments) {
+    if (segment.length === 0 || segment === "." || segment === "..") {
+      throw new BarkPushValidationError({
+        message: "Bark 推送地址包含无效路径段，请检查设备 Key。",
+      });
+    }
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new BarkPushValidationError({
+        message: "Bark 推送地址中的设备 Key 编码无效。",
+      });
+    }
+    if (decoded.trim().length === 0) {
+      throw new BarkPushValidationError({
+        message: "Bark 推送地址必须包含非空的设备 Key。",
+      });
+    }
+  }
+
+  return `${parsed.origin}${cleanPath}`;
+}
+
+function tryValidateBarkServerUrl(
+  input: string,
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string } {
+  try {
+    return { ok: true, url: validateBarkServerUrl(input) };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Bark 推送地址无效。",
+    };
+  }
+}
+
+export function maskBarkServerUrl(serverUrl: string): string {
+  const trimmed = serverUrl.trim();
+  if (trimmed.length === 0) {
+    return "";
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname.replace(/\/+$/u, "");
+    const segments = cleanPath.split("/");
+    if (segments.length <= 1) {
+      return parsed.origin;
+    }
+    const lastIndex = segments.length - 1;
+    const key = segments[lastIndex] ?? "";
+    const maskedKey = key.length <= 6 ? "***" : `${key.slice(0, 2)}***${key.slice(key.length - 2)}`;
+    segments[lastIndex] = maskedKey;
+    return `${parsed.origin}${segments.join("/")}`;
+  } catch {
+    return "";
+  }
+}
+
+export function mapMilestoneToBarkNotification(
+  event: MilestoneEvent,
+  input: {
+    readonly environmentId: string;
+    readonly threadTitle: string | null;
+  },
+): BarkNotification | null {
+  if (event.isSubagentChild || event.threadId === null) {
+    return null;
+  }
+
+  let title: string | null = null;
+  if (event.type === "thread.run_settled") {
+    if (event.outcome === "completed") {
+      title = "任务已完成";
+    } else if (event.outcome === "failed") {
+      title = "任务执行失败";
+    }
+  } else if (event.type === "thread.needs_input") {
+    if (event.kind === "approval") {
+      title = "需要你的审批";
+    } else if (event.kind === "user_input") {
+      title = "等待你的回复";
+    }
+  }
+
+  if (title === null) {
+    return null;
+  }
+
+  const rawBody = input.threadTitle?.trim() ?? "";
+  const body = rawBody.length > 0 ? truncateText(rawBody, 140) : "点击查看会话详情";
+  const url = `glimmer://thread/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(event.threadId)}`;
+  return { title, body, url };
+}
+
+function isWindowsRenamePermissionError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) {
+    return false;
+  }
+  const code = (error as { readonly code?: unknown }).code;
+  return code === "EPERM" || code === "EACCES";
+}
+
+async function writeJsonAtomically(
+  filePath: string,
+  payload: unknown,
+  mode?: number,
+): Promise<void> {
+  const directory = NodePath.dirname(filePath);
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  await NodeFSP.writeFile(tempPath, serialized, {
+    encoding: "utf8",
+    ...(mode === undefined ? {} : { mode }),
+  });
+  if (mode !== undefined) {
+    await NodeFSP.chmod(tempPath, mode).catch(() => undefined);
+  }
+  try {
+    await NodeFSP.rename(tempPath, filePath);
+  } catch (error) {
+    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
+    // Windows rejects rename-over-target when another handle briefly holds the file.
+    if (isWindowsRenamePermissionError(error)) {
+      await NodeFSP.writeFile(filePath, serialized, {
+        encoding: "utf8",
+        ...(mode === undefined ? {} : { mode }),
+      });
+      return;
+    }
+    throw error;
+  }
+}
+
+async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
+  try {
+    const raw = await NodeFSP.readFile(configPath, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { enabled: false, serverUrl: "", updatedAt: nowIsoString() };
+    }
+    const record = parsed as Record<string, unknown>;
+    const serverUrl = typeof record.serverUrl === "string" ? record.serverUrl.trim() : "";
+    const validated = serverUrl.length > 0 ? tryValidateBarkServerUrl(serverUrl) : null;
+    const normalizedUrl = validated?.ok ? validated.url : "";
+    return {
+      enabled: record.enabled === true && normalizedUrl.length > 0,
+      serverUrl: normalizedUrl,
+      updatedAt:
+        typeof record.updatedAt === "string" && record.updatedAt.length > 0
+          ? record.updatedAt
+          : nowIsoString(),
+    };
+  } catch {
+    return { enabled: false, serverUrl: "", updatedAt: nowIsoString() };
+  }
+}
+
+async function verifyBarkTargetDns(
+  validatedUrl: string,
+  options: {
+    readonly dnsLookup?: EgressDnsLookup | undefined;
+    readonly hasCustomFetch: boolean;
+  },
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  const parsed = new URL(validatedUrl);
+  const { host, kind } = classifyEndpointHost(parsed);
+  if (kind !== "dns") {
+    return { ok: true };
+  }
+
+  if (options.dnsLookup) {
+    const dnsResult = await checkEndpointDns(parsed.hostname, options.dnsLookup);
+    if (dnsResult === "allowed") {
+      return { ok: true };
+    }
+    const messages = {
+      empty: `无法解析 Bark 目标域名（${host}），出于安全已拦截推送请求。`,
+      blocked: `Bark 目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截推送请求。`,
+      failed: `无法校验 Bark 目标域名 DNS 结果（${host}），出于安全已拦截推送请求。`,
+    };
+    return { ok: false, error: messages[dnsResult] };
+  }
+
+  // Avoid real system DNS calls when tests inject a mocked fetch implementation without dnsLookup.
+  if (options.hasCustomFetch) {
+    return { ok: true };
+  }
+
+  try {
+    const addresses = await lookupEgressAddresses(parsed.hostname);
+    if (addresses.length === 0) {
+      return { ok: true };
+    }
+    const hasBlockedAddress = addresses.some(
+      ({ address }) => !isGloballyRoutable(address) && !isProxyFakeIpV4(address),
+    );
+    if (hasBlockedAddress) {
+      return {
+        ok: false,
+        error: `Bark 目标域名（${host}）解析到了内网、回环或云元数据 IP，出于安全已拦截推送请求。`,
+      };
+    }
+    return { ok: true };
+  } catch {
+    // Allow fetch to attempt resolution (e.g. when outbound traffic uses an HTTP proxy).
+    return { ok: true };
+  }
+}
+
+function toPublicConfig(config: BarkConfig): BarkPublicConfig {
+  const configured = config.serverUrl.length > 0 && tryValidateBarkServerUrl(config.serverUrl).ok;
+  return {
+    enabled: config.enabled,
+    configured,
+    serverUrl: config.serverUrl,
+    maskedUrl: configured ? maskBarkServerUrl(config.serverUrl) : "",
+    updatedAt: config.updatedAt,
+  };
+}
+
+function parseBarkErrorFromBody(status: number, rawText: string): string {
+  const trimmed = rawText.trim();
+  if (trimmed.length === 0) {
+    return `Bark 服务返回 HTTP ${status}。`;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (typeof parsed.message === "string" && parsed.message.trim().length > 0) {
+      return `Bark 服务返回错误（HTTP ${status}）：${parsed.message.trim().slice(0, 160)}`;
+    }
+  } catch {
+    // Fall back to plain response text below.
+  }
+  return `Bark 服务返回 HTTP ${status}：${trimmed.slice(0, 160)}`;
+}
+
+function isAbortTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === "TimeoutError" || error.name === "AbortError";
+}
+
+export class BarkPushService extends Context.Service<
+  BarkPushService,
+  {
+    readonly getConfig: Effect.Effect<BarkPublicConfig>;
+    readonly saveConfig: (input: {
+      readonly enabled: boolean;
+      readonly serverUrl: string;
+    }) => Effect.Effect<BarkPublicConfig, BarkPushValidationError>;
+    readonly send: (notification: BarkNotification) => Effect.Effect<BarkDeliveryResult>;
+    readonly sendTest: Effect.Effect<BarkDeliveryResult>;
+  }
+>()("t3/custom/barkPushService") {}
+
+export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")(function* (
+  stateDir: string,
+  options: BarkPushRuntimeOptions = {},
+) {
+  const hasCustomFetch = options.fetchImpl !== undefined;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = Math.max(50, options.timeoutMs ?? DEFAULT_BARK_TIMEOUT_MS);
+  const configPath = NodePath.join(stateDir, BARK_CONFIG_FILE_NAME);
+
+  let currentConfig: BarkConfig = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
+  let writeQueue: Promise<void> = Promise.resolve();
+
+  const persistConfig = (snapshot: BarkConfig): Promise<void> => {
+    writeQueue = writeQueue
+      .catch(() => undefined)
+      .then(() => writeJsonAtomically(configPath, snapshot, 0o600));
+    return writeQueue;
+  };
+
+  const getConfig: BarkPushService["Service"]["getConfig"] = Effect.sync(() =>
+    toPublicConfig(currentConfig),
+  );
+
+  const saveConfig: BarkPushService["Service"]["saveConfig"] = Effect.fn(
+    "BarkPushService.saveConfig",
+  )(function* (input) {
+    const trimmedUrl = input.serverUrl.trim();
+    if (input.enabled && trimmedUrl.length === 0) {
+      return yield* new BarkPushValidationError({
+        message: "启用 Bark 推送前请先填写 Bark 推送地址。",
+      });
+    }
+
+    let normalizedUrl = "";
+    if (trimmedUrl.length > 0) {
+      normalizedUrl = yield* Effect.try({
+        try: () => validateBarkServerUrl(trimmedUrl),
+        catch: (error) =>
+          isBarkPushValidationError(error)
+            ? error
+            : new BarkPushValidationError({
+                message: error instanceof Error ? error.message : "Bark 推送地址无效。",
+              }),
+      });
+    }
+
+    const nextConfig: BarkConfig = {
+      enabled: input.enabled,
+      serverUrl: normalizedUrl,
+      updatedAt: DateTime.formatIso(yield* DateTime.now),
+    };
+    currentConfig = nextConfig;
+
+    yield* Effect.promise(() => persistConfig(nextConfig)).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to persist Bark push config.", { cause }),
+      ),
+    );
+    return toPublicConfig(nextConfig);
+  });
+
+  const deliverNotification = Effect.fn("BarkPushService.deliver")(function* (
+    notification: BarkNotification,
+  ): Effect.fn.Return<BarkDeliveryResult> {
+    const config = currentConfig;
+    if (!config.enabled) {
+      return { ok: false, statusCode: null, error: "Bark 推送尚未启用。" };
+    }
+    if (config.serverUrl.length === 0) {
+      return { ok: false, statusCode: null, error: "尚未配置 Bark 推送地址。" };
+    }
+
+    const validated = tryValidateBarkServerUrl(config.serverUrl);
+    if (!validated.ok) {
+      return { ok: false, statusCode: null, error: validated.error };
+    }
+    const validatedUrl = validated.url;
+
+    const dnsCheck = yield* Effect.promise(() =>
+      verifyBarkTargetDns(validatedUrl, {
+        dnsLookup: options.dnsLookup,
+        hasCustomFetch,
+      }),
+    );
+    if (!dnsCheck.ok) {
+      yield* Effect.logWarning("Blocked Bark push delivery by egress DNS check.", {
+        target: maskBarkServerUrl(validatedUrl),
+        error: dnsCheck.error,
+      });
+      return { ok: false, statusCode: null, error: dnsCheck.error };
+    }
+
+    const serializedBody = encodeBarkWirePayloadJson({
+      title: notification.title,
+      body: notification.body,
+      group: BARK_GROUP_NAME,
+      url: notification.url,
+      isArchive: 1,
+    });
+
+    const outcome = yield* Effect.promise(async (): Promise<BarkDeliveryResult> => {
+      const attemptDelivery = async (): Promise<BarkDeliveryResult> => {
+        try {
+          const response = await fetchImpl(validatedUrl, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              accept: "application/json",
+            },
+            body: serializedBody,
+            redirect: "error",
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          if (response.status >= 300 && response.status < 400) {
+            return {
+              ok: false,
+              statusCode: response.status,
+              error: "出于安全考虑，Bark 推送不支持重定向跳转。",
+            };
+          }
+          const responseText = await response.text().catch(() => "");
+          if (response.ok) {
+            if (responseText.trim().length > 0) {
+              try {
+                const parsed = JSON.parse(responseText) as Record<string, unknown>;
+                if (typeof parsed.code === "number" && parsed.code !== 200) {
+                  const detail =
+                    typeof parsed.message === "string" && parsed.message.trim().length > 0
+                      ? parsed.message.trim().slice(0, 160)
+                      : `状态码 ${parsed.code}`;
+                  return {
+                    ok: false,
+                    statusCode: response.status,
+                    error: `Bark 服务拒绝推送：${detail}`,
+                  };
+                }
+              } catch {
+                // Plain-text 2xx responses are treated as success.
+              }
+            }
+            return { ok: true, statusCode: response.status };
+          }
+          return {
+            ok: false,
+            statusCode: response.status,
+            error: parseBarkErrorFromBody(response.status, responseText),
+          };
+        } catch (error) {
+          return {
+            ok: false,
+            statusCode: null,
+            error: isAbortTimeoutError(error)
+              ? "Bark 推送请求超时，请检查网络连接或推送地址。"
+              : error instanceof Error && error.message.trim().length > 0
+                ? error.message
+                : "Bark 推送网络请求失败。",
+          };
+        }
+      };
+
+      const first = await attemptDelivery();
+      // Retry once on transient network errors or request timeout (statusCode === null).
+      if (!first.ok && first.statusCode === null) {
+        return attemptDelivery();
+      }
+      return first;
+    });
+
+    if (!outcome.ok) {
+      yield* Effect.logWarning("Bark push notification delivery failed.", {
+        target: maskBarkServerUrl(validatedUrl),
+        statusCode: outcome.statusCode,
+        error: outcome.error,
+      });
+    }
+    return outcome;
+  });
+
+  const sendTest: BarkPushService["Service"]["sendTest"] = Effect.gen(function* () {
+    if (currentConfig.serverUrl.length === 0) {
+      return {
+        ok: false,
+        statusCode: null,
+        error: "请先填写并保存 Bark 推送地址。",
+      };
+    }
+    if (!currentConfig.enabled) {
+      return {
+        ok: false,
+        statusCode: null,
+        error: "请先开启 Bark 推送并保存后再发送测试。",
+      };
+    }
+    return yield* deliverNotification({
+      title: "微光 Bark 推送测试",
+      body: "锁屏推送通道已打通，点击通知可直接打开微光。",
+      url: "glimmer://",
+    });
+  }).pipe(Effect.withSpan("BarkPushService.sendTest"));
+
+  return BarkPushService.of({
+    getConfig,
+    saveConfig,
+    send: deliverNotification,
+    sendTest,
+  });
+});
+
+const makeBarkPushService = Effect.fn("BarkPushService.make")(function* (
+  options: BarkPushRuntimeOptions = {},
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  return yield* makeBarkPushServiceForDir(config.stateDir, options);
+});
+
+export const layer = Layer.effect(BarkPushService, makeBarkPushService());
+
+export const layerWithOptions = (options: BarkPushServiceOptions) =>
+  Layer.effect(BarkPushService, makeBarkPushServiceForDir(options.stateDir, options));
+
+const startBarkMilestoneDispatcher = Effect.fn("BarkPushService.startMilestoneDispatcher")(
+  function* () {
+    const barkPush = yield* BarkPushService;
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+    const environmentId = yield* serverEnvironment.getEnvironmentId;
+
+    const handleMilestone = Effect.fn("BarkPushService.handleMilestone")(function* (
+      event: MilestoneEvent,
+    ) {
+      const candidate = mapMilestoneToBarkNotification(event, {
+        environmentId,
+        threadTitle: null,
+      });
+      if (candidate === null || event.threadId === null) {
+        return;
+      }
+
+      const config = yield* barkPush.getConfig;
+      if (!config.enabled || !config.configured) {
+        return;
+      }
+
+      const thread = yield* projections
+        .getThread(event.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      const payload = mapMilestoneToBarkNotification(event, {
+        environmentId,
+        threadTitle: thread?.title ?? null,
+      });
+      if (payload === null) {
+        return;
+      }
+
+      yield* barkPush.send(payload);
+    });
+
+    const events = yield* hub.subscribe();
+
+    yield* forkParked(
+      Stream.runForEach(events, (event) =>
+        handleMilestone(event).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to dispatch Bark push notification for milestone.", {
+              milestoneId: event.id,
+              milestoneType: event.type,
+              cause,
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Bark push milestone dispatcher stream stopped unexpectedly.", {
+            cause,
+          }),
+        ),
+      ),
+    );
+  },
+);
+
+export const layerMilestoneDispatcher = Layer.effectDiscard(startBarkMilestoneDispatcher());

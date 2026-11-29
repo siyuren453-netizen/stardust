@@ -113,6 +113,8 @@ import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
+import * as BarkPushRoute from "./custom/barkPushRoute.ts";
+import * as BarkPushService from "./custom/barkPushService.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
 import * as SubagentStatusRoute from "./custom/subagentStatusRoute.ts";
@@ -874,6 +876,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(WebPushService.layer),
+  Layer.provideMerge(BarkPushService.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
   ),
@@ -944,6 +947,7 @@ const layerMakeRoutes = Layer.mergeAll(
     SwarmNativeRoute.layerSwarmNativeRoute,
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
     WebPushRoute.layerWebPushRoute,
+    BarkPushRoute.layerBarkPushRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
@@ -963,6 +967,7 @@ const layerMakeRoutes = Layer.mergeAll(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
   WebPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  BarkPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
