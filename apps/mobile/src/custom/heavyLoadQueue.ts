@@ -2,6 +2,8 @@
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const MOBILE_HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
+export const DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT = 3;
+export const MOBILE_HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export type MobileHeavyLoadReason = "high_effort" | "flagship_model" | "extended_thinking";
 
@@ -34,6 +36,7 @@ export interface MobileHeavyLoadWaitingItem {
 
 export interface MobileHeavyLoadQueueSnapshot {
   readonly version: number;
+  readonly enabled: boolean;
   readonly maxConcurrent: number;
   readonly active: ReadonlyArray<MobileHeavyLoadActiveItem>;
   readonly queued: ReadonlyArray<MobileHeavyLoadWaitingItem>;
@@ -42,13 +45,18 @@ export interface MobileHeavyLoadQueueSnapshot {
 
 export const EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT: MobileHeavyLoadQueueSnapshot = Object.freeze({
   version: 0,
-  maxConcurrent: 2,
+  enabled: true,
+  maxConcurrent: DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
   active: Object.freeze([]),
   queued: Object.freeze([]),
   updatedAt: "",
 });
 
 export type FetchMobileHeavyLoadQueueResult =
+  | { readonly ok: true; readonly snapshot: MobileHeavyLoadQueueSnapshot }
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
+
+export type UpdateMobileHeavyLoadQueueConfigResult =
   | { readonly ok: true; readonly snapshot: MobileHeavyLoadQueueSnapshot }
   | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
 
@@ -151,7 +159,14 @@ export function parseMobileHeavyLoadQueueSnapshot(
     : [];
   return {
     version: Math.max(0, Math.trunc(readNumber(raw.version, 0))),
-    maxConcurrent: Math.max(1, Math.trunc(readNumber(raw.maxConcurrent, 2))),
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+    maxConcurrent: Math.max(
+      1,
+      Math.min(
+        8,
+        Math.trunc(readNumber(raw.maxConcurrent, DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT)),
+      ),
+    ),
     active,
     queued,
     updatedAt: readString(raw.updatedAt),
@@ -195,6 +210,18 @@ export function formatMobileQueueElapsed(enqueuedAtMs: number, nowMs: number): s
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
+function readMobileServerError(payload: unknown, status: number): string {
+  if (isRecord(payload)) {
+    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
+      return payload.error.trim();
+    }
+    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
+      return payload.message.trim();
+    }
+  }
+  return `请求失败 (${status})`;
+}
+
 export async function fetchMobileHeavyLoadQueueStatus(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -218,7 +245,56 @@ export async function fetchMobileHeavyLoadQueueStatus(input: {
     const payload: unknown = await response.json().catch(() => null);
     const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
     if (!response.ok || !snapshot) {
-      return { ok: false, status: response.status, error: `请求失败 (${response.status})` };
+      return {
+        ok: false,
+        status: response.status,
+        error: readMobileServerError(payload, response.status),
+      };
+    }
+    return { ok: true, snapshot };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "网络请求失败",
+    };
+  }
+}
+
+export async function updateMobileHeavyLoadQueueConfig(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly maxConcurrent?: number | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<UpdateMobileHeavyLoadQueueConfigResult> {
+  if (!input.connection) {
+    return { ok: false, error: "当前未连接服务端" };
+  }
+  const pathname = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/config`;
+  if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "服务端地址无效" };
+  }
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "PUT",
+      includeJsonContentType: true,
+      body: JSON.stringify({
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
+      }),
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
+    if (!response.ok || !snapshot) {
+      return {
+        ok: false,
+        status: response.status,
+        error: readMobileServerError(payload, response.status),
+      };
     }
     return { ok: true, snapshot };
   } catch (error) {

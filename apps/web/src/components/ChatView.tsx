@@ -7,6 +7,7 @@ import {
   isModelFallbackBannerActive,
 } from "../custom/ModelFallbackBanner";
 import { ThreadSwarmBoardDrawer } from "../custom/ThreadSwarmBoardDrawer";
+import { useSplitPaneToolbarTarget } from "../custom/splitPaneControlsPortal";
 import { StardustParticles } from "./chat/StardustParticles";
 import { uiText } from "~/i18n";
 import { SendFeedback } from "./chat/SendFeedback";
@@ -176,6 +177,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { BackgroundThreadContext, SplitManagedHeaderContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -441,6 +443,7 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
+import { PersistentThreadTerminalDrawer } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
@@ -481,6 +484,7 @@ const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
+const NARROW_PANE_RIGHT_PANEL_MIN_WIDTH = 680;
 
 type ChatViewProps =
   | {
@@ -816,6 +820,20 @@ export default function ChatView(props: ChatViewProps) {
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
+  const rawPaneToolbarTarget = useSplitPaneToolbarTarget();
+  const paneToolbarTarget = parentPanel === undefined ? rawPaneToolbarTarget : null;
+  const [isNarrowPaneForRightPanel, setIsNarrowPaneForRightPanel] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the pane container width so inline right panels do not crush narrow split panes
+  useLayoutEffect(() => {
+    if (!workspaceLayoutElement || paneToolbarTarget === null) return;
+    const update = () => {
+      const width = workspaceLayoutElement.clientWidth;
+      const narrow = width > 0 && width < NARROW_PANE_RIGHT_PANEL_MIN_WIDTH;
+      setIsNarrowPaneForRightPanel((current) => (current === narrow ? current : narrow));
+    };
+    update();
+    return observeResize(workspaceLayoutElement, update);
+  }, [paneToolbarTarget, workspaceLayoutElement]);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
@@ -1211,7 +1229,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const shouldUsePlanSidebarSheet =
+    prefersPlanSidebarSheet && paneToolbarTarget === null && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
   );
@@ -1245,6 +1264,13 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     panelAnimationDurationMs,
   );
+  const splitTerminalDrawerPresence = usePanelPresence(
+    splitPane && activeThreadRef !== null && Boolean(terminalUiState.terminalOpen),
+    true,
+    panelAnimationsActive,
+    activeThreadKey,
+    panelAnimationDurationMs,
+  );
   const rightPanelPresent = rightPanelPresence.present;
   const rightPanelControlsInPanel =
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
@@ -1259,6 +1285,12 @@ export default function ChatView(props: ChatViewProps) {
   // A side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
     parentPanel === undefined && canMaximizeRightPanel && rightPanelState.maximized === true;
+  const rightPanelFillsPane =
+    paneToolbarTarget !== null &&
+    !shouldUsePlanSidebarSheet &&
+    isNarrowPaneForRightPanel &&
+    rightPanelOpen;
+  const effectiveRightPanelMaximized = rightPanelMaximized || rightPanelFillsPane;
   const inlineRightPanelOwnsTitleBar = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const [threadPanelPopoverHandle] = useState(PopoverCreateHandle);
   const [chatCanvasStore] = useState(createChatCanvasStore);
@@ -2628,14 +2660,22 @@ export default function ChatView(props: ChatViewProps) {
     closeRightPanelSurface,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Route-owned inspector responds to explicit toolbar and artifact strip actions.
-  useEffect(() => onToggleThreadPanelRequest(toggleThreadPanelStable), [toggleThreadPanelStable]);
+  useEffect(
+    () =>
+      embedded || backgroundThread
+        ? undefined
+        : onToggleThreadPanelRequest(toggleThreadPanelStable),
+    [backgroundThread, embedded, toggleThreadPanelStable],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Explicit artifact links reveal the inspector without closing an already visible one.
   useEffect(
     () =>
-      onOpenThreadPanelRequest(() => {
-        if (!threadPanelOpen) toggleThreadPanelStable();
-      }),
-    [threadPanelOpen, toggleThreadPanelStable],
+      embedded || backgroundThread
+        ? undefined
+        : onOpenThreadPanelRequest(() => {
+            if (!threadPanelOpen) toggleThreadPanelStable();
+          }),
+    [backgroundThread, embedded, threadPanelOpen, toggleThreadPanelStable],
   );
   const pullRequestSurfaceAvailable = supportsPullRequests && pullRequestPanelTarget !== null;
   const {
@@ -4008,7 +4048,7 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const panelToggleControlProps = {
-    terminalAvailable: !splitPane && activeProject !== null,
+    terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
@@ -4025,12 +4065,38 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!splitPane && (!inlineRightPanelOwnsTitleBar || splitManagedHeader)}
+      showThreadPanelControl={
+        !inlineRightPanelOwnsTitleBar || splitManagedHeader || paneToolbarTarget !== null
+      }
       showTerminalControl={!isMobile || terminalUiState.terminalOpen}
       showRightPanelControl={!isMobile || rightPanelOpen}
       showSplitWorkbenchControl={!splitPane && !isMobile}
     />
   );
+  const paneToolbarControls =
+    paneToolbarTarget !== null && !rightPanelControlsInPanel
+      ? createPortal(
+          <>
+            {swarmBoardControl}
+            {rightPanelOpen && !shouldUsePlanSidebarSheet && !rightPanelFillsPane ? (
+              <RightPanelMaximizeControl
+                compact
+                maximized={rightPanelMaximized}
+                onToggle={toggleRightPanelMaximizedStable}
+              />
+            ) : null}
+            <PanelLayoutControls
+              {...panelToggleControlProps}
+              compact
+              showThreadPanelControl
+              showTerminalControl={!isMobile || terminalUiState.terminalOpen}
+              showRightPanelControl={!isMobile || rightPanelOpen}
+              showSplitWorkbenchControl={!splitPane && !isMobile}
+            />
+          </>,
+          paneToolbarTarget,
+        )
+      : null;
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
     <WorkspaceTitlebarControls
@@ -4057,22 +4123,25 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
-      {embedded ? null : (
+      {paneToolbarControls}
+      {parentPanel !== undefined ? null : (
         <DeviceSetupDialogHost
           threadKey={activeThreadKey}
           threadRef={activeThreadRef}
           state={deviceState}
         />
       )}
-      {!embedded && (rightPanelControlsAtRoot || (splitManagedHeader && !rightPanelControlsInPanel))
+      {paneToolbarTarget === null &&
+      !embedded &&
+      (rightPanelControlsAtRoot || (splitManagedHeader && !rightPanelControlsInPanel))
         ? panelLayoutControls
         : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          effectiveRightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
-        data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
+        data-chat-column-maximized-away={effectiveRightPanelMaximized ? "true" : "false"}
         data-chat-column
         style={
           {
@@ -4082,11 +4151,12 @@ export default function ChatView(props: ChatViewProps) {
                 : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
-        inert={rightPanelMaximized}
+        inert={effectiveRightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {assistantConversation?.header}
-        {embedded || assistantConversation ? null : splitManagedHeader ? (
+        {parentPanel !== undefined || assistantConversation ? null : splitManagedHeader ||
+          splitPane ? (
           <div
             ref={(node) => {
               threadPanelPopoverAnchorRef.current = node;
@@ -4120,7 +4190,9 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-(--workspace-titlebar-controls-shield) [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
+            {paneToolbarTarget === null && !rightPanelControlsAtRoot && !rightPanelControlsInPanel
+              ? panelLayoutControls
+              : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
@@ -4239,7 +4311,7 @@ export default function ChatView(props: ChatViewProps) {
                       : undefined
                   }
                   onReplyToResponse={replyToResponseStable}
-                  {...(activeProject && !splitPane && !runsOutsideHostCheckout
+                  {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
@@ -4817,7 +4889,7 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
 
-            {embedded ? null : (
+            {parentPanel !== undefined ? null : (
               <>
                 <BranchRestoreConfirmHost
                   threadKey={activeThreadKey}
@@ -4867,6 +4939,7 @@ export default function ChatView(props: ChatViewProps) {
                   availableEditors={availableEditors}
                   showOpenInPicker={showOpenInPicker}
                   openInShortcutEnabled={
+                    !backgroundThread &&
                     !(
                       rightPanelOpen &&
                       renderedRightPanelSurface?.kind === "file" &&
@@ -4933,7 +5006,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {!embedded ? (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4946,7 +5019,22 @@ export default function ChatView(props: ChatViewProps) {
             keybindings={keybindings}
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
-        )}
+        ) : splitPane && activeThreadRef && splitTerminalDrawerPresence.present ? (
+          <PersistentThreadTerminalDrawer
+            key={activeThreadKey ?? routeThreadKey}
+            threadRef={activeThreadRef}
+            threadId={activeThreadRef.threadId}
+            active
+            composerHeight={composerReservedHeight}
+            launchContext={activeTerminalLaunchContext ?? null}
+            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+            keybindings={keybindings}
+            onAddTerminalContext={addTerminalContextToDraftStable}
+          />
+        ) : null}
       </div>
 
       {rightPanelPresent && activeThreadRef && parentPanel === undefined ? (
@@ -4959,7 +5047,7 @@ export default function ChatView(props: ChatViewProps) {
           open={rightPanelOpen}
           keybindings={keybindings}
           getShortcutContext={getShortcutContextStable}
-          maximized={rightPanelMaximized}
+          maximized={effectiveRightPanelMaximized}
           layoutControls={
             rightPanelOpen ? (
               <div className="mr-px flex items-center gap-1">

@@ -44,6 +44,7 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
+import { APP_ACTIVITY_RAIL_WIDTH, AppActivityRail } from "../custom/AppActivityRail";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -319,7 +320,13 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+function SidebarControl({
+  showSidebar,
+  hideDesktopTrigger = false,
+}: {
+  readonly showSidebar: boolean;
+  readonly hideDesktopTrigger?: boolean;
+}) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -404,6 +411,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
                 "pointer-events-auto",
+                hideDesktopTrigger && "md:hidden",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt("Toggle main sidebar")}
@@ -446,9 +454,14 @@ export function AppSidebarLayout({
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+  const showDesktopActivityRail = showSidebar && viewportWidth >= 768;
+  const activityRailOffset = showDesktopActivityRail ? APP_ACTIVITY_RAIL_WIDTH : 0;
   const [brandWidth, setBrandWidth] = useState(0);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
+    viewportWidth - activityRailOffset,
+    sidebarMinimumWidth,
+  );
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -464,10 +477,21 @@ export function AppSidebarLayout({
   const windowControlsInsetStyle = (
     isMacosDesktop ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET } : {}
   ) as CSSProperties;
+  const titlebarContentLeftStyle = (
+    showDesktopActivityRail
+      ? isMacosDesktop
+        ? {
+            "--workspace-titlebar-content-left":
+              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) - 2.75rem)",
+          }
+        : { "--workspace-titlebar-content-left": "0.75rem" }
+      : {}
+  ) as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
+    ...titlebarContentLeftStyle,
   } as CSSProperties;
 
   return (
@@ -483,10 +507,12 @@ export function AppSidebarLayout({
       >
         {showSidebar ? (
           <>
+            <AppActivityRail reserveMacosTrafficLights={isMacosDesktop && !isWindowFullscreen} />
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"
+              className="md:translate-x-11"
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
@@ -497,7 +523,8 @@ export function AppSidebarLayout({
                 minWidth: sidebarMinimumWidth,
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  wrapper.clientWidth - nextWidth - activityRailOffset >=
+                    THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}
@@ -514,7 +541,7 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
+        <SidebarControl showSidebar={showSidebar} hideDesktopTrigger={!isMacosDesktop} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

@@ -114,7 +114,7 @@ export function ActiveWorkOverview({
                 onClick={() => go(thread)}
                 aria-current={activeKey === key ? "page" : undefined}
                 data-active-work-row={attention ? "needs-you" : "running"}
-                className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-accent"
+                className="min-w-0 flex-1 rounded-md px-1.5 py-0.75 text-left outline-none hover:bg-accent active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-accent"
               >
                 <span
                   // The title keeps its width; its tail fades under the hover actions.
@@ -134,16 +134,16 @@ export function ActiveWorkOverview({
                       )}
                     />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-sm">
+                  <span className="min-w-0 flex-1 truncate text-stardust-body font-medium text-sidebar-foreground/90">
                     {thread.title || uiText("Untitled thread")}
                   </span>
-                  <span className="workbench-row-time ms-1.5 shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
+                  <span className="workbench-row-time ms-1.5 shrink-0 text-2xs tabular-nums text-muted-foreground/75">
                     {sidebarRelativeTime(thread.runtime?.activityStartedAt ?? thread.updatedAt)}
                   </span>
                 </span>
                 <span
                   data-sidebar-status-line
-                  className="block truncate ps-3.5 text-2xs text-sidebar-muted-foreground"
+                  className="block truncate ps-3.5 text-3xs text-sidebar-muted-foreground"
                 >
                   {detail}
                 </span>
@@ -273,7 +273,7 @@ export function ActiveWorkOverview({
     return (
       <section
         aria-label={text("Running tasks overview")}
-        className="pb-1"
+        className="pb-0.5"
         data-sidebar-cap-section=""
       >
         <button
@@ -281,7 +281,7 @@ export function ActiveWorkOverview({
           aria-expanded={sectionExpanded}
           data-active-work-summary=""
           onClick={() => setSectionExpanded((value) => !value)}
-          className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex h-6.5 w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border/60 bg-sidebar-control-surface/65 px-2 text-left text-2xs text-sidebar-muted-foreground outline-none transition-colors hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span
             aria-hidden="true"
@@ -294,16 +294,25 @@ export function ActiveWorkOverview({
                   : "bg-sidebar-muted-foreground/45",
             )}
           />
-          <span className="truncate font-medium text-sidebar-foreground/85">{text("Running")}</span>
-          <span className="shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
+          <span className="truncate font-medium text-sidebar-foreground/90">{text("Running")}</span>
+          <span
+            className={cn(
+              "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-3xs font-semibold leading-none tabular-nums",
+              hasAttention
+                ? "bg-warning/15 text-warning"
+                : groups.length > 0
+                  ? "bg-primary/14 text-primary"
+                  : "bg-sidebar-border/50 text-sidebar-muted-foreground",
+            )}
+          >
             {groups.length}
           </span>
           {childCount > 0 ? (
-            <span className="truncate text-2xs text-sidebar-muted-foreground">
+            <span className="truncate text-3xs text-sidebar-muted-foreground">
               {uiText("· Includes {count} subtasks", { count: childCount })}
             </span>
           ) : null}
-          <span className="ml-auto inline-flex shrink-0 items-center text-sidebar-muted-foreground">
+          <span className="ml-auto inline-flex shrink-0 items-center text-sidebar-muted-foreground/80">
             <DisclosureChevron open={sectionExpanded} />
           </span>
         </button>
@@ -313,7 +322,7 @@ export function ActiveWorkOverview({
           </p>
         ) : null}
         <WorkbenchDisclosure open={sectionExpanded && hasRows}>
-          <div className="pt-0.5">
+          <div className="pt-1">
             {hasRows ? renderGroups(false) : null}
             {overflowPopover}
           </div>
@@ -325,14 +334,14 @@ export function ActiveWorkOverview({
   return (
     <section
       aria-label={text("Running tasks overview")}
-      className="pb-1.5"
+      className="pb-1"
       data-sidebar-cap-section=""
     >
       <div
-        className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
+        className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-2xs tracking-wider text-sidebar-muted-foreground"
         data-sidebar-cap=""
       >
-        <span>{text("Running")}</span>
+        <span className="font-medium text-sidebar-foreground/85">{text("Running")}</span>
         {groups.length === 0 ? (
           <span className="tracking-normal">
             <span aria-hidden>· </span>

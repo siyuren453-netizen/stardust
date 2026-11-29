@@ -18,6 +18,7 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../componen
 import { Separator } from "../components/ui/separator";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { Switch } from "../components/ui/switch";
+import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { Toggle } from "../components/ui/toggle";
 import { useIsMobile } from "../hooks/useMediaQuery";
 import { cn } from "../lib/utils";
@@ -138,7 +139,10 @@ function ActiveLayoutIcon({ layout }: { readonly layout: SplitWorkbenchLayout })
   return <Columns2Icon className="size-4" />;
 }
 
-export function SplitWorkbenchToolbarButton() {
+const COMPACT_SPLIT_TOGGLE_CLASS =
+  "relative inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors [-webkit-app-region:no-drag] hover:bg-accent/70 hover:text-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary";
+
+export function SplitWorkbenchToolbarButton({ compact = false }: { compact?: boolean }) {
   const { t } = useSplitWorkbenchText();
   const state = useSplitWorkbench();
   const isMobile = useIsMobile();
@@ -163,7 +167,7 @@ export function SplitWorkbenchToolbarButton() {
       aria-expanded={open}
       data-split-workbench-menu=""
       variant="ghost-muted"
-      size="icon-xs"
+      size={compact ? "icon-tiny" : "icon-xs"}
     >
       <ChevronDownIcon aria-hidden className="size-3" />
     </Button>
@@ -176,27 +180,49 @@ export function SplitWorkbenchToolbarButton() {
         label={splitButtonLabel}
         side="bottom"
       >
-        <Toggle
-          className="relative shrink-0 [-webkit-app-region:no-drag]"
-          pressed={isSplit}
-          aria-label={splitButtonLabel}
-          data-split-workbench-toggle=""
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            if (!isSplit && !isMobile) {
-              splitPane(PRIMARY_PANE_ID, "horizontal");
-              return;
-            }
-            setOpen((current) => !current);
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setOpen(true);
-          }}
-        >
-          <ActiveLayoutIcon layout={state.layout} />
-        </Toggle>
+        {compact ? (
+          <TogglePrimitive
+            className={COMPACT_SPLIT_TOGGLE_CLASS}
+            pressed={isSplit}
+            aria-label={splitButtonLabel}
+            data-split-workbench-toggle=""
+            onClick={() => {
+              if (!isSplit && !isMobile) {
+                splitPane(PRIMARY_PANE_ID, "horizontal");
+                return;
+              }
+              setOpen((current) => !current);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setOpen(true);
+            }}
+          >
+            <ActiveLayoutIcon layout={state.layout} />
+          </TogglePrimitive>
+        ) : (
+          <Toggle
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
+            pressed={isSplit}
+            aria-label={splitButtonLabel}
+            data-split-workbench-toggle=""
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (!isSplit && !isMobile) {
+                splitPane(PRIMARY_PANE_ID, "horizontal");
+                return;
+              }
+              setOpen((current) => !current);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setOpen(true);
+            }}
+          >
+            <ActiveLayoutIcon layout={state.layout} />
+          </Toggle>
+        )}
       </SharedTooltipTrigger>
 
       <Popover open={open} onOpenChange={setOpen}>

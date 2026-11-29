@@ -113,3 +113,42 @@ describe("native fullscreen layout", () => {
     },
   );
 });
+
+describe("activity rail layout", () => {
+  it("keeps the 44px rail visible while toggling the sidebar on desktop and hides it on mobile", async () => {
+    window.localStorage.removeItem("chat_thread_sidebar_open");
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SidebarInset className="h-dvh">
+          <header>Workspace</header>
+        </SidebarInset>
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const rail = screen.container.querySelector<HTMLElement>('[data-slot="app-activity-rail"]')!;
+    const sidebarContainer = screen.container.querySelector<HTMLElement>(
+      '[data-slot="sidebar-container"]',
+    )!;
+    const toggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-slot="activity-rail-sidebar-toggle"]',
+    )!;
+
+    expect(rail.getBoundingClientRect().width).toBe(44);
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(44);
+
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(rail.getBoundingClientRect().width).toBe(44);
+    expect(sidebarContainer.getBoundingClientRect().right).toBe(44);
+
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(44);
+
+    await page.viewport(390, 800);
+    await vi.waitFor(() => expect(rail.getBoundingClientRect().width).toBe(0));
+  });
+});

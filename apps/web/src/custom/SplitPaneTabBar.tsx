@@ -42,6 +42,7 @@ export interface SplitPaneTabBarProps {
   readonly threadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly tabInsertIndex?: number | null;
+  readonly onToolbarSlotElement?: ((el: HTMLDivElement | null) => void) | undefined;
   readonly onActivateTab: (tabIndex: number) => void;
   readonly onNewThread: () => void;
   readonly onCloseTab: (tabIndex: number) => void;
@@ -85,6 +86,7 @@ export function SplitPaneTabBar({
   threadByKey,
   projectTitleByKey,
   tabInsertIndex = null,
+  onToolbarSlotElement,
   onActivateTab,
   onNewThread,
   onCloseTab,
@@ -167,11 +169,21 @@ export function SplitPaneTabBar({
           isTopEdge
             ? "h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)]"
             : "h-9 min-h-9",
-          isSplitActive && !isActive && "opacity-75 hover:opacity-100",
+          isSplitActive && (isActive ? "bg-muted/35" : "opacity-75 hover:opacity-100"),
           reserveSidebarControlLeft && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-          reserveTitlebarControlsRight && TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS,
+          reserveTitlebarControlsRight &&
+            (onToolbarSlotElement
+              ? "pr-(--workspace-controls-right) wco:pr-(--workspace-native-controls-inset)"
+              : TITLEBAR_LAYOUT_CONTROLS_INSET_CLASS),
         )}
       >
+        {isSplitActive && isActive ? (
+          <span
+            aria-hidden
+            data-slot="split-pane-focus-bar"
+            className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 bg-primary"
+          />
+        ) : null}
         <div
           data-slot="split-pane-tab-strip"
           data-pane-tab-strip={paneId}
@@ -278,8 +290,12 @@ export function SplitPaneTabBar({
                       <span
                         aria-hidden
                         className={cn(
-                          "pointer-events-none absolute inset-x-0 bottom-0 h-0.5",
-                          isActive ? "bg-primary" : "bg-border",
+                          "pointer-events-none absolute inset-x-0 bottom-0",
+                          isSplitActive
+                            ? isActive
+                              ? "h-px bg-primary/70"
+                              : "h-px bg-border"
+                            : "h-0.5 bg-primary",
                         )}
                       />
                     ) : null}
@@ -322,76 +338,99 @@ export function SplitPaneTabBar({
           />
         </div>
 
-        {isSplitActive ? (
+        {onToolbarSlotElement || isSplitActive ? (
           <div
             data-no-pane-drag=""
-            className="flex shrink-0 items-center gap-0.5 px-1.5 [-webkit-app-region:no-drag]"
+            className={cn(
+              "flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]",
+              reserveTitlebarControlsRight && onToolbarSlotElement ? "pl-1" : "px-1.5",
+            )}
           >
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={canSplit ? t("Split right") : splitDisabledLabel}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={!canSplit}
-                aria-label={t("Split right")}
-                data-pane-split-right={paneId}
-                onClick={() => onSplitPane("horizontal")}
-              >
-                <SplitSquareHorizontalIcon aria-hidden />
-              </Button>
-            </SharedTooltipTrigger>
+            {onToolbarSlotElement ? (
+              <div
+                ref={onToolbarSlotElement}
+                data-pane-toolbar-slot={paneId}
+                className="peer flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag] empty:hidden"
+              />
+            ) : null}
 
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={canSplit ? t("Split down") : splitDisabledLabel}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={!canSplit}
-                aria-label={t("Split down")}
-                data-pane-split-down={paneId}
-                onClick={() => onSplitPane("vertical")}
-              >
-                <SplitSquareVerticalIcon aria-hidden />
-              </Button>
-            </SharedTooltipTrigger>
+            {isSplitActive ? (
+              <>
+                {onToolbarSlotElement ? (
+                  <span
+                    aria-hidden
+                    data-slot="split-pane-toolbar-divider"
+                    className="mx-1 h-3.5 w-px shrink-0 bg-border/60 peer-empty:hidden"
+                  />
+                ) : null}
 
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
-                data-pane-maximize={paneId}
-                onClick={onToggleMaximize}
-              >
-                {isMaximized ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
-              </Button>
-            </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  render={<span className="flex shrink-0" />}
+                  label={canSplit ? t("Split right") : splitDisabledLabel}
+                  side="bottom"
+                >
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={!canSplit}
+                    aria-label={t("Split right")}
+                    data-pane-split-right={paneId}
+                    onClick={() => onSplitPane("horizontal")}
+                  >
+                    <SplitSquareHorizontalIcon aria-hidden />
+                  </Button>
+                </SharedTooltipTrigger>
 
-            <SharedTooltipTrigger
-              render={<span className="flex shrink-0" />}
-              label={t("Close pane")}
-              side="bottom"
-            >
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={t("Close pane")}
-                data-pane-close={paneId}
-                onClick={onClosePane}
-              >
-                <XIcon aria-hidden />
-              </Button>
-            </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  render={<span className="flex shrink-0" />}
+                  label={canSplit ? t("Split down") : splitDisabledLabel}
+                  side="bottom"
+                >
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={!canSplit}
+                    aria-label={t("Split down")}
+                    data-pane-split-down={paneId}
+                    onClick={() => onSplitPane("vertical")}
+                  >
+                    <SplitSquareVerticalIcon aria-hidden />
+                  </Button>
+                </SharedTooltipTrigger>
+
+                <SharedTooltipTrigger
+                  render={<span className="flex shrink-0" />}
+                  label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
+                  side="bottom"
+                >
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={isMaximized ? t("Restore split layout") : t("Maximize pane")}
+                    data-pane-maximize={paneId}
+                    onClick={onToggleMaximize}
+                  >
+                    {isMaximized ? <Minimize2Icon aria-hidden /> : <Maximize2Icon aria-hidden />}
+                  </Button>
+                </SharedTooltipTrigger>
+
+                <SharedTooltipTrigger
+                  render={<span className="flex shrink-0" />}
+                  label={t("Close pane")}
+                  side="bottom"
+                >
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={t("Close pane")}
+                    data-pane-close={paneId}
+                    onClick={onClosePane}
+                  >
+                    <XIcon aria-hidden />
+                  </Button>
+                </SharedTooltipTrigger>
+              </>
+            ) : null}
           </div>
         ) : null}
       </header>

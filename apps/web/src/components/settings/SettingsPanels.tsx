@@ -101,6 +101,7 @@ import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
+import { HeavyLoadQueueSettingsSection } from "../../custom/HeavyLoadQueueSettingsCard";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -886,6 +887,8 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <HeavyLoadQueueSettingsSection />
     </SettingsPageContainer>
   );
 }

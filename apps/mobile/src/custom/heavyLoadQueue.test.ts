@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT,
+  EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   cancelMobileHeavyLoadQueueEntry,
   fetchMobileHeavyLoadQueueStatus,
   findMobileQueuedEntryForThread,
@@ -8,9 +10,27 @@ import {
   parseMobileHeavyLoadQueueSnapshot,
   prioritizeMobileHeavyLoadQueueEntry,
   shouldPollMobileHeavyLoadQueue,
+  updateMobileHeavyLoadQueueConfig,
 } from "./heavyLoadQueue";
 
 describe("mobile heavy-load queue client", () => {
+  it("defaults to maxConcurrent=3 and enabled=true", () => {
+    expect(DEFAULT_MOBILE_HEAVY_LOAD_MAX_CONCURRENT).toBe(3);
+    expect(EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT.enabled).toBe(true);
+    expect(EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT.maxConcurrent).toBe(3);
+
+    expect(
+      parseMobileHeavyLoadQueueSnapshot({
+        version: 1,
+        active: [],
+        queued: [],
+      }),
+    ).toMatchObject({
+      enabled: true,
+      maxConcurrent: 3,
+    });
+  });
+
   it("only polls when screen is focused, app is active, and thread is starting/pending or queue is non-empty", () => {
     expect(
       shouldPollMobileHeavyLoadQueue({
@@ -80,7 +100,8 @@ describe("mobile heavy-load queue client", () => {
           JSON.stringify({
             ok: true,
             version: 2,
-            maxConcurrent: 2,
+            enabled: true,
+            maxConcurrent: 3,
             active: [
               {
                 queueId: "hlq_1",
@@ -107,10 +128,35 @@ describe("mobile heavy-load queue client", () => {
                 position: 1,
                 enqueuedAt: "2026-11-29T12:00:05.000Z",
                 enqueuedAtMs: 1_764_417_605_000,
-                activeCountAhead: 2,
+                activeCountAhead: 3,
               },
             ],
             updatedAt: "2026-11-29T12:00:05.000Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (target.endsWith("/config")) {
+        expect(init?.method).toBe("PUT");
+        const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+          enabled?: boolean;
+          maxConcurrent?: number;
+        };
+        if (parsedBody.maxConcurrent === 0) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "并发上限必须为 1～8 之间的整数。" }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: 5,
+            enabled: parsedBody.enabled ?? true,
+            maxConcurrent: parsedBody.maxConcurrent ?? 3,
+            active: [],
+            queued: [],
+            updatedAt: "2026-11-29T12:00:10.000Z",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -121,7 +167,8 @@ describe("mobile heavy-load queue client", () => {
             ok: true,
             found: true,
             version: 3,
-            maxConcurrent: 2,
+            enabled: true,
+            maxConcurrent: 3,
             active: [],
             queued: [],
             updatedAt: "2026-11-29T12:00:08.000Z",
@@ -135,7 +182,8 @@ describe("mobile heavy-load queue client", () => {
           cancelled: true,
           cancelledCount: 1,
           version: 4,
-          maxConcurrent: 2,
+          enabled: true,
+          maxConcurrent: 3,
           active: [],
           queued: [],
           updatedAt: "2026-11-29T12:00:09.000Z",
@@ -153,8 +201,33 @@ describe("mobile heavy-load queue client", () => {
     const status = await fetchMobileHeavyLoadQueueStatus({ connection, fetchImpl: fetchMock });
     expect(status.ok).toBe(true);
     if (status.ok) {
+      expect(status.snapshot.enabled).toBe(true);
+      expect(status.snapshot.maxConcurrent).toBe(3);
       expect(findMobileQueuedEntryForThread(status.snapshot, "t-b")?.position).toBe(1);
     }
+
+    const updated = await updateMobileHeavyLoadQueueConfig({
+      connection,
+      enabled: false,
+      maxConcurrent: 7,
+      fetchImpl: fetchMock,
+    });
+    expect(updated.ok).toBe(true);
+    if (updated.ok) {
+      expect(updated.snapshot.enabled).toBe(false);
+      expect(updated.snapshot.maxConcurrent).toBe(7);
+    }
+
+    const invalid = await updateMobileHeavyLoadQueueConfig({
+      connection,
+      maxConcurrent: 0,
+      fetchImpl: fetchMock,
+    });
+    expect(invalid).toMatchObject({
+      ok: false,
+      status: 400,
+      error: "并发上限必须为 1～8 之间的整数。",
+    });
 
     const prioritized = await prioritizeMobileHeavyLoadQueueEntry({
       connection,

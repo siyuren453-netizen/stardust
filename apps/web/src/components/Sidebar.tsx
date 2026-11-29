@@ -406,6 +406,17 @@ function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
 
+function isAssistantHubOnlyThread(thread: {
+  readonly assistantProfile?: unknown;
+  readonly assistantConversationOf?: unknown;
+  readonly delegatedFrom?: unknown;
+}): boolean {
+  return (
+    (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
+    thread.delegatedFrom == null
+  );
+}
+
 const NO_DRAGGED_ORDER: readonly string[] = [];
 const NO_DRAGGED_ORDERS: {
   readonly settledOrder: readonly string[];
@@ -1156,7 +1167,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const { activeOnlyFilter } = usePersonalPreferences();
-  const threads = useQuietThreadShells();
+  const rawThreads = useQuietThreadShells();
+  const threads = rawThreads.filter((thread) => !isAssistantHubOnlyThread(thread));
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0

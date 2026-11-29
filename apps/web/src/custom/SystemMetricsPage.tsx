@@ -24,6 +24,7 @@ import { Spinner } from "../components/ui/spinner";
 import { isElectron } from "../env";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
+import { HeavyLoadQueueMetricsCard } from "./HeavyLoadQueueSettingsCard";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
 import {
   buildSparklinePaths,
@@ -833,6 +834,8 @@ export function SystemMetricsPage() {
                     </p>
                   </div>
                 </section>
+
+                <HeavyLoadQueueMetricsCard />
 
                 {/* 60-Second Rolling History Charts */}
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">

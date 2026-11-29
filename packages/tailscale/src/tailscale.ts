@@ -33,7 +33,7 @@ const tailscaleCommandForPlatform = (platform: NodeJS.Platform): "tailscale" | "
 
 const TailscaleCommandContext = {
   executable: Schema.Literals(["tailscale", "tailscale.exe"]),
-  subcommand: Schema.Literals(["status", "serve", "debug"]),
+  subcommand: Schema.Literals(["status", "serve", "funnel", "debug"]),
   argumentCount: Schema.Number,
 };
 
@@ -396,6 +396,7 @@ export function buildTailscaleHttpsBaseUrl(input: {
 }
 
 const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function* (
+  subcommand: "serve" | "funnel",
   args: readonly string[],
   timeoutInput: Duration.Input,
 ): Effect.fn.Return<void, TailscaleCommandError, ChildProcessSpawner.ChildProcessSpawner> {
@@ -404,7 +405,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
   const executable = tailscaleCommandForPlatform(hostPlatform);
   const commandContext = {
     executable,
-    subcommand: "serve" as const,
+    subcommand,
     argumentCount: args.length,
   };
   const timeout = Duration.fromInputUnsafe(timeoutInput);
@@ -480,8 +481,28 @@ export const ensureTailscaleServe = Effect.fn("tailscale.ensureTailscaleServe")(
   }
   const servePort = input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT;
   const localHost = input.localHost ?? "127.0.0.1";
-  const args = ["serve", "--bg", `--https=${servePort}`, `http://${localHost}:${input.localPort}`];
-  return yield* runTailscaleCommand(args, TAILSCALE_SERVE_TIMEOUT);
+  const target = { host: normalizeHostname(localHost), port: input.localPort };
+  const magicDnsName = Option.isSome(status) ? status.value.magicDnsName : null;
+
+  // `tailscale serve --bg` clears AllowFunnel on the port, downgrading public Funnel to tailnet-only.
+  const currentServeStatus = yield* Effect.option(readTailscaleServeStatus);
+  const currentServeConfig = Option.isSome(currentServeStatus) ? currentServeStatus.value : null;
+  const funnelEnabled = isFunnelEnabledForPort(currentServeConfig, servePort, magicDnsName);
+  if (
+    funnelEnabled &&
+    hasMatchingHttpsRootRoute(currentServeConfig, servePort, target, magicDnsName)
+  ) {
+    return;
+  }
+
+  const subcommand = funnelEnabled ? "funnel" : "serve";
+  const args = [
+    subcommand,
+    "--bg",
+    `--https=${servePort}`,
+    `http://${localHost}:${input.localPort}`,
+  ];
+  return yield* runTailscaleCommand(subcommand, args, TAILSCALE_SERVE_TIMEOUT);
 });
 
 /** A Serve route: a web handler at `mount` on `servePort`, or a TCP forward without one. */
@@ -523,6 +544,7 @@ export const disableTailscaleServe = Effect.fn("tailscale.disableTailscaleServe"
   } = {},
 ): Effect.fn.Return<void, TailscaleCommandError, ChildProcessSpawner.ChildProcessSpawner> {
   return yield* runTailscaleCommand(
+    "serve",
     tailscaleServeOffArgs({
       servePort: input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT,
       mount: input.mount ?? "/",
@@ -533,11 +555,17 @@ export const disableTailscaleServe = Effect.fn("tailscale.disableTailscaleServe"
 
 /** Removes a TCP forward on `servePort`; one port holds one forward, so nothing else goes. */
 export const disableTailscaleServeTcp = (servePort: number) =>
-  runTailscaleCommand(tailscaleServeOffArgs({ servePort })!, TAILSCALE_SERVE_TIMEOUT);
+  runTailscaleCommand("serve", tailscaleServeOffArgs({ servePort })!, TAILSCALE_SERVE_TIMEOUT);
 
 const TailscaleServeConfigJson = Schema.Struct({
   TCP: Schema.optional(
-    Schema.Record(Schema.String, Schema.Struct({ TCPForward: Schema.optional(Schema.String) })),
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        HTTPS: Schema.optional(Schema.Boolean),
+        TCPForward: Schema.optional(Schema.String),
+      }),
+    ),
   ),
   Web: Schema.optional(
     Schema.Record(
@@ -549,6 +577,7 @@ const TailscaleServeConfigJson = Schema.Struct({
       }),
     ),
   ),
+  AllowFunnel: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Boolean))),
 });
 const TailscaleServeStatusJson = Schema.Struct({
   ...TailscaleServeConfigJson.fields,
@@ -619,6 +648,83 @@ const reachesTarget = (url: string, target: { readonly host: string; readonly po
   const reach = reaches(dialed.host, target.host);
   return reach === undefined ? undefined : { reach, hostname: dialed.host };
 };
+
+const parseServeHostPort = (
+  hostPort: string,
+): { readonly host: string; readonly port: number } | undefined => {
+  const separator = hostPort.lastIndexOf(":");
+  const rawHost = separator < 0 ? "*" : hostPort.slice(0, separator).trim();
+  const rawPort = (separator < 0 ? hostPort : hostPort.slice(separator + 1)).trim();
+  if (!/^\d+$/u.test(rawPort)) return undefined;
+  const port = Number(rawPort);
+  if (!Number.isInteger(port)) return undefined;
+  return { host: normalizeHostname(rawHost), port };
+};
+
+const isFunnelEnabledForPort = (
+  config: typeof TailscaleServeConfigJson.Type | null,
+  servePort: number,
+  magicDnsName: string | null,
+): boolean => {
+  const entries = Object.entries(config?.AllowFunnel ?? {}).flatMap(([hostPort, enabled]) => {
+    const parsed = parseServeHostPort(hostPort);
+    return parsed !== undefined && parsed.port === servePort
+      ? [{ host: parsed.host, enabled }]
+      : [];
+  });
+  if (entries.length === 0) return false;
+  if (entries.some((entry) => entry.host === "*" && entry.enabled)) return true;
+  if (magicDnsName !== null) {
+    const expectedHost = normalizeHostname(magicDnsName);
+    const matchingHost = entries.filter((entry) => entry.host === expectedHost);
+    if (matchingHost.length > 0) {
+      return matchingHost.some((entry) => entry.enabled);
+    }
+  }
+  return entries.some((entry) => entry.enabled);
+};
+
+const proxyMatchesHttpTarget = (
+  proxy: string,
+  target: { readonly host: string; readonly port: number },
+): boolean => {
+  const expanded = expandProxy(proxy.trim());
+  const match = /^http:\/\/(\[[^\]]*\]|[^/?#:@]*)(?::(\d*))?(\/?)$/iu.exec(expanded);
+  if (match === null) return false;
+  const [, host = "", rawPort] = match;
+  if (host.length === 0) return false;
+  const port = rawPort ? Number(rawPort) : 80;
+  if (port !== target.port) return false;
+  const reach = reaches(host, target.host);
+  if (reach === "exact") return true;
+  return normalizeHostname(host) === target.host;
+};
+
+const hasMatchingHttpsRootRoute = (
+  config: typeof TailscaleServeConfigJson.Type | null,
+  servePort: number,
+  target: { readonly host: string; readonly port: number },
+  magicDnsName: string | null,
+): boolean => {
+  const tcp = config?.TCP?.[String(servePort)];
+  if (tcp?.TCPForward !== undefined || tcp?.HTTPS === false) return false;
+  const expectedHost = magicDnsName === null ? null : normalizeHostname(magicDnsName);
+  return Object.entries(config?.Web ?? {}).some(([hostPort, site]) => {
+    const parsed = parseServeHostPort(hostPort);
+    if (parsed === undefined || parsed.port !== servePort) return false;
+    if (expectedHost !== null && parsed.host !== "*" && parsed.host !== expectedHost) return false;
+    const proxy = site.Handlers?.["/"]?.Proxy;
+    return proxy !== undefined && proxyMatchesHttpTarget(proxy, target);
+  });
+};
+
+const readTailscaleServeStatus = readTailscaleOutput("serve", ["serve", "status", "--json"]).pipe(
+  Effect.flatMap((raw) =>
+    Effect.fromOption(decodeTailscaleServeStatusJson(raw)).pipe(
+      Effect.mapError(() => new TailscaleStatusParseError({ cause: "unreadable serve status" })),
+    ),
+  ),
+);
 
 /**
  * The Serve routes that forward to the server bound at `target`, or undefined when the status

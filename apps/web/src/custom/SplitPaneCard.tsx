@@ -13,6 +13,7 @@ import {
   BackgroundThreadContext,
   HiddenThreadContext,
   SplitChatPaneContext,
+  SplitManagedHeaderContext,
 } from "../components/chat/backgroundThread";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -29,6 +30,7 @@ import { environmentThreadShells, useEnvironmentThread } from "../state/threads"
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
+import { SplitPaneToolbarTargetContext } from "./splitPaneControlsPortal";
 import { SplitPaneTabBar } from "./SplitPaneTabBar";
 import {
   isSameSplitPaneTarget,
@@ -504,6 +506,7 @@ export function SplitPaneCard({
   onStartPaneDrag,
 }: SplitPaneCardProps) {
   const { t } = useSplitWorkbenchText();
+  const [toolbarSlotEl, setToolbarSlotEl] = useState<HTMLDivElement | null>(null);
   const threads = useVisibleThreadShells();
   const projects = useProjects();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
@@ -561,6 +564,7 @@ export function SplitPaneCard({
           threadByKey={threadByKey}
           projectTitleByKey={projectTitleByKey}
           tabInsertIndex={tabInsertIndex}
+          onToolbarSlotElement={setToolbarSlotEl}
           onActivateTab={(index) => onActivateTab(group.id, index)}
           onNewThread={() => onNewThread(group.id)}
           onCloseTab={(index) => onCloseTab(group.id, index)}
@@ -633,18 +637,22 @@ export function SplitPaneCard({
             </Button>
           </div>
         ) : (
-          <SplitPaneThreadBody
-            key={activeTab.threadId}
-            slotId={group.id}
-            environmentId={activeTab.environmentId as EnvironmentId}
-            threadId={activeTab.threadId as ThreadId}
-            draftId={activeTab.draftId as DraftId | undefined}
-            canCreateNewThread={canCreateNewThread}
-            onNewThread={() => onNewThread(group.id)}
-            onClearPane={() => onClearPane(group.id)}
-            onClosePane={() => onClosePane(group.id)}
-            hidden={hidden}
-          />
+          <SplitManagedHeaderContext value={true}>
+            <SplitPaneToolbarTargetContext value={toolbarSlotEl}>
+              <SplitPaneThreadBody
+                key={activeTab.threadId}
+                slotId={group.id}
+                environmentId={activeTab.environmentId as EnvironmentId}
+                threadId={activeTab.threadId as ThreadId}
+                draftId={activeTab.draftId as DraftId | undefined}
+                canCreateNewThread={canCreateNewThread}
+                onNewThread={() => onNewThread(group.id)}
+                onClearPane={() => onClearPane(group.id)}
+                onClosePane={() => onClosePane(group.id)}
+                hidden={hidden}
+              />
+            </SplitPaneToolbarTargetContext>
+          </SplitManagedHeaderContext>
         )}
       </section>
     </SemanticEdgeGlow>

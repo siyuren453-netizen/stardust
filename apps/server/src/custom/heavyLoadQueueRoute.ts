@@ -140,6 +140,98 @@ export function makeHeavyLoadQueueRoutes() {
     ),
   );
 
+  const configRoute = HttpRouter.add(
+    "PUT",
+    `${HEAVY_LOAD_QUEUE_API_BASE}/config`,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+      const body = parseJsonRecord(rawBody);
+      if (body === null) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_request",
+            error: "请求体必须为 JSON 对象。",
+            message: "Expected a JSON object body.",
+          },
+          400,
+        );
+      }
+
+      const rawEnabled = body.enabled;
+      const rawMaxConcurrent = body.maxConcurrent;
+      if (rawEnabled === undefined && rawMaxConcurrent === undefined) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_request",
+            error: "请提供 enabled 或 maxConcurrent 配置项。",
+            message: "Expected enabled or maxConcurrent in JSON body.",
+          },
+          400,
+        );
+      }
+      if (rawEnabled !== undefined && typeof rawEnabled !== "boolean") {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_config",
+            error: "enabled 必须为布尔值。",
+            message: "enabled must be a boolean.",
+          },
+          400,
+        );
+      }
+      if (
+        rawMaxConcurrent !== undefined &&
+        (typeof rawMaxConcurrent !== "number" ||
+          !Number.isInteger(rawMaxConcurrent) ||
+          rawMaxConcurrent < HeavyLoadQueueService.MIN_HEAVY_CONCURRENT ||
+          rawMaxConcurrent > HeavyLoadQueueService.MAX_HEAVY_CONCURRENT)
+      ) {
+        return jsonNoStore(
+          {
+            ok: false,
+            errorCode: "invalid_config",
+            error: `并发上限必须为 ${HeavyLoadQueueService.MIN_HEAVY_CONCURRENT}～${HeavyLoadQueueService.MAX_HEAVY_CONCURRENT} 之间的整数。`,
+            message: `maxConcurrent must be an integer between ${HeavyLoadQueueService.MIN_HEAVY_CONCURRENT} and ${HeavyLoadQueueService.MAX_HEAVY_CONCURRENT}.`,
+          },
+          400,
+        );
+      }
+
+      const queue = yield* HeavyLoadQueueService.HeavyLoadQueueService;
+      const snapshot = yield* queue.updateConfig({
+        ...(rawEnabled === undefined ? {} : { enabled: rawEnabled }),
+        ...(rawMaxConcurrent === undefined ? {} : { maxConcurrent: rawMaxConcurrent }),
+      });
+      return jsonNoStore({
+        ok: true,
+        ...snapshot,
+      });
+    }).pipe(
+      Effect.catchTags({
+        EnvironmentAuthInvalidError: unauthorizedResponse,
+        EnvironmentScopeRequiredError: forbiddenResponse,
+        HeavyLoadQueueConfigValidationError: (error) =>
+          Effect.succeed(
+            jsonNoStore(
+              {
+                ok: false,
+                errorCode: "invalid_config",
+                error: error.message,
+                message: error.message,
+              },
+              400,
+            ),
+          ),
+      }),
+      Effect.orElseSucceed(internalErrorResponse),
+    ),
+  );
+
   const prioritizeRoute = HttpRouter.add(
     "POST",
     `${HEAVY_LOAD_QUEUE_API_BASE}/prioritize`,
@@ -225,7 +317,7 @@ export function makeHeavyLoadQueueRoutes() {
     ),
   );
 
-  return Layer.mergeAll(statusRoute, eventsRoute, prioritizeRoute, cancelRoute);
+  return Layer.mergeAll(statusRoute, eventsRoute, configRoute, prioritizeRoute, cancelRoute);
 }
 
 export const layerHeavyLoadQueueRoute = makeHeavyLoadQueueRoutes();

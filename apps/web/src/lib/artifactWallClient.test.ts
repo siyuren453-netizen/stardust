@@ -1,16 +1,29 @@
 import { testUiLocale } from "../../test/uiLocale";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, type WallArtifact } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { artifactFileUrl, fileFromArtifact, loadWallArtifacts } from "./artifactWallClient";
 
 const mocks = vi.hoisted(() => ({
   connection: vi.fn(),
   desktopToken: vi.fn(),
   fetch: vi.fn(),
+  loadOrCreateProofKey: vi.fn(),
+  createDpopProof: vi.fn(),
 }));
 vi.mock("../state/session", () => ({ readPreparedConnection: mocks.connection }));
 vi.mock("../environments/primary/desktopAuth", () => ({
   readDesktopPrimaryBearerToken: mocks.desktopToken,
+}));
+vi.mock("../cloud/dpop", () => ({
+  layer: Layer.empty,
+  loadOrCreateProofKey: mocks.loadOrCreateProofKey,
+}));
+vi.mock("@t3tools/client-runtime/relay", () => ({
+  DpopProof: {
+    createProof: mocks.createDpopProof,
+  },
 }));
 
 const environment = EnvironmentId.make("fixture-environment");
@@ -41,7 +54,9 @@ describe("artifact wall environment authentication", () => {
     vi.stubGlobal("window", { location: { href: "t3code://app/", origin: "t3code://app" } });
     vi.stubGlobal("fetch", mocks.fetch);
     mocks.connection.mockReturnValue(connection());
-    mocks.fetch.mockResolvedValue(Response.json({ artifacts: [artifact] }));
+    mocks.fetch.mockImplementation(async () => Response.json({ artifacts: [artifact] }));
+    mocks.loadOrCreateProofKey.mockReturnValue(Effect.succeed({ publicJwk: {}, sign: vi.fn() }));
+    mocks.createDpopProof.mockReturnValue(Effect.succeed("fixture-dpop-proof"));
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -80,6 +95,13 @@ describe("artifact wall environment authentication", () => {
     window.desktopBridge = {} as NonNullable<typeof window.desktopBridge>;
     mocks.desktopToken.mockRejectedValue(new Error("IPC failure"));
     await expect(load()).rejects.toThrow("无法读取本机授权，请重新连接后重试");
+  });
+  it("reports pending connections before issuing any request", async () => {
+    using _locale = testUiLocale("zh-CN");
+    mocks.connection.mockReturnValue(null);
+    expect(artifactFileUrl(environment, artifact.id)).toBeNull();
+    await expect(load()).rejects.toThrow("连接尚未就绪，请稍后重试");
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
   it("does not send a primary desktop token to a secondary connection", async () => {
     using _locale = testUiLocale("zh-CN");
@@ -132,29 +154,102 @@ describe("artifact wall environment authentication", () => {
     mocks.fetch.mockRejectedValue(error);
     await expect(load(controller.signal)).rejects.toBe(error);
   });
-  it("supports an authenticated same-origin tailnet phone without widening cross-origin access", async () => {
+  it("supports same-origin tailnet HTTPS and LAN origins with session cookies", async () => {
     using _locale = testUiLocale("zh-CN");
+    for (const baseOrigin of [
+      "https://desktop-gkl51mt.tailf7574f.ts.net",
+      "http://192.168.1.50:3773",
+    ]) {
+      mocks.fetch.mockClear();
+      mocks.connection.mockReturnValue({
+        ...connection(null),
+        httpBaseUrl: baseOrigin,
+      });
+      vi.stubGlobal("window", {
+        location: {
+          href: `${baseOrigin}/threads/1`,
+          origin: baseOrigin,
+        },
+      });
+      await expect(load()).resolves.toEqual([artifact]);
+      expect(new URL(mocks.fetch.mock.calls[0]![0]).origin).toBe(baseOrigin);
+      expect(mocks.fetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "include" });
+      expect(artifactFileUrl(environment, artifact.id)).toBe(
+        `${baseOrigin}/api/artifact-wall/file/${artifact.id}`,
+      );
+    }
+  });
+  it("supports authenticated cross-origin LAN/tailnet Bearer and DPoP connections", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const remoteBase = "https://desktop-gkl51mt.tailf7574f.ts.net";
     mocks.connection.mockReturnValue({
-      ...connection(null),
-      httpBaseUrl: "http://fictional.tailnet.test:3773",
-    });
-    vi.stubGlobal("window", {
-      location: {
-        href: "http://fictional.tailnet.test:3773/",
-        origin: "http://fictional.tailnet.test:3773",
-      },
+      ...connection({ _tag: "Bearer", token: "remote-bearer" }, false),
+      httpBaseUrl: remoteBase,
     });
     await expect(load()).resolves.toEqual([artifact]);
-    expect(new URL(mocks.fetch.mock.calls[0]![0]).origin).toBe(
-      "http://fictional.tailnet.test:3773",
+    expect(new URL(mocks.fetch.mock.calls[0]![0]).origin).toBe(remoteBase);
+    expect(mocks.fetch.mock.calls[0]?.[1]).toMatchObject({
+      credentials: "omit",
+      headers: { Authorization: "Bearer remote-bearer" },
+    });
+    expect(artifactFileUrl(environment, artifact.id)).toBe(
+      `${remoteBase}/api/artifact-wall/file/${artifact.id}`,
     );
-    expect(mocks.fetch.mock.calls[0]?.[1]).toMatchObject({ credentials: "include" });
+
+    mocks.fetch.mockClear();
+    mocks.connection.mockReturnValue({
+      ...connection({ _tag: "Dpop", accessToken: "fixture-dpop-token" }, false),
+      httpBaseUrl: remoteBase,
+    });
+    await expect(load()).resolves.toEqual([artifact]);
+    expect(mocks.createDpopProof).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "GET",
+        url: `${remoteBase}/api/artifact-wall/list?threadId=fixture-thread&scope=thread`,
+        accessToken: "fixture-dpop-token",
+      }),
+    );
+    expect(mocks.fetch.mock.calls[0]?.[1]).toMatchObject({
+      credentials: "omit",
+      headers: {
+        Authorization: "DPoP fixture-dpop-token",
+        DPoP: "fixture-dpop-proof",
+      },
+    });
+    expect(artifactFileUrl(environment, artifact.id)).toBe(
+      `${remoteBase}/api/artifact-wall/file/${artifact.id}`,
+    );
   });
-  it("blocks remote and DPoP origins without sending credentials", async () => {
+  it("fails cleanly before fetch when DPoP proof signing fails", async () => {
     using _locale = testUiLocale("zh-CN");
-    mocks.connection.mockReturnValue({ ...connection(), httpBaseUrl: "https://remote.test" });
-    await expect(load()).rejects.toThrow("产物墙仅在本机连接可用");
-    mocks.connection.mockReturnValue(connection({ _tag: "Dpop" }));
+    mocks.connection.mockReturnValue({
+      ...connection({ _tag: "Dpop", accessToken: "fixture-dpop-token" }, false),
+      httpBaseUrl: "https://desktop-gkl51mt.tailf7574f.ts.net",
+    });
+    mocks.createDpopProof.mockReturnValue(Effect.fail("sign failed"));
+    await expect(load()).rejects.toThrow("无法读取本机授权，请重新连接后重试");
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+  it("blocks unauthenticated cross-origin remote connections and blank tokens without fetching", async () => {
+    using _locale = testUiLocale("zh-CN");
+    mocks.connection.mockReturnValue({
+      ...connection(null, false),
+      httpBaseUrl: "https://remote.test",
+    });
+    expect(artifactFileUrl(environment, artifact.id)).toBeNull();
+    await expect(load()).rejects.toThrow("此连接的登录状态无法跨来源读取，请使用本机连接后重试");
+
+    mocks.connection.mockReturnValue({
+      ...connection({ _tag: "Bearer", token: "   " }, false),
+      httpBaseUrl: "https://remote.test",
+    });
+    expect(artifactFileUrl(environment, artifact.id)).toBeNull();
+    await expect(load()).rejects.toThrow("本机连接未授权，请重新连接后重试");
+
+    mocks.connection.mockReturnValue({
+      ...connection(),
+      httpBaseUrl: "javascript:alert(1)",
+    });
     expect(artifactFileUrl(environment, artifact.id)).toBeNull();
     expect(mocks.fetch).not.toHaveBeenCalled();
   });

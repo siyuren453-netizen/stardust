@@ -492,7 +492,332 @@ describe("tailscale", () => {
       yield* readTailscaleStatus.pipe(Effect.provide(layer));
       yield* readTailscaleSshEnabled.pipe(Effect.provide(layer));
       yield* ensureTailscaleServe({ localPort: 45_678 }).pipe(Effect.provide(layer));
-      assert.deepEqual(killGraces, [500, 500, 500, 500]);
+      assert.deepEqual(killGraces, [500, 500, 500, 500, 500]);
     });
   });
+
+  it.effect(
+    "preserves an active Funnel without running serve when the port already targets this server",
+    () =>
+      Effect.gen(function* () {
+        const cases: ReadonlyArray<{
+          readonly name: string;
+          readonly statusResult: { stdout?: string; stderr?: string; code?: number };
+          readonly serveStatus: object;
+          readonly input: {
+            readonly localPort: number;
+            readonly servePort?: number;
+            readonly localHost?: string;
+          };
+        }> = [
+          {
+            name: "exact host:443 AllowFunnel",
+            statusResult: {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            },
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+              AllowFunnel: { "desktop.tail.ts.net:443": true },
+            },
+            input: { localPort: 3773 },
+          },
+          {
+            name: "mixed-case host with trailing dot in AllowFunnel and Web keys",
+            statusResult: {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            },
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "DESKTOP.TAIL.TS.NET.:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+              AllowFunnel: { "Desktop.Tail.ts.net.:443": true },
+            },
+            input: { localPort: 3773 },
+          },
+          {
+            name: "wildcard *:443 AllowFunnel",
+            statusResult: {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            },
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773/" } },
+                },
+              },
+              AllowFunnel: { "*:443": true },
+            },
+            input: { localPort: 3773 },
+          },
+          {
+            name: "port-matched AllowFunnel when tailscale status fails",
+            statusResult: { code: 1, stderr: "temporary failure" },
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "box.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+              AllowFunnel: { "box.tail.ts.net:443": true },
+            },
+            input: { localPort: 3773 },
+          },
+          {
+            name: "IPv6 loopback target on active Funnel",
+            statusResult: {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            },
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://[::1]:3773" } },
+                },
+              },
+              AllowFunnel: { "desktop.tail.ts.net:443": true },
+            },
+            input: { localPort: 3773, localHost: "[::1]" },
+          },
+        ];
+
+        for (const testCase of cases) {
+          const calls: Array<ReadonlyArray<string>> = [];
+          const layer = layerMockSpawner((_command, args) => {
+            calls.push(args);
+            if (args[0] === "status") return testCase.statusResult;
+            if (args[0] === "serve" && args[1] === "status") {
+              return { stdout: JSON.stringify(testCase.serveStatus) };
+            }
+            return { code: 1, stderr: "unexpected mutation command" };
+          });
+
+          yield* ensureTailscaleServe(testCase.input).pipe(Effect.provide(layer));
+          assert.deepEqual(
+            calls,
+            [
+              ["status", "--json"],
+              ["serve", "status", "--json"],
+            ],
+            testCase.name,
+          );
+        }
+      }),
+  );
+
+  it.effect("updates an active Funnel with tailscale funnel instead of downgrading to serve", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<{
+        readonly name: string;
+        readonly serveStatus: object;
+        readonly input: { readonly localPort: number; readonly servePort?: number };
+        readonly expectedArgs: ReadonlyArray<string>;
+      }> = [
+        {
+          name: "port changed from 3774 to 3773",
+          serveStatus: {
+            TCP: { "443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3774" } },
+              },
+            },
+            AllowFunnel: { "desktop.tail.ts.net:443": true },
+          },
+          input: { localPort: 3773 },
+          expectedArgs: ["funnel", "--bg", "--https=443", "http://127.0.0.1:3773"],
+        },
+        {
+          name: "wildcard AllowFunnel with stale subpath proxy",
+          serveStatus: {
+            TCP: { "443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3773/old" } },
+              },
+            },
+            AllowFunnel: { "*:443": true },
+          },
+          input: { localPort: 3773 },
+          expectedArgs: ["funnel", "--bg", "--https=443", "http://127.0.0.1:3773"],
+        },
+        {
+          name: "mixed-case trailing-dot AllowFunnel on custom port 8443",
+          serveStatus: {
+            TCP: { "8443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:8443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3774" } },
+              },
+            },
+            AllowFunnel: { "DESKTOP.TAIL.TS.NET.:8443": true },
+          },
+          input: { localPort: 3773, servePort: 8443 },
+          expectedArgs: ["funnel", "--bg", "--https=8443", "http://127.0.0.1:3773"],
+        },
+      ];
+
+      for (const testCase of cases) {
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = layerMockSpawner((_command, args) => {
+          calls.push(args);
+          if (args[0] === "status") {
+            return {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            };
+          }
+          if (args[0] === "serve" && args[1] === "status") {
+            return { stdout: JSON.stringify(testCase.serveStatus) };
+          }
+          return { stdout: "https://desktop.tail.ts.net/\n" };
+        });
+
+        yield* ensureTailscaleServe(testCase.input).pipe(Effect.provide(layer));
+        assert.deepEqual(
+          calls,
+          [["status", "--json"], ["serve", "status", "--json"], testCase.expectedArgs],
+          testCase.name,
+        );
+      }
+    }),
+  );
+
+  it.effect("surfaces tailscale funnel failures without downgrading to serve", () => {
+    const calls: Array<ReadonlyArray<string>> = [];
+    const layer = layerMockSpawner((_command, args) => {
+      calls.push(args);
+      if (args[0] === "status") {
+        return {
+          stdout:
+            '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+        };
+      }
+      if (args[0] === "serve" && args[1] === "status") {
+        return {
+          stdout: JSON.stringify({
+            TCP: { "443": { HTTPS: true } },
+            Web: {
+              "desktop.tail.ts.net:443": {
+                Handlers: { "/": { Proxy: "http://127.0.0.1:3774" } },
+              },
+            },
+            AllowFunnel: { "desktop.tail.ts.net:443": true },
+          }),
+        };
+      }
+      return {
+        code: 1,
+        stderr: "permission denied for tskey-secret-funnel-token",
+      };
+    });
+
+    return Effect.gen(function* () {
+      const error = yield* ensureTailscaleServe({ localPort: 3773 }).pipe(
+        Effect.flip,
+        Effect.provide(layer),
+      );
+      assert.instanceOf(error, TailscaleCommandExitError);
+      assert.equal(error.subcommand, "funnel");
+      assert.equal(error.exitCode, 1);
+      assert.equal(error.stderrDiagnostic, "permission-denied");
+      assert.equal(error.message, "tailscale funnel exited with code 1.");
+      assertCarriesNoSecret(error, "tskey-secret-funnel-token");
+      assert.deepEqual(calls, [
+        ["status", "--json"],
+        ["serve", "status", "--json"],
+        ["funnel", "--bg", "--https=443", "http://127.0.0.1:3773"],
+      ]);
+    });
+  });
+
+  it.effect("uses tailscale serve when Funnel is not enabled on the target port", () =>
+    Effect.gen(function* () {
+      const serveStatuses: ReadonlyArray<{ readonly name: string; readonly serveStatus: object }> =
+        [
+          {
+            name: "missing AllowFunnel",
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+            },
+          },
+          {
+            name: "AllowFunnel explicitly false",
+            serveStatus: {
+              TCP: { "443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+              AllowFunnel: { "desktop.tail.ts.net:443": false },
+            },
+          },
+          {
+            name: "AllowFunnel null",
+            serveStatus: {
+              AllowFunnel: null,
+            },
+          },
+          {
+            name: "AllowFunnel enabled only on another port",
+            serveStatus: {
+              TCP: { "8443": { HTTPS: true } },
+              Web: {
+                "desktop.tail.ts.net:8443": {
+                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                },
+              },
+              AllowFunnel: { "desktop.tail.ts.net:8443": true },
+            },
+          },
+        ];
+
+      for (const testCase of serveStatuses) {
+        const calls: Array<ReadonlyArray<string>> = [];
+        const layer = layerMockSpawner((_command, args) => {
+          calls.push(args);
+          if (args[0] === "status") {
+            return {
+              stdout:
+                '{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","CapMap":{"https":null}}}',
+            };
+          }
+          if (args[0] === "serve" && args[1] === "status") {
+            return { stdout: JSON.stringify(testCase.serveStatus) };
+          }
+          return { stdout: "https://desktop.tail.ts.net/\n" };
+        });
+
+        yield* ensureTailscaleServe({ localPort: 3773 }).pipe(Effect.provide(layer));
+        assert.deepEqual(
+          calls,
+          [
+            ["status", "--json"],
+            ["serve", "status", "--json"],
+            ["serve", "--bg", "--https=443", "http://127.0.0.1:3773"],
+          ],
+          testCase.name,
+        );
+      }
+    }),
+  );
 });

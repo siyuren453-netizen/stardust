@@ -5,6 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import * as Schema from "effect/Schema";
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -14,18 +15,13 @@ import {
   ChartNoAxesColumnIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   GaugeIcon,
+  GlobeIcon,
   RefreshCwIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactElement,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { useQuietThreadShell } from "../../state/entities";
@@ -33,6 +29,7 @@ import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
 import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useIsMobile } from "../../hooks/useMediaQuery";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -45,22 +42,36 @@ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popov
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
   QUOTA_PREFERENCES_KEY,
   QUOTA_TOPBAR_FRESH_MS,
   QUOTA_TOPBAR_REFRESH_MS,
   QuotaPreferencesSchema,
+  SIDEBAR_QUOTA_COLLAPSED_KEY,
+  buildSidebarHttpQuotaCards,
+  buildSidebarQuotaCards,
+  buildSidebarQuotaSummaryRows,
+  codexPoolAuthSummary,
+  codexQuotaPool,
   createQuotaTopbarSelector,
   hasQuotaDetails,
+  mergeCodexQuotaPins,
   orderAccountQuotaWindows,
   quotaBlockReason,
   quotaPins,
   quotaShownIds,
   quotaState,
   quotaWindow,
+  sidebarQuotaSummaryAlertHealth,
   sortQuotaAccounts,
+  type CodexQuotaPool,
   type QuotaAccount,
   type QuotaPreferences,
+  type SidebarHttpQuotaCardItem,
+  type SidebarQuotaCardItem,
+  type SidebarQuotaHealthLevel,
+  type SidebarQuotaSummaryRow,
 } from "./quotaTopbarModel";
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -76,16 +87,6 @@ import {
 } from "./quotaPanelPresentation";
 import { Badge } from "../ui/badge";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
-import {
-  CODEX_QUOTA_POOL_ID,
-  buildSidebarQuotaCards,
-  codexPoolAuthSummary,
-  codexQuotaPool,
-  mergeCodexQuotaPins,
-  sidebarQuotaIndicatorTone,
-  type CodexQuotaPool,
-  type SidebarQuotaCardItem,
-} from "./quotaTopbarModel";
 
 function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact = false) {
   if (window.id === "3p-weekly") return copy("Claude/GPT shared · wk");
@@ -1596,6 +1597,35 @@ export function QuotaTopbar() {
   );
 }
 
+const SUMMARY_BAR_CLASS: Record<SidebarQuotaHealthLevel, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  error: "bg-destructive",
+  unknown: "bg-muted-foreground/35",
+};
+
+const SUMMARY_DOT_CLASS: Record<SidebarQuotaHealthLevel, string> = {
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
+  error: "bg-destructive",
+  unknown: "bg-muted-foreground/45",
+};
+
+const SUMMARY_PERCENT_CLASS: Record<SidebarQuotaHealthLevel, string> = {
+  healthy: "text-foreground",
+  warning: "text-warning-foreground",
+  critical: "text-destructive-foreground",
+  error: "text-destructive-foreground",
+  unknown: "text-muted-foreground",
+};
+
+function formatSummaryPercentText(row: SidebarQuotaSummaryRow): string {
+  if (row.remainingPercent !== null) return `${row.remainingPercent}%`;
+  return row.health === "error" ? "!" : "–";
+}
+
 function SidebarQuotaWindowRow({
   window: usageWindow,
   driver,
@@ -1603,7 +1633,7 @@ function SidebarQuotaWindowRow({
   delayMs,
 }: {
   readonly window: ServerProviderUsageWindow;
-  readonly driver: SidebarQuotaCardItem["driver"];
+  readonly driver: SidebarQuotaCardItem["driver"] | "custom";
   readonly now: number;
   readonly delayMs: number;
 }) {
@@ -1656,41 +1686,112 @@ function SidebarQuotaWindowRow({
   );
 }
 
-interface SidebarQuotaPopoverViewProps {
+interface SidebarQuotaSummaryCardViewProps {
+  readonly rows: readonly SidebarQuotaSummaryRow[];
   readonly cards: readonly SidebarQuotaCardItem[];
+  readonly httpCards?: readonly SidebarHttpQuotaCardItem[] | undefined;
   readonly now: number;
+  readonly loading?: boolean | undefined;
+  readonly active?: boolean | undefined;
+  readonly collapsed: boolean;
+  readonly onCollapsedChange: (collapsed: boolean) => void;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onRefresh: (automatic: boolean) => void;
-  readonly refreshing?: boolean;
+  readonly refreshing?: boolean | undefined;
   readonly onOpenUsage: () => void;
   readonly updatedLabel?: string | undefined;
-  readonly trigger?: ReactElement<Record<string, unknown>> | undefined;
   readonly side?: "top" | "bottom" | "left" | "right" | undefined;
   readonly align?: "start" | "center" | "end" | undefined;
   readonly openOnHover?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
-function SidebarQuotaPopoverView({
+export function SidebarQuotaSummaryCardView({
+  rows,
   cards,
+  httpCards = [],
   now,
+  loading = false,
+  active = false,
+  collapsed,
+  onCollapsedChange,
   open,
   onOpenChange,
   onRefresh,
   refreshing = false,
   onOpenUsage,
   updatedLabel,
-  trigger,
-  side = "top",
-  align = "start",
+  side = "right",
+  align = "end",
   openOnHover = true,
   className,
-}: SidebarQuotaPopoverViewProps) {
+}: SidebarQuotaSummaryCardViewProps) {
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
   const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
-  const indicatorTone = sidebarQuotaIndicatorTone(cards);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  if (loading && rows.length === 0) {
+    return (
+      <div
+        data-sidebar-quota-summary=""
+        data-state="loading"
+        aria-busy="true"
+        aria-label={copy("Loading")}
+        className={cn(
+          "flex flex-col gap-1.5 rounded-lg border border-border/65 bg-card/65 px-2.5 py-2",
+          active && "border-primary/45 bg-card/85",
+          className,
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-2xs font-semibold leading-4 tracking-tight text-muted-foreground">
+            {qt("Quota")}
+          </span>
+          <span className="h-2.5 w-8 rounded-full bg-muted/80" aria-hidden="true" />
+        </div>
+        <div className="flex flex-col gap-1.5 py-0.5" aria-hidden="true">
+          <div className="flex h-4 items-center gap-1.5">
+            <span className="size-3 shrink-0 rounded-full bg-muted/80" />
+            <span className="h-2.5 w-11 shrink-0 rounded bg-muted/80" />
+            <span className="h-1.25 flex-1 rounded-full bg-muted/80" />
+            <span className="h-2.5 w-7 shrink-0 rounded bg-muted/80" />
+          </div>
+          <div className="flex h-4 items-center gap-1.5">
+            <span className="size-3 shrink-0 rounded-full bg-muted/70" />
+            <span className="h-2.5 w-10 shrink-0 rounded bg-muted/70" />
+            <span className="h-1.25 flex-1 rounded-full bg-muted/70" />
+            <span className="h-2.5 w-7 shrink-0 rounded bg-muted/70" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (rows.length === 0) {
+    return (
+      <button
+        type="button"
+        data-sidebar-quota-summary=""
+        data-state="empty"
+        onClick={onOpenUsage}
+        className={cn(
+          "flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border/65 bg-card/65 px-2.5 py-2 text-left text-xs font-medium text-muted-foreground outline-none transition-colors duration-150 hover:border-border hover:bg-card hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          active && "border-primary/45 bg-card/85 text-foreground",
+          className,
+        )}
+      >
+        <ChartNoAxesColumnIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{copy("Open usage")}</span>
+        <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+      </button>
+    );
+  }
+
+  const alertHealth = sidebarQuotaSummaryAlertHealth(rows);
+  const triggerAriaLabel = `${qt("Quota")} · ${rows.map((row) => row.tooltip).join(" · ")}`;
+  const hasPopoverCards = cards.length > 0 || httpCards.length > 0;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setCodexAccountsExpanded(false);
@@ -1698,27 +1799,148 @@ function SidebarQuotaPopoverView({
     if (next) onRefresh(true);
   };
 
-  const defaultTrigger = (
-    <Button
-      variant="ghost-muted"
-      size="icon-sm"
-      aria-label={copy("View quotas")}
-      title={qt("Quota")}
-    >
-      <ChartNoAxesColumnIcon />
-    </Button>
-  );
-
   return (
-    <span className={cn("relative inline-flex shrink-0", className)}>
+    <div
+      ref={cardRef}
+      data-sidebar-quota-summary=""
+      data-state="ready"
+      data-collapsed={collapsed ? "true" : "false"}
+      className={cn(
+        "relative rounded-lg border border-border/65 bg-card/65 transition-colors duration-150 hover:border-border",
+        active && "border-primary/45 bg-card/85",
+        open && "border-primary/45 bg-card/90",
+        className,
+      )}
+    >
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           openOnHover={openOnHover}
           delay={180}
           closeDelay={160}
-          render={trigger ?? defaultTrigger}
-        />
+          render={
+            <button
+              type="button"
+              data-sidebar-quota-trigger=""
+              aria-label={triggerAriaLabel}
+              className={cn(
+                "block w-full cursor-pointer rounded-lg text-left outline-none transition-colors duration-150 hover:bg-accent/35 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                collapsed ? "py-1.5 pl-2.5 pr-7" : "px-2.5 py-2",
+              )}
+            />
+          }
+        >
+          {collapsed ? (
+            <span
+              data-sidebar-quota-collapsed-strip=""
+              className="block min-w-0 truncate text-2xs leading-5 text-foreground/90"
+            >
+              {rows.map((row, index) => (
+                <span key={row.id} data-sidebar-quota-compact-item={row.id} className="inline">
+                  {index > 0 ? (
+                    <span aria-hidden="true" className="mx-1 text-muted-foreground/55">
+                      ·
+                    </span>
+                  ) : null}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "mr-1 inline-block size-1.5 rounded-full align-middle",
+                      SUMMARY_DOT_CLASS[row.health],
+                    )}
+                  />
+                  <span className="font-medium">{row.shortLabel}</span>{" "}
+                  <span
+                    className={cn(
+                      "font-mono font-medium tabular-nums",
+                      SUMMARY_PERCENT_CLASS[row.health],
+                    )}
+                  >
+                    {formatSummaryPercentText(row)}
+                  </span>
+                </span>
+              ))}
+            </span>
+          ) : (
+            <>
+              <div className="mb-1.5 flex items-center gap-1.5 pr-6">
+                {alertHealth !== null ? (
+                  <span
+                    aria-hidden="true"
+                    data-sidebar-quota-alert={alertHealth}
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      alertHealth === "critical" ? "bg-destructive" : "bg-warning",
+                    )}
+                  />
+                ) : null}
+                <span className="text-2xs font-semibold leading-4 tracking-tight text-muted-foreground">
+                  {qt("Quota")}
+                </span>
+              </div>
+              <div className="flex max-h-37 flex-col gap-1 overflow-y-auto">
+                {rows.map((row) => (
+                  <div
+                    key={row.id}
+                    data-sidebar-quota-row={row.id}
+                    data-health={row.health}
+                    className="flex h-5 items-center gap-1.5"
+                  >
+                    {row.provider === "custom" ? (
+                      <GlobeIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <ProviderInstanceIcon
+                        driverKind={row.provider}
+                        displayName={row.shortLabel}
+                        className="size-3 shrink-0"
+                        iconClassName="size-3"
+                      />
+                    )}
+                    <span className="flex w-13 shrink-0 items-center gap-0.5 text-2xs font-medium text-foreground/90">
+                      <span className="min-w-0 truncate">{row.shortLabel}</span>
+                      {row.accountCount !== undefined && row.accountCount > 1 ? (
+                        <span
+                          data-sidebar-quota-count={row.accountCount}
+                          className="shrink-0 rounded bg-muted px-0.5 font-mono text-3xs leading-3.25 tabular-nums text-muted-foreground"
+                        >
+                          {row.accountCount}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="h-1.25 min-w-6 flex-1 overflow-hidden rounded-full bg-muted/90"
+                    >
+                      <span
+                        data-sidebar-quota-bar={row.health}
+                        className={cn(
+                          "block h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none",
+                          SUMMARY_BAR_CLASS[row.health],
+                        )}
+                        style={{
+                          width:
+                            row.remainingPercent !== null && row.remainingPercent > 0
+                              ? `max(3px, ${row.remainingPercent}%)`
+                              : "0%",
+                        }}
+                      />
+                    </span>
+                    <span
+                      data-sidebar-quota-value=""
+                      className={cn(
+                        "w-8.5 shrink-0 text-right font-mono text-2xs font-medium tabular-nums",
+                        SUMMARY_PERCENT_CLASS[row.health],
+                      )}
+                    >
+                      {formatSummaryPercentText(row)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </PopoverTrigger>
         <PopoverPopup
+          anchor={cardRef}
           side={side}
           align={align}
           sideOffset={8}
@@ -1742,88 +1964,128 @@ function SidebarQuotaPopoverView({
           </div>
 
           <div className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto pr-0.5">
-            {cards.length > 0 ? (
-              cards.map((card, cardIndex) => {
-                const isMultiCodex = card.isCodexPool && (card.totalCount ?? 0) >= 2;
-                const displayTitle =
-                  isMultiCodex && card.codexPoolEnabled
-                    ? t("Codex smart account pool")
-                    : card.title;
-                const codexThresholdLabel =
-                  isMultiCodex && card.codexPoolEnabled
-                    ? card.codexPoolThreshold === 100
-                      ? t("When quota runs out")
-                      : `${t("Switch threshold")} ${card.codexPoolThreshold ?? 90}%`
-                    : null;
-                return (
+            {hasPopoverCards ? (
+              <>
+                {cards.map((card, cardIndex) => {
+                  const isMultiCodex = card.isCodexPool && (card.totalCount ?? 0) >= 2;
+                  const displayTitle =
+                    isMultiCodex && card.codexPoolEnabled
+                      ? t("Codex smart account pool")
+                      : card.title;
+                  const codexThresholdLabel =
+                    isMultiCodex && card.codexPoolEnabled
+                      ? card.codexPoolThreshold === 100
+                        ? t("When quota runs out")
+                        : `${t("Switch threshold")} ${card.codexPoolThreshold ?? 90}%`
+                      : null;
+                  return (
+                    <div
+                      key={card.id}
+                      data-sidebar-quota-card={card.id}
+                      className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/20 p-2.5"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <ProviderInstanceIcon
+                          driverKind={card.driver}
+                          displayName={displayTitle}
+                          className="size-4 shrink-0"
+                          iconClassName="size-3.5"
+                        />
+                        <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+                          {displayTitle}
+                        </span>
+                        <span className="ml-auto flex shrink-0 items-center gap-1">
+                          {codexThresholdLabel ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground tabular-nums">
+                              <ArrowLeftRightIcon aria-hidden className="size-2.5 text-primary" />
+                              <span>{codexThresholdLabel}</span>
+                            </span>
+                          ) : null}
+                          {isMultiCodex ? (
+                            <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground tabular-nums">
+                              {card.usableCount ?? 0}/{card.totalCount ?? 0}
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+
+                      {card.authIssue ? (
+                        <p className="text-2xs font-medium text-destructive-foreground">
+                          {t(card.authIssue)}
+                        </p>
+                      ) : card.blocked ? (
+                        <p className="text-2xs font-medium text-destructive-foreground">
+                          {t(card.blocked as Parameters<typeof t>[0])}
+                        </p>
+                      ) : card.windows.length > 0 ? (
+                        <div className="flex flex-col gap-1">
+                          {card.windows.map((entry, windowIndex) => (
+                            <SidebarQuotaWindowRow
+                              key={`${entry.kind}:${entry.id}`}
+                              window={entry.window}
+                              driver={card.driver}
+                              now={now}
+                              delayMs={30 + (cardIndex * 2 + windowIndex) * 20}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-2xs text-muted-foreground">{t("No quota data")}</p>
+                      )}
+
+                      {card.isCodexPool && card.codexPool && card.codexPool.accounts.length >= 2 ? (
+                        <div className="pt-0.5">
+                          <CodexPoolDetails
+                            pool={card.codexPool}
+                            now={now}
+                            expanded={codexAccountsExpanded}
+                            onExpandedChange={setCodexAccountsExpanded}
+                            showSummary={false}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+                {httpCards.map((source, sourceIndex) => (
                   <div
-                    key={card.id}
-                    data-sidebar-quota-card={card.id}
+                    key={source.id}
+                    data-sidebar-quota-card={source.id}
                     className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/20 p-2.5"
                   >
                     <div className="flex items-center gap-1.5">
-                      <ProviderInstanceIcon
-                        driverKind={card.driver}
-                        displayName={displayTitle}
-                        className="size-4 shrink-0"
-                        iconClassName="size-3.5"
-                      />
+                      <GlobeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 truncate text-xs font-semibold text-foreground">
-                        {displayTitle}
+                        {source.label}
                       </span>
-                      <span className="ml-auto flex shrink-0 items-center gap-1">
-                        {codexThresholdLabel ? (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground tabular-nums">
-                            <ArrowLeftRightIcon aria-hidden className="size-2.5 text-primary" />
-                            <span>{codexThresholdLabel}</span>
-                          </span>
-                        ) : null}
-                        {isMultiCodex ? (
-                          <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground tabular-nums">
-                            {card.usableCount ?? 0}/{card.totalCount ?? 0}
-                          </span>
-                        ) : null}
-                      </span>
+                      {source.accountCount > 1 ? (
+                        <span className="ml-auto shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground tabular-nums">
+                          {source.accountCount}
+                        </span>
+                      ) : null}
                     </div>
-
-                    {card.authIssue ? (
+                    {source.error ? (
                       <p className="text-2xs font-medium text-destructive-foreground">
-                        {t(card.authIssue)}
+                        {source.error}
                       </p>
-                    ) : card.blocked ? (
-                      <p className="text-2xs font-medium text-destructive-foreground">
-                        {t(card.blocked as Parameters<typeof t>[0])}
-                      </p>
-                    ) : card.windows.length > 0 ? (
+                    ) : source.windows.length > 0 ? (
                       <div className="flex flex-col gap-1">
-                        {card.windows.map((entry, windowIndex) => (
+                        {source.windows.map((window, windowIndex) => (
                           <SidebarQuotaWindowRow
-                            key={`${entry.kind}:${entry.id}`}
-                            window={entry.window}
-                            driver={card.driver}
+                            key={`${window.kind}:${window.id}`}
+                            window={window}
+                            driver="custom"
                             now={now}
-                            delayMs={30 + (cardIndex * 2 + windowIndex) * 20}
+                            delayMs={30 + ((cards.length + sourceIndex) * 2 + windowIndex) * 20}
                           />
                         ))}
                       </div>
                     ) : (
                       <p className="text-2xs text-muted-foreground">{t("No quota data")}</p>
                     )}
-
-                    {card.isCodexPool && card.codexPool && card.codexPool.accounts.length >= 2 ? (
-                      <div className="pt-0.5">
-                        <CodexPoolDetails
-                          pool={card.codexPool}
-                          now={now}
-                          expanded={codexAccountsExpanded}
-                          onExpandedChange={setCodexAccountsExpanded}
-                          showSummary={false}
-                        />
-                      </div>
-                    ) : null}
                   </div>
-                );
-              })
+                ))}
+              </>
             ) : (
               <p className="px-1 py-4 text-center text-xs text-muted-foreground">
                 {copy("No quota sources yet. Connect or refresh to check.")}
@@ -1850,43 +2112,61 @@ function SidebarQuotaPopoverView({
           </div>
         </PopoverPopup>
       </Popover>
-      {indicatorTone !== null ? (
-        <span
-          aria-hidden="true"
-          data-sidebar-quota-indicator={indicatorTone}
-          className={cn(
-            "pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-sidebar",
-            indicatorTone === "critical" ? "bg-destructive" : "bg-warning",
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-sidebar-quota-collapse-toggle=""
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? copy("Expand") : copy("Collapse")}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (open) onOpenChange(false);
+                onCollapsedChange(!collapsed);
+              }}
+              className="absolute top-1.5 right-1.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+        >
+          {collapsed ? (
+            <ChevronUpIcon aria-hidden className="size-3.5" />
+          ) : (
+            <ChevronDownIcon aria-hidden className="size-3.5" />
           )}
-        />
-      ) : null}
-    </span>
+        </TooltipTrigger>
+        <TooltipPopup side="top">{collapsed ? copy("Expand") : copy("Collapse")}</TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }
 
-export interface SidebarQuotaPopoverTriggerProps {
-  /** Optional custom trigger element (e.g. SidebarMenuButton with usage icon). */
-  readonly trigger?: ReactElement<Record<string, unknown>> | undefined;
-  readonly side?: "top" | "bottom" | "left" | "right" | undefined;
-  readonly align?: "start" | "center" | "end" | undefined;
-  readonly openOnHover?: boolean | undefined;
+interface SidebarQuotaSummaryCardProps {
+  readonly active?: boolean | undefined;
   readonly onOpenUsage?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
 
-export function SidebarQuotaPopoverTrigger({
-  trigger,
-  side = "top",
-  align = "start",
-  openOnHover = true,
+export function SidebarQuotaSummaryCard({
+  active = false,
   onOpenUsage,
   className,
-}: SidebarQuotaPopoverTriggerProps = {}) {
+}: SidebarQuotaSummaryCardProps = {}) {
   useLocale();
+  const isMobile = useIsMobile();
   const [selectTopbar] = useState(createQuotaTopbarSelector);
   const { accounts, presentations } = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
     selectTopbar,
+  );
+  const [collapsed, setCollapsed] = useLocalStorage(
+    SIDEBAR_QUOTA_COLLAPSED_KEY,
+    false,
+    Schema.Boolean,
   );
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
@@ -1922,6 +2202,23 @@ export function SidebarQuotaPopoverTrigger({
     };
   }, [open]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Advance the clock at the next reading-expiry boundary so always-visible sidebar quota rows stay accurate.
+  useEffect(() => {
+    if (open) return;
+    const time = Math.max(now, Date.now());
+    const expiries = accounts
+      .flatMap((account) => [
+        Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1,
+        ...(account.driver === "codex"
+          ? (account.limits?.windows ?? []).map((window) => Date.parse(window.resetsAt ?? ""))
+          : []),
+      ])
+      .filter((at) => Number.isFinite(at) && at > time);
+    if (!expiries.length) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
+    return () => window.clearTimeout(timer);
+  }, [accounts, open, now]);
+
   const refresh = async (automatic: boolean) => {
     if (refreshing) return;
     setRefreshing(true);
@@ -1952,13 +2249,41 @@ export function SidebarQuotaPopoverTrigger({
     });
   };
 
+  const autoRefresh = useStableCallback(() => refresh(true));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only periodic quota refresh timer so sidebar readings stay current without opening the popover.
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) void autoRefresh();
+    };
+    const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [autoRefresh]);
+
   const cards = buildSidebarQuotaCards({ accounts, codexPool, now });
+  const httpCards = buildSidebarHttpQuotaCards(presentations, now);
+  const rows = buildSidebarQuotaSummaryRows({ accounts, codexPool, presentations, now });
+  const loading =
+    rows.length === 0 &&
+    [...presentations.values()].some(
+      (presentation) =>
+        presentation.serverConfig === null && presentation.connection.phase !== "disconnected",
+    );
   const updatedLabel = latestStamp(accounts);
 
   return (
-    <SidebarQuotaPopoverView
+    <SidebarQuotaSummaryCardView
+      rows={rows}
       cards={cards}
+      httpCards={httpCards}
       now={now}
+      loading={loading}
+      active={active}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
@@ -1968,10 +2293,9 @@ export function SidebarQuotaPopoverTrigger({
       refreshing={refreshing}
       onOpenUsage={onOpenUsage ?? (() => void navigate({ to: "/usage" }))}
       updatedLabel={updatedLabel || undefined}
-      trigger={trigger}
-      side={side}
-      align={align}
-      openOnHover={openOnHover}
+      side={isMobile ? "top" : "right"}
+      align={isMobile ? "center" : "end"}
+      openOnHover={!isMobile}
       className={className}
     />
   );

@@ -54,6 +54,7 @@ import {
 } from "../home/home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  filterHomeThreadsByAssistantVisibility,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "../home/homeThreadList";
@@ -136,6 +137,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const projects = useProjects();
   const threads = useAtomValue(steadyNavigationThreadShellsAtom);
+  const visibleThreads = useMemo(
+    () => filterHomeThreadsByAssistantVisibility(threads, false),
+    [threads],
+  );
   const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -156,7 +161,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     regenerateThreadTitle,
   } = useThreadListActions();
   const pendingTasks = usePendingNewTasks();
-  const launchingThreads = useLaunchingThreads(threads);
+  const launchingThreads = useLaunchingThreads(visibleThreads);
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
@@ -196,7 +201,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
-      threads,
+      threads: visibleThreads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
@@ -229,7 +234,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   // This map reaches LegendList's extraData, which re-renders every row whenever it changes
   // identity; the hook keeps it stable.
-  const threadSearchMatchByKey = useThreadListSearchMatches(threads, threadSearch);
+  const threadSearchMatchByKey = useThreadListSearchMatches(visibleThreads, threadSearch);
   const selectedProjectKey = selectedProjectScope?.key ?? null;
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
@@ -260,7 +265,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(visibleThreads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     providersByEnvironmentId,
@@ -594,17 +599,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPress={props.onOpenAssistants}
             className="flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
           >
-            <View className="flex-row items-center gap-2">
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
               <SymbolView name="robot" size={15} tintColorClassName="accent-primary" />
               <Text
                 textRole="footnote"
                 numberOfLines={1}
-                className="font-t3-medium text-foreground"
+                className="shrink font-t3-medium text-foreground"
               >
                 {gt("助手")}
               </Text>
             </View>
-            <View className="flex-row items-center gap-1.5">
+            <View className="shrink-0 flex-row items-center gap-1.5">
               {assistantHubStatus.badgeKind !== "none" ? (
                 <View
                   accessibilityLabel={
@@ -636,9 +641,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             accessibilityRole="button"
             accessibilityLabel={gt("文件互传")}
             onPress={props.onOpenFileTransfer}
-            className="flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+            className="flex-1 flex-row items-center justify-between gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
           >
-            <View className="flex-row items-center gap-2">
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
               <SymbolView
                 name="arrow.left.arrow.right"
                 size={15}
@@ -647,12 +652,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               <Text
                 textRole="footnote"
                 numberOfLines={1}
-                className="font-t3-medium text-foreground"
+                className="shrink font-t3-medium text-foreground"
               >
                 {gt("文件互传")}
               </Text>
             </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+            <View className="shrink-0">
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+            </View>
           </Pressable>
         ) : null}
         {props.onOpenSystemMetrics ? (

@@ -40,6 +40,7 @@ import { buildThreadRouteParams, type ThreadRouteTarget } from "../threadRoutes"
 import { useUiStateStore } from "../uiStateStore";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
+import { SplitPaneToolbarTargetContext } from "./splitPaneControlsPortal";
 import { SplitPaneCard } from "./SplitPaneCard";
 import { SplitPaneTabBar } from "./SplitPaneTabBar";
 import {
@@ -448,6 +449,7 @@ export function SplitWorkbenchHost({
   const isMobile = useIsMobile();
   const router = useRouter();
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [primaryToolbarSlotEl, setPrimaryToolbarSlotEl] = useState<HTMLDivElement | null>(null);
   const [rawExternalDrop, setRawExternalDrop] = useState<ResolvedStageDrop | null>(null);
 
   const threads = useVisibleThreadShells();
@@ -1115,6 +1117,7 @@ export function SplitWorkbenchHost({
         <div
           data-slot="split-pane-frame"
           data-pane-id={PRIMARY_PANE_ID}
+          onPointerDownCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
           className={cn(
             "flex min-h-0 min-w-0",
             isSplitActive ? "absolute" : "flex-1",
@@ -1148,6 +1151,7 @@ export function SplitWorkbenchHost({
                 tabInsertIndex={
                   activeTabbarDrop?.paneId === PRIMARY_PANE_ID ? activeTabbarDrop.insertIndex : null
                 }
+                onToolbarSlotElement={setPrimaryToolbarSlotEl}
                 onActivateTab={(index) => handleActivateTab(PRIMARY_PANE_ID, index)}
                 onNewThread={() => void handleNewThreadInPane(PRIMARY_PANE_ID)}
                 onCloseTab={(index) => handleCloseTab(PRIMARY_PANE_ID, index)}
@@ -1170,12 +1174,15 @@ export function SplitWorkbenchHost({
               tabIndex={isSplitActive ? -1 : undefined}
               data-pane-focus-root={PRIMARY_PANE_ID}
               inert={primaryHiddenByMaximize}
-              onPointerDownCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
               onFocusCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
               className="flex min-h-0 min-w-0 flex-1 flex-col outline-none [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
             >
               <SplitManagedHeaderContext value={showWorkbenchChrome}>
-                {children}
+                <SplitPaneToolbarTargetContext
+                  value={showWorkbenchChrome ? primaryToolbarSlotEl : null}
+                >
+                  {children}
+                </SplitPaneToolbarTargetContext>
               </SplitManagedHeaderContext>
             </div>
           </SemanticEdgeGlow>

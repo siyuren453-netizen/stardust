@@ -95,6 +95,21 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   }),
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
+vi.mock("../../custom/HeavyLoadQueueSettingsCard", () => ({
+  HeavyLoadQueueSettingsCard: ({
+    environmentId,
+    disabled,
+  }: {
+    environmentId?: string | null;
+    disabled?: boolean;
+  }) => (
+    <div
+      data-testid="heavy-load-queue-settings-card"
+      data-environment-id={environmentId ?? ""}
+      data-disabled={String(Boolean(disabled))}
+    />
+  ),
+}));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
 vi.mock("./components/SettingsSwitchRow", () => ({
@@ -143,6 +158,7 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
+  SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -235,5 +251,13 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("renders heavy-load concurrency settings on the maintenance screen for the active environment", () => {
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+    const card = container.querySelector('[data-testid="heavy-load-queue-settings-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.getAttribute("data-environment-id")).toBe("local");
+    expect(card?.getAttribute("data-disabled")).toBe("false");
   });
 });

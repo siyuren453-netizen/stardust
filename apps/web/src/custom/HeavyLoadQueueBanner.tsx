@@ -83,20 +83,20 @@ export function HeavyLoadQueueBanner({
     subscriptionKey !== null && snapshotState.key === subscriptionKey
       ? snapshotState.snapshot
       : EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT;
-  const queuedEntry = findQueuedEntryForThread(snapshot, threadId);
+  const queuedEntry = snapshot.enabled ? findQueuedEntryForThread(snapshot, threadId) : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the live elapsed wait timer only while the active thread is queued
   useEffect(() => {
-    if (queuedEntry === null) return;
+    if (!snapshot.enabled || queuedEntry === null) return;
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1_000);
     return () => {
       window.clearInterval(timer);
     };
-  }, [queuedEntry]);
+  }, [queuedEntry, snapshot.enabled]);
 
-  if (queuedEntry === null) {
+  if (!snapshot.enabled || queuedEntry === null) {
     return null;
   }
 

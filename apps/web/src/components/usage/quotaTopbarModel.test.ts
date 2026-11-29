@@ -2,8 +2,10 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  UsageLimitSourceId,
   type ServerProvider,
   type ServerSettings,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { collectLimitAccounts, collectLimitPools, limitPoolId } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,6 +13,7 @@ import {
   CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
   buildSidebarQuotaCards,
+  buildSidebarQuotaSummaryRows,
   codexPoolAuthSummary,
   codexQuotaPool,
   mergeCodexQuotaPins,
@@ -24,6 +27,7 @@ import {
   quotaState,
   quotaWindow,
   sidebarQuotaIndicatorTone,
+  sidebarQuotaSummaryAlertHealth,
   sortQuotaAccounts,
   type QuotaPreferences,
 } from "./quotaTopbarModel";
@@ -70,6 +74,7 @@ function present(
   phase = "connected",
   environment = "env",
   settings?: Pick<ServerSettings, "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold">,
+  usageLimitSources?: UsageLimitSourceSnapshots,
 ) {
   return new Map([
     [
@@ -77,7 +82,11 @@ function present(
       {
         entry: { target: { label: "Test" } },
         connection: { phase },
-        serverConfig: { providers, ...(settings ? { settings } : {}) },
+        serverConfig: {
+          providers,
+          ...(settings ? { settings } : {}),
+          ...(usageLimitSources ? { usageLimitSources } : {}),
+        },
       },
     ],
   ]);
@@ -792,5 +801,386 @@ describe("sidebar quota popover model", () => {
       now,
     });
     expect(sidebarQuotaIndicatorTone(criticalCards)).toBe("critical");
+  });
+
+  it("summarizes multi-provider rows with stable order, Codex pool count, Gemini short label, and custom HTTP sources", () => {
+    const codexA = provider({
+      instanceId: ProviderInstanceId.make("codex-a"),
+      auth: { status: "authenticated", email: "a@example.invalid" },
+      continuation: { groupKey: "shared-codex" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "5h",
+            usedPercent: 0,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Week",
+            usedPercent: 31,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const codexB = provider({
+      instanceId: ProviderInstanceId.make("codex-b"),
+      auth: { status: "authenticated", email: "b@example.invalid" },
+      continuation: { groupKey: "shared-codex" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "5h",
+            usedPercent: 0,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Week",
+            usedPercent: 31,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude-main"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      auth: { status: "authenticated", email: "c@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "5h",
+            usedPercent: 15,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 79,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const agy = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      auth: { status: "authenticated", email: "g@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT (shared) · Weekly",
+            usedPercent: 100,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 0,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const cursor = provider({
+      instanceId: ProviderInstanceId.make("cursor"),
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Cursor",
+      auth: { status: "authenticated", email: "u@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "totalPercentUsed",
+            kind: "monthly",
+            label: "Monthly",
+            usedPercent: 85,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const customSources: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("relay-http"),
+        kind: "http",
+        label: "Team Relay",
+        checkedAt: new Date(now).toISOString(),
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "acct-1",
+            label: "Pool 1",
+            windows: [
+              {
+                id: "daily",
+                kind: "other",
+                label: "Daily",
+                usedPercent: 40,
+                resetsAt: new Date(now + 3_600_000).toISOString(),
+              },
+            ],
+          },
+          {
+            id: "acct-2",
+            label: "Pool 2",
+            windows: [
+              {
+                id: "daily",
+                kind: "other",
+                label: "Daily",
+                usedPercent: 60,
+                resetsAt: new Date(now + 3_600_000).toISOString(),
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const presentations = present(
+      [cursor, agy, claude, codexA, codexB],
+      "connected",
+      "env",
+      undefined,
+      customSources,
+    );
+    const pool = codexQuotaPool(presentations, EnvironmentId.make("env"), codexA.instanceId, now);
+    const rows = buildSidebarQuotaSummaryRows({
+      accounts: quotaAccounts(presentations),
+      codexPool: pool,
+      presentations,
+      now,
+    });
+
+    expect(
+      rows.map((row) => ({
+        provider: row.provider,
+        shortLabel: row.shortLabel,
+        remainingPercent: row.remainingPercent,
+        health: row.health,
+        accountCount: row.accountCount,
+        usableAccountCount: row.usableAccountCount,
+      })),
+    ).toEqual([
+      {
+        provider: "codex",
+        shortLabel: "Codex",
+        remainingPercent: 69,
+        health: "healthy",
+        accountCount: 2,
+        usableAccountCount: 2,
+      },
+      {
+        provider: "claudeAgent",
+        shortLabel: "Claude",
+        remainingPercent: 21,
+        health: "warning",
+        accountCount: undefined,
+        usableAccountCount: undefined,
+      },
+      {
+        provider: "antigravity",
+        shortLabel: "Gemini",
+        remainingPercent: 100,
+        health: "healthy",
+        accountCount: undefined,
+        usableAccountCount: undefined,
+      },
+      {
+        provider: "cursor",
+        shortLabel: "Cursor",
+        remainingPercent: 15,
+        health: "critical",
+        accountCount: undefined,
+        usableAccountCount: undefined,
+      },
+      {
+        provider: "custom",
+        shortLabel: "Team Relay",
+        remainingPercent: 50,
+        health: "healthy",
+        accountCount: 2,
+        usableAccountCount: undefined,
+      },
+    ]);
+    expect(rows[0]?.tooltip).toContain("Codex (2/2)");
+    expect(rows[0]?.tooltip).toContain("69%");
+    expect(rows[1]?.tooltip).toContain("Claude");
+    expect(rows[1]?.tooltip).toContain("21%");
+    expect(sidebarQuotaSummaryAlertHealth(rows)).toBe("critical");
+  });
+
+  it("classifies warning/critical thresholds and separates error, unknown, and empty states", () => {
+    const withUsed = (id: string, driver: string, usedPercent: number) =>
+      provider({
+        instanceId: ProviderInstanceId.make(id),
+        driver: ProviderDriverKind.make(driver),
+        auth: { status: "authenticated", email: `${id}@example.invalid` },
+        usageLimits: {
+          checkedAt: new Date(now).toISOString(),
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent,
+              resetsAt: new Date(now + 86_400_000).toISOString(),
+            },
+          ],
+        },
+      });
+
+    const thresholdPresentations = present([
+      withUsed("claude-50", "claudeAgent", 50),
+      withUsed("claude-49", "claudeAgent", 51),
+      withUsed("claude-20", "claudeAgent", 80),
+      withUsed("claude-19", "claudeAgent", 81),
+    ]);
+    const thresholdRows = buildSidebarQuotaSummaryRows({
+      accounts: quotaAccounts(thresholdPresentations),
+      codexPool: null,
+      presentations: thresholdPresentations,
+      now,
+    });
+    expect(thresholdRows.map((row) => [row.remainingPercent, row.health])).toEqual([
+      [50, "healthy"],
+      [49, "warning"],
+      [20, "warning"],
+      [19, "critical"],
+    ]);
+    expect(sidebarQuotaSummaryAlertHealth(thresholdRows.slice(0, 1))).toBeNull();
+    expect(sidebarQuotaSummaryAlertHealth(thresholdRows.slice(0, 2))).toBe("warning");
+    expect(sidebarQuotaSummaryAlertHealth(thresholdRows)).toBe("critical");
+
+    const expiredCodex = provider({
+      instanceId: ProviderInstanceId.make("codex-expired"),
+      status: "error",
+      auth: { status: "unauthenticated", email: "expired@example.invalid" },
+      message: "Codex sign-in has expired.",
+      usageLimits: undefined,
+    });
+    const blockedClaude = provider({
+      instanceId: ProviderInstanceId.make("claude-blocked"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated", email: "blocked@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+        access: { status: "creditsDepleted", checkedAt: new Date(now).toISOString() },
+      },
+    });
+    const failedCursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-failed"),
+      driver: ProviderDriverKind.make("cursor"),
+      auth: { status: "authenticated", email: "failed@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+        unavailable: { reason: "probeFailed", message: "Upstream 503" },
+      },
+    });
+    const unknownGrok = provider({
+      instanceId: ProviderInstanceId.make("grok-unknown"),
+      driver: ProviderDriverKind.make("grok"),
+      auth: { status: "authenticated", email: "unknown@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [],
+      },
+    });
+    const brokenHttpSource: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("broken-http"),
+        kind: "http",
+        label: "Broken Proxy",
+        checkedAt: new Date(now).toISOString(),
+        accounts: [],
+        error: "Connection refused",
+      },
+    ];
+    const errorPresentations = present(
+      [expiredCodex, blockedClaude, failedCursor, unknownGrok],
+      "connected",
+      "env",
+      undefined,
+      brokenHttpSource,
+    );
+    const errorPool = codexQuotaPool(
+      errorPresentations,
+      EnvironmentId.make("env"),
+      expiredCodex.instanceId,
+      now,
+    );
+    const errorRows = buildSidebarQuotaSummaryRows({
+      accounts: quotaAccounts(errorPresentations),
+      codexPool: errorPool,
+      presentations: errorPresentations,
+      now,
+    });
+    expect(
+      errorRows.map((row) => ({
+        shortLabel: row.shortLabel,
+        remainingPercent: row.remainingPercent,
+        health: row.health,
+      })),
+    ).toEqual([
+      { shortLabel: "Codex", remainingPercent: null, health: "error" },
+      { shortLabel: "Claude", remainingPercent: null, health: "error" },
+      { shortLabel: "Cursor", remainingPercent: null, health: "error" },
+      { shortLabel: "Grok", remainingPercent: null, health: "unknown" },
+      { shortLabel: "Broken Proxy", remainingPercent: null, health: "error" },
+    ]);
+    expect(sidebarQuotaSummaryAlertHealth(errorRows)).toBe("critical");
+
+    const disconnectedCodex = present([provider()], "disconnected");
+    const unknownPool = codexQuotaPool(
+      disconnectedCodex,
+      EnvironmentId.make("env"),
+      undefined,
+      now,
+    );
+    const unknownOnlyRows = buildSidebarQuotaSummaryRows({
+      accounts: quotaAccounts(disconnectedCodex),
+      codexPool: unknownPool,
+      presentations: disconnectedCodex,
+      now,
+    });
+    expect(unknownOnlyRows).toHaveLength(1);
+    expect(unknownOnlyRows[0]).toMatchObject({
+      shortLabel: "Codex",
+      remainingPercent: null,
+      health: "unknown",
+    });
+    expect(sidebarQuotaSummaryAlertHealth(unknownOnlyRows)).toBeNull();
+
+    const emptyRows = buildSidebarQuotaSummaryRows({
+      accounts: [],
+      codexPool: null,
+      presentations: present([]),
+      now,
+    });
+    expect(emptyRows).toEqual([]);
+    expect(sidebarQuotaSummaryAlertHealth(emptyRows)).toBeNull();
   });
 });

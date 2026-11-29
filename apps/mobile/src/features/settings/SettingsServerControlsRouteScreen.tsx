@@ -44,6 +44,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { HeavyLoadQueueSettingsCard } from "../../custom/HeavyLoadQueueSettingsCard";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
@@ -596,6 +597,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected ? (
+                  <HeavyLoadQueueSettingsCard
+                    environmentId={reference.environment.environmentId}
+                    disabled={!canWriteSettings}
+                  />
+                ) : null}
               </>
             ) : null}
           </>

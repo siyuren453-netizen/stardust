@@ -207,7 +207,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   useSidebar,
@@ -382,6 +381,16 @@ const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string> =
 };
 const SIDEBAR_ICON_ACTION_BUTTON_CLASS =
   "inline-flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-md px-0.75 text-icon-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+function isAssistantHubOnlyThread(thread: {
+  readonly assistantProfile?: unknown;
+  readonly assistantConversationOf?: unknown;
+  readonly delegatedFrom?: unknown;
+}): boolean {
+  return (
+    (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
+    thread.delegatedFrom == null
+  );
+}
 function SidebarThreadDetailPrewarmer({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   useEnvironmentThread(threadRef.environmentId, threadRef.threadId);
   return null;
@@ -858,12 +867,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           event.dataTransfer.effectAllowed = "move";
         }}
         className={cn(
-          "relative isolate flex h-8 w-full min-w-0 cursor-pointer select-none items-center gap-2 overflow-hidden rounded-md px-2 text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
+          "relative isolate flex h-7.5 w-full min-w-0 cursor-pointer select-none items-center gap-1 overflow-hidden rounded-md px-1.5 text-left text-xs outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:hidden [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
           isActive
-            ? "bg-sidebar-row-active font-medium text-sidebar-foreground hover:bg-sidebar-row-active"
+            ? "bg-sidebar-row-selected font-medium text-sidebar-foreground hover:bg-sidebar-row-selected"
             : isSelected
-              ? "bg-sidebar-row-selected text-sidebar-foreground hover:bg-sidebar-row-active"
-              : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+              ? "bg-sidebar-row-selected/85 text-sidebar-foreground hover:bg-sidebar-row-selected"
+              : "text-sidebar-muted-foreground/85 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
           isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
         onClick={handleRowClick}
@@ -920,7 +929,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span
             ref={statusSwapRef}
             data-sidebar-status-slot
-            className="grid w-3.5 shrink-0 place-items-center"
+            className="grid w-3 shrink-0 place-items-center"
           >
             {urgentRowReason ? (
               <InboxStatusMark reason={urgentRowReason} compact />
@@ -933,7 +942,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {canOperateThread && renamingThreadKey === threadKey ? (
             <input
               ref={handleRenameInputRef}
-              className="min-w-0 flex-1 truncate rounded border border-ring bg-transparent px-0.5 text-sm outline-none"
+              className="min-w-0 flex-1 truncate rounded border border-ring bg-transparent px-0.5 text-stardust-body outline-none"
               value={renamingTitle}
               onChange={handleRenameInputChange}
               onKeyDown={handleRenameInputKeyDown}
@@ -947,8 +956,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 render={
                   <span
                     className={cn(
-                      "min-w-0 flex-1 truncate text-sm text-sidebar-foreground/85",
-                      isActive ? "font-medium" : "font-normal",
+                      "min-w-0 flex-1 truncate text-stardust-body",
+                      isActive
+                        ? "font-medium text-sidebar-foreground"
+                        : "font-normal text-sidebar-foreground/85",
                     )}
                     data-testid={`thread-title-${thread.id}`}
                   >
@@ -957,11 +968,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   </span>
                 }
               />
-              <TooltipPopup side="top">{thread.title}</TooltipPopup>
+              <TooltipPopup side="top">
+                <span className="flex flex-col gap-0.5">
+                  <span>{thread.title}</span>
+                  {providerChipLabel ? (
+                    <span className="text-2xs text-muted-foreground">
+                      {providerChipLabel.label}
+                    </span>
+                  ) : null}
+                </span>
+              </TooltipPopup>
             </Tooltip>
           )}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 items-center">
           {providerChipLabel ? (
             <Tooltip>
               <TooltipTrigger
@@ -969,12 +989,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span
                     role="img"
                     aria-label={providerChipLabel.label}
-                    className={cn(
-                      "inline-flex size-3.5 shrink-0 items-center justify-center",
-                      // One status mark and the time stay; the provider shows on hover or focus.
-                      !isActive &&
-                        "opacity-0 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 max-sm:opacity-100",
-                    )}
+                    className="pointer-events-none inline-flex h-3.5 w-0 shrink-0 items-center justify-center overflow-hidden opacity-0 transition-[width,opacity,margin] duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/menu-sub-item:pointer-events-auto group-hover/menu-sub-item:mr-1 group-hover/menu-sub-item:w-3.5 group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:pointer-events-auto group-focus-within/menu-sub-item:mr-1 group-focus-within/menu-sub-item:w-3.5 group-focus-within/menu-sub-item:opacity-100"
                     data-testid={`thread-provider-${thread.id}`}
                   />
                 }
@@ -999,7 +1014,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     aria-label={uiText("Open localhost:{0}", {
                       "0": discoveredPorts[0]?.port ?? "",
                     })}
-                    className="inline-flex cursor-pointer items-center justify-center text-success-foreground outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="mr-1 inline-flex cursor-pointer items-center justify-center text-success-foreground outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={handleOpenDiscoveredPort}
                   />
                 }
@@ -1016,7 +1031,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {movedTo && (
             <Tooltip>
               <TooltipTrigger
-                render={<span className="shrink-0 text-3xs text-sidebar-muted-foreground" />}
+                render={<span className="mr-1 shrink-0 text-3xs text-sidebar-muted-foreground" />}
               >
                 {uiText("Original folder")}
               </TooltipTrigger>
@@ -1028,23 +1043,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </Tooltip>
           )}
           {props.subtaskControl}
-          <span
-            className={cn(
-              "inline-flex empty:hidden",
-              !isActive &&
-                "opacity-0 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 max-sm:opacity-100",
-            )}
-          >
+          <span className="pointer-events-none inline-flex w-0 shrink-0 overflow-hidden opacity-0 empty:hidden transition-[width,opacity,margin] duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/menu-sub-item:pointer-events-auto group-hover/menu-sub-item:mr-1 group-hover/menu-sub-item:w-auto group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:pointer-events-auto group-focus-within/menu-sub-item:mr-1 group-focus-within/menu-sub-item:w-auto group-focus-within/menu-sub-item:opacity-100">
             <ThreadWorktreeIndicator thread={thread} />
           </span>
-          <ThreadTerminalStatusButton
-            threadRef={threadRef}
-            terminalIds={runningTerminalIds}
-            onThreadActivate={navigateToThread}
-          />
-          <div
-            className={`flex min-w-12 justify-end ${isRemoteThread ? "max-sm:min-w-24" : "max-sm:min-w-20"}`}
-          >
+          <span className="inline-flex shrink-0 empty:hidden mr-1">
+            <ThreadTerminalStatusButton
+              threadRef={threadRef}
+              terminalIds={runningTerminalIds}
+              onThreadActivate={navigateToThread}
+            />
+          </span>
+          <div className="flex min-w-fit shrink-0 justify-end group-hover/menu-sub-item:min-w-6 group-focus-within/menu-sub-item:min-w-6">
             {isConfirmingArchive ? (
               <button
                 ref={handleConfirmArchiveRef}
@@ -1132,7 +1141,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   </Tooltip>
                 ) : (
                   <span
-                    className={`text-3xs tabular-nums ${isHighlighted ? "text-foreground" : "text-secondary-label"}`}
+                    className={cn(
+                      "min-w-fit shrink-0 text-2xs tabular-nums",
+                      isHighlighted ? "text-sidebar-foreground/80" : "text-muted-foreground/75",
+                    )}
                   >
                     {sidebarRelativeTime(
                       thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
@@ -1201,10 +1213,18 @@ function SidebarSubtaskControl({
     }
   };
   return (
-    <span className="inline-flex shrink-0 items-center" data-thread-selection-safe>
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center",
+        expanded
+          ? "mr-1"
+          : "pointer-events-none w-0 overflow-hidden opacity-0 transition-[width,opacity,margin] duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/menu-sub-item:pointer-events-auto group-hover/menu-sub-item:mr-1 group-hover/menu-sub-item:w-auto group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:pointer-events-auto group-focus-within/menu-sub-item:mr-1 group-focus-within/menu-sub-item:w-auto group-focus-within/menu-sub-item:opacity-100 max-sm:pointer-events-auto max-sm:mr-1 max-sm:w-auto max-sm:opacity-100",
+      )}
+      data-thread-selection-safe
+    >
       <button
         type="button"
-        className={SIDEBAR_ICON_ACTION_BUTTON_CLASS}
+        className="inline-flex h-5 min-w-5 cursor-pointer items-center justify-center gap-0.5 rounded-md px-1 text-icon-muted hover:bg-sidebar-row-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         aria-label={uiText("Subtask {count}", { count })}
         aria-expanded={expanded}
         onClick={(event) => {
@@ -1213,17 +1233,17 @@ function SidebarSubtaskControl({
         }}
         onContextMenu={(event) => void openMenu(event)}
       >
-        <GitForkIcon className="size-3" />
-        <span className="text-xs tabular-nums">{count}</span>
+        <GitForkIcon className="size-2.5" />
+        <span className="text-3xs tabular-nums">{count}</span>
       </button>
       {archived.length ? (
         <button
           type="button"
-          className={SIDEBAR_ICON_ACTION_BUTTON_CLASS}
+          className="inline-flex h-5 min-w-4 cursor-pointer items-center justify-center rounded-md px-0.5 text-icon-muted hover:bg-sidebar-row-hover hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
           aria-label={uiText("Subtask menu")}
           onClick={(event) => void openMenu(event)}
         >
-          <ChevronRightIcon className="size-3 rotate-90" />
+          <ChevronRightIcon className="size-2.5 rotate-90" />
         </button>
       ) : null}
     </span>
@@ -1363,9 +1383,11 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
   const showMoreButtonRender = (() => <button type="button" />)();
   const showLessButtonRender = (() => <button type="button" />)();
   return (
-    <SidebarMenuSub
+    <ul
       ref={attachThreadListAutoAnimateRef}
-      className="mx-0.5 my-0 w-full translate-x-0 overflow-hidden sm:mx-1"
+      data-sidebar="menu-sub"
+      data-slot="sidebar-menu-sub"
+      className="my-0 mr-0 ml-2.5 flex min-w-0 flex-col gap-0.5 overflow-hidden border-l border-sidebar-border/60 py-0.5 pr-0 pl-1.5 group-data-[collapsible=icon]:hidden"
     >
       {shouldShowThreadPanel && showEmptyThreadState ? (
         <SidebarMenuSubItem className="w-full" data-thread-selection-safe>
@@ -1457,7 +1479,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
           </SidebarMenuSubButton>
         </SidebarMenuSubItem>
       )}
-    </SidebarMenuSub>
+    </ul>
   );
 });
 interface SidebarProjectItemProps {
@@ -2889,14 +2911,14 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                 <ProjectFavicon project={project} />
               )}
             </span>
-            <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <span
                 className={cn(
-                  "truncate text-sm text-sidebar-foreground/90",
+                  "truncate text-stardust-body",
                   // Category folders sit one level under their section label: regular weight.
                   isCategoryProjectKey(project.projectKey)
                     ? "font-normal text-sidebar-foreground/80"
-                    : "font-medium",
+                    : "font-semibold text-sidebar-foreground/90",
                 )}
               >
                 {project.displayName}
@@ -2940,7 +2962,15 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             )}
             {/* Keeps the name clear of the environment badge and new-thread button overlaid on
       the row's end (two slots on touch, where both stay visible). */}
-            <span aria-hidden className="w-4 shrink-0 max-sm:w-10" />
+            <span
+              aria-hidden
+              className={cn(
+                "shrink-0",
+                project.environmentPresence === "remote-only"
+                  ? "w-4 max-sm:w-10"
+                  : "w-2 max-sm:w-7",
+              )}
+            />
           </SidebarMenuButton>
           {/* Environment badge – visible by default, crossfades with the
         "new thread" button on hover using the same pointer-events +
@@ -3802,21 +3832,33 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           {!chatSpaceActive ? (
             <>
               <SidebarMenu>
-                <SidebarMenuItem className="flex items-center">
-                  <CommandDialogTrigger
-                    render={<SidebarMenuButton data-testid="command-palette-trigger" />}
-                  >
-                    <SearchIcon />
-                    <span className="flex-1 truncate">{uiText("Search projects, threads…")}</span>
-                    {commandPaletteShortcutLabel ? <Kbd>{commandPaletteShortcutLabel}</Kbd> : null}
-                  </CommandDialogTrigger>
-                  <SidebarMenuButton
-                    size="icon"
-                    aria-label={uiText("New thread")}
-                    onClick={() => openCommandPalette({ open: "new-thread-in" })}
-                  >
-                    <SquarePenIcon />
-                  </SidebarMenuButton>
+                <SidebarMenuItem>
+                  <div className="flex w-full items-center gap-1">
+                    <CommandDialogTrigger
+                      render={
+                        <SidebarMenuButton
+                          variant="outline"
+                          data-testid="command-palette-trigger"
+                        />
+                      }
+                    >
+                      <SearchIcon className="size-3.5" />
+                      <span className="flex-1 truncate text-xs">
+                        {uiText("Search projects, threads…")}
+                      </span>
+                      {commandPaletteShortcutLabel ? (
+                        <Kbd>{commandPaletteShortcutLabel}</Kbd>
+                      ) : null}
+                    </CommandDialogTrigger>
+                    <SidebarMenuButton
+                      size="icon"
+                      variant="outline"
+                      aria-label={uiText("New thread")}
+                      onClick={() => openCommandPalette({ open: "new-thread-in" })}
+                    >
+                      <SquarePenIcon className="size-3.5" />
+                    </SidebarMenuButton>
+                  </div>
                 </SidebarMenuItem>
               </SidebarMenu>
               <AssistantSidebarEntry />
@@ -3866,9 +3908,9 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           ) : null}
           <LocalSecondaryStatus />
           <SidebarGroup>
-            <div className="group/cap mb-1 flex items-center justify-between pl-2 pr-1.5">
+            <div className="group/cap mb-1 flex items-center justify-between pl-1.5 pr-1">
               <span
-                className="text-2xs tracking-wider text-sidebar-muted-foreground"
+                className="text-2xs font-medium tracking-wider text-sidebar-muted-foreground"
                 data-sidebar-cap=""
               >
                 {sidebarGrouping === "category"
@@ -4157,7 +4199,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       ),
     );
     for (const thread of liveSidebarThreads) all.set(subtaskThreadKey(thread), thread);
-    return [...all.values()];
+    return [...all.values()].filter((thread) => !isAssistantHubOnlyThread(thread));
   })();
   const activeThreadKeys = activeOnlyFilter
     ? collectPersonalActiveThreadKeys(sidebarThreads)

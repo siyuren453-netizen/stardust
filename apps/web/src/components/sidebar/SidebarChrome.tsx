@@ -76,7 +76,7 @@ import {
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarQuotaPopoverTrigger } from "../usage/QuotaTopbar";
+import { SidebarQuotaSummaryCard } from "../usage/QuotaTopbar";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
@@ -271,13 +271,15 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  className,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  className?: string;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className={cn("shrink-0", className)}>
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
@@ -395,6 +397,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       ) : (
         <>
           <SidebarUtilityItem
+            className="md:hidden"
             icon={<SettingsIcon />}
             label={gt("Settings")}
             onClick={handleSettingsClick}
@@ -415,24 +418,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           ) : null}
           {!compactSidebar ? (
             <SidebarUtilityItem
+              className="md:hidden"
               icon={<LayoutGridIcon />}
               label={overviewT("Panoramic board")}
               onClick={handleOverviewClick}
             />
           ) : null}
-          <SidebarMenuItem className="shrink-0">
-            <SidebarQuotaPopoverTrigger
-              side="top"
-              align="start"
-              onOpenUsage={handleUsageClick}
-              trigger={
-                <SidebarMenuButton aria-label={gt("Usage")} title={gt("Usage")} size="icon">
-                  <ChartNoAxesColumnIcon />
-                </SidebarMenuButton>
-              }
-            />
-          </SidebarMenuItem>
-          <SidebarMenuItem className="shrink-0">
+          <SidebarUtilityItem
+            className="md:hidden"
+            icon={<ChartNoAxesColumnIcon />}
+            label={gt("Usage")}
+            onClick={handleUsageClick}
+          />
+          <SidebarMenuItem className="shrink-0 md:hidden">
             <QuickPromptsPopover
               side="top"
               align="start"
@@ -451,7 +449,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         </>
       )}
       <SidebarThreadUndoNotice />
-      <SidebarMenuItem className="shrink-0">
+      <SidebarMenuItem className="shrink-0 md:ml-auto">
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger
             render={
@@ -671,9 +669,20 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   archiveSlot?: ReactNode;
   stickyProjectsSlot?: ReactNode;
 }) {
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const isOnUsagePage = useLocation({
+    select: (location) => location.pathname === "/usage",
+  });
   const { compactSidebar } = usePersonalPreferences();
   const providerUpdatePill = useSidebarProviderUpdatePill();
   const updateControl = useSidebarUpdateControl();
+  const handleOpenUsage = () => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    void navigate({ to: "/usage" });
+  };
   return (
     <SidebarFooter>
       {!compactSidebar ? (
@@ -682,6 +691,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           <SidebarUpdateArchitectureWarning />
         </>
       ) : null}
+      <SidebarQuotaSummaryCard active={isOnUsagePage} onOpenUsage={handleOpenUsage} />
       <SidebarUtilityMenu
         archiveSlot={archiveSlot}
         stickyProjectsSlot={stickyProjectsSlot}

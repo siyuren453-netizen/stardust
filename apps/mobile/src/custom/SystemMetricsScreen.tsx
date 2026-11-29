@@ -17,6 +17,7 @@ import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
 import { cn } from "../lib/cn";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import { HeavyLoadQueueSettingsCard } from "./HeavyLoadQueueSettingsCard";
 import type { CustomServerConnection } from "./customHttp";
 import {
   MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS,
@@ -1066,6 +1067,8 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                 </View>
 
                 {/* 60s Trend Charts */}
+                <HeavyLoadQueueSettingsCard connection={connection} />
+
                 <ComputeTrendCard
                   history={history}
                   hasGpu={hasGpuHistory}

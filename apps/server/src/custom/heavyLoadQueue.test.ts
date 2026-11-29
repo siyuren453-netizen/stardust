@@ -1,3 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - Persistence tests create and inspect temporary config files on disk.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -19,16 +24,30 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerConfig from "../config.ts";
 import { HEAVY_LOAD_QUEUE_API_BASE, makeHeavyLoadQueueRoutes } from "./heavyLoadQueueRoute.ts";
 import {
   DEFAULT_MAX_HEAVY_CONCURRENT,
   HeavyLoadQueueService,
   classifyHeavyLoadRun,
+  layer as heavyLoadQueueLayer,
   makeHeavyLoadQueueService,
   parseMaxHeavyConcurrent,
 } from "./heavyLoadQueueService.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("provider_test");
+
+function readMaxHeavyConcurrentEnv(): string | undefined {
+  return process.env.T3CODE_MAX_HEAVY_CONCURRENT;
+}
+
+function writeMaxHeavyConcurrentEnv(value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env.T3CODE_MAX_HEAVY_CONCURRENT;
+  } else {
+    process.env.T3CODE_MAX_HEAVY_CONCURRENT = value;
+  }
+}
 
 function heavySelection(model = "claude-opus-4-6", effort?: string) {
   return {
@@ -69,10 +88,11 @@ function buildRouteTestHandler(
 }
 
 describe("heavy-load classification and config", () => {
-  it("parses and clamps T3CODE_MAX_HEAVY_CONCURRENT", () => {
-    expect(parseMaxHeavyConcurrent(undefined)).toBe(DEFAULT_MAX_HEAVY_CONCURRENT);
-    expect(parseMaxHeavyConcurrent("")).toBe(2);
-    expect(parseMaxHeavyConcurrent("abc")).toBe(2);
+  it("parses and clamps T3CODE_MAX_HEAVY_CONCURRENT with default 3", () => {
+    expect(DEFAULT_MAX_HEAVY_CONCURRENT).toBe(3);
+    expect(parseMaxHeavyConcurrent(undefined)).toBe(3);
+    expect(parseMaxHeavyConcurrent("")).toBe(3);
+    expect(parseMaxHeavyConcurrent("abc")).toBe(3);
     expect(parseMaxHeavyConcurrent("0")).toBe(1);
     expect(parseMaxHeavyConcurrent("1")).toBe(1);
     expect(parseMaxHeavyConcurrent("4")).toBe(4);
@@ -149,9 +169,86 @@ describe("heavy-load classification and config", () => {
       }).isHeavy,
     ).toBe(false);
   });
+
+  it("exempts Antigravity (AGY) runs regardless of flagship model or extra thinking effort", () => {
+    for (const selection of [
+      {
+        provider: "antigravity",
+        model: "gemini-pro-orchestrator-neon",
+        options: [{ id: "thinkingLevel", value: "extra" }],
+      },
+      {
+        provider: "Antigravity",
+        model: "gemini-4-neon",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+      {
+        instanceId: "antigravity",
+        model: "claude-opus-4-6",
+        options: [{ id: "extendedThinking", value: true }],
+      },
+      {
+        instanceId: "antigravity-personal",
+        model: "gemini-pro-orchestrator",
+        options: [{ id: "effort", value: "extra" }],
+      },
+      {
+        instanceId: "provider-instance:antigravity:work",
+        model: "gemini-pro-orchestrator-neon",
+        options: [{ id: "thinkingLevel", value: "extra" }],
+      },
+    ]) {
+      expect(classifyHeavyLoadRun({ modelSelection: selection })).toEqual({
+        isHeavy: false,
+        reason: null,
+        effort: null,
+        model: selection.model,
+      });
+    }
+  });
 });
 
 describe("HeavyLoadQueueService", () => {
+  it.effect("bypasses Antigravity (AGY) runs without consuming concurrency slots", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const queue = yield* makeHeavyLoadQueueService({ maxConcurrent: 1 });
+        const heavy = yield* queue.acquire({
+          threadId: ThreadId.make("t-heavy-slot"),
+          runId: RunId.make("r-heavy-slot"),
+          title: "Codex heavy",
+          modelSelection: heavySelection("gpt-6.2-astra"),
+        });
+        expect(heavy.status).toBe("acquired");
+
+        const agyByProvider = yield* queue.acquire({
+          threadId: ThreadId.make("t-agy-1"),
+          runId: RunId.make("r-agy-1"),
+          title: "AGY neon extra",
+          modelSelection: {
+            provider: "antigravity",
+            instanceId: "provider-instance:antigravity:default",
+            model: "gemini-pro-orchestrator-neon",
+            options: [{ id: "thinkingLevel", value: "extra" }],
+          },
+        });
+        expect(agyByProvider).toEqual({
+          status: "bypassed",
+          ticketId: null,
+          classification: {
+            isHeavy: false,
+            reason: null,
+            effort: null,
+            model: "gemini-pro-orchestrator-neon",
+          },
+        });
+
+        const snapshot = yield* queue.getStatus;
+        expect(snapshot.active).toHaveLength(1);
+        expect(snapshot.queued).toHaveLength(0);
+      }),
+    ),
+  );
   it.effect("enforces maxConcurrent=2 and promotes waiting runs in FIFO order", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -396,6 +493,194 @@ describe("HeavyLoadQueueService", () => {
       }),
     ),
   );
+
+  it.live(
+    "persists config to stateDir, reloads after restart, and degrades gracefully on corrupt JSON",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* Effect.promise(() =>
+            NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hlq-config-test-")),
+          );
+          const previousEnv = readMaxHeavyConcurrentEnv();
+          try {
+            writeMaxHeavyConcurrentEnv(undefined);
+            const initialDefault = yield* makeHeavyLoadQueueService({ stateDir: tempDir });
+            expect(yield* initialDefault.getConfig).toEqual({
+              enabled: true,
+              maxConcurrent: 3,
+            });
+
+            // Falls back to T3CODE_MAX_HEAVY_CONCURRENT when file does not exist yet
+            writeMaxHeavyConcurrentEnv("5");
+            const envFallback = yield* makeHeavyLoadQueueService({ stateDir: tempDir });
+            expect(yield* envFallback.getConfig).toEqual({
+              enabled: true,
+              maxConcurrent: 5,
+            });
+
+            // Persist updated config and verify file content + reload overrides env var
+            const updatedSnapshot = yield* envFallback.updateConfig({
+              enabled: false,
+              maxConcurrent: 6,
+            });
+            expect(updatedSnapshot.enabled).toBe(false);
+            expect(updatedSnapshot.maxConcurrent).toBe(6);
+
+            const rawDisk = yield* Effect.promise(() =>
+              NodeFSP.readFile(NodePath.join(tempDir, "heavy-load-queue.json"), "utf8"),
+            );
+            expect(JSON.parse(rawDisk)).toEqual({ enabled: false, maxConcurrent: 6 });
+
+            writeMaxHeavyConcurrentEnv("2");
+            const reloaded = yield* makeHeavyLoadQueueService({ stateDir: tempDir });
+            expect(yield* reloaded.getConfig).toEqual({
+              enabled: false,
+              maxConcurrent: 6,
+            });
+
+            // Corrupt JSON degrades gracefully without crashing
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(NodePath.join(tempDir, "heavy-load-queue.json"), "{not-valid-json"),
+            );
+            writeMaxHeavyConcurrentEnv(undefined);
+            const recovered = yield* makeHeavyLoadQueueService({ stateDir: tempDir });
+            expect(yield* recovered.getConfig).toEqual({
+              enabled: true,
+              maxConcurrent: 3,
+            });
+          } finally {
+            writeMaxHeavyConcurrentEnv(previousEnv);
+            yield* Effect.promise(() => NodeFSP.rm(tempDir, { recursive: true, force: true }));
+          }
+        }),
+      ),
+  );
+
+  it.live("reads stateDir automatically from ServerConfig in layer", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const queue = yield* HeavyLoadQueueService;
+      const snapshot = yield* queue.updateConfig({ enabled: true, maxConcurrent: 4 });
+      expect(snapshot.maxConcurrent).toBe(4);
+      const persisted = yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(serverConfig.stateDir, "heavy-load-queue.json"), "utf8"),
+      );
+      expect(JSON.parse(persisted)).toEqual({ enabled: true, maxConcurrent: 4 });
+    }).pipe(
+      Effect.provide(
+        heavyLoadQueueLayer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "hlq-layer-" })),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "applies live config updates without restart: disabling wakes all waiters, raising promotes FIFO, lowering keeps active runs intact",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* makeHeavyLoadQueueService({ maxConcurrent: 1 });
+
+          const r1 = yield* queue.acquire({
+            threadId: ThreadId.make("t-live-1"),
+            runId: RunId.make("r-live-1"),
+            title: "Active 1",
+            modelSelection: heavySelection(),
+          });
+          expect(r1.status).toBe("acquired");
+
+          const f2 = yield* Effect.forkChild(
+            queue.acquire({
+              threadId: ThreadId.make("t-live-2"),
+              runId: RunId.make("r-live-2"),
+              title: "Queued 2",
+              modelSelection: heavySelection(),
+            }),
+          );
+          const f3 = yield* Effect.forkChild(
+            queue.acquire({
+              threadId: ThreadId.make("t-live-3"),
+              runId: RunId.make("r-live-3"),
+              title: "Queued 3",
+              modelSelection: heavySelection(),
+            }),
+          );
+          const f4 = yield* Effect.forkChild(
+            queue.acquire({
+              threadId: ThreadId.make("t-live-4"),
+              runId: RunId.make("r-live-4"),
+              title: "Queued 4",
+              modelSelection: heavySelection(),
+            }),
+          );
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect((yield* queue.getStatus).queued).toHaveLength(3);
+
+          // Raising maxConcurrent from 1 -> 2 promotes only the first waiter (FIFO)
+          const raised = yield* queue.updateConfig({ maxConcurrent: 2 });
+          expect(raised.maxConcurrent).toBe(2);
+          expect(raised.active).toHaveLength(2);
+          expect(raised.queued.map((item) => item.threadId)).toEqual([
+            ThreadId.make("t-live-3"),
+            ThreadId.make("t-live-4"),
+          ]);
+          expect((yield* Fiber.join(f2)).status).toBe("acquired");
+
+          // Lowering maxConcurrent from 2 -> 1 keeps both active runs undisturbed
+          const lowered = yield* queue.updateConfig({ maxConcurrent: 1 });
+          expect(lowered.maxConcurrent).toBe(1);
+          expect(lowered.active).toHaveLength(2);
+          expect(lowered.queued).toHaveLength(2);
+
+          // Disabling protection wakes all remaining queued waiters immediately
+          const disabled = yield* queue.updateConfig({ enabled: false });
+          expect(disabled.enabled).toBe(false);
+          expect(disabled.queued).toHaveLength(0);
+          expect(disabled.active).toHaveLength(4);
+          expect((yield* Fiber.join(f3)).status).toBe("acquired");
+          expect((yield* Fiber.join(f4)).status).toBe("acquired");
+
+          // New heavy runs while disabled pass through immediately without queueing
+          const r5 = yield* queue.acquire({
+            threadId: ThreadId.make("t-live-5"),
+            runId: RunId.make("r-live-5"),
+            title: "Bypassed 5",
+            modelSelection: heavySelection(),
+          });
+          expect(r5.status).toBe("acquired");
+          if (r5.status === "acquired") {
+            expect(r5.bypassed).toBe(true);
+          }
+
+          // Re-enabling protection keeps active runs intact and queues subsequent heavy runs
+          const reEnabled = yield* queue.updateConfig({ enabled: true, maxConcurrent: 2 });
+          expect(reEnabled.enabled).toBe(true);
+          expect(reEnabled.maxConcurrent).toBe(2);
+          expect(reEnabled.active).toHaveLength(5);
+
+          const f6 = yield* Effect.forkChild(
+            queue.acquire({
+              threadId: ThreadId.make("t-live-6"),
+              runId: RunId.make("r-live-6"),
+              title: "Queued 6",
+              modelSelection: heavySelection(),
+            }),
+          );
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect((yield* queue.getStatus).queued.map((item) => item.threadId)).toEqual([
+            ThreadId.make("t-live-6"),
+          ]);
+
+          yield* queue.cancel({ threadId: ThreadId.make("t-live-6") });
+          expect((yield* Fiber.join(f6)).status).toBe("cancelled");
+        }),
+      ),
+  );
 });
 
 describe("HeavyLoadQueueRoute HTTP & SSE", () => {
@@ -419,16 +704,61 @@ describe("HeavyLoadQueueRoute HTTP & SSE", () => {
           expect(readStatusRes.status).toBe(200);
           const initialJson = (yield* Effect.promise(() => readStatusRes.json())) as {
             ok: boolean;
+            enabled: boolean;
             maxConcurrent: number;
             active: unknown[];
             queued: unknown[];
           };
           expect(initialJson).toMatchObject({
             ok: true,
+            enabled: true,
             maxConcurrent: 1,
             active: [],
             queued: [],
           });
+
+          // PUT /config auth & validation checks
+          const unauthPut = yield* Effect.promise(() =>
+            unauth.handler(
+              new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ maxConcurrent: 4 }),
+              }),
+            ),
+          );
+          expect(unauthPut.status).toBe(401);
+
+          const forbiddenPut = yield* Effect.promise(() =>
+            readOnly.handler(
+              new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ maxConcurrent: 4 }),
+              }),
+            ),
+          );
+          expect(forbiddenPut.status).toBe(403);
+
+          for (const invalidBody of [
+            {},
+            { maxConcurrent: 0 },
+            { maxConcurrent: 9 },
+            { maxConcurrent: 2.5 },
+            { maxConcurrent: "3" },
+            { enabled: "yes" },
+          ]) {
+            const invalidPut = yield* Effect.promise(() =>
+              operator.handler(
+                new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
+                  method: "PUT",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify(invalidBody),
+                }),
+              ),
+            );
+            expect(invalidPut.status).toBe(400);
+          }
 
           const forbiddenPost = yield* Effect.promise(() =>
             readOnly.handler(
@@ -507,6 +837,30 @@ describe("HeavyLoadQueueRoute HTTP & SSE", () => {
           const secondText = new TextDecoder().decode(secondChunk.value);
           expect(secondText).toContain("event: snapshot");
           expect(secondText).toContain('"queued":[]');
+
+          // PUT /config updates live config and broadcasts via SSE immediately
+          const validPut = yield* Effect.promise(() =>
+            operator.handler(
+              new Request(`http://127.0.0.1${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ enabled: false, maxConcurrent: 5 }),
+              }),
+            ),
+          );
+          expect(validPut.status).toBe(200);
+          const putJson = (yield* Effect.promise(() => validPut.json())) as {
+            ok: boolean;
+            enabled: boolean;
+            maxConcurrent: number;
+          };
+          expect(putJson).toMatchObject({ ok: true, enabled: false, maxConcurrent: 5 });
+
+          const thirdChunk = yield* Effect.promise(() => reader.read());
+          const thirdText = new TextDecoder().decode(thirdChunk.value);
+          expect(thirdText).toContain("event: snapshot");
+          expect(thirdText).toContain('"enabled":false');
+          expect(thirdText).toContain('"maxConcurrent":5');
 
           yield* Effect.promise(() => reader.cancel());
         } finally {

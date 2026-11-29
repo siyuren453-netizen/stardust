@@ -105,20 +105,22 @@ export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
     };
   }, [connection, shouldPoll]);
 
-  const queuedEntry = findMobileQueuedEntryForThread(snapshot, props.threadId);
+  const queuedEntry = snapshot.enabled
+    ? findMobileQueuedEntryForThread(snapshot, props.threadId)
+    : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks elapsed wait time once per second only while this thread is queued
   useEffect(() => {
-    if (queuedEntry === null) return;
+    if (!snapshot.enabled || queuedEntry === null) return;
     const timer = setInterval(() => {
       setNowMs(Date.now());
     }, 1_000);
     return () => {
       clearInterval(timer);
     };
-  }, [queuedEntry]);
+  }, [queuedEntry, snapshot.enabled]);
 
-  if (queuedEntry === null) {
+  if (!snapshot.enabled || queuedEntry === null) {
     return null;
   }
 

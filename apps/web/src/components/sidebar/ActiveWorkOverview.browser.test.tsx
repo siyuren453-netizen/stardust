@@ -138,4 +138,25 @@ describe("active work navigation", () => {
       await expect.element(page.getByRole("button", { name: /Review 6/ })).toBeVisible();
     },
   );
+  it("toggles the collapsible running summary bar cleanly", async () => {
+    using _locale = testUiLocale("zh-CN");
+    await using screen = await render(
+      <ActiveWorkOverview
+        threads={[parent, children[0]!]}
+        projects={[]}
+        activeKey={null}
+        navigate={vi.fn()}
+        collapsible
+      />,
+    );
+    const summary = screen.container.querySelector<HTMLButtonElement>(
+      "[data-active-work-summary]",
+    )!;
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await summary.click();
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(screen.getByRole("button", { name: /Review 0/ })).toBeVisible();
+    await summary.click();
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+  });
 });

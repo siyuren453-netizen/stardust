@@ -84,9 +84,12 @@ export function buildHomeProjectScopes(
 }
 
 export function isAssistantOwnedThread(
-  thread: Pick<EnvironmentThreadShell, "assistantProfile" | "assistantConversationOf">,
+  thread: Pick<EnvironmentThreadShell, "assistantProfile" | "assistantConversationOf"> &
+    Partial<Pick<EnvironmentThreadShell, "delegatedFrom">>,
 ): boolean {
-  return thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined;
+  if (thread.assistantConversationOf !== undefined) return true;
+  if (thread.delegatedFrom != null) return false;
+  return thread.assistantProfile !== undefined;
 }
 
 export function filterHomeThreadsByAssistantVisibility(

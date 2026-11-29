@@ -2,6 +2,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { use } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../index.css";
@@ -100,26 +101,99 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   useRouter: () => ({ navigate: navigateSpy }) as never,
 }));
 
-vi.mock(import("../components/ChatView"), () => ({
-  default: ({
+vi.mock(import("../components/ChatView"), async () => {
+  const [{ use: useContextValue }, { createPortal: renderPortal }, { scopeThreadRef: makeRef }] =
+    await Promise.all([
+      import("react"),
+      import("react-dom"),
+      import("@t3tools/client-runtime/environment"),
+    ]);
+  const [
+    { SplitManagedHeaderContext: ManagedHeaderCtx },
+    { PanelLayoutControls: Controls },
+    { selectThreadPanelOpen, selectThreadRightPanelState, useRightPanelStore },
+    { selectThreadTerminalUiState, useTerminalUiStateStore },
+    { useSplitPaneToolbarTarget: useToolbarTarget },
+  ] = await Promise.all([
+    import("../components/chat/backgroundThread"),
+    import("../components/chat/PanelLayoutControls"),
+    import("../rightPanelStore"),
+    import("../terminalUiStateStore"),
+    import("./splitPaneControlsPortal"),
+  ]);
+
+  function MockSecondaryChatView({
+    environmentId,
     threadId,
     routeKind,
     draftId,
+    embedded,
   }: {
-    readonly threadId: string;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
     readonly routeKind?: "server" | "draft";
     readonly draftId?: string;
-  }) => (
-    <div
-      data-testid={`mock-secondary-chat-${threadId}`}
-      data-route-kind={routeKind ?? "server"}
-      data-draft-id={draftId ?? ""}
-      className="flex-1 p-2"
-    >
-      Secondary {threadId}
-    </div>
-  ),
-}));
+    readonly embedded?: unknown;
+  }) {
+    const managedHeader = useContextValue(ManagedHeaderCtx);
+    const toolbarTarget = useToolbarTarget();
+    const threadRef = makeRef(environmentId, threadId);
+    const rightPanelOpen = useRightPanelStore(
+      (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+    );
+    const threadPanelOpen = useRightPanelStore((state) =>
+      selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+    );
+    const terminalOpen = useTerminalUiStateStore(
+      (state) =>
+        selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalOpen,
+    );
+
+    return (
+      <>
+        {toolbarTarget
+          ? renderPortal(
+              <Controls
+                compact
+                showThreadPanelControl
+                showTerminalControl
+                showRightPanelControl
+                showSplitWorkbenchControl={embedded !== "split"}
+                terminalAvailable
+                terminalOpen={terminalOpen}
+                terminalShortcutLabel={null}
+                threadPanelOpen={threadPanelOpen}
+                threadPanelPresentation="inline"
+                threadPanelShortcutLabel={null}
+                rightPanelAvailable
+                rightPanelOpen={rightPanelOpen}
+                rightPanelShortcutLabel={null}
+                onToggleTerminal={() =>
+                  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, !terminalOpen)
+                }
+                onToggleThreadPanel={() =>
+                  useRightPanelStore.getState().toggleThreadPanel(threadRef, "inline")
+                }
+                onToggleRightPanel={() => useRightPanelStore.getState().toggleVisibility(threadRef)}
+              />,
+              toolbarTarget,
+            )
+          : null}
+        <div
+          data-testid={`mock-secondary-chat-${threadId}`}
+          data-managed-header={managedHeader ? "true" : "false"}
+          data-route-kind={routeKind ?? "server"}
+          data-draft-id={draftId ?? ""}
+          className="flex-1 p-2"
+        >
+          Secondary {threadId}
+        </div>
+      </>
+    );
+  }
+
+  return { default: MockSecondaryChatView as never };
+});
 
 vi.mock(import("../hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: () => handleNewThreadSpy as never,
@@ -165,7 +239,7 @@ vi.mock(import("../state/environments"), () => ({
 }));
 
 vi.mock(import("../state/presentation"), () => ({
-  environmentUnreachableAtom: () => ({}) as never,
+  environmentUnreachableAtom: () => "environment-unreachable-atom" as never,
   useEnvironmentPresentation: () =>
     ({
       isReady: true,
@@ -195,12 +269,20 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
 
 import { render } from "../../test/render";
 import { SplitManagedHeaderContext } from "../components/chat/backgroundThread";
+import { PanelLayoutControls } from "../components/chat/PanelLayoutControls";
 import {
   dropThreadContext,
   endThreadContextDrag,
   moveThreadContextDrag,
 } from "../components/chat/threadContextDrag";
+import {
+  selectThreadPanelOpen,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { THREAD_PLACEMENT_DRAG_TYPE } from "../sidebarThreadPlacement";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useSplitPaneToolbarTarget } from "./splitPaneControlsPortal";
 import { SplitWorkbenchHost } from "./SplitWorkbenchHost";
 import {
   __resetSplitWorkbenchForTests,
@@ -220,9 +302,18 @@ const t1 = ThreadId.make("thread-1");
 const t2 = ThreadId.make("thread-2");
 const t3 = ThreadId.make("thread-3");
 
+function resetPanelStores() {
+  for (const threadId of [t1, t2, t3]) {
+    const ref = scopeThreadRef(envId, threadId);
+    useRightPanelStore.getState().removeThread(ref);
+    useTerminalUiStateStore.getState().removeTerminalUiState(ref);
+  }
+}
+
 function setupSplitTest() {
   localStorage.clear();
   __resetSplitWorkbenchForTests();
+  resetPanelStores();
   navigateSpy.mockReset();
   handleNewThreadSpy.mockClear();
   newThreadCounter.current = 0;
@@ -232,6 +323,7 @@ function setupSplitTest() {
     [Symbol.dispose]: () => {
       endThreadContextDrag();
       mockDraftSessions.clear();
+      resetPanelStores();
       localStorage.clear();
       __resetSplitWorkbenchForTests();
     },
@@ -240,15 +332,58 @@ function setupSplitTest() {
 
 function PrimaryProbe({ threadId }: { readonly threadId: ThreadId }) {
   const managedHeader = use(SplitManagedHeaderContext);
+  const toolbarTarget = useSplitPaneToolbarTarget();
+  const threadRef = scopeThreadRef(envId, threadId);
+  const rightPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
+  );
+  const threadPanelOpen = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
+  );
+  const terminalOpen = useTerminalUiStateStore(
+    (state) =>
+      selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef).terminalOpen,
+  );
+
   return (
-    <div
-      data-testid="primary-probe"
-      data-managed-header={managedHeader ? "true" : "false"}
-      data-thread-id={threadId}
-      className="flex flex-1 items-center justify-center"
-    >
-      Primary {threadId}
-    </div>
+    <>
+      {toolbarTarget
+        ? createPortal(
+            <PanelLayoutControls
+              compact
+              showThreadPanelControl
+              showTerminalControl
+              showRightPanelControl
+              showSplitWorkbenchControl
+              terminalAvailable
+              terminalOpen={terminalOpen}
+              terminalShortcutLabel={null}
+              threadPanelOpen={threadPanelOpen}
+              threadPanelPresentation="inline"
+              threadPanelShortcutLabel={null}
+              rightPanelAvailable
+              rightPanelOpen={rightPanelOpen}
+              rightPanelShortcutLabel={null}
+              onToggleTerminal={() =>
+                useTerminalUiStateStore.getState().setTerminalOpen(threadRef, !terminalOpen)
+              }
+              onToggleThreadPanel={() =>
+                useRightPanelStore.getState().toggleThreadPanel(threadRef, "inline")
+              }
+              onToggleRightPanel={() => useRightPanelStore.getState().toggleVisibility(threadRef)}
+            />,
+            toolbarTarget,
+          )
+        : null}
+      <div
+        data-testid="primary-probe"
+        data-managed-header={managedHeader ? "true" : "false"}
+        data-thread-id={threadId}
+        className="flex flex-1 items-center justify-center"
+      >
+        Primary {threadId}
+      </div>
+    </>
   );
 }
 
@@ -648,5 +783,105 @@ describe("SplitWorkbenchHost browser interactions", () => {
 
     expect(pressAltShiftLeft(document.body).defaultPrevented).toBe(true);
     expect(getSplitWorkbenchSnapshot().activePaneId).toBeNull();
+  });
+
+  it("renders per-pane PanelLayoutControls inside each pane's toolbar slot and toggles panels independently", async () => {
+    using _cleanup = setupSplitTest();
+    await page.viewport(1280, 800);
+    await using _screen = await render(renderHost(t1), { router: false });
+
+    const primaryRef = scopeThreadRef(envId, t1);
+    const secondaryRef = scopeThreadRef(envId, t2);
+
+    // Single pane: PanelLayoutControls mounts inside primary's toolbar slot.
+    const primarySlot = await vi.waitFor(() => {
+      const slot = document.querySelector<HTMLElement>('[data-pane-toolbar-slot="primary"]');
+      expect(slot).not.toBeNull();
+      expect(slot!.querySelector("[data-pane-layout-controls]")).not.toBeNull();
+      return slot!;
+    });
+    expect(primarySlot.querySelector("[data-thread-panel-toggle] button")).not.toBeNull();
+    expect(primarySlot.querySelector("[data-terminal-panel-toggle]")).not.toBeNull();
+    expect(primarySlot.querySelector("[data-right-panel-toggle]")).not.toBeNull();
+    expect(primarySlot.querySelector("[data-split-workbench-toggle]")).not.toBeNull();
+
+    // Open thread-2 in a right split pane.
+    openInSplitPane({ environmentId: envId, threadId: t2, title: "副对话二" });
+
+    const secondarySlot = await vi.waitFor(() => {
+      const slot = document.querySelector<HTMLElement>('[data-pane-toolbar-slot="pane-1"]');
+      expect(slot).not.toBeNull();
+      expect(slot!.querySelector("[data-pane-layout-controls]")).not.toBeNull();
+      return slot!;
+    });
+    expect(document.querySelector('[data-testid="mock-secondary-chat-thread-2"]')).toHaveAttribute(
+      "data-managed-header",
+      "true",
+    );
+    expect(secondarySlot.querySelector("[data-thread-panel-toggle] button")).not.toBeNull();
+    expect(secondarySlot.querySelector("[data-terminal-panel-toggle]")).not.toBeNull();
+    expect(secondarySlot.querySelector("[data-right-panel-toggle]")).not.toBeNull();
+    expect(secondarySlot.querySelector("[data-split-workbench-toggle]")).toBeNull();
+    expect(document.querySelectorAll('[data-slot="split-pane-toolbar-divider"]')).toHaveLength(2);
+    expect(
+      document.querySelector('[data-pane-tabbar="pane-1"] [data-slot="split-pane-focus-bar"]'),
+    ).not.toBeNull();
+    expect(
+      document.querySelector('[data-pane-tabbar="primary"] [data-slot="split-pane-focus-bar"]'),
+    ).toBeNull();
+
+    const readStates = (ref: typeof primaryRef) => ({
+      threadPanelOpen: selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        ref,
+        "inline",
+      ),
+      rightPanelOpen: selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref)
+        .isOpen,
+      terminalOpen: selectThreadTerminalUiState(
+        useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+        ref,
+      ).terminalOpen,
+    });
+
+    const initialPrimary = readStates(primaryRef);
+    const initialSecondary = readStates(secondaryRef);
+
+    // Toggle thread details, terminal, and right panel on the RIGHT pane only.
+    await userEvent.click(
+      secondarySlot.querySelector<HTMLButtonElement>("[data-thread-panel-toggle] button")!,
+    );
+    await userEvent.click(
+      secondarySlot.querySelector<HTMLButtonElement>("[data-terminal-panel-toggle]")!,
+    );
+    await userEvent.click(
+      secondarySlot.querySelector<HTMLButtonElement>("[data-right-panel-toggle]")!,
+    );
+
+    await vi.waitFor(() => {
+      expect(readStates(secondaryRef)).toEqual({
+        threadPanelOpen: !initialSecondary.threadPanelOpen,
+        terminalOpen: !initialSecondary.terminalOpen,
+        rightPanelOpen: !initialSecondary.rightPanelOpen,
+      });
+    });
+    // Left pane remains completely unaffected.
+    expect(readStates(primaryRef)).toEqual(initialPrimary);
+
+    // Toggle terminal on the LEFT pane: focuses left pane and leaves right pane untouched.
+    await userEvent.click(
+      primarySlot.querySelector<HTMLButtonElement>("[data-terminal-panel-toggle]")!,
+    );
+    await vi.waitFor(() => {
+      expect(readStates(primaryRef).terminalOpen).toBe(!initialPrimary.terminalOpen);
+      expect(
+        document.querySelector('[data-pane-tabbar="primary"] [data-slot="split-pane-focus-bar"]'),
+      ).not.toBeNull();
+    });
+    expect(readStates(secondaryRef)).toEqual({
+      threadPanelOpen: !initialSecondary.threadPanelOpen,
+      terminalOpen: !initialSecondary.terminalOpen,
+      rightPanelOpen: !initialSecondary.rightPanelOpen,
+    });
   });
 });

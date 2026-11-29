@@ -9,9 +9,11 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
+  collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   quotaAccounts,
+  remainingPercent,
   type QuotaAccount,
 } from "@t3tools/shared/usageLimits";
 export { quotaAccounts, type QuotaAccount } from "@t3tools/shared/usageLimits";
@@ -21,11 +23,15 @@ import {
   CODEX_ACCOUNT_AUTH_ISSUE_COPY,
   codexAccountAuthIssueCopy,
   codexQuotaBlockCopy,
+  codexSwitchText,
   type CodexAccountAuthIssueKey,
+  type CodexSwitchCopyKey,
 } from "../../custom/i18n/codexSwitchText";
+import { quotaPanelText } from "../../custom/i18n/quotaPanelText";
 import { quotaReadingStale } from "./usageQuotaPresentation";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
+export const SIDEBAR_QUOTA_COLLAPSED_KEY = "stardust:sidebar-quota-collapsed";
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
 export const QUOTA_TOPBAR_FRESH_MS = 30 * 60_000;
 export const QUOTA_TOPBAR_REFRESH_MS = 10 * 60_000;
@@ -451,9 +457,11 @@ const SIDEBAR_QUOTA_DRIVER_ORDER = [
   "antigravity",
   "cursor",
   "grok",
+  "opencode",
 ] as const;
 
 function sidebarQuotaDriverRank(driver: string): number {
+  if (driver === "custom") return SIDEBAR_QUOTA_DRIVER_ORDER.length + 1;
   const index = SIDEBAR_QUOTA_DRIVER_ORDER.indexOf(
     driver as (typeof SIDEBAR_QUOTA_DRIVER_ORDER)[number],
   );
@@ -613,6 +621,306 @@ export function sidebarQuotaIndicatorTone(
       return "critical";
     }
     if (card.minRemaining !== null && card.minRemaining <= 30) {
+      hasWarning = true;
+    }
+  }
+  return hasWarning ? "warning" : null;
+}
+
+export type SidebarQuotaHealthLevel = "healthy" | "warning" | "critical" | "error" | "unknown";
+
+export interface SidebarQuotaSummaryRow {
+  readonly id: string;
+  readonly provider: ProviderDriverKind | "custom";
+  readonly shortLabel: string;
+  readonly remainingPercent: number | null;
+  readonly health: SidebarQuotaHealthLevel;
+  readonly accountCount?: number | undefined;
+  readonly usableAccountCount?: number | undefined;
+  readonly statusMessage?: string | undefined;
+  readonly tooltip: string;
+}
+
+export interface SidebarHttpQuotaCardItem {
+  readonly id: string;
+  readonly label: string;
+  readonly accountCount: number;
+  readonly error?: string | undefined;
+  readonly minRemaining: number | null;
+  readonly windows: readonly ServerProviderUsageWindow[];
+}
+
+function classifySidebarQuotaHealth(
+  remaining: number | null,
+  hasError: boolean,
+): SidebarQuotaHealthLevel {
+  if (hasError) return "error";
+  if (remaining === null || !Number.isFinite(remaining)) return "unknown";
+  if (remaining >= 50) return "healthy";
+  if (remaining >= 20) return "warning";
+  return "critical";
+}
+
+function shortLabelForAccount(driver: ProviderDriverKind, title: string): string {
+  const trimmed = title.trim();
+  if (driver === "antigravity") {
+    if (trimmed === "Antigravity" || trimmed === "Antigravity (Gemini)") {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
+      return "Gemini";
+    }
+    if (/^Antigravity\s+/i.test(trimmed)) {
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
+      return `Gemini ${trimmed.replace(/^Antigravity\s+/i, "")}`;
+    }
+  }
+  return trimmed || String(driver);
+}
+
+function formatSummaryTooltip(input: {
+  readonly label: string;
+  readonly accountCount?: number | undefined;
+  readonly usableAccountCount?: number | undefined;
+  readonly remainingPercent: number | null;
+  readonly statusMessage?: string | undefined;
+}): string {
+  const subject =
+    input.accountCount !== undefined && input.accountCount > 1
+      ? input.usableAccountCount !== undefined
+        ? `${input.label} (${input.usableAccountCount}/${input.accountCount})`
+        : `${input.label} (${input.accountCount})`
+      : input.label;
+  if (input.statusMessage) {
+    return quotaPanelText("{account}: {reason}", {
+      account: subject,
+      reason: input.statusMessage,
+    });
+  }
+  if (input.remainingPercent !== null) {
+    return quotaPanelText("{account}: {percent}% remaining", {
+      account: subject,
+      percent: input.remainingPercent,
+    });
+  }
+  return quotaPanelText("{account}: {reason}", {
+    account: subject,
+    reason: quotaPanelText("Unavailable"),
+  });
+}
+
+export function buildSidebarHttpQuotaCards(
+  presentations: QuotaTopbarPresentations | undefined,
+  now: number,
+): readonly SidebarHttpQuotaCardItem[] {
+  if (!presentations) return [];
+  const cards: SidebarHttpQuotaCardItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const source of collectHttpQuotaSources(presentations)) {
+    seenKeys.add(source.key);
+    const quotaAccountsList = source.quotaAccounts ?? [];
+    const groups = new Map<
+      string,
+      {
+        readonly id: string;
+        readonly kind: ServerProviderUsageWindow["kind"];
+        readonly label: string;
+        readonly percents: number[];
+        soonestResetAt: number;
+        soonestResetsAt?: string | undefined;
+      }
+    >();
+    for (const account of quotaAccountsList) {
+      for (const window of account.windows) {
+        if (!Number.isFinite(window.usedPercent)) continue;
+        const key = `${window.kind}:${window.id}`;
+        const left = remainingPercent(window);
+        const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.POSITIVE_INFINITY;
+        const normalizedReset =
+          Number.isFinite(resetAt) && resetAt > now ? resetAt : Number.POSITIVE_INFINITY;
+        const existing = groups.get(key);
+        if (existing) {
+          existing.percents.push(left);
+          if (normalizedReset < existing.soonestResetAt) {
+            existing.soonestResetAt = normalizedReset;
+            existing.soonestResetsAt = window.resetsAt;
+          }
+        } else {
+          groups.set(key, {
+            id: window.id,
+            kind: window.kind,
+            label: window.label,
+            percents: [left],
+            soonestResetAt: normalizedReset,
+            soonestResetsAt:
+              normalizedReset < Number.POSITIVE_INFINITY ? window.resetsAt : undefined,
+          });
+        }
+      }
+    }
+    const windows: ServerProviderUsageWindow[] = [...groups.values()].map((group) => {
+      const avgRemaining = Math.round(
+        group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
+      );
+      return {
+        id: group.id,
+        kind: group.kind,
+        label: group.label,
+        usedPercent: Math.max(0, Math.min(100, 100 - avgRemaining)),
+        ...(group.soonestResetsAt !== undefined ? { resetsAt: group.soonestResetsAt } : {}),
+      };
+    });
+    const minRemaining =
+      windows.length > 0 ? Math.min(...windows.map((window) => remainingPercent(window))) : null;
+    cards.push({
+      id: `custom:${source.key}`,
+      label: source.label,
+      accountCount: quotaAccountsList.length,
+      error: minRemaining === null ? source.error : undefined,
+      minRemaining,
+      windows,
+    });
+  }
+
+  for (const [environmentId, presentation] of presentations) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      const key = `${environmentId}:${source.id}`;
+      if (seenKeys.has(key)) continue;
+      if (!source.error) continue;
+      if (source.accounts.length > 0 || (source.quotaAccounts?.length ?? 0) > 0) continue;
+      const label =
+        presentations.size > 1
+          ? `${presentation.entry.target.label} · ${source.label}`
+          : source.label;
+      cards.push({
+        id: `custom:${key}`,
+        label,
+        accountCount: 0,
+        error: source.error,
+        minRemaining: null,
+        windows: [],
+      });
+    }
+  }
+
+  return cards;
+}
+
+export function buildSidebarQuotaSummaryRows(input: {
+  readonly accounts: readonly QuotaAccount[];
+  readonly codexPool: CodexQuotaPool | null;
+  readonly presentations?: QuotaTopbarPresentations | undefined;
+  readonly now: number;
+}): readonly SidebarQuotaSummaryRow[] {
+  const cards = buildSidebarQuotaCards({
+    accounts: input.accounts,
+    codexPool: input.codexPool,
+    now: input.now,
+  });
+  const rows: SidebarQuotaSummaryRow[] = [];
+  const coveredAccountIds = new Set<string>();
+
+  for (const card of cards) {
+    coveredAccountIds.add(card.id);
+    const shortLabel = card.isCodexPool ? "Codex" : shortLabelForAccount(card.driver, card.title);
+    const statusMessage = card.authIssue
+      ? codexSwitchText(card.authIssue)
+      : card.blocked
+        ? codexSwitchText(card.blocked as CodexSwitchCopyKey)
+        : undefined;
+    const hasError = Boolean(statusMessage);
+    const remaining = hasError ? null : card.minRemaining;
+    const accountCount =
+      card.isCodexPool && card.totalCount !== undefined && card.totalCount > 1
+        ? card.totalCount
+        : undefined;
+    const usableAccountCount = accountCount !== undefined ? card.usableCount : undefined;
+    rows.push({
+      id: card.id,
+      provider: card.driver,
+      shortLabel,
+      remainingPercent: remaining,
+      health: classifySidebarQuotaHealth(remaining, hasError),
+      ...(accountCount !== undefined ? { accountCount } : {}),
+      ...(usableAccountCount !== undefined ? { usableAccountCount } : {}),
+      ...(statusMessage !== undefined ? { statusMessage } : {}),
+      tooltip: formatSummaryTooltip({
+        label: shortLabel,
+        accountCount,
+        usableAccountCount,
+        remainingPercent: remaining,
+        statusMessage,
+      }),
+    });
+  }
+
+  // Keep failed or readable-but-empty non-Codex accounts visible instead of silently dropping them.
+  for (const account of input.accounts) {
+    if (coveredAccountIds.has(account.id)) continue;
+    if (account.id === CODEX_QUOTA_POOL_ID) continue;
+    if (input.codexPool && account.driver === "codex") continue;
+    if (account.limits?.unavailable?.reason === "unsupported") continue;
+    if (!account.failed && account.limits === undefined) continue;
+
+    const shortLabel = shortLabelForAccount(account.driver, account.title);
+    const statusMessage = account.failed
+      ? (account.limits?.unavailable?.message ?? quotaPanelText("Temporarily unreadable"))
+      : undefined;
+    const hasError = account.failed;
+    rows.push({
+      id: account.id,
+      provider: account.driver,
+      shortLabel,
+      remainingPercent: null,
+      health: classifySidebarQuotaHealth(null, hasError),
+      ...(statusMessage !== undefined ? { statusMessage } : {}),
+      tooltip: formatSummaryTooltip({
+        label: shortLabel,
+        remainingPercent: null,
+        statusMessage,
+      }),
+    });
+  }
+
+  for (const source of buildSidebarHttpQuotaCards(input.presentations, input.now)) {
+    const hasError = Boolean(source.error);
+    const remaining = hasError ? null : source.minRemaining;
+    const accountCount = source.accountCount > 1 ? source.accountCount : undefined;
+    rows.push({
+      id: source.id,
+      provider: "custom",
+      shortLabel: source.label,
+      remainingPercent: remaining,
+      health: classifySidebarQuotaHealth(remaining, hasError),
+      ...(accountCount !== undefined ? { accountCount } : {}),
+      ...(source.error !== undefined ? { statusMessage: source.error } : {}),
+      tooltip: formatSummaryTooltip({
+        label: source.label,
+        accountCount,
+        remainingPercent: remaining,
+        statusMessage: source.error,
+      }),
+    });
+  }
+
+  return rows
+    .map((row, index) => ({ row, index }))
+    .toSorted(
+      (left, right) =>
+        sidebarQuotaDriverRank(left.row.provider) - sidebarQuotaDriverRank(right.row.provider) ||
+        left.index - right.index,
+    )
+    .map(({ row }) => row);
+}
+
+export function sidebarQuotaSummaryAlertHealth(
+  rows: readonly SidebarQuotaSummaryRow[],
+): "warning" | "critical" | null {
+  let hasWarning = false;
+  for (const row of rows) {
+    if (row.health === "critical" || row.health === "error") {
+      return "critical";
+    }
+    if (row.health === "warning") {
       hasWarning = true;
     }
   }

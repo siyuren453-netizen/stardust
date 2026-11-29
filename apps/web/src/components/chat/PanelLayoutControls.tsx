@@ -1,3 +1,4 @@
+import { Toggle as TogglePrimitive } from "@base-ui/react/toggle";
 import { observeResize } from "~/lib/observeResize";
 import {
   PanelBottomIcon,
@@ -21,7 +22,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
 
+const COMPACT_PANE_TOGGLE_CLASS =
+  "relative inline-flex size-6 shrink-0 cursor-pointer select-none items-center justify-center rounded-md border border-transparent text-muted-foreground outline-none transition-colors [-webkit-app-region:no-drag] hover:bg-accent/80 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 data-pressed:bg-primary/15 data-pressed:text-primary data-pressed:hover:bg-primary/20";
+
 export interface PanelLayoutControlsProps {
+  compact?: boolean;
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
@@ -43,6 +48,7 @@ export interface PanelLayoutControlsProps {
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
+  compact = false,
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
@@ -66,6 +72,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const layoutRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures active layout buttons and moves the Apple selection surface; observers and listeners are removed on unmount
   useLayoutEffect(() => {
+    if (compact) return;
     const root = layoutRef.current;
     if (!root || document.documentElement.dataset.themeId !== "apple") return;
     let last: HTMLElement | null = null;
@@ -98,8 +105,18 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       stopResize();
       root.removeEventListener("click", click);
     };
-  }, []);
-  const threadPanelToggle = (
+  }, [compact]);
+  const iconClassName = compact ? "size-3.5" : "size-4";
+  const threadPanelToggle = compact ? (
+    <TogglePrimitive
+      className={COMPACT_PANE_TOGGLE_CLASS}
+      pressed={threadPanelOpen}
+      onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
+      aria-label={gt("Toggle thread details panel")}
+    >
+      <SquareMenuIcon className={iconClassName} />
+    </TogglePrimitive>
+  ) : (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
       pressed={threadPanelOpen}
@@ -108,7 +125,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       variant="ghost"
       size="sm"
     >
-      <SquareMenuIcon className="size-4" />
+      <SquareMenuIcon className={iconClassName} />
     </Toggle>
   );
   const threadPanelControl = (
@@ -131,11 +148,15 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 
   return (
     <div
-      className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
-      data-panel-layout-controls
+      className={cn(
+        "flex shrink-0 items-center [-webkit-app-region:no-drag]",
+        compact ? "gap-0.5" : "h-full gap-1",
+      )}
+      data-panel-layout-controls={compact ? undefined : ""}
+      data-pane-layout-controls={compact ? "" : undefined}
       ref={layoutRef}
     >
-      <span data-layout-thumb aria-hidden />
+      {compact ? null : <span data-layout-thumb aria-hidden />}
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
@@ -149,17 +170,31 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           }
           side="bottom"
         >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={terminalOpen}
-            onPressedChange={onToggleTerminal}
-            aria-label={gt("Toggle terminal drawer")}
-            variant="ghost"
-            size="sm"
-            disabled={!terminalAvailable}
-          >
-            <PanelBottomIcon className="size-4" />
-          </Toggle>
+          {compact ? (
+            <TogglePrimitive
+              className={COMPACT_PANE_TOGGLE_CLASS}
+              pressed={terminalOpen}
+              onPressedChange={onToggleTerminal}
+              aria-label={gt("Toggle terminal drawer")}
+              data-terminal-panel-toggle
+              disabled={!terminalAvailable}
+            >
+              <PanelBottomIcon className={iconClassName} />
+            </TogglePrimitive>
+          ) : (
+            <Toggle
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              pressed={terminalOpen}
+              onPressedChange={onToggleTerminal}
+              aria-label={gt("Toggle terminal drawer")}
+              data-terminal-panel-toggle
+              variant="ghost"
+              size="sm"
+              disabled={!terminalAvailable}
+            >
+              <PanelBottomIcon className={iconClassName} />
+            </Toggle>
+          )}
         </SharedTooltipTrigger>
       ) : null}
       {showRightPanelControl ? (
@@ -174,47 +209,84 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           }
           side="bottom"
         >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={rightPanelOpen}
-            onPressedChange={onToggleRightPanel}
-            aria-label={gt("Toggle right panel")}
-            data-right-panel-toggle
-            variant="ghost"
-            size="sm"
-            disabled={!rightPanelAvailable}
-          >
-            <PanelRightIcon className="size-4" />
-          </Toggle>
+          {compact ? (
+            <TogglePrimitive
+              className={COMPACT_PANE_TOGGLE_CLASS}
+              pressed={rightPanelOpen}
+              onPressedChange={onToggleRightPanel}
+              aria-label={gt("Toggle right panel")}
+              data-right-panel-toggle
+              disabled={!rightPanelAvailable}
+            >
+              <PanelRightIcon className={iconClassName} />
+            </TogglePrimitive>
+          ) : (
+            <Toggle
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              pressed={rightPanelOpen}
+              onPressedChange={onToggleRightPanel}
+              aria-label={gt("Toggle right panel")}
+              data-right-panel-toggle
+              variant="ghost"
+              size="sm"
+              disabled={!rightPanelAvailable}
+            >
+              <PanelRightIcon className={iconClassName} />
+            </Toggle>
+          )}
         </SharedTooltipTrigger>
       ) : null}
-      {showSplitWorkbenchControl ? <SplitWorkbenchToolbarButton /> : null}
+      {showSplitWorkbenchControl ? <SplitWorkbenchToolbarButton compact={compact} /> : null}
     </div>
   );
 });
 
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
+  compact = false,
   maximized,
   onToggle,
 }: {
+  compact?: boolean;
   maximized: boolean;
   onToggle: () => void;
 }) {
   const gt = useGT();
   const label = maximized ? gt("Restore panel size") : gt("Maximize panel");
+  const iconClassName = compact ? "size-3.5" : "size-4";
   return (
     <SharedTooltipTrigger
       render={
-        <Toggle
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          pressed={maximized}
-          onPressedChange={onToggle}
-          aria-label={label}
-          variant="ghost"
-          size="sm"
-        >
-          {maximized ? <Minimize2Icon className="size-4" /> : <Maximize2Icon className="size-4" />}
-        </Toggle>
+        compact ? (
+          <TogglePrimitive
+            className={COMPACT_PANE_TOGGLE_CLASS}
+            pressed={maximized}
+            onPressedChange={onToggle}
+            aria-label={label}
+            data-right-panel-maximize=""
+          >
+            {maximized ? (
+              <Minimize2Icon className={iconClassName} />
+            ) : (
+              <Maximize2Icon className={iconClassName} />
+            )}
+          </TogglePrimitive>
+        ) : (
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={maximized}
+            onPressedChange={onToggle}
+            aria-label={label}
+            data-right-panel-maximize=""
+            variant="ghost"
+            size="sm"
+          >
+            {maximized ? (
+              <Minimize2Icon className={iconClassName} />
+            ) : (
+              <Maximize2Icon className={iconClassName} />
+            )}
+          </Toggle>
+        )
       }
       label={label}
       side="bottom"

@@ -3,43 +3,29 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
-import * as ServerConfig from "../config.ts";
-import { assetFileResponse, authenticateRawRouteWithScope, isLoopbackHostname } from "../http.ts";
+import { assetFileResponse, authenticateRawRouteWithScope } from "../http.ts";
+import { requestUrl } from "../requestUrl.ts";
 import * as ArtifactWall from "./ArtifactWall.ts";
 import { artifactVideoMimeType } from "./collection.ts";
 
-const localRequest = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const url = HttpServerRequest.toURL(request);
-  return (
-    isLoopbackHostname(config.host ?? "127.0.0.1") &&
-    Boolean(request.headers.host) &&
-    Option.isSome(url) &&
-    isLoopbackHostname(url.value.hostname) &&
-    !request.headers["x-forwarded-for"] &&
-    !request.headers["x-forwarded-host"] &&
-    !request.headers.forwarded
-  );
-});
 export const routes = Layer.mergeAll(
   HttpRouter.add(
     "GET",
     "/api/artifact-wall/list",
     Effect.gen(function* () {
-      if (!(yield* localRequest)) return HttpServerResponse.empty({ status: 403 });
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
       const request = yield* HttpServerRequest.HttpServerRequest;
-      const url = Option.getOrThrow(HttpServerRequest.toURL(request));
-      const threadId = url.searchParams.get("threadId");
-      const scope = url.searchParams.get("scope") ?? "thread";
+      const url = requestUrl(request);
+      if (Option.isNone(url)) return HttpServerResponse.empty({ status: 400 });
+      const threadId = url.value.searchParams.get("threadId");
+      const scope = url.value.searchParams.get("scope") ?? "thread";
       if (!threadId || threadId.length > 256 || !["thread", "project"].includes(scope))
         return HttpServerResponse.empty({ status: 400 });
       const wall = yield* ArtifactWall.ArtifactWall;
       const artifacts = yield* wall.list(threadId, scope as "thread" | "project");
       return HttpServerResponse.jsonUnsafe(
         { artifacts },
-        { headers: { "cache-control": "no-store" } },
+        { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },
       );
     }).pipe(
       Effect.catchTags({
@@ -55,24 +41,26 @@ export const routes = Layer.mergeAll(
     "GET",
     "/api/artifact-wall/file/:id",
     Effect.gen(function* () {
-      if (!(yield* localRequest)) return HttpServerResponse.empty({ status: 403 });
       const params = yield* HttpRouter.params;
       const request = yield* HttpServerRequest.HttpServerRequest;
       const wall = yield* ArtifactWall.ArtifactWall;
-      const opened = yield* wall.open(params.id ?? "");
+      const id = params.id?.trim() ?? "";
+      if (!id) return HttpServerResponse.empty({ status: 403 });
+      const opened = yield* wall.open(id);
       if (!opened) return HttpServerResponse.empty({ status: 403 });
-      return yield* assetFileResponse(
+      const videoMimeType = artifactVideoMimeType(opened.artifact.extension);
+      const response = yield* assetFileResponse(
         {
           path: opened.artifact.path,
           file: opened.file,
           fileName: opened.artifact.name,
-          ...(artifactVideoMimeType(opened.artifact.extension)
-            ? { mimeType: artifactVideoMimeType(opened.artifact.extension)! }
-            : {}),
+          ...(videoMimeType ? { mimeType: videoMimeType } : {}),
         },
         request.headers.range,
       );
+      return HttpServerResponse.setHeader(response, "cache-control", "private, no-store");
     }).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 }))),
+    { redactedParams: ["id"] },
   ),
 );
 export const layer = routes.pipe(HttpRouter.provideRequest(ArtifactWall.layer));

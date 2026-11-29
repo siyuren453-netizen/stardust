@@ -70,7 +70,7 @@ export function WorkspaceSpaceSegmentedBar() {
       role="tablist"
       aria-label={t("Workspace space switcher")}
       data-slot="workspace-space-switcher"
-      className="mb-1.5 grid grid-cols-2 gap-0.5 rounded-lg border border-sidebar-border/60 bg-sidebar-control-surface p-0.5"
+      className="mb-1.5 grid h-7 grid-cols-2 items-center gap-0.5 rounded-lg border border-sidebar-border/70 bg-sidebar-control-surface/90 p-0.5"
     >
       <SharedTooltipTrigger
         label={t("Switch to code space")}
@@ -82,15 +82,15 @@ export function WorkspaceSpaceSegmentedBar() {
             aria-selected={spaces.activeSpace === "code"}
             onClick={() => setActiveWorkspaceSpace("code")}
             className={cn(
-              "flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs leading-none outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "code"
-                ? "bg-sidebar-row-selected text-sidebar-foreground shadow-xs"
-                : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                ? "border-sidebar-border/80 bg-card font-medium text-foreground shadow-2xs"
+                : "border-transparent font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
             )}
           />
         }
       >
-        <Code2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        <Code2Icon aria-hidden="true" className="size-3 shrink-0" />
         <span className="truncate">{t("Code space")}</span>
       </SharedTooltipTrigger>
 
@@ -104,15 +104,15 @@ export function WorkspaceSpaceSegmentedBar() {
             aria-selected={spaces.activeSpace === "chat"}
             onClick={() => setActiveWorkspaceSpace("chat")}
             className={cn(
-              "flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs leading-none outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "chat"
-                ? "bg-sidebar-row-selected text-sidebar-foreground shadow-xs"
-                : "text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                ? "border-sidebar-border/80 bg-card font-medium text-foreground shadow-2xs"
+                : "border-transparent font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
             )}
           />
         }
       >
-        <MessageCircleIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        <MessageCircleIcon aria-hidden="true" className="size-3 shrink-0" />
         <span className="truncate">{t("Chat space")}</span>
       </SharedTooltipTrigger>
     </div>
@@ -230,7 +230,14 @@ export function WorkspaceChatSpaceView({
   const [uncategorizedCollapsed, setUncategorizedCollapsed] = useState(false);
 
   const visibleThreads = threads
-    .filter((thread) => thread.archivedAt === null)
+    .filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        !(
+          (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
+          thread.delegatedFrom == null
+        ),
+    )
     .toSorted((left, right) => threadSortTimestamp(right) - threadSortTimestamp(left));
 
   const grouped = groupThreadsForChatSpace(visibleThreads, threadShellKey, spaces);
