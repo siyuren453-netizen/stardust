@@ -96,16 +96,18 @@ jobs:
         run: |
           set -euo pipefail
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d -print -quit)"
-          if [[ -z "$workspace" ]]; then
-            echo "No iOS workspace was generated" >&2
+          project="$(find ios -maxdepth 1 -name '*.xcodeproj' -type d -print -quit)"
+          if [[ -z "$workspace" || -z "$project" ]]; then
+            echo "::error::Missing generated Xcode workspace ($workspace) or project ($project)"
             exit 1
           fi
-          scheme="$(xcodebuild -list -json -workspace "$workspace" | jq -r '.workspace.schemes[] | select(test("Pods") | not) | select(test("Tests") | not)' | head -n 1)"
+          scheme="$(xcodebuild -list -json -project "$project" | jq -r '.project.schemes[] | select(test("Tests") | not)' | head -n 1)"
           if [[ -z "$scheme" || "$scheme" == "null" ]]; then
-            echo "No application scheme was found in $workspace" >&2
+            echo "::error::No application scheme was found in $project"
             exit 1
           fi
-          echo "Building workspace $workspace with scheme $scheme"
+          echo "Building workspace $workspace (project $project) with scheme $scheme"
+          set +e
           xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
@@ -119,8 +121,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_ENTITLEMENTS="" \
-            RCT_NO_LAUNCH_PACKAGER=1
+            CODE_SIGN_ENTITLEMENTS="" \
+            RCT_NO_LAUNCH_PACKAGER=1 \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+          xc_status=${PIPESTATUS[0]}
+          set -e
+          if [[ $xc_status -ne 0 ]]; then
+            xcode_ver="$(xcodebuild -version | tr '\n' ' ')"
+            sdk_ver="$(xcrun --sdk iphoneos --show-sdk-version || echo unknown)"
+            echo "::error::xcodebuild failed (rc=$xc_status, workspace=$workspace, scheme=$scheme, $xcode_ver, iOS SDK=$sdk_ver)"
+            grep -nE "(^|[[:space:]])(fatal )?error:|BUILD FAILED|The following build commands failed:|Command PhaseScriptExecution failed|Undefined symbols|ld: |clang: error:|error: " "$RUNNER_TEMP/xcodebuild.log" | head -n 12 | while IFS= read -r line; do
+              echo "::error::${line:0:400}"
+            done
+            exit "$xc_status"
+          fi
 
       - name: Package the unsigned IPA
         working-directory: apps/mobile

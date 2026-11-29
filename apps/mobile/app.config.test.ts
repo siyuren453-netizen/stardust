@@ -58,10 +58,10 @@ it.each([undefined, "", "glimmer"])(
 );
 
 it.each([
-  [undefined, "com.t3tools.t3code", "微光", "glimmer"],
+  [undefined, "com.t3tools.t3code", "Glimmer", "glimmer"],
   ["development", "com.t3tools.t3code.dev", "T3 Code Dev", "t3code-dev"],
   ["preview", "com.t3tools.t3code.preview", "T3 Code Preview", "t3code-preview"],
-  ["production", "com.t3tools.t3code", "微光", "glimmer"],
+  ["production", "com.t3tools.t3code", "Glimmer", "glimmer"],
 ])(
   "keeps the iOS and Android identifiers and branding for APP_VARIANT=%j",
   async (value, identifier, expectedName, expectedScheme) => {
@@ -76,6 +76,7 @@ it.each([
     expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 
     if (value === undefined || value === "production") {
+      expect(config.ios?.infoPlist?.CFBundleDisplayName).toBe("微光");
       expect(typeof config.icon).toBe("string");
       expect(typeof config.ios?.icon).toBe("string");
       expect(config.icon).toMatch(/\.png$/);
@@ -100,7 +101,8 @@ it.each(["production", "development"] as const)(
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: "com.siyu.glimmer",
     });
 
-    expect(config.name).toBe("微光");
+    expect(config.name).toBe("Glimmer");
+    expect(config.ios?.infoPlist?.CFBundleDisplayName).toBe("微光");
     expect(config.scheme).toBe("glimmer");
     expect(config.ios?.bundleIdentifier).toBe("com.siyu.glimmer");
     expect(config.ios?.appleTeamId).toBeUndefined();

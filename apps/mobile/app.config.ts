@@ -226,7 +226,7 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const config: ExpoConfig = {
-  name: isGlimmerBrand ? "微光" : variant.appName,
+  name: isGlimmerBrand ? "Glimmer" : variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: isGlimmerBrand ? "glimmer" : variant.scheme,
@@ -254,6 +254,7 @@ const config: ExpoConfig = {
           },
         }),
     infoPlist: {
+      ...(isGlimmerBrand ? { CFBundleDisplayName: "微光" } : {}),
       UISupportedInterfaceOrientations: [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationLandscapeLeft",
