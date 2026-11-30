@@ -1,5 +1,25 @@
 // Adapted from ZhiweiXiao98/t3code b604575 (MIT). Application UI copy only.
 export const zhCN: Readonly<Record<string, string>> = {
+  "Custom HTTPS": "自定义公网地址",
+  "Custom endpoint": "自定义地址",
+  "Local network": "局域网",
+  "Tailscale IP": "Tailscale 内网",
+  "Custom public HTTPS": "自定义公网 HTTPS",
+  "Add a public HTTPS URL (such as FRP or a reverse proxy) for mobile pairing and remote access.":
+    "添加公网 HTTPS 地址（如内网穿透或反向代理），用于手机扫码配对与远程访问。",
+  "Add URL": "添加地址",
+  "Add custom HTTPS URL": "添加自定义公网地址",
+  "Edit custom HTTPS URL": "编辑自定义公网地址",
+  "Enter a public HTTPS URL pointing to this machine. Changes take effect immediately without restarting.":
+    "填写指向本机的公网 HTTPS 地址，保存后立即生效，无需重启。",
+  "Public HTTPS URL": "公网 HTTPS 地址",
+  "Enter a public HTTPS URL.": "请输入公网 HTTPS 地址。",
+  "Enter a valid https:// URL, for example https://example.com:16542.":
+    "请输入合法的 https:// 地址，例如 https://example.com:16542。",
+  "Remove username and password from the URL.": "请不要在地址中包含用户名或密码。",
+  "Failed to update custom HTTPS endpoints.": "保存自定义公网地址失败。",
+  "Could not update custom HTTPS endpoints": "无法更新自定义公网地址",
+  Env: "环境变量",
   "Check GitHub Releases for Stardust updates.": "可在 GitHub 发布页查看微光更新。",
   "The latest release has no verifiable Windows x64 build.":
     "最新版本没有可校验的 Windows x64 安装包。",

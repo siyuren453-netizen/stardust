@@ -58,6 +58,7 @@ const layerServerExposure = Layer.succeed(DesktopServerExposure.DesktopServerExp
   configureFromSettings: () => Effect.die("unexpected configureFromSettings"),
   setMode: () => Effect.die("unexpected setMode"),
   setTailscaleServeEnabled: () => Effect.die("unexpected setTailscaleServeEnabled"),
+  setCustomHttpsEndpointUrls: () => Effect.die("unexpected setCustomHttpsEndpointUrls"),
   getAdvertisedEndpoints: Effect.succeed([]),
 } satisfies DesktopServerExposure.DesktopServerExposure["Service"]);
 

@@ -1,5 +1,6 @@
 import {
   createAdvertisedEndpoint,
+  normalizeHttpBaseUrl,
   type CreateAdvertisedEndpointInput,
 } from "@t3tools/shared/advertisedEndpoint";
 import { isBenchmarkNetworkHost } from "@t3tools/shared/hostClassification";
@@ -84,6 +85,27 @@ const isHttpsEndpointUrl = (value: string): boolean => {
   } catch {
     return false;
   }
+};
+
+const mergeCustomEndpointUrls = (
+  settingsUrls: readonly string[],
+  envUrls: readonly string[],
+): readonly string[] => {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const rawUrl of [...settingsUrls, ...envUrls]) {
+    const trimmed = rawUrl.trim();
+    if (trimmed.length === 0) continue;
+    try {
+      const key = normalizeHttpBaseUrl(trimmed);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(trimmed);
+    } catch {
+      continue;
+    }
+  }
+  return merged;
 };
 
 const resolveLanAdvertisedHost = (
@@ -199,7 +221,7 @@ const resolveDesktopCoreAdvertisedEndpoints = (
           httpBaseUrl: customEndpointUrl,
           reachability: "public",
           ...(isHttpsEndpoint ? ({ hostedHttpsCompatibility: "compatible" } as const) : {}),
-          status: "unknown",
+          status: "available",
           description: isHttpsEndpoint
             ? "User-configured HTTPS endpoint for this desktop backend."
             : "User-configured endpoint for this desktop backend.",
@@ -247,6 +269,17 @@ export class DesktopTailscaleServePersistenceError extends Schema.TaggedError<De
   }
 }
 
+export class DesktopCustomHttpsEndpointsPersistenceError extends Schema.TaggedError<DesktopCustomHttpsEndpointsPersistenceError>()(
+  "DesktopCustomHttpsEndpointsPersistenceError",
+  {
+    cause: Schema.instanceOf(DesktopAppSettings.DesktopSettingsWriteError),
+  },
+) {
+  override get message(): string {
+    return "Failed to persist custom HTTPS endpoint URLs.";
+  }
+}
+
 export const DesktopServerExposureSetModeError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
@@ -257,6 +290,7 @@ export const DesktopServerExposureError = Schema.Union([
   DesktopServerExposureNoNetworkAddressError,
   DesktopServerExposureModePersistenceError,
   DesktopTailscaleServePersistenceError,
+  DesktopCustomHttpsEndpointsPersistenceError,
 ]);
 export type DesktopServerExposureError = typeof DesktopServerExposureError.Type;
 
@@ -288,6 +322,9 @@ export class DesktopServerExposure extends Context.Service<
       readonly enabled: boolean;
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
+    readonly setCustomHttpsEndpointUrls: (
+      urls: readonly string[],
+    ) => Effect.Effect<DesktopServerExposureChange, DesktopCustomHttpsEndpointsPersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
@@ -304,6 +341,7 @@ interface RuntimeState {
   readonly advertisedHost: Option.Option<string>;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly customHttpsEndpointUrls: readonly string[];
 }
 
 interface ResolvedRuntimeState {
@@ -329,6 +367,7 @@ const toContractState = (state: RuntimeState): DesktopServerExposureState => ({
   advertisedHost: Option.getOrNull(state.advertisedHost),
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
+  customHttpsEndpointUrls: state.customHttpsEndpointUrls,
 });
 
 const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfig => ({
@@ -366,6 +405,7 @@ function runtimeStateFromResolvedExposure(input: {
     advertisedHost: Option.fromNullishOr(input.exposure.advertisedHost),
     tailscaleServeEnabled: input.settings.tailscaleServeEnabled,
     tailscaleServePort: input.settings.tailscaleServePort,
+    customHttpsEndpointUrls: input.settings.customHttpsEndpointUrls,
   };
 }
 
@@ -603,13 +643,43 @@ export const make = Effect.gen(function* () {
     changePermit.withPermit,
   );
 
+  const setCustomHttpsEndpointUrls = Effect.fn("desktop.serverExposure.setCustomHttpsEndpointUrls")(
+    function* (urls: readonly string[]) {
+      yield* Effect.annotateCurrentSpan({ count: urls.length });
+      const result = yield* desktopSettings.setCustomHttpsEndpointUrls(urls).pipe(
+        Effect.mapError(
+          (cause) =>
+            new DesktopCustomHttpsEndpointsPersistenceError({
+              cause,
+            }),
+        ),
+      );
+
+      const nextState = yield* Ref.updateAndGet(stateRef, (current) => ({
+        ...current,
+        customHttpsEndpointUrls: result.settings.customHttpsEndpointUrls,
+      }));
+
+      return {
+        state: toContractState(nextState),
+        requiresRelaunch: false,
+      };
+    },
+    changePermit.withPermit,
+  );
+
   const getAdvertisedEndpoints = Effect.gen(function* () {
     const currentNetworkInterfaces = yield* readNetworkInterfaces;
     const state = yield* readCurrentState(currentNetworkInterfaces);
+    const settings = yield* desktopSettings.get;
+    const customHttpsEndpointUrls = mergeCustomEndpointUrls(
+      settings.customHttpsEndpointUrls,
+      config.desktopHttpsEndpointUrls,
+    );
     const coreEndpoints = resolveDesktopCoreAdvertisedEndpoints({
       port: state.port,
       exposure: toResolvedExposure(state),
-      customHttpsEndpointUrls: config.desktopHttpsEndpointUrls,
+      customHttpsEndpointUrls,
     });
 
     // Spawning Mac App Store Tailscale can prompt for TCC access even when exposure is disabled.
@@ -639,6 +709,7 @@ export const make = Effect.gen(function* () {
     configureFromSettings,
     setMode,
     setTailscaleServeEnabled,
+    setCustomHttpsEndpointUrls,
     getAdvertisedEndpoints,
   });
 });

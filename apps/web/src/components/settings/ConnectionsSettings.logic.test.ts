@@ -2,13 +2,17 @@ import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
+  endpointDefaultPreferenceKey,
   isServerNetworkAccessible,
+  parseCustomHttpsEndpointUrl,
   parseManualDesktopSshTarget,
+  removeCustomHttpsEndpointUrl,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
+  upsertCustomHttpsEndpointUrl,
 } from "./ConnectionsSettings.logic";
 
 describe("togglePairingScopeSelection", () => {
@@ -235,5 +239,56 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("custom public HTTPS endpoints", () => {
+  it("normalizes valid https origins and rejects invalid or non-https inputs", () => {
+    expect(parseCustomHttpsEndpointUrl(" https://www.h54ea1acc.nyat.app:16542/foo?a=1 ")).toBe(
+      "https://www.h54ea1acc.nyat.app:16542",
+    );
+    expect(() => parseCustomHttpsEndpointUrl("   ")).toThrow("Enter a public HTTPS URL.");
+    expect(() => parseCustomHttpsEndpointUrl("http://example.com:3773")).toThrow(
+      "Enter a valid https:// URL",
+    );
+    expect(() => parseCustomHttpsEndpointUrl("https://user:pass@example.com")).toThrow(
+      "Remove username and password from the URL.",
+    );
+  });
+
+  it("upserts, edits, deduplicates, and removes custom HTTPS URLs", () => {
+    const added = upsertCustomHttpsEndpointUrl([], "https://www.h54ea1acc.nyat.app:16542/", null);
+    expect(added).toEqual(["https://www.h54ea1acc.nyat.app:16542"]);
+
+    const edited = upsertCustomHttpsEndpointUrl(
+      added,
+      "https://backup.example.test:8443/",
+      "https://www.h54ea1acc.nyat.app:16542",
+    );
+    expect(edited).toEqual(["https://backup.example.test:8443"]);
+
+    const removed = removeCustomHttpsEndpointUrl(edited, "https://backup.example.test:8443/");
+    expect(removed).toEqual([]);
+  });
+
+  it("assigns distinct preference keys to distinct manual HTTPS endpoints", () => {
+    const first = {
+      id: "manual:https://a.example.test",
+      label: "Custom HTTPS",
+      provider: { id: "manual", label: "Manual", kind: "manual" as const, isAddon: false },
+      httpBaseUrl: "https://a.example.test/",
+      wsBaseUrl: "wss://a.example.test/",
+      reachability: "public" as const,
+      compatibility: { hostedHttpsApp: "compatible" as const, desktopApp: "compatible" as const },
+      source: "user" as const,
+      status: "available" as const,
+    };
+    const second = {
+      ...first,
+      id: "manual:https://b.example.test:16542",
+      httpBaseUrl: "https://b.example.test:16542/",
+      wsBaseUrl: "wss://b.example.test:16542/",
+    };
+    expect(endpointDefaultPreferenceKey(first)).not.toBe(endpointDefaultPreferenceKey(second));
   });
 });

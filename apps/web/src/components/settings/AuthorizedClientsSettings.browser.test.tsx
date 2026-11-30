@@ -1,13 +1,17 @@
 import {
   EnvironmentId,
   managedCapabilityDenial,
+  type AdvertisedEndpoint,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import {
+  AdvertisedEndpointListRow,
+  AuthorizedClientsHeaderAction,
+} from "./AuthorizedClientsSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -76,5 +80,61 @@ describe("AuthorizedClientsHeaderAction", () => {
 
     await expect.element(screen.getByRole("button", { name: "Create link" })).toBeEnabled();
     expect(screen.getByRole("group", { name: denial }).query()).toBeNull();
+  });
+});
+
+describe("AdvertisedEndpointListRow", () => {
+  const customHttpsEndpoint: AdvertisedEndpoint = {
+    id: "manual:https://www.h54ea1acc.nyat.app:16542",
+    label: "Custom HTTPS",
+    provider: { id: "manual", label: "Manual", kind: "manual", isAddon: false },
+    httpBaseUrl: "https://www.h54ea1acc.nyat.app:16542/",
+    wsBaseUrl: "wss://www.h54ea1acc.nyat.app:16542/",
+    reachability: "public",
+    compatibility: { hostedHttpsApp: "compatible", desktopApp: "compatible" },
+    source: "user",
+    status: "available",
+  };
+
+  it("renders saved custom HTTPS endpoints without Setup required and exposes edit/remove actions", async () => {
+    const onEditCustom = vi.fn();
+    const onRemoveCustom = vi.fn();
+    const onSetDefault = vi.fn();
+    await using screen = await render(
+      <AdvertisedEndpointListRow
+        endpoint={customHttpsEndpoint}
+        isDefault={false}
+        onSetDefault={onSetDefault}
+        onSetupTailscaleServe={() => {}}
+        onDisableTailscaleServe={() => {}}
+        isUpdatingTailscaleServe={false}
+        canEditCustom
+        onEditCustom={onEditCustom}
+        onRemoveCustom={onRemoveCustom}
+      />,
+    );
+
+    expect(screen.getByText("Setup required").query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Remove" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Set as default" })).toBeVisible();
+  });
+
+  it("marks env-only custom HTTPS endpoints with Env badge instead of Setup required", async () => {
+    await using screen = await render(
+      <AdvertisedEndpointListRow
+        endpoint={{ ...customHttpsEndpoint, status: "unknown" }}
+        isDefault={true}
+        onSetDefault={() => {}}
+        onSetupTailscaleServe={() => {}}
+        onDisableTailscaleServe={() => {}}
+        isUpdatingTailscaleServe={false}
+        isEnvManagedCustom
+      />,
+    );
+
+    expect(screen.getByText("Setup required").query()).toBeNull();
+    await expect.element(screen.getByText("Env")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove" }).query()).toBeNull();
   });
 });

@@ -255,6 +255,7 @@ describe("DesktopServerExposure", () => {
           advertisedHost: "192.168.1.20",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
+          customHttpsEndpointUrls: [],
         });
 
         const backendConfig = yield* serverExposure.backendConfig;
@@ -526,11 +527,61 @@ describe("DesktopServerExposure", () => {
           endpoints.map((endpoint) => endpoint.httpBaseUrl),
           ["http://127.0.0.1:4173/", "http://100.90.1.2:4173/", "https://public.example.test/"],
         );
+        const manualEndpoint = endpoints.find((endpoint) => endpoint.source === "user");
+        assert.equal(manualEndpoint?.status, "available");
       }),
       {
         T3CODE_DESKTOP_LAN_HOST: "100.90.1.2",
         T3CODE_DESKTOP_HTTPS_ENDPOINTS: "https://public.example.test",
       },
     ),
+  );
+
+  it.effect(
+    "persists custom HTTPS endpoints, merges and deduplicates with env var, and marks them available without relaunch",
+    () =>
+      withHarness(
+        lanNetworkInterfaces,
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+
+          yield* settings.load;
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+
+          const change = yield* serverExposure.setCustomHttpsEndpointUrls([
+            "https://www.h54ea1acc.nyat.app:16542/",
+            "https://public.example.test",
+            "http://insecure.example.test",
+            "https://www.h54ea1acc.nyat.app:16542",
+          ]);
+          assert.isFalse(change.requiresRelaunch);
+          assert.deepEqual(change.state.customHttpsEndpointUrls, [
+            "https://www.h54ea1acc.nyat.app:16542",
+            "https://public.example.test",
+          ]);
+
+          const reloaded = yield* settings.load;
+          assert.deepEqual(reloaded.customHttpsEndpointUrls, [
+            "https://www.h54ea1acc.nyat.app:16542",
+            "https://public.example.test",
+          ]);
+
+          const endpoints = yield* serverExposure.getAdvertisedEndpoints;
+          const manualEndpoints = endpoints.filter((endpoint) => endpoint.source === "user");
+          assert.deepEqual(
+            manualEndpoints.map((endpoint) => [endpoint.httpBaseUrl, endpoint.status]),
+            [
+              ["https://www.h54ea1acc.nyat.app:16542/", "available"],
+              ["https://public.example.test/", "available"],
+              ["https://env-only.example.test/", "available"],
+            ],
+          );
+        }),
+        {
+          T3CODE_DESKTOP_HTTPS_ENDPOINTS:
+            "https://public.example.test/,https://env-only.example.test",
+        },
+      ),
   );
 });

@@ -68,6 +68,7 @@ import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
   formatAccessTimestamp,
   selectPairingEndpoint,
+  isCustomAdvertisedEndpoint,
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
   resolveAdvertisedEndpointPairingUrl,
@@ -921,7 +922,29 @@ type AdvertisedEndpointListRowProps = {
   onSetupTailscaleServe: (endpoint: AdvertisedEndpoint) => void;
   onDisableTailscaleServe: (endpoint: AdvertisedEndpoint) => void;
   isUpdatingTailscaleServe: boolean;
+  canEditCustom?: boolean;
+  isEnvManagedCustom?: boolean;
+  onEditCustom?: (endpoint: AdvertisedEndpoint) => void;
+  onRemoveCustom?: (endpoint: AdvertisedEndpoint) => void;
+  isUpdatingCustomEndpoints?: boolean;
 };
+
+function formatAdvertisedEndpointLabel(label: string, gt: ReturnType<typeof useGT>): string {
+  switch (label) {
+    case "This machine":
+      return gt("This machine");
+    case "Local network":
+      return gt("Local network");
+    case "Custom HTTPS":
+      return gt("Custom HTTPS");
+    case "Custom endpoint":
+      return gt("Custom endpoint");
+    case "Tailscale IP":
+      return gt("Tailscale IP");
+    default:
+      return label;
+  }
+}
 
 export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
   endpoint,
@@ -930,9 +953,16 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
   onSetupTailscaleServe,
   onDisableTailscaleServe,
   isUpdatingTailscaleServe,
+  canEditCustom = false,
+  isEnvManagedCustom = false,
+  onEditCustom,
+  onRemoveCustom,
+  isUpdatingCustomEndpoints = false,
 }: AdvertisedEndpointListRowProps) {
   const gt = useGT();
-  const isAvailable = endpoint.status === "available";
+  const isCustomEndpoint = isCustomAdvertisedEndpoint(endpoint);
+  const isAvailable =
+    endpoint.status === "available" || (isCustomEndpoint && endpoint.status !== "unavailable");
   const needsTailscaleSetup = isTailscaleHttpsEndpoint(endpoint) && endpoint.status !== "available";
   const canDisableTailscaleServe =
     isTailscaleHttpsEndpoint(endpoint) && endpoint.status === "available";
@@ -947,7 +977,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
       <div className="flex min-h-7 min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <div className="flex min-h-7 min-w-0 flex-1 items-center gap-3">
           <h3 className="shrink-0 text-sm leading-5 font-medium text-foreground">
-            {endpoint.label}
+            {formatAdvertisedEndpointLabel(endpoint.label, gt)}
           </h3>
           {shouldShowEndpointUrl ? (
             <SharedTooltipTrigger
@@ -964,12 +994,37 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
               <T>Setup required</T>
             </span>
           ) : null}
+          {isEnvManagedCustom ? (
+            <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/70 px-1.5 text-3xs text-muted-foreground">
+              <T>Env</T>
+            </span>
+          ) : null}
         </div>
         <div className="ml-auto flex min-h-7 shrink-0 items-center justify-end gap-2">
           {isDefault ? (
             <span className="inline-flex h-6 items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 text-3xs text-primary">
               {gt("Default", { $context: "default endpoint badge" })}
             </span>
+          ) : null}
+          {canEditCustom && onEditCustom ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => onEditCustom(endpoint)}
+              disabled={isUpdatingCustomEndpoints}
+            >
+              <T>Edit</T>
+            </Button>
+          ) : null}
+          {canEditCustom && onRemoveCustom ? (
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              onClick={() => onRemoveCustom(endpoint)}
+              disabled={isUpdatingCustomEndpoints}
+            >
+              <T>Remove</T>
+            </Button>
           ) : null}
           {needsTailscaleSetup ? (
             <ManagedControl reason={remoteDenial}>

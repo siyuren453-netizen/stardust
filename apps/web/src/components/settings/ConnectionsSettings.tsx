@@ -137,9 +137,15 @@ import {
   toDesktopPairingLinkRecord,
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
+  isCustomAdvertisedEndpoint,
+  isSavedCustomHttpsEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
+  normalizeCustomHttpsOrigin,
+  parseCustomHttpsEndpointUrl,
+  removeCustomHttpsEndpointUrl,
+  upsertCustomHttpsEndpointUrl,
 } from "./ConnectionsSettings.logic";
 import {
   AdvertisedEndpointListRow,
@@ -402,6 +408,12 @@ function ConnectionsSettingsContent({
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
   const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
+  const [isUpdatingCustomHttpsEndpoints, setIsUpdatingCustomHttpsEndpoints] = useState(false);
+  const [customHttpsDialog, setCustomHttpsDialog] = useState<{
+    readonly editingUrl: string | null;
+  } | null>(null);
+  const [customHttpsUrlInput, setCustomHttpsUrlInput] = useState("");
+  const [customHttpsUrlError, setCustomHttpsUrlError] = useState<string | null>(null);
   const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
   type PendingWslChange =
@@ -639,6 +651,120 @@ function ConnectionsSettingsContent({
     setDisableTailscaleServeDialogOpen(true);
   };
 
+  const savedCustomHttpsEndpointUrls = desktopServerExposureState?.customHttpsEndpointUrls ?? [];
+
+  const handleOpenAddCustomHttpsDialog = () => {
+    setCustomHttpsUrlInput("");
+    setCustomHttpsUrlError(null);
+    setCustomHttpsDialog({ editingUrl: null });
+  };
+
+  const handleOpenEditCustomHttpsDialog = (endpoint: AdvertisedEndpoint) => {
+    const initialOrigin = normalizeCustomHttpsOrigin(endpoint.httpBaseUrl) ?? endpoint.httpBaseUrl;
+    setCustomHttpsUrlInput(initialOrigin);
+    setCustomHttpsUrlError(null);
+    setCustomHttpsDialog({ editingUrl: initialOrigin });
+  };
+
+  const handleSaveCustomHttpsEndpoint = async () => {
+    if (
+      !desktopBridge ||
+      !customHttpsDialog ||
+      primaryEnvironmentId === null ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+    ) {
+      return;
+    }
+    let normalizedOrigin: string;
+    try {
+      normalizedOrigin = parseCustomHttpsEndpointUrl(customHttpsUrlInput, m);
+    } catch (error) {
+      setCustomHttpsUrlError(
+        error instanceof Error
+          ? error.message
+          : gt("Enter a valid https:// URL, for example https://example.com:16542."),
+      );
+      return;
+    }
+
+    const nextUrls = upsertCustomHttpsEndpointUrl(
+      savedCustomHttpsEndpointUrls,
+      normalizedOrigin,
+      customHttpsDialog.editingUrl,
+    );
+    setIsUpdatingCustomHttpsEndpoints(true);
+    setCustomHttpsUrlError(null);
+    setDesktopServerExposureMutationError(null);
+    const settled = await settlePromise(async () => {
+      await desktopBridge.setCustomHttpsEndpointUrls(nextUrls);
+      if (
+        customHttpsDialog.editingUrl &&
+        defaultAdvertisedEndpointKey === `manual:${customHttpsDialog.editingUrl}/`
+      ) {
+        setDefaultAdvertisedEndpointKey(`manual:${normalizedOrigin}/`);
+      }
+      refreshDesktopNetworkAccessState();
+      setIsAdvertisedEndpointListExpanded(true);
+      setCustomHttpsDialog(null);
+    });
+    if (settled._tag === "Failure") {
+      const error = Cause.squash(settled.cause);
+      const message =
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : gt("Failed to update custom HTTPS endpoints.");
+      setCustomHttpsUrlError(message);
+      setDesktopServerExposureMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not update custom HTTPS endpoints"),
+          description: message,
+        }),
+      );
+    }
+    setIsUpdatingCustomHttpsEndpoints(false);
+  };
+
+  const handleRemoveCustomHttpsEndpoint = async (endpoint: AdvertisedEndpoint) => {
+    if (
+      !desktopBridge ||
+      primaryEnvironmentId === null ||
+      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
+    ) {
+      return;
+    }
+    const nextUrls = removeCustomHttpsEndpointUrl(
+      savedCustomHttpsEndpointUrls,
+      endpoint.httpBaseUrl,
+    );
+    setIsUpdatingCustomHttpsEndpoints(true);
+    setDesktopServerExposureMutationError(null);
+    const settled = await settlePromise(async () => {
+      await desktopBridge.setCustomHttpsEndpointUrls(nextUrls);
+      if (defaultAdvertisedEndpointKey === endpointDefaultPreferenceKey(endpoint)) {
+        setDefaultAdvertisedEndpointKey(null);
+      }
+      refreshDesktopNetworkAccessState();
+    });
+    if (settled._tag === "Failure") {
+      const error = Cause.squash(settled.cause);
+      const message =
+        error instanceof Error
+          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+          : gt("Failed to update custom HTTPS endpoints.");
+      setDesktopServerExposureMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Could not update custom HTTPS endpoints"),
+          description: message,
+        }),
+      );
+    }
+    setIsUpdatingCustomHttpsEndpoints(false);
+  };
+
   const handleRevokeDesktopPairingLink = async (id: string) => {
     if (
       accessEnvironmentId === null ||
@@ -848,9 +974,10 @@ function ConnectionsSettingsContent({
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  const customAdvertisedEndpoints = desktopAdvertisedEndpoints.filter(isCustomAdvertisedEndpoint);
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
-    : [];
+    : customAdvertisedEndpoints;
   const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
     ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
     : visibleDesktopNetworkAdvertisedEndpoints;
@@ -885,6 +1012,8 @@ function ConnectionsSettingsContent({
     isAdvertisedEndpointListExpanded
       ? visibleDesktopNetworkAdvertisedEndpoints.map((endpoint) => {
           const endpointKey = endpointDefaultPreferenceKey(endpoint);
+          const isCustom = isCustomAdvertisedEndpoint(endpoint);
+          const isSavedCustom = isSavedCustomHttpsEndpoint(endpoint, savedCustomHttpsEndpointUrls);
           return (
             <AdvertisedEndpointListRow
               key={endpoint.id}
@@ -894,6 +1023,11 @@ function ConnectionsSettingsContent({
               onSetupTailscaleServe={handleStartTailscaleServeSetup}
               onDisableTailscaleServe={handleStartTailscaleServeDisable}
               isUpdatingTailscaleServe={isUpdatingTailscaleServe}
+              canEditCustom={isSavedCustom}
+              isEnvManagedCustom={isCustom && !isSavedCustom}
+              onEditCustom={handleOpenEditCustomHttpsDialog}
+              onRemoveCustom={(target) => void handleRemoveCustomHttpsEndpoint(target)}
+              isUpdatingCustomEndpoints={isUpdatingCustomHttpsEndpoints}
             />
           );
         })
@@ -1156,6 +1290,33 @@ function ConnectionsSettingsContent({
     );
   };
 
+  const renderCustomHttpsRow = () => {
+    const customSummary = customAdvertisedEndpoints
+      .map((endpoint) => normalizeCustomHttpsOrigin(endpoint.httpBaseUrl) ?? endpoint.httpBaseUrl)
+      .join(" · ");
+    return (
+      <SettingsRow
+        title={gt("Custom public HTTPS")}
+        description={
+          customSummary ||
+          gt(
+            "Add a public HTTPS URL (such as FRP or a reverse proxy) for mobile pairing and remote access.",
+          )
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleOpenAddCustomHttpsDialog}
+            disabled={isUpdatingCustomHttpsEndpoints}
+          >
+            {gt("Add URL")}
+          </Button>
+        }
+      />
+    );
+  };
+
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
@@ -1405,6 +1566,7 @@ function ConnectionsSettingsContent({
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
+                {renderCustomHttpsRow()}
                 {renderTailscaleRow()}
                 {renderWslRow()}
               </>
@@ -1820,6 +1982,80 @@ function ConnectionsSettingsContent({
                     </>
                   ) : (
                     gt("Enable")
+                  )}
+                </Button>
+              </DialogFooter>
+            </DialogPopup>
+          </Dialog>
+          <Dialog
+            open={customHttpsDialog !== null}
+            onOpenChange={(open) => {
+              if (isUpdatingCustomHttpsEndpoints) return;
+              if (!open) {
+                setCustomHttpsDialog(null);
+                setCustomHttpsUrlError(null);
+              }
+            }}
+          >
+            <DialogPopup className="max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {customHttpsDialog?.editingUrl
+                    ? gt("Edit custom HTTPS URL")
+                    : gt("Add custom HTTPS URL")}
+                </DialogTitle>
+                <DialogDescription>
+                  {gt(
+                    "Enter a public HTTPS URL pointing to this machine. Changes take effect immediately without restarting.",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogPanel>
+                <label className="block">
+                  <span className="text-sm font-medium text-foreground">
+                    {gt("Public HTTPS URL")}
+                  </span>
+                  <Input
+                    className="mt-2"
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://example.com:16542"
+                    value={customHttpsUrlInput}
+                    onChange={(event) => {
+                      setCustomHttpsUrlInput(event.target.value);
+                      if (customHttpsUrlError) setCustomHttpsUrlError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void handleSaveCustomHttpsEndpoint();
+                      }
+                    }}
+                    disabled={isUpdatingCustomHttpsEndpoints}
+                  />
+                </label>
+                {customHttpsUrlError ? (
+                  <p className="mt-2 text-xs text-destructive">{customHttpsUrlError}</p>
+                ) : null}
+              </DialogPanel>
+              <DialogFooter>
+                <DialogClose
+                  disabled={isUpdatingCustomHttpsEndpoints}
+                  render={<Button variant="outline" disabled={isUpdatingCustomHttpsEndpoints} />}
+                >
+                  <T>Cancel</T>
+                </DialogClose>
+                <Button
+                  onClick={() => void handleSaveCustomHttpsEndpoint()}
+                  disabled={isUpdatingCustomHttpsEndpoints}
+                >
+                  {isUpdatingCustomHttpsEndpoints ? (
+                    <>
+                      <Spinner size="sm" />
+                      <T>Saving…</T>
+                    </>
+                  ) : (
+                    <T>Save</T>
                   )}
                 </Button>
               </DialogFooter>

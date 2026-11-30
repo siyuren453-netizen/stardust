@@ -36,6 +36,7 @@ export interface DesktopSettings {
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
+  readonly customHttpsEndpointUrls: readonly string[];
   readonly updateChannel: DesktopUpdateChannel;
   readonly updateChannelConfiguredByUser: boolean;
   readonly wslBackendEnabled: boolean;
@@ -77,6 +78,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
+  customHttpsEndpointUrls: [],
   updateChannel: "latest",
   updateChannelConfiguredByUser: false,
   wslBackendEnabled: false,
@@ -104,6 +106,7 @@ const DesktopSettingsDocument = Schema.Struct({
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
+  customHttpsEndpointUrls: optionalReadableKey(Schema.Array(Schema.String)),
   updateChannel: optionalReadableKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
@@ -169,6 +172,9 @@ export class DesktopAppSettings extends Context.Service<
       readonly enabled: boolean;
       readonly port: Option.Option<number>;
     }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setCustomHttpsEndpointUrls: (
+      urls: readonly string[],
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setUpdateChannel: (
       channel: DesktopUpdateChannel,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -200,6 +206,29 @@ function normalizeTailscaleServePort(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
     ? value
     : DEFAULT_TAILSCALE_SERVE_PORT;
+}
+
+function normalizeCustomHttpsEndpointUrls(value: unknown): readonly string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string") continue;
+    const trimmed = entry.trim();
+    if (trimmed.length === 0) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:" || parsed.hostname.length === 0) continue;
+      if (parsed.username.length > 0 || parsed.password.length > 0) continue;
+      const origin = parsed.origin;
+      if (seen.has(origin)) continue;
+      seen.add(origin);
+      normalized.push(origin);
+    } catch {
+      continue;
+    }
+  }
+  return normalized;
 }
 
 function normalizeWslDistro(value: unknown): string | null {
@@ -235,6 +264,7 @@ function normalizeDesktopSettingsDocument(
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
     tailscaleServePort: normalizeTailscaleServePort(parsed.tailscaleServePort),
+    customHttpsEndpointUrls: normalizeCustomHttpsEndpointUrls(parsed.customHttpsEndpointUrls),
     updateChannel: updateChannelConfiguredByUser
       ? Option.getOrElse(parsedUpdateChannel, () => defaultSettings.updateChannel)
       : defaultSettings.updateChannel,
@@ -272,6 +302,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.tailscaleServePort !== defaults.tailscaleServePort) {
     document.tailscaleServePort = settings.tailscaleServePort;
+  }
+  if (settings.customHttpsEndpointUrls.length > 0) {
+    document.customHttpsEndpointUrls = [...settings.customHttpsEndpointUrls];
   }
   if (settings.updateChannel !== defaults.updateChannel) {
     document.updateChannel = settings.updateChannel;
@@ -335,6 +368,23 @@ function setTailscaleServe(
         tailscaleServeEnabled: input.enabled,
         tailscaleServePort: port,
       };
+}
+
+function setCustomHttpsEndpointUrls(
+  settings: DesktopSettings,
+  urls: readonly string[],
+): DesktopSettings {
+  const normalized = normalizeCustomHttpsEndpointUrls(urls);
+  if (
+    settings.customHttpsEndpointUrls.length === normalized.length &&
+    settings.customHttpsEndpointUrls.every((value, index) => value === normalized[index])
+  ) {
+    return settings;
+  }
+  return {
+    ...settings,
+    customHttpsEndpointUrls: normalized,
+  };
 }
 
 function setUpdateChannel(
@@ -577,6 +627,13 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setTailscaleServe(settings, input));
     }),
+    setCustomHttpsEndpointUrls: Effect.fn("desktop.settings.setCustomHttpsEndpointUrls")(
+      function* (urls) {
+        yield* Effect.annotateCurrentSpan({ count: urls.length });
+
+        return yield* persist((settings) => setCustomHttpsEndpointUrls(settings, urls));
+      },
+    ),
     setUpdateChannel: Effect.fn("desktop.settings.setUpdateChannel")(function* (channel) {
       yield* Effect.annotateCurrentSpan({ channel });
 
@@ -651,6 +708,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")(function (input) {
           return update((settings) => setTailscaleServe(settings, input));
         }),
+        setCustomHttpsEndpointUrls: Effect.fn("DesktopAppSettings.setCustomHttpsEndpointUrls")(
+          function (urls) {
+            return update((settings) => setCustomHttpsEndpointUrls(settings, urls));
+          },
+        ),
         setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
           return update((settings) => setUpdateChannel(settings, channel));
         }),

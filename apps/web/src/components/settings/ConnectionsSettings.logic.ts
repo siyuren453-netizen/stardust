@@ -414,6 +414,95 @@ export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean 
   return endpoint.id.startsWith("tailscale-magicdns:");
 }
 
+export function isCustomAdvertisedEndpoint(endpoint: AdvertisedEndpoint): boolean {
+  return endpoint.source === "user" && endpoint.id.startsWith("manual:");
+}
+
+export function normalizeCustomHttpsOrigin(rawValue: string): string | null {
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.hostname.length === 0) return null;
+    if (parsed.username.length > 0 || parsed.password.length > 0) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function parseCustomHttpsEndpointUrl(
+  rawValue: string,
+  resolve: MessageResolver = m,
+): string {
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) {
+    throw new Error(resolve(msg("Enter a public HTTPS URL.")));
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      resolve(msg("Enter a valid https:// URL, for example https://example.com:16542.")),
+    );
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname.length === 0) {
+    throw new Error(
+      resolve(msg("Enter a valid https:// URL, for example https://example.com:16542.")),
+    );
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) {
+    throw new Error(resolve(msg("Remove username and password from the URL.")));
+  }
+  return parsed.origin;
+}
+
+export function isSavedCustomHttpsEndpoint(
+  endpoint: AdvertisedEndpoint,
+  savedUrls: ReadonlyArray<string>,
+): boolean {
+  if (!isCustomAdvertisedEndpoint(endpoint)) return false;
+  const targetOrigin = normalizeCustomHttpsOrigin(endpoint.httpBaseUrl);
+  if (targetOrigin === null) return false;
+  return savedUrls.some((url) => normalizeCustomHttpsOrigin(url) === targetOrigin);
+}
+
+export function upsertCustomHttpsEndpointUrl(
+  savedUrls: ReadonlyArray<string>,
+  nextUrl: string,
+  editingUrl: string | null,
+): readonly string[] {
+  const normalizedNext = normalizeCustomHttpsOrigin(nextUrl);
+  if (normalizedNext === null) return savedUrls;
+  const editingOrigin = editingUrl ? normalizeCustomHttpsOrigin(editingUrl) : null;
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const url of savedUrls) {
+    const origin = normalizeCustomHttpsOrigin(url);
+    if (origin === null) continue;
+    const candidate = editingOrigin !== null && origin === editingOrigin ? normalizedNext : origin;
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    result.push(candidate);
+  }
+
+  if (!seen.has(normalizedNext)) {
+    result.push(normalizedNext);
+  }
+  return result;
+}
+
+export function removeCustomHttpsEndpointUrl(
+  savedUrls: ReadonlyArray<string>,
+  targetUrl: string,
+): readonly string[] {
+  const targetOrigin = normalizeCustomHttpsOrigin(targetUrl);
+  if (targetOrigin === null) return savedUrls;
+  return savedUrls.filter((url) => normalizeCustomHttpsOrigin(url) !== targetOrigin);
+}
+
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
   if (endpoint.id.startsWith("desktop-loopback:")) {
     return "desktop-core:loopback:http";
@@ -426,6 +515,9 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   }
   if (isTailscaleHttpsEndpoint(endpoint)) {
     return "tailscale:magicdns:https";
+  }
+  if (endpoint.id.startsWith("manual:")) {
+    return `manual:${endpoint.httpBaseUrl}`;
   }
 
   let scheme = "unknown";
