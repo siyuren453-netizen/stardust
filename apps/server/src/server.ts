@@ -122,6 +122,7 @@ import * as HeavyLoadQueueRoute from "./custom/heavyLoadQueueRoute.ts";
 import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
 import * as PersonalSyncRoute from "./custom/personalSyncRoute.ts";
 import * as PersonalSyncService from "./custom/personalSyncService.ts";
+import * as ProfileSubRoute from "./custom/profileSubRoute.ts";
 import * as SystemMetricsRoute from "./custom/systemMetricsRoute.ts";
 import * as SystemMetricsService from "./custom/systemMetricsService.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
@@ -964,6 +965,7 @@ const layerMakeRoutes = Layer.mergeAll(
     FileTransferRoute.layerFileTransferRoute,
     HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
     PersonalSyncRoute.layerPersonalSyncRoute,
+    ProfileSubRoute.layerProfileSubRoute,
     SystemMetricsRoute.layerSystemMetricsRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
