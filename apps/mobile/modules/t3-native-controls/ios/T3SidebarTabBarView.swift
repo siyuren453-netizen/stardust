@@ -44,7 +44,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     didSet { if tabs != oldValue { updateItems() } }
   }
   var selectedTab = "threads" { didSet { updateSelection() } }
-  var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
+  var selectedColor: UIColor = .systemBlue { didSet { applyAppearance() } }
+  var unselectedColor: UIColor? { didSet { applyAppearance() } }
+  var selectionBackgroundColor: UIColor? { didSet { applyAppearance() } }
   var compact = false {
     didSet {
       tabBarTrailing.constant = showsCompose ? (compact ? -64 : -76) : 0
@@ -62,7 +64,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     }
   }
   var appearance = "light" {
-    didSet { overrideUserInterfaceStyle = appearance == "dark" ? .dark : .light }
+    didSet { applyAppearance() }
   }
 
   required init(appContext: AppContext? = nil) {
@@ -91,6 +93,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     configureCompose()
     prepareItems()
     updateItems()
+    applyAppearance()
   }
 
   private func configureCompose() {
@@ -101,9 +104,55 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       configuration = .gray()
     }
     configuration.cornerStyle = .capsule
-    configuration.baseForegroundColor = .label
+    configuration.baseForegroundColor =
+      appearance == "dark"
+      ? UIColor(red: 232 / 255, green: 243 / 255, blue: 255 / 255, alpha: 0.92)
+      : .label
     configuration.image = tabIcon(UIImage(systemName: "square.and.pencil"))
     composeButton.configuration = configuration
+  }
+
+  private func applyAppearance() {
+    let isDark = appearance == "dark"
+    overrideUserInterfaceStyle = isDark ? .dark : .light
+    tabBar.tintColor = selectedColor
+    if !isDark {
+      tabBar.unselectedItemTintColor = unselectedColor
+      let lightAppearance = UITabBarAppearance()
+      lightAppearance.configureWithDefaultBackground()
+      tabBar.standardAppearance = lightAppearance
+      tabBar.scrollEdgeAppearance = lightAppearance
+      configureCompose()
+      return
+    }
+
+    let resolvedUnselected =
+      unselectedColor ?? UIColor(red: 176 / 255, green: 198 / 255, blue: 226 / 255, alpha: 0.56)
+    let resolvedSelectionBg =
+      selectionBackgroundColor
+      ?? UIColor(red: 92 / 255, green: 174 / 255, blue: 248 / 255, alpha: 0.28)
+    tabBar.unselectedItemTintColor = resolvedUnselected
+
+    let darkAppearance = UITabBarAppearance()
+    darkAppearance.configureWithDefaultBackground()
+    darkAppearance.backgroundColor = UIColor(
+      red: 10 / 255,
+      green: 20 / 255,
+      blue: 36 / 255,
+      alpha: 0.54,
+    )
+    darkAppearance.selectionIndicatorTintColor = resolvedSelectionBg
+    for itemAppearance in [
+      darkAppearance.stackedLayoutAppearance,
+      darkAppearance.inlineLayoutAppearance,
+      darkAppearance.compactInlineLayoutAppearance,
+    ] {
+      itemAppearance.normal.iconColor = resolvedUnselected
+      itemAppearance.selected.iconColor = selectedColor
+    }
+    tabBar.standardAppearance = darkAppearance
+    tabBar.scrollEdgeAppearance = darkAppearance
+    configureCompose()
   }
 
   private func prepareItems() {
@@ -126,6 +175,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
       if tab == "board" { item.selectedImage = tabIcon(UIImage(systemName: "square.grid.2x2.fill")) }
+      if tab == "settings" { item.selectedImage = tabIcon(UIImage(systemName: "gearshape.fill")) }
       itemsByTab[tab] = item
     }
   }

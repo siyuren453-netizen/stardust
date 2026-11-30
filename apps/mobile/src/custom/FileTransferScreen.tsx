@@ -209,9 +209,8 @@ function resolveSurfacePalette(
     inputStyle: {
       backgroundColor: tokens.raise,
       borderRadius: 14,
-      ...(tokens.isDark
-        ? { borderWidth: 0 }
-        : { borderWidth: 0.5, borderColor: "rgba(14, 20, 32, 0.08)" }),
+      borderWidth: 0.5,
+      borderColor: tokens.isDark ? tokens.activeCardSubtleBorder : "rgba(14, 20, 32, 0.08)",
     },
     invertedButtonStyle: {
       backgroundColor: tokens.inv,

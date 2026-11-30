@@ -17,6 +17,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { ProjectFavicon } from "../components/ProjectFavicon";
+import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { observeResize } from "../lib/observeResize";
@@ -76,7 +77,7 @@ const EMPTY_MEASURED_GRAPH: MeasuredGraphState = {
 const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
 
 const GLIMMER_INV_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.5 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2 text-2xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
 
 function formatElapsedSeconds(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -139,7 +140,7 @@ function RunningElapsedText({
 function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null }): boolean {
   const [isNarrow, setIsNarrow] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track canvas container width via ResizeObserver so phone viewports and narrow panes render the stacked list layout while wide containers keep the 3-column flow graph.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track canvas container width via ResizeObserver so phone viewports and narrow panes render the stacked card layout while wide containers keep the 3-column flow graph.
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
@@ -235,11 +236,17 @@ function deriveAssistantCardMood(
   return "idle";
 }
 
-function rowSurfaceClassName(highlighted: boolean, dimmed: boolean): string {
+function cardSurfaceClassName(highlighted: boolean, dimmed: boolean, running = false): string {
   if (highlighted) {
-    return "bg-(--glimmer-pick-desk)";
+    return "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) ring-1 ring-(--glimmer-line-strong) shadow-sm";
   }
-  return cn("bg-transparent hover:bg-(--glimmer-hover)", dimmed && "opacity-40");
+  if (dimmed) {
+    return "border-(--glimmer-line) bg-(--glimmer-raise)/42 opacity-35";
+  }
+  if (running) {
+    return "border-(--glimmer-lamp-ring) bg-(--glimmer-raise)/92 ring-1 ring-(--glimmer-lamp-ring)/55 shadow-xs hover:border-(--glimmer-lamp-text)/45 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/76";
+  }
+  return "border-(--glimmer-line) bg-(--glimmer-raise)/84 shadow-xs hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-raise) [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/72";
 }
 
 function estimateTurns(thread: EnvironmentThreadShell): number | null {
@@ -288,7 +295,7 @@ function useMeasuredFlowEdges(
 ): MeasuredGraphState {
   const [measured, setMeasured] = useState<MeasuredGraphState>(EMPTY_MEASURED_GRAPH);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure row DOM anchors relative to the flow canvas only when node topology or observed stage/row dimensions change.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure card DOM anchors relative to the flow canvas only when node topology or observed stage/card dimensions change.
   useEffect(() => {
     if (!enabled) return;
     const stage = stageRef.current;
@@ -313,8 +320,8 @@ function useMeasuredFlowEdges(
         const fromRect = anchors.get(edge.fromNodeId);
         const toRect = anchors.get(edge.toNodeId);
         if (!fromRect || !toRect) continue;
-        const fromAnchorY = fromRect.top + Math.min(fromRect.height / 2, 16) - stageRect.top;
-        const toAnchorY = toRect.top + Math.min(toRect.height / 2, 16) - stageRect.top;
+        const fromAnchorY = fromRect.top + Math.min(fromRect.height / 2, 22) - stageRect.top;
+        const toAnchorY = toRect.top + Math.min(toRect.height / 2, 22) - stageRect.top;
         const d = buildOrthogonalEdgePath(
           {
             x: fromRect.right - stageRect.left,
@@ -420,7 +427,7 @@ function FlowSvgOverlay({
             strokeLinecap="round"
             strokeLinejoin="round"
             className={cn(
-              "stroke-(--glimmer-t4) transition-[stroke,opacity] duration-150",
+              "stroke-(--glimmer-line-strong) transition-[stroke,opacity] duration-150",
               hasHover && "opacity-30",
             )}
           />
@@ -433,12 +440,12 @@ function FlowSvgOverlay({
             data-edge-running="true"
             d={edge.d}
             fill="none"
-            strokeWidth={1}
+            strokeWidth={1.15}
             strokeLinecap="round"
             strokeLinejoin="round"
             className={cn(
               "stroke-(--glimmer-lamp-text) transition-[stroke,opacity] duration-150",
-              hasHover ? "opacity-30" : "opacity-55",
+              hasHover ? "opacity-30" : "opacity-75",
             )}
           />
         ))}
@@ -450,10 +457,10 @@ function FlowSvgOverlay({
             data-edge-running="false"
             d={edge.d}
             fill="none"
-            strokeWidth={1.25}
+            strokeWidth={1.35}
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="stroke-foreground/65 transition-[stroke,opacity] duration-150"
+            className="stroke-foreground/75 transition-[stroke,opacity] duration-150"
           />
         ))}
         {activeRunningEdges.map((edge) => (
@@ -464,7 +471,7 @@ function FlowSvgOverlay({
             data-edge-running="true"
             d={edge.d}
             fill="none"
-            strokeWidth={1.25}
+            strokeWidth={1.4}
             strokeLinecap="round"
             strokeLinejoin="round"
             className="stroke-(--glimmer-lamp) transition-[stroke,opacity] duration-150"
@@ -535,7 +542,7 @@ function MobileCanvasModeBar({
   );
 }
 
-function SessionFlowRow({
+function SessionFlowCard({
   nodeId,
   thread,
   status,
@@ -584,18 +591,22 @@ function SessionFlowRow({
   const recentLabel = formatCanvasTimestamp(updatedAt, nowMs);
   const isArchived = thread.archivedAt != null;
   const canArchive = isArchived || threadRuntimeCanArchive(thread.runtime);
-  const isRowRunning = status.column === "running" || (subagentSummary?.running ?? 0) > 0;
+  const isCardRunning = status.column === "running" || (subagentSummary?.running ?? 0) > 0;
   const statusLabel = t(status.labelKey);
 
   const renderStatusEnd = () => {
     if (status.column === "running") {
       return (
-        <RunningElapsedText
-          startedAt={startedAt ?? thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? null}
-          fallbackNowMs={nowMs}
-          fallbackLabel={statusLabel}
-          className="text-stardust-body leading-5"
-        />
+        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/35 px-2 text-xs leading-none">
+          <RunningElapsedText
+            startedAt={
+              startedAt ?? thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? null
+            }
+            fallbackNowMs={nowMs}
+            fallbackLabel={statusLabel}
+            className="text-xs leading-none"
+          />
+        </span>
       );
     }
     if (status.column === "needs_you") {
@@ -603,26 +614,30 @@ function SessionFlowRow({
     }
     if (status.column === "error") {
       return (
-        <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-bad)">
+        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-2 text-2xs leading-none font-medium whitespace-nowrap text-(--glimmer-bad)">
           {statusLabel}
         </span>
       );
     }
     if (status.labelKey === "Phase WAITING" || isArchived) {
-      return <span className="text-xs whitespace-nowrap text-muted-foreground">{statusLabel}</span>;
+      return (
+        <span className="inline-flex h-5 items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-2 text-2xs leading-none whitespace-nowrap text-muted-foreground">
+          {statusLabel}
+        </span>
+      );
     }
-    return recentLabel ? (
+    return (
       <span className="glimmer-num text-xs whitespace-nowrap text-muted-foreground">
-        {recentLabel}
+        {recentLabel ?? statusLabel}
       </span>
-    ) : null;
+    );
   };
 
   return (
     <article
       data-flow-node-id={nodeId}
       data-flow-highlighted={highlighted ? "true" : undefined}
-      data-flow-running={isRowRunning ? "true" : undefined}
+      data-flow-running={isCardRunning ? "true" : undefined}
       onMouseEnter={() => onHoverChange(nodeId)}
       onMouseLeave={() => onHoverChange(null)}
       onFocus={() => onHoverChange(nodeId)}
@@ -632,24 +647,26 @@ function SessionFlowRow({
         }
       }}
       className={cn(
-        "group/flow-card relative flex min-w-0 flex-col rounded-lg px-2.5 py-1.5 transition-[background-color,opacity] duration-(--motion-hover)",
-        rowSurfaceClassName(highlighted, dimmed),
+        "group/flow-card relative flex min-w-0 flex-col rounded-xl border transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        compactMobile ? "px-3 py-2.5" : "px-3.5 py-2.5",
+        cardSurfaceClassName(highlighted, dimmed, isCardRunning),
       )}
     >
-      <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5">
+      <div className="grid min-w-0 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2">
         <PanoramicStatusMark column={status.column} labelKey={status.labelKey} />
 
         <button
           type="button"
           onClick={() => onOpenThread(thread)}
           className={cn(
-            "min-w-0 cursor-pointer text-left text-sm leading-5 font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
+            "min-w-0 cursor-pointer text-left text-sm leading-5 font-semibold text-foreground outline-none after:absolute after:inset-0 focus-visible:underline",
             compactMobile ? "line-clamp-2 min-h-0" : "truncate",
           )}
         >
           {title}
         </button>
 
+        {/* Keep status badge and hover actions in adjacent flex slots so quick buttons never overlap status text. */}
         <div className="relative z-10 flex shrink-0 items-center gap-1.5">
           <div data-slot="session-status-slot" className="flex shrink-0 items-center">
             {renderStatusEnd()}
@@ -694,36 +711,78 @@ function SessionFlowRow({
         </div>
       </div>
 
-      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-6 text-xs leading-4 text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-5.5 text-xs leading-4 text-muted-foreground">
+        <span className="inline-flex max-w-44 shrink-0 items-center gap-1.5 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
+          <ProviderInstanceIcon
+            driverKind={providerDisplay.driverKind}
+            displayName={providerDisplay.displayName}
+            accentColor={providerDisplay.accentColor}
+            acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
+            acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
+            size="compact"
+            iconClassName="size-3.5"
+          />
+          <span className="truncate">{modelText}</span>
+          {effort ? (
+            <span className="font-mono text-3xs text-muted-foreground/90">{effort}</span>
+          ) : null}
+        </span>
+
         <span className="max-w-32 truncate">{initiatorLabel}</span>
         {extraMetaLabel ? <span className="max-w-28 truncate">{extraMetaLabel}</span> : null}
-        <span className="max-w-36 truncate">{modelText}</span>
-        {effort ? <span className="font-mono text-muted-foreground/85">{effort}</span> : null}
         {turns !== null ? (
-          <span className="glimmer-num">{t("{count} turns", { count: turns })}</span>
+          <span className="glimmer-num text-muted-foreground/85">
+            {t("{count} turns", { count: turns })}
+          </span>
         ) : null}
         {startLabel ? (
-          <span className="glimmer-num">{t("Started {time}", { time: startLabel })}</span>
-        ) : null}
-        {subagentSummary && subagentSummary.total > 0 ? (
-          <span
-            data-slot="session-subagent-summary"
-            className={cn(
-              "glimmer-num inline-flex items-center gap-1.5",
-              subagentSummary.running > 0 ? "text-(--glimmer-lamp-text)" : "text-muted-foreground",
-            )}
-          >
-            {subagentSummary.running > 0
-              ? t("Subagent summary running", { count: subagentSummary.running })
-              : t("Subagents badge {count}", { count: subagentSummary.total })}
+          <span className="glimmer-num text-muted-foreground/80">
+            {t("Started {time}", { time: startLabel })}
           </span>
         ) : null}
       </div>
+
+      {subagentSummary && subagentSummary.total > 0 ? (
+        <div
+          data-slot="session-subagent-summary"
+          className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-(--glimmer-line)/75 pt-1.5 pl-5.5 text-2xs leading-none"
+        >
+          <span className="glimmer-num font-medium text-muted-foreground">
+            {t("Subagents badge {count}", { count: subagentSummary.total })}
+          </span>
+          {subagentSummary.running > 0 ? (
+            <span className="glimmer-num inline-flex items-center gap-1.5 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-2 py-0.5 font-medium text-(--glimmer-lamp-text)">
+              <span aria-hidden className="glimmer-lamp-sm" />
+              {t("Subagent summary running", { count: subagentSummary.running })}
+            </span>
+          ) : null}
+          {subagentSummary.needsYou > 0 ? (
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full bg-(--glimmer-inv) px-2 py-0.5 font-semibold text-(--glimmer-inv-ink)">
+              {t("Subagent summary attention", { count: subagentSummary.needsYou })}
+            </span>
+          ) : null}
+          {subagentSummary.error > 0 ? (
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-2 py-0.5 font-medium text-(--glimmer-bad)">
+              {t("Subagent summary failed", { count: subagentSummary.error })}
+            </span>
+          ) : null}
+          {subagentSummary.waiting > 0 ? (
+            <span className="glimmer-num inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-2 py-0.5 font-medium text-muted-foreground">
+              {t("Subagent summary waiting", { count: subagentSummary.waiting })}
+            </span>
+          ) : null}
+          {subagentSummary.done > 0 ? (
+            <span className="glimmer-num inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-2 py-0.5 text-muted-foreground">
+              {t("Subagent summary done", { count: subagentSummary.done })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 }
 
-function SubagentFlowRow({
+function SubagentCapsuleCard({
   child,
   providerDisplay,
   nowMs,
@@ -762,8 +821,8 @@ function SubagentFlowRow({
       onFocus={() => onHoverChange(child.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "grid h-8 w-full min-w-0 cursor-pointer grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-2 text-left text-stardust-body leading-snug outline-none transition-[background-color,opacity] duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        rowSurfaceClassName(highlighted, dimmed),
+        "grid min-h-9 w-full min-w-0 cursor-pointer grid-cols-[14px_auto_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg border px-2.5 py-1.5 text-left text-xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        cardSurfaceClassName(highlighted, dimmed, isRunning),
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -772,10 +831,19 @@ function SubagentFlowRow({
         labelKey={child.status.labelKey}
         size="sm"
       />
+      <ProviderInstanceIcon
+        driverKind={providerDisplay.driverKind}
+        displayName={providerDisplay.displayName}
+        accentColor={providerDisplay.accentColor}
+        acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
+        acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
+        size="compact"
+        iconClassName="size-3.5"
+      />
       <span
         className={cn(
           "min-w-0 truncate",
-          isRunning ? "font-medium text-foreground" : "text-foreground/75",
+          isRunning ? "font-semibold text-foreground" : "font-medium text-foreground/85",
         )}
       >
         {title}
@@ -790,21 +858,25 @@ function SubagentFlowRow({
             }
             fallbackNowMs={nowMs}
             fallbackLabel={statusLabel}
-            className="text-xs"
+            className="text-2xs"
           />
         ) : child.status.column === "needs_you" ? (
           <span className={GLIMMER_INV_PILL_CLASS}>{statusLabel}</span>
         ) : child.status.column === "error" ? (
-          <span className="text-xs font-medium text-(--glimmer-bad)">{statusLabel}</span>
+          <span className="inline-flex rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 text-3xs leading-none font-medium text-(--glimmer-bad)">
+            {statusLabel}
+          </span>
         ) : (
-          <span className="text-xs text-muted-foreground">{providerTag}</span>
+          <span className="inline-flex rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs leading-none font-medium text-muted-foreground">
+            {providerTag}
+          </span>
         )}
       </span>
     </button>
   );
 }
 
-function SessionGroupRow({
+function SessionGroupCard({
   group,
   projectsByKey,
   highlighted,
@@ -834,13 +906,13 @@ function SessionGroupRow({
       onFocus={() => onHoverChange(group.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 outline-none transition-[background-color,opacity] duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        rowSurfaceClassName(highlighted, dimmed),
+        "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
         {group.kind === "project" && project ? (
-          <ProjectFavicon project={project} className="size-4" />
+          <ProjectFavicon project={project} className="size-4.5" />
         ) : group.kind === "assistant" && group.assistantThread ? (
           <AssistantAvatar
             preset={
@@ -851,7 +923,7 @@ function SessionGroupRow({
             seed={group.assistantThread.id}
             size="sm"
             hideStatusDot
-            className="size-4"
+            className="size-6"
           />
         ) : group.kind === "room" ? (
           <UsersIcon className="size-4" aria-hidden />
@@ -861,17 +933,19 @@ function SessionGroupRow({
           <MessagesSquareIcon className="size-4" aria-hidden />
         )}
       </span>
-      <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
-        {label}
-      </span>
-      <span className="glimmer-num ml-0.5 shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-        {t("{count} sessions", { count: group.totalSessionCount })}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm leading-5 font-semibold text-foreground">
+          {label}
+        </span>
+        <span className="glimmer-num block truncate text-xs leading-4 text-muted-foreground">
+          {t("{count} sessions", { count: group.totalSessionCount })}
+        </span>
       </span>
     </div>
   );
 }
 
-function InitiatorRow({
+function InitiatorCard({
   initiator,
   projectsByKey,
   highlighted,
@@ -899,24 +973,26 @@ function InitiatorRow({
       onFocus={() => onHoverChange(initiator.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 outline-none transition-[background-color,opacity] duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        rowSurfaceClassName(highlighted, dimmed),
+        "flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
         {initiator.kind === "project" && project ? (
-          <ProjectFavicon project={project} className="size-4" />
+          <ProjectFavicon project={project} className="size-4.5" />
         ) : (
-          <span className="inline-flex size-5 items-center justify-center rounded-full bg-(--glimmer-seg) text-xs font-medium text-foreground">
+          <span className="inline-flex size-6 items-center justify-center rounded-full bg-(--glimmer-pick-desk) text-xs font-semibold text-(--glimmer-lamp-text)">
             {Array.from(label)[0] ?? "•"}
           </span>
         )}
       </span>
-      <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
-        {label}
-      </span>
-      <span className="glimmer-num ml-0.5 shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-        {t("{count} sessions", { count: initiator.sessionCount })}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm leading-5 font-semibold text-foreground">
+          {label}
+        </span>
+        <span className="glimmer-num block truncate text-xs leading-4 text-muted-foreground">
+          {t("{count} sessions", { count: initiator.sessionCount })}
+        </span>
       </span>
     </div>
   );
@@ -1021,12 +1097,12 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const isDimmed = (nodeId: string) =>
     effectiveHoveredId !== null && !hoverChain.activeNodeIds.has(nodeId);
 
-  const renderSessionRow = (session: PanoramicSessionItem, compactMobile = false) => {
+  const renderSessionCard = (session: PanoramicSessionItem, compactMobile = false) => {
     const providerDisplay = props.resolveProviderDisplay(session.thread);
     const initiatorLabel =
       props.groupBy === "conversation" && session.projectTitle ? session.projectTitle : t("Me");
     return (
-      <SessionFlowRow
+      <SessionFlowCard
         nodeId={session.nodeId}
         thread={session.thread}
         status={session.ownStatus}
@@ -1050,8 +1126,8 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
   const mobileSummary = t("Col sessions {count}", { count: props.data.totalSessions });
 
   const outerGridClassName = hasSubagents
-    ? "grid grid-cols-[190px_minmax(320px,560px)_340px] gap-x-11"
-    : "grid grid-cols-[190px_minmax(320px,680px)] gap-x-11";
+    ? "grid grid-cols-[208px_minmax(340px,552px)_288px] gap-x-8"
+    : "grid grid-cols-[208px_minmax(340px,640px)] gap-x-9";
 
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
@@ -1068,18 +1144,18 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
           />
           <div
             data-slot="panoramic-flow-content"
-            className="flex min-w-0 flex-col gap-5 px-4 pt-3 pb-6"
+            className="flex min-w-0 flex-col gap-4 px-4 pt-3 pb-6"
           >
             {props.data.groups.map((group) => (
-              <section key={group.key} className="flex min-w-0 flex-col gap-1.5">
-                <SessionGroupRow
+              <section key={group.key} className="flex min-w-0 flex-col gap-2">
+                <SessionGroupCard
                   group={group}
                   projectsByKey={props.projectsByKey}
                   highlighted={isHighlighted(group.nodeId)}
                   dimmed={isDimmed(group.nodeId)}
                   onHoverChange={setHoveredNodeId}
                 />
-                <div className="ml-2 flex min-w-0 flex-col gap-1 border-l border-(--glimmer-line) pl-2.5">
+                <div className="ml-2.5 flex min-w-0 flex-col gap-2 border-l border-(--glimmer-line) pl-3">
                   {group.sessions.map((session) => {
                     const isExpanded = expandedSessions.has(session.threadKey);
                     const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
@@ -1090,12 +1166,12 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                     const hiddenCount = session.subagents.length - visibleSubagents.length;
 
                     return (
-                      <div key={session.threadKey} className="flex min-w-0 flex-col gap-1">
-                        {renderSessionRow(session, true)}
+                      <div key={session.threadKey} className="flex min-w-0 flex-col gap-1.5">
+                        {renderSessionCard(session, true)}
                         {session.subagents.length > 0 ? (
-                          <div className="ml-3 flex min-w-0 flex-col gap-0.5 border-l border-(--glimmer-line) pl-2.5">
+                          <div className="ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-(--glimmer-line) pl-2.5">
                             {visibleSubagents.map((child) => (
-                              <SubagentFlowRow
+                              <SubagentCapsuleCard
                                 key={child.threadKey}
                                 child={child}
                                 providerDisplay={props.resolveProviderDisplay(child.thread)}
@@ -1112,7 +1188,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                 data-slot="subagents-expand-toggle"
                                 data-session-key={session.threadKey}
                                 onClick={() => toggleSessionSubagents(session.threadKey)}
-                                className="flex h-7 w-full cursor-pointer items-center rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                className="flex h-7.5 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                               >
                                 {isExpanded
                                   ? t("Show less")
@@ -1154,25 +1230,28 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
             <div
               className={cn(
                 "relative flex min-h-full w-full flex-1 flex-col",
-                hasSubagents ? "min-w-[960px]" : "min-w-[600px]",
+                hasSubagents ? "min-w-[920px]" : "min-w-[580px]",
               )}
             >
               <div
                 className={cn(
-                  "sticky top-0 z-20 h-7.5 items-center border-b border-(--glimmer-line) bg-background/85 px-5 text-xs font-medium text-muted-foreground backdrop-blur-xs select-none sm:px-8 [[data-stardust-wallpaper='on']_&]:bg-background/60",
+                  "sticky top-0 z-20 h-8 items-center border-b border-(--glimmer-line) bg-background/90 px-5 text-2xs font-semibold text-muted-foreground backdrop-blur-xs select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/60",
                   outerGridClassName,
                 )}
               >
                 <span>
                   {props.groupBy === "project" ? t("Col project") : t("Col conversation")}
                 </span>
-                <span className="glimmer-num pl-2.5">
+                <span className="glimmer-num pl-0.5">
                   {t("Col sessions {count}", { count: props.data.totalSessions })}
                 </span>
-                {hasSubagents ? <span className="pl-2">{t("Col subagents")}</span> : null}
+                {hasSubagents ? <span className="pl-0.5">{t("Col subagents")}</span> : null}
               </div>
 
-              <div ref={stageRef} className="relative flex-1 px-5 py-4 sm:px-8">
+              <div
+                ref={stageRef}
+                className="panoramic-graph relative flex-1 px-5 py-4 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-none"
+              >
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}
@@ -1186,7 +1265,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                 >
                   {props.data.groups.map((group) => (
                     <div key={group.key} className={cn(outerGridClassName, "items-start")}>
-                      <SessionGroupRow
+                      <SessionGroupCard
                         group={group}
                         projectsByKey={props.projectsByKey}
                         highlighted={isHighlighted(group.nodeId)}
@@ -1195,7 +1274,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                       />
 
                       {hasSubagents ? (
-                        <div className="col-span-2 flex min-w-0 flex-col gap-1.5">
+                        <div className="col-span-2 flex min-w-0 flex-col gap-2.5">
                           {group.sessions.map((session) => {
                             const isExpanded = expandedSessions.has(session.threadKey);
                             const hasOverflow = session.subagents.length > SUBAGENT_COLLAPSE_LIMIT;
@@ -1208,12 +1287,12 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                             return (
                               <div
                                 key={session.threadKey}
-                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_340px] items-start gap-x-11"
+                                className="grid min-w-0 grid-cols-[minmax(0,1fr)_288px] items-start gap-x-8"
                               >
-                                {renderSessionRow(session)}
-                                <div className="flex min-w-0 flex-col gap-0.5">
+                                {renderSessionCard(session)}
+                                <div className="flex min-w-0 flex-col gap-1.5">
                                   {visibleSubagents.map((child) => (
-                                    <SubagentFlowRow
+                                    <SubagentCapsuleCard
                                       key={child.threadKey}
                                       child={child}
                                       providerDisplay={props.resolveProviderDisplay(child.thread)}
@@ -1230,7 +1309,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                                       data-slot="subagents-expand-toggle"
                                       data-session-key={session.threadKey}
                                       onClick={() => toggleSessionSubagents(session.threadKey)}
-                                      className="flex h-7 w-full cursor-pointer items-center rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                      className="flex h-7.5 w-full cursor-pointer items-center justify-center rounded-lg border border-dashed border-(--glimmer-line-strong) bg-(--glimmer-seg)/40 px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                                     >
                                       {isExpanded
                                         ? t("Show less")
@@ -1243,10 +1322,10 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                           })}
                         </div>
                       ) : (
-                        <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-2.5">
                           {group.sessions.map((session) => (
                             <div key={session.threadKey} className="min-w-0">
-                              {renderSessionRow(session)}
+                              {renderSessionCard(session)}
                             </div>
                           ))}
                         </div>
@@ -1321,7 +1400,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         : t("Direct assistant chat");
 
     return (
-      <SessionFlowRow
+      <SessionFlowCard
         key={session.nodeId}
         nodeId={session.nodeId}
         thread={session.thread}
@@ -1374,18 +1453,31 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         onFocus={() => setHoveredNodeId(row.nodeId)}
         onBlur={() => setHoveredNodeId(null)}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-[background-color,opacity] duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          rowSurfaceClassName(highlighted, dimmed),
+          "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          cardSurfaceClassName(highlighted, dimmed, isRunning),
         )}
       >
-        <AssistantAvatar
-          preset={isButler ? "butler" : row.assistant.assistantProfile?.preset}
-          seed={row.assistant.id}
-          size="sm"
-          mood={mood}
-          hideStatusDot
-          className="size-7 shrink-0"
-        />
+        <span className="relative shrink-0">
+          <AssistantAvatar
+            preset={isButler ? "butler" : row.assistant.assistantProfile?.preset}
+            seed={row.assistant.id}
+            size="sm"
+            mood={mood}
+            hideStatusDot
+            className="size-8"
+          />
+          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">
+            <ProviderInstanceIcon
+              driverKind={providerDisplay.driverKind}
+              displayName={providerDisplay.displayName}
+              accentColor={providerDisplay.accentColor}
+              acpRegistryAgentId={providerDisplay.acpRegistryAgentId}
+              acpRegistryIconUrl={providerDisplay.acpRegistryIconUrl}
+              size="compact"
+              iconClassName="size-2.5"
+            />
+          </span>
+        </span>
 
         <span className="min-w-0 flex-1 space-y-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -1433,7 +1525,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                 <div className="flex gap-2 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {props.data.initiators.map((initiator) => (
                     <div key={initiator.key} className="min-w-44 max-w-60 shrink-0">
-                      <InitiatorRow
+                      <InitiatorCard
                         initiator={initiator}
                         projectsByKey={props.projectsByKey}
                         highlighted={isHighlighted(initiator.nodeId)}
@@ -1448,10 +1540,10 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
             <div className="flex min-w-0 flex-col gap-3">
               {props.data.assistants.map((row) => (
-                <section key={row.assistantKey} className="flex min-w-0 flex-col gap-1.5">
+                <section key={row.assistantKey} className="flex min-w-0 flex-col gap-2">
                   {renderAssistantHeaderButton(row)}
                   {row.sessions.length > 0 ? (
-                    <div className="ml-3 flex min-w-0 flex-col gap-1 border-l border-(--glimmer-line) pl-2.5">
+                    <div className="ml-2.5 flex min-w-0 flex-col gap-2 border-l border-(--glimmer-line) pl-3">
                       {row.sessions.map((session) => renderAssistantSession(session, true))}
                     </div>
                   ) : null}
@@ -1482,16 +1574,19 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                 "w-full max-w-full touch-pan-x touch-pan-y [-webkit-overflow-scrolling:touch]",
             )}
           >
-            <div className="relative flex min-h-full w-full min-w-[920px] flex-1 flex-col">
-              <div className="sticky top-0 z-20 grid h-7.5 grid-cols-[190px_248px_minmax(320px,560px)] items-center gap-x-11 border-b border-(--glimmer-line) bg-background/85 px-5 text-xs font-medium text-muted-foreground backdrop-blur-xs select-none sm:px-8 [[data-stardust-wallpaper='on']_&]:bg-background/60">
+            <div className="relative flex min-h-full w-full min-w-[900px] flex-1 flex-col">
+              <div className="sticky top-0 z-20 grid h-8 grid-cols-[204px_256px_minmax(340px,552px)] items-center gap-x-8 border-b border-(--glimmer-line) bg-background/90 px-5 text-2xs font-semibold text-muted-foreground backdrop-blur-xs select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/60">
                 <span>{t("Col initiator")}</span>
-                <span className="pl-2">{t("Col assistants")}</span>
-                <span className="glimmer-num pl-2.5">
+                <span className="pl-0.5">{t("Col assistants")}</span>
+                <span className="glimmer-num pl-0.5">
                   {t("Col sessions {count}", { count: props.data.visibleSessionCount })}
                 </span>
               </div>
 
-              <div ref={stageRef} className="relative flex-1 px-5 py-4 sm:px-8">
+              <div
+                ref={stageRef}
+                className="panoramic-graph relative flex-1 px-5 py-4 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-none"
+              >
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}
@@ -1501,11 +1596,11 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
                 <div
                   data-slot="panoramic-flow-content"
-                  className="relative z-10 grid grid-cols-[190px_248px_minmax(320px,560px)] items-start gap-x-11"
+                  className="relative z-10 grid grid-cols-[204px_256px_minmax(340px,552px)] items-start gap-x-8"
                 >
                   <div className="flex min-w-0 flex-col gap-3">
                     {props.data.initiators.map((initiator) => (
-                      <InitiatorRow
+                      <InitiatorCard
                         key={initiator.key}
                         initiator={initiator}
                         projectsByKey={props.projectsByKey}
@@ -1520,11 +1615,11 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                     {props.data.assistants.map((row) => (
                       <div
                         key={row.assistantKey}
-                        className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-x-11"
+                        className="grid min-w-0 grid-cols-[256px_minmax(0,1fr)] items-start gap-x-8"
                       >
                         {renderAssistantHeaderButton(row)}
 
-                        <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex min-w-0 flex-col gap-2">
                           {row.sessions.map((session) => renderAssistantSession(session))}
                         </div>
                       </div>

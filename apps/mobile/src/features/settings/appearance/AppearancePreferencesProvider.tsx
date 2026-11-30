@@ -363,6 +363,10 @@ export function useAppearancePreferences(): AppearancePreferencesContextValue {
   return context;
 }
 
+export function useOptionalAppearancePreferences(): AppearancePreferencesContextValue | null {
+  return use(AppearancePreferencesContext);
+}
+
 export function useAndroidFloatingTabs() {
   const { androidNavigationStyle } = useAppearancePreferences();
   return Platform.OS === "android" && androidNavigationStyle === "one-ui";

@@ -166,13 +166,15 @@ function WorkspaceRootContent() {
             themeId,
           ]}
           options={{
-            title: settingsOpen
-              ? gt("Settings")
-              : enabled.length
-                ? m(TAB_TITLES[state.selectedTab])
-                : gt("Navigation", {
-                    $context: "screen title when every navigation tab is hidden",
-                  }),
+            title: rainyWindowLargeTitlePage
+              ? ""
+              : settingsOpen
+                ? gt("Settings")
+                : enabled.length
+                  ? m(TAB_TITLES[state.selectedTab])
+                  : gt("Navigation", {
+                      $context: "screen title when every navigation tab is hidden",
+                    }),
             headerShown: true,
             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED

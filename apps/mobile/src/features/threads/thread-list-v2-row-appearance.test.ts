@@ -88,6 +88,23 @@ describe("getThreadListV2RowAppearance", () => {
     expect(sidebar.swipeContainerStyle).toMatchObject({
       borderRadius: 12,
     });
-    expect(sidebar.style.backgroundColor).toBe(darkRainyTheme["--color-drawer"]);
+    expect(sidebar.style.backgroundColor).toBe("transparent");
+    expect(
+      getThreadListV2RowAppearance(darkRainyTheme, true, true, {
+        themeId: "rainy-window",
+        themeAppearance: "dark",
+        variant: "card",
+      }).style,
+    ).toMatchObject({
+      backgroundColor: "#162844",
+      borderColor: "rgba(160, 210, 255, 0.2)",
+    });
+
+    const lightSidebar = getThreadListV2RowAppearance(lightRainyTheme, true, false, {
+      themeId: "rainy-window",
+      themeAppearance: "light",
+      variant: "card",
+    });
+    expect(lightSidebar.style.backgroundColor).toBe(lightRainyTheme["--color-drawer"]);
   });
 });

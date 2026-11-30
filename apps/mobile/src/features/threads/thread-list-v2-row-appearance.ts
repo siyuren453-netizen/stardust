@@ -81,20 +81,28 @@ export function getThreadListV2RowAppearance(
   const glimmerTokens = getGlimmerDepthTokens(appearance);
 
   if (sidebarPane) {
+    const darkRainySidebar = options?.themeId === "rainy-window" && appearance === "dark";
+    const sidebarBg = darkRainySidebar ? "transparent" : theme["--color-drawer"];
+    const selectedSidebarBg = darkRainySidebar ? "#162844" : selectedBackgroundColor;
     const style: ViewStyle = {
       backgroundColor: selected
-        ? selectedBackgroundColor
+        ? selectedSidebarBg
         : isWorking
           ? glimmerTokens.activeCardBg
-          : theme["--color-drawer"],
+          : sidebarBg,
       borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
-      ...(isWorking && !selected
+      ...(darkRainySidebar && selected
         ? {
-            borderWidth: 1,
-            borderColor: glimmerTokens.activeCardSubtleBorder,
-            borderTopColor: glimmerTokens.activeCardTopHighlight,
+            borderWidth: 0.5,
+            borderColor: "rgba(160, 210, 255, 0.2)",
           }
-        : {}),
+        : isWorking && !selected
+          ? {
+              borderWidth: darkRainySidebar ? 0.5 : 1,
+              borderColor: glimmerTokens.activeCardSubtleBorder,
+              borderTopColor: glimmerTokens.activeCardTopHighlight,
+            }
+          : {}),
     };
     return {
       className: undefined,
@@ -108,8 +116,12 @@ export function getThreadListV2RowAppearance(
       style,
       cardStyle: { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE },
       swipeContainerStyle: THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
-      swipeBackgroundColor: theme["--color-drawer"],
-      providerIconSurfaceColor: selected ? selectedBackgroundColor : theme["--color-drawer"],
+      swipeBackgroundColor: sidebarBg,
+      providerIconSurfaceColor: selected
+        ? selectedSidebarBg
+        : darkRainySidebar
+          ? "#0B1526"
+          : theme["--color-drawer"],
     };
   }
 

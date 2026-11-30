@@ -165,7 +165,7 @@ function setupScenario(
 }
 
 describe("PanoramicOverviewPage", () => {
-  it("renders the 3-column frameless flow rows with 1px orthogonal SVG connectors, static running lamp dots, highlights hover chains, and never overlaps hover actions over status text", async () => {
+  it("renders the 3-column card flow canvas with 1px orthogonal SVG connectors, static running lamp dots, highlights hover chains, and never overlaps hover actions over status text", async () => {
     const sessionA = makeThread({
       id: ThreadId.make("sess-a"),
       title: "Refactor panoramic flow canvas",
@@ -266,6 +266,9 @@ describe("PanoramicOverviewPage", () => {
       `[data-flow-node-id="session:${ENV_ID}:${sessionB.id}"]`,
     )!;
     expect(sessionANodeBeforeHover.dataset.flowRunning).toBe("true");
+    expect(
+      Number.parseFloat(window.getComputedStyle(sessionANodeBeforeHover).borderTopWidth),
+    ).toBeGreaterThan(0);
     const runningDot = sessionANodeBeforeHover.querySelector<HTMLElement>(
       '[data-status-dot="running"]',
     );

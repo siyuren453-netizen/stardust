@@ -607,7 +607,7 @@ export function resolveBoardSurface(
     selectedChipStyle: {
       backgroundColor: tokens.segOn,
     },
-    sheetScrimColor: isDark ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 26, 32, 0.28)",
+    sheetScrimColor: isDark ? "rgba(4, 9, 18, 0.58)" : "rgba(14, 26, 32, 0.28)",
     sheetStyle: {
       backgroundColor: tokens.sheet,
       borderRadius: 32,

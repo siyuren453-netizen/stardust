@@ -1730,8 +1730,8 @@ function ThreadDetailBody(
   };
   const toolPillStyle = isRainyWindow
     ? {
-        backgroundColor: isDarkMode ? "#181B33CC" : "#F6F2EACC",
-        borderColor: isDarkMode ? "rgba(165, 178, 225, 0.18)" : "rgba(120, 108, 92, 0.16)",
+        backgroundColor: isDarkMode ? "#112036D9" : "#F6F2EACC",
+        borderColor: isDarkMode ? "rgba(155, 205, 250, 0.17)" : "rgba(120, 108, 92, 0.16)",
         borderWidth: StyleSheet.hairlineWidth,
       }
     : { borderWidth: StyleSheet.hairlineWidth };

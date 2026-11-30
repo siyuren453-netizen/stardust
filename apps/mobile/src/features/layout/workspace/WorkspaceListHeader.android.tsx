@@ -18,7 +18,7 @@ import {
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { themeId } = useAppearancePreferences();
+  const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const workspace = useWorkspaceTabs();
   const isTabActive = workspace?.isTabActive;
@@ -75,7 +75,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   return (
     <AppBar
       title={gt("微光")}
-      hideBottomBorder={isRainyWindow && !sidebar}
+      hideBottomBorder={isRainyWindow && (!sidebar || themeAppearance === "dark")}
       titleContent={
         isRainyWindow && !sidebar ? (
           <WorkspaceConnectionTitle

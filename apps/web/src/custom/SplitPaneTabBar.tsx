@@ -164,6 +164,8 @@ export function SplitPaneTabBar({
         data-slot="split-pane-tabbar"
         data-pane-tabbar={paneId}
         data-pane-active={isActive ? "true" : "false"}
+        data-top-edge={isTopEdge ? "true" : "false"}
+        data-split-active={isSplitActive ? "true" : "false"}
         className={cn(
           "relative flex shrink-0 items-stretch justify-between border-b border-border/55 bg-muted/25 select-none transition-opacity duration-150 motion-reduce:transition-none",
           isTopEdge
@@ -259,6 +261,8 @@ export function SplitPaneTabBar({
 
                     <span
                       aria-hidden
+                      data-slot="split-pane-tab-dot"
+                      data-status-kind={isDraft ? "draft" : statusKind}
                       className={cn(
                         "size-1.5 shrink-0 rounded-full",
                         isDraft ? "bg-primary/65" : statusDotClassName(statusKind),
@@ -289,6 +293,7 @@ export function SplitPaneTabBar({
                     {selected ? (
                       <span
                         aria-hidden
+                        data-slot="split-pane-tab-indicator"
                         className={cn(
                           "pointer-events-none absolute inset-x-0 bottom-0",
                           isSplitActive
@@ -340,6 +345,7 @@ export function SplitPaneTabBar({
 
         {onToolbarSlotElement || isSplitActive ? (
           <div
+            data-slot="split-pane-tabbar-actions"
             data-no-pane-drag=""
             className={cn(
               "flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]",

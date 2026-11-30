@@ -468,15 +468,15 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
 
   const shadowFill = appearance === "dark" ? "rgba(0, 0, 0, 0.34)" : "rgba(15, 23, 42, 0.14)";
   const bubbleBg =
-    props.themeVariables?.["--color-card"] ?? (appearance === "dark" ? "#1E222B" : "#FFFFFF");
+    props.themeVariables?.["--color-card"] ?? (appearance === "dark" ? "#0F1A2C" : "#FFFFFF");
   const bubbleBorder =
     props.themeVariables?.["--color-border"] ??
-    (appearance === "dark" ? "rgba(255,255,255,0.14)" : "rgba(15,23,42,0.12)");
+    (appearance === "dark" ? "rgba(155, 205, 250, 0.17)" : "rgba(15,23,42,0.12)");
   const bubbleText =
-    props.themeVariables?.["--color-foreground"] ?? (appearance === "dark" ? "#F4F6FA" : "#181C24");
+    props.themeVariables?.["--color-foreground"] ?? (appearance === "dark" ? "#F0F5FC" : "#181C24");
   const controlBg =
     props.themeVariables?.["--color-grouped-card"] ??
-    (appearance === "dark" ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.05)");
+    (appearance === "dark" ? "rgba(17, 32, 54, 0.85)" : "rgba(15,23,42,0.05)");
 
   const activeBubble = snapshot.bubble;
   const bubbleCenterX = activeBubble ? clampBubbleX(activeBubble.x, stageWidth) : 0;
@@ -744,8 +744,8 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
               position: "absolute",
               right: 4,
               bottom: 4,
-              backgroundColor: controlBg,
-              borderColor: bubbleBorder,
+              backgroundColor: appearance === "dark" ? "rgba(17, 32, 54, 0.85)" : controlBg,
+              borderColor: appearance === "dark" ? "rgba(155, 205, 250, 0.17)" : bubbleBorder,
             }}
             className="h-7 w-7 items-center justify-center rounded-full border active:opacity-70"
           >

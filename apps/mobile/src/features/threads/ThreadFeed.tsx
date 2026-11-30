@@ -375,11 +375,11 @@ const RAINY_WINDOW_BUBBLE_PALETTE = {
     userFadeColor: "#E8EFF3",
   },
   dark: {
-    assistantBackground: "#17191DE6",
-    assistantBorder: "rgba(240, 244, 248, 0.095)",
-    userBackground: "#26292FEB",
-    userBorder: "rgba(240, 244, 248, 0.14)",
-    userFadeColor: "#26292F",
+    assistantBackground: "#0F1A2CE8",
+    assistantBorder: "rgba(175, 210, 250, 0.11)",
+    userBackground: "#182A46ED",
+    userBorder: "rgba(150, 202, 252, 0.18)",
+    userFadeColor: "#182A46",
   },
 } as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.

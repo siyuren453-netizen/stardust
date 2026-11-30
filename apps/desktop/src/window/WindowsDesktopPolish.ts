@@ -6,10 +6,9 @@ import {
   type WindowsTrayPreferencesStore,
 } from "./WindowsTrayPreferences.ts";
 
-const WINDOWS_TITLEBAR_LIGHT_OVERLAY_COLOR = "#F6F7F9";
-const WINDOWS_TITLEBAR_DARK_OVERLAY_COLOR = "#0B0D10";
+const WINDOWS_TITLEBAR_OVERLAY_COLOR = "#00000000";
 const WINDOWS_TITLEBAR_LIGHT_SYMBOL_COLOR = "#3A474E";
-const WINDOWS_TITLEBAR_DARK_SYMBOL_COLOR = "#C4CED6";
+const WINDOWS_TITLEBAR_DARK_SYMBOL_COLOR = "#C8D8EC";
 const DEFAULT_WINDOWS_TITLEBAR_HEIGHT = 40;
 
 interface WindowsTitleBarOverlayConfig {
@@ -23,9 +22,7 @@ export function resolveWindowsTitleBarOverlay(
   height = DEFAULT_WINDOWS_TITLEBAR_HEIGHT,
 ): WindowsTitleBarOverlayConfig {
   return {
-    color: shouldUseDarkColors
-      ? WINDOWS_TITLEBAR_DARK_OVERLAY_COLOR
-      : WINDOWS_TITLEBAR_LIGHT_OVERLAY_COLOR,
+    color: WINDOWS_TITLEBAR_OVERLAY_COLOR,
     height,
     symbolColor: shouldUseDarkColors
       ? WINDOWS_TITLEBAR_DARK_SYMBOL_COLOR

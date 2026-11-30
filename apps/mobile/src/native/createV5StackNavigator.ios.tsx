@@ -28,6 +28,7 @@ import { NativeScrollEdgeEffectsContext } from "./NativeScrollViewMarker";
 import { V5StackHeader } from "./V5StackHeader.ios";
 import type { AppNativeStackNavigationOptions } from "./StackHeader";
 import { NativeColumnContent } from "./NativeColumnContent.ios";
+import { useOptionalAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import {
   isPresentedRoute,
   nativeStackPopAction,
@@ -37,7 +38,10 @@ import {
 
 export type V5StackViewProps = ComponentProps<typeof NativeStackView>;
 
-export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
+export function modalEnvelopeOptions(
+  options: NativeStackNavigationOptions,
+  fallbackStatusBarStyle?: "light" | "dark",
+) {
   return {
     ...Object.fromEntries(
       Object.entries(options).filter(
@@ -47,6 +51,9 @@ export function modalEnvelopeOptions(options: NativeStackNavigationOptions) {
           key !== "unstable_navigationItemStyle",
       ),
     ),
+    ...((options.statusBarStyle ?? fallbackStatusBarStyle)
+      ? { statusBarStyle: options.statusBarStyle ?? fallbackStatusBarStyle }
+      : {}),
     headerShown: false,
   };
 }
@@ -271,6 +278,8 @@ export function V5CardStackView(
 }
 
 export function V5StackView(props: V5StackViewProps) {
+  const appearancePrefs = useOptionalAppearancePreferences();
+  const fallbackStatusBarStyle = appearancePrefs?.themeAppearance === "dark" ? "light" : "dark";
   const groups = partitionStackPresentations(props.state.routes, (route) => {
     return isPresentedRoute(props.descriptors[route.key]?.options);
   });
@@ -280,13 +289,20 @@ export function V5StackView(props: V5StackViewProps) {
       const first = group[0]!;
       const descriptor = props.descriptors[first.key]!;
       const visibleRoute = group.at(-1)!;
+      const visibleOptions = props.descriptors[visibleRoute.key]?.options;
       return [
         first.key,
         {
           ...descriptor,
           navigation: props.descriptors[visibleRoute.key]!.navigation,
           route: visibleRoute,
-          options: modalEnvelopeOptions(descriptor.options),
+          options: modalEnvelopeOptions(
+            {
+              ...descriptor.options,
+              statusBarStyle: visibleOptions?.statusBarStyle ?? descriptor.options.statusBarStyle,
+            },
+            fallbackStatusBarStyle,
+          ),
           render: () => (
             <V5CardStackView
               {...props}

@@ -59,8 +59,16 @@ function platformThemeVariables(
   const variables = usesDefaultPalette
     ? defaults[appearance]
     : getMobileThemeVariables(themeId, appearance);
+  const darkDefaultAndroidFrame =
+    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark" && platform === "android";
   const frame = themeColorWithAlpha(
-    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
+    variables[
+      darkDefaultAndroidFrame
+        ? "--color-screen"
+        : usesDefaultPalette
+          ? "--color-row-hover"
+          : "--color-drawer"
+    ],
     1,
   );
   if (platform === "ios" && usesDefaultPalette && appearance === "light") {

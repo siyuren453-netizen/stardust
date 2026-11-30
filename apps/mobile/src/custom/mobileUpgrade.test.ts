@@ -213,6 +213,7 @@ describe("mobile context liquid pill logic", () => {
     expect(getMobileContextPalette("normal", "light").accent).toBe("#0D9488");
     expect(getMobileContextPalette("warning", "light").accent).toBe("#D97706");
     expect(getMobileContextPalette("danger", "light").accent).toBe("#E11D48");
+    expect(getMobileContextPalette("normal", "dark").accent).toBe("#74C2FA");
     expect(getMobileContextPalette("danger", "dark").accent).toBe("#FB7185");
 
     const empty = computeMobileContextLiquidState(null);
@@ -394,8 +395,9 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     );
     expect(feedSource).toContain('assistantBackground: "#FFFFFFEB"');
     expect(feedSource).toContain('assistantBorder: "rgba(14, 26, 32, 0.08)"');
-    expect(feedSource).toContain('assistantBackground: "#17191DE6"');
-    expect(feedSource).toContain('assistantBorder: "rgba(240, 244, 248, 0.095)"');
+    expect(feedSource).toContain('assistantBackground: "#0F1A2CE8"');
+    expect(feedSource).toContain('assistantBorder: "rgba(175, 210, 250, 0.11)"');
+    expect(feedSource).toContain('userBackground: "#182A46ED"');
     expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING = 14");
     expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION");
     expect(feedSource).toContain(

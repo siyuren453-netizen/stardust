@@ -604,13 +604,21 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
             const route = group[0]!;
             const descriptor = props.descriptors[route.key]!;
             const visibleRoute = group.at(-1)!;
+            const visibleOptions = props.descriptors[visibleRoute.key]?.options;
             return [
               route.key,
               {
                 ...descriptor,
                 navigation: props.descriptors[visibleRoute.key]!.navigation,
                 route: visibleRoute,
-                options: modalEnvelopeOptions(descriptor.options),
+                options: modalEnvelopeOptions(
+                  {
+                    ...descriptor.options,
+                    statusBarStyle:
+                      visibleOptions?.statusBarStyle ?? descriptor.options.statusBarStyle,
+                  },
+                  themeAppearance === "dark" ? "light" : "dark",
+                ),
                 // Before iOS 26 the JS columns wrap this whole navigator in the content pane.
                 render: () => (
                   <PaneContext value={null}>

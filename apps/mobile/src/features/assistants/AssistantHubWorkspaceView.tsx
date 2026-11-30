@@ -1318,7 +1318,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     borderTopLeftRadius: 34,
     borderTopRightRadius: 34,
   };
-  const presetScrimColor = isDark ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 26, 32, 0.28)";
+  const presetScrimColor = isDark ? "rgba(4, 9, 18, 0.58)" : "rgba(14, 26, 32, 0.28)";
 
   const activeEnvironment =
     (selectedEnvironmentId !== null

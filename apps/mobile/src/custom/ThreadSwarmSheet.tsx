@@ -303,24 +303,24 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const pillBg =
     runningCount > 0
       ? isDark
-        ? "rgba(34, 197, 94, 0.16)"
+        ? "rgba(22, 44, 76, 0.88)"
         : "rgba(22, 163, 74, 0.12)"
       : isDark
-        ? "rgba(45, 212, 191, 0.14)"
+        ? "rgba(17, 32, 54, 0.85)"
         : "rgba(13, 148, 136, 0.11)";
   const pillBorder =
     runningCount > 0
       ? isDark
-        ? "rgba(74, 222, 128, 0.34)"
+        ? "rgba(136, 214, 255, 0.28)"
         : "rgba(22, 163, 74, 0.28)"
       : isDark
-        ? "rgba(45, 212, 191, 0.28)"
+        ? "rgba(155, 205, 250, 0.18)"
         : "rgba(13, 148, 136, 0.24)";
   const dotColor =
-    runningCount > 0 ? (isDark ? "#4ADE80" : "#16A34A") : isDark ? "#2DD4BF" : "#0D9488";
+    runningCount > 0 ? (isDark ? "#C9F3FA" : "#16A34A") : isDark ? "#74C2FA" : "#0D9488";
   const labelColor =
-    runningCount > 0 ? (isDark ? "#86EFAC" : "#15803D") : isDark ? "#5EEAD4" : "#0F766E";
-  const mutedDotColor = isDark ? "#64748B" : "#94A3B8";
+    runningCount > 0 ? (isDark ? "#E2F3FF" : "#15803D") : isDark ? "#CFE6FA" : "#0F766E";
+  const mutedDotColor = isDark ? "#7E97B8" : "#94A3B8";
 
   const recentMessages = activeBoard ? [...activeBoard.messages].reverse().slice(0, 15) : [];
   const activeMembersList = activeBoard

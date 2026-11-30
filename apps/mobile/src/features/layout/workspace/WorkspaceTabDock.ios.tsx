@@ -16,6 +16,8 @@ const NativeSidebarTabBar = requireNativeView<
     tabs: readonly string[];
     selectedTab: string;
     selectedColor: string;
+    unselectedColor?: string;
+    selectionBackgroundColor?: string;
     appearance: string;
     showsCompose: boolean;
     compact?: boolean;
@@ -37,7 +39,16 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const hidden = useHiddenNavigationTabs();
   const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
   const selectTab = useSelectWorkspaceTab();
-  const { colors, colorScheme } = useControlTheme();
+  const { colors, colorScheme, themeId } = useControlTheme();
+  const darkRainyDock = colorScheme === "dark" && themeId === "rainy-window";
+  const selectedColor = darkRainyDock ? "#8AD2FF" : colors["--color-primary"];
+  const unselectedColor =
+    colorScheme === "dark"
+      ? darkRainyDock
+        ? "rgba(176, 198, 226, 0.56)"
+        : colors["--color-icon-muted"]
+      : undefined;
+  const selectionBackgroundColor = darkRainyDock ? "rgba(92, 174, 248, 0.28)" : undefined;
   const compose = useWorkspaceCompose();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
   const compact = useFloatingWorkspaceTabs();
@@ -73,7 +84,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           workspace.settingsOpen,
           hidden,
         )}
-        selectedColor={colors["--color-primary"]}
+        selectedColor={selectedColor}
+        unselectedColor={unselectedColor}
+        selectionBackgroundColor={selectionBackgroundColor}
         appearance={colorScheme}
         showsCompose={onCompose !== undefined}
         compact={compact}

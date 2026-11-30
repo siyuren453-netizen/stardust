@@ -141,7 +141,9 @@ function AppSettingsSection() {
         target="SettingsOpenSourceLicenses"
       />
       <View className="gap-1 px-4 py-3">
-        <Text className="font-t3-medium text-foreground"><T>Privacy</T></Text>
+        <Text className="font-t3-medium text-foreground">
+          <T>Privacy</T>
+        </Text>
         <Text textRole="footnote" className="text-foreground-muted">
           {gt(
             "Stardust does not connect to any servers operated by the upstream project. Your chats, projects, accounts, and settings stay on your machine. We only count downloads and daily active installations using a random install ID, app version, OS type and CPU architecture.",

@@ -16,7 +16,7 @@ function isRainyWindowNavigationColors(
   const screen = colors["--color-screen"].toLowerCase();
   const primary = colors["--color-primary"].toLowerCase();
   return (
-    (screen === "#0c0e11" && primary === "#e4e8ee") ||
+    (screen === "#080e1a" && primary === "#74c2fa") ||
     (screen === "#f6f7f9" && primary === "#0a6c80")
   );
 }
@@ -48,13 +48,13 @@ function rainyWindowWorkspaceNavigationColors(colors: MobileThemeVariables, floa
         )
       : tokens.bg;
     const indicatorColor = floating
-      ? themeColorWithContrast("#3A404C", containerColor, 1.5)
-      : themeColorWithContrast("#303540", containerColor, 1.5);
+      ? themeColorWithContrast("#274975", containerColor, 1.5)
+      : themeColorWithContrast("#1F3B63", containerColor, 1.5);
     return {
       containerColor,
       indicatorColor,
       selectedColor: themeColorWithContrast(tokens.lamp, [indicatorColor, containerColor]),
-      unselectedColor: themeColorWithContrast("#A6AEB8", containerColor),
+      unselectedColor: themeColorWithContrast("#8CA2C0", containerColor),
     };
   }
 

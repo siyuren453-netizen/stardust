@@ -41,7 +41,11 @@ vi.mock("../../state/glimmerSkyIntensity", () => ({
   useGlimmerSkyIntensity: () => 1,
 }));
 
-import { getGlimmerDepthTokens, resolveGlimmerSkyIntensity } from "../../lib/glimmerDepthSurface";
+import {
+  getGlimmerDepthTokens,
+  getGlimmerHeroTimerStyle,
+  resolveGlimmerSkyIntensity,
+} from "../../lib/glimmerDepthSurface";
 import DefaultRainyWindowBackground, { RainyWindowBackground } from "./RainyWindowBackground";
 
 describe("RainyWindowBackground", () => {
@@ -57,20 +61,22 @@ describe("RainyWindowBackground", () => {
     expect(source).not.toContain("Animated.loop");
   });
 
-  it("uses the Moon-White dark and Teal light radial sky stops with zero legacy purple", () => {
+  it("uses the Night-Sky Deep Blue dark and Teal light radial sky stops with zero legacy purple", () => {
     const darkTokens = getGlimmerDepthTokens("dark");
     const lightTokens = getGlimmerDepthTokens("light");
-    expect(darkTokens.bg).toBe("#0C0E11");
-    expect(darkTokens.skyStops).toEqual(["#555D6A", "#31363F", "#191C21", "#0C0E11"]);
+    expect(darkTokens.bg).toBe("#080E1A");
+    expect(darkTokens.skyStops).toEqual(["#1B3B6B", "#112648", "#0B1830", "#080E1A"]);
+    expect(darkTokens.lamp).toBe("#C9F3FA");
     expect(lightTokens.bg).toBe("#F6F7F9");
     expect(lightTokens.skyStops).toEqual(["#9BD2E4", "#C3E4EE", "#E6F1F5", "#F6F7F9"]);
 
     const darkMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "dark", intensity: 1 }),
     );
-    expect(darkMarkup).toContain("#555D6A");
-    expect(darkMarkup).toContain("#31363F");
-    expect(darkMarkup).toContain("#191C21");
+    expect(darkMarkup).toContain("#1B3B6B");
+    expect(darkMarkup).toContain("#112648");
+    expect(darkMarkup).toContain("#0B1830");
+    expect(darkMarkup).not.toContain('viewBox="0 0 390 844"');
     expect(darkMarkup).not.toContain("#6366F1");
 
     const lightMarkup = renderToStaticMarkup(
@@ -79,6 +85,21 @@ describe("RainyWindowBackground", () => {
     expect(lightMarkup).toContain("#9BD2E4");
     expect(lightMarkup).toContain("#C3E4EE");
     expect(lightMarkup).toContain("#E6F1F5");
+    expect(lightMarkup).toContain('viewBox="0 0 390 844"');
+  });
+
+  it("expands dark hero timer canvas bounds with balanced negative margins to prevent shadow clipping boxes", () => {
+    const darkLarge = getGlimmerHeroTimerStyle("dark", "large");
+    const darkCompact = getGlimmerHeroTimerStyle("dark", "compact");
+    const lightLarge = getGlimmerHeroTimerStyle("light", "large");
+
+    expect(darkLarge.textShadowRadius).toBeLessThanOrEqual(8);
+    expect(darkLarge.paddingHorizontal).toBeGreaterThan(darkLarge.textShadowRadius ?? 0);
+    expect(darkLarge.marginHorizontal).toBe(-(darkLarge.paddingHorizontal as number));
+    expect(darkCompact.paddingHorizontal).toBeGreaterThan(darkCompact.textShadowRadius ?? 0);
+    expect(darkCompact.marginHorizontal).toBe(-(darkCompact.paddingHorizontal as number));
+    expect(lightLarge.textShadowRadius).toBeUndefined();
+    expect(lightLarge.paddingHorizontal).toBeUndefined();
   });
 
   it("maps running, online-idle, and offline states to 1.0, 0.3, and 0.0 sky intensities", () => {

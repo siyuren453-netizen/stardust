@@ -32,7 +32,15 @@ vi.mock("./NativeScrollViewMarker", () => ({
   NativeScrollEdgeEffectsContext: createContext(undefined),
 }));
 
-import { V5CardStackView, type V5StackViewProps } from "./createV5StackNavigator.ios";
+vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useOptionalAppearancePreferences: () => ({ themeAppearance: "dark" as const }),
+}));
+
+import {
+  modalEnvelopeOptions,
+  V5CardStackView,
+  type V5StackViewProps,
+} from "./createV5StackNavigator.ios";
 
 const home = { key: "home", name: "Home" };
 const thread = { key: "thread", name: "Thread" };
@@ -92,4 +100,15 @@ it("forgets native Back when a full-screen presentation covers the top card", ()
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it("applies fallback statusBarStyle when modalEnvelopeOptions strips headers", () => {
+  expect(modalEnvelopeOptions({}, "light")).toEqual({
+    headerShown: false,
+    statusBarStyle: "light",
+  });
+  expect(modalEnvelopeOptions({ statusBarStyle: "dark" }, "light")).toEqual({
+    headerShown: false,
+    statusBarStyle: "dark",
+  });
 });

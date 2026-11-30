@@ -41,14 +41,14 @@ const RAINY_WINDOW_TRANSLATION_SURFACE = {
     retryButtonBackground: "rgba(255, 252, 246, 0.82)",
   },
   dark: {
-    cardBackground: "rgba(24, 27, 51, 0.72)",
-    cardBorder: "rgba(165, 178, 225, 0.2)",
-    dividerBorder: "rgba(165, 178, 225, 0.15)",
-    chipBackground: "rgba(38, 43, 78, 0.72)",
-    chipBorder: "rgba(165, 178, 225, 0.24)",
-    errorBackground: "rgba(46, 26, 44, 0.72)",
-    errorBorder: "rgba(248, 113, 113, 0.28)",
-    retryButtonBackground: "rgba(38, 43, 78, 0.8)",
+    cardBackground: "rgba(15, 26, 44, 0.78)",
+    cardBorder: "rgba(165, 205, 250, 0.16)",
+    dividerBorder: "rgba(165, 205, 250, 0.12)",
+    chipBackground: "rgba(24, 42, 70, 0.78)",
+    chipBorder: "rgba(165, 205, 250, 0.22)",
+    errorBackground: "rgba(44, 22, 30, 0.76)",
+    errorBorder: "rgba(255, 133, 122, 0.28)",
+    retryButtonBackground: "rgba(24, 42, 70, 0.84)",
   },
 } as const;
 

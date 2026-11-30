@@ -296,7 +296,10 @@ export function V5StackHeader(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a frame to focus the native SearchBar once after the header mounts, since iOS ignores autoFocus
   useEffect(() => {
     if (!searchOptions?.autoFocus) return;
-    const frame = requestAnimationFrame(() => autofocusRef.current?.focus());
+    const frame = requestAnimationFrame(() => {
+      autofocusRef.current?.setActive?.(true);
+      autofocusRef.current?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [searchOptions?.autoFocus, autofocusRef]);
   const searchButton = !bottomSearch && searchOptions?.placement === "integratedButton";

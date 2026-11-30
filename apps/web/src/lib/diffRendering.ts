@@ -362,20 +362,20 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   /* Restrained Fable 5.2 addition & faint-red deletion tints: clear at a glance, never glaring. */
   --diffs-bg-addition-override: light-dark(
     color-mix(in srgb, #0e90a8 calc(9% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
-    color-mix(in srgb, #73c99a calc(9% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
+    color-mix(in srgb, #4da3ff calc(11% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
   --diffs-bg-addition-number-override: light-dark(
     color-mix(in srgb, #0e90a8 calc(13% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
-    color-mix(in srgb, #73c99a calc(13% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
+    color-mix(in srgb, #4da3ff calc(16% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
   --diffs-bg-addition-hover-override: light-dark(
     color-mix(in srgb, #0e90a8 14%, var(--code-background)),
-    color-mix(in srgb, #73c99a 14%, var(--code-background))
+    color-mix(in srgb, #4da3ff 16%, var(--code-background))
   );
   /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
   --diffs-bg-addition-emphasis: light-dark(
     rgb(14 144 168 / 16%),
-    rgb(115 201 154 / calc(18% + var(--appearance-contrast-boost, 0%) / 6))
+    rgb(77 163 255 / calc(20% + var(--appearance-contrast-boost, 0%) / 6))
   );
 
   --diffs-bg-deletion-override: light-dark(

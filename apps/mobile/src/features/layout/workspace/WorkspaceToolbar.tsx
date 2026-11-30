@@ -78,10 +78,12 @@ export function WorkspaceToolbar(props: {
   const isTabActive = (tab: typeof selectedTab) =>
     tab === "settings" ? tabActive : isListTabActive(tab);
   const foldedSearch = deviceType === "duo-folded";
+  const compactButtonSearch =
+    NATIVE_LIQUID_GLASS_SUPPORTED && !bottomSearch && (foldedSearch || !props.sidebar);
   const primaryColumn = use(NativePrimaryColumnContext);
   // UIKit hosts integrated search outside the sidebar's sliding content.
   // Mount it after native appearance so it cannot precede the pane's reveal.
-  const searchVisible = foldedSearch
+  const searchVisible = compactButtonSearch
     ? tab.searchMode !== "resting"
     : deviceType !== "duo-unfolded" || primaryColumn?.presented !== false;
   const enterSearch = useCallback(() => {
@@ -95,7 +97,7 @@ export function WorkspaceToolbar(props: {
   }, [workspace, selectedTab, props.sidebar, panes.primarySidebarVisible, togglePrimarySidebar]);
   const focusSearch = () => {
     if (!isTabActive(selectedTab)) return false;
-    if (duoSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
+    if (duoSearch || compactButtonSearch || !NATIVE_LIQUID_GLASS_SUPPORTED) enterSearch();
     searchRef.current?.focus();
     return true;
   };
@@ -158,6 +160,13 @@ export function WorkspaceToolbar(props: {
       icon={searchVisible ? "xmark" : "magnifyingglass"}
       onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
       separateBackground
+    />
+  ) : compactButtonSearch && tab.searchMode === "resting" ? (
+    <Toolbar.Button
+      identifier="workspace-search"
+      accessibilityLabel={searchLabel}
+      icon="magnifyingglass"
+      onPress={focusSearch}
     />
   ) : null;
   return (

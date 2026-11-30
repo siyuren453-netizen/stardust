@@ -289,9 +289,11 @@ function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the native status bar style with the app theme as an iOS fallback alongside screen options
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs UIKit window appearance and status bar style alongside screen options
   useEffect(() => {
     StatusBar.setBarStyle(themeAppearance === "dark" ? "light-content" : "dark-content", true);
+    if (Platform.OS !== "ios") return;
+    syncIosInterfaceAppearance(themeAppearance);
   }, [themeAppearance]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
@@ -338,4 +340,13 @@ function AppContent() {
       </GestureHandlerRootView>
     </>
   );
+}
+
+function syncIosInterfaceAppearance(appearance: "light" | "dark") {
+  try {
+    const nativeControls = requireNativeModule<{
+      setInterfaceAppearance?: (nextAppearance: string) => Promise<void>;
+    }>("T3NativeControls");
+    void nativeControls.setInterfaceAppearance?.(appearance);
+  } catch {}
 }

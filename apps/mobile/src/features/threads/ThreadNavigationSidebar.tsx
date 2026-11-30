@@ -25,7 +25,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { summarizeMobileAssistantHubStatus } from "../../custom/assistantProfiles";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
@@ -84,6 +86,7 @@ import {
 } from "./threadListV2";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { RainyWindowBackground } from "./RainyWindowBackground";
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -130,7 +133,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const gt = useGT();
   const messages = useMessages();
   const floatingTabsEnabled = useAndroidFloatingTabs();
-  const { themeVariables: materialTheme } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables: materialTheme } = useAppearancePreferences();
+  const darkRainySidebar = themeId === "rainy-window" && themeAppearance === "dark";
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const drawerColor = materialTheme["--color-drawer"];
 
   const insets = useSafeAreaInsets();
@@ -585,92 +590,201 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   const sidebarAssistantHeader =
     props.onOpenAssistants || props.onOpenFileTransfer || props.onOpenSystemMetrics ? (
-      <View
-        className={
-          Platform.OS === "android"
-            ? "flex-row gap-2 px-3 pb-2 pt-1"
-            : "flex-row gap-2 px-2 pb-2 pt-0.5"
-        }
-      >
-        {props.onOpenAssistants ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("助手")}
-            onPress={props.onOpenAssistants}
-            className="flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
-          >
-            <View className="min-w-0 flex-1 flex-row items-center gap-2">
-              <SymbolView name="robot" size={15} tintColorClassName="accent-primary" />
-              <Text
-                textRole="footnote"
-                numberOfLines={1}
-                className="shrink font-t3-medium text-foreground"
-              >
-                {gt("助手")}
-              </Text>
-            </View>
-            <View className="shrink-0 flex-row items-center gap-1.5">
-              {assistantHubStatus.badgeKind !== "none" ? (
-                <View
-                  accessibilityLabel={
-                    assistantHubStatus.badgeKind === "waiting"
-                      ? gt("助手待确认")
-                      : assistantHubStatus.badgeKind === "error"
-                        ? gt("助手有异常")
-                        : assistantHubStatus.badgeKind === "working"
-                          ? gt("助手运行中")
-                          : gt("助手有未读回复")
-                  }
-                  className={
-                    assistantHubStatus.badgeKind === "waiting"
-                      ? "h-2 w-2 rounded-full bg-amber-500"
-                      : assistantHubStatus.badgeKind === "error"
-                        ? "h-2 w-2 rounded-full bg-red-500"
-                        : assistantHubStatus.badgeKind === "working"
-                          ? "h-2 w-2 rounded-full bg-emerald-500"
-                          : "h-2 w-2 rounded-full bg-primary"
-                  }
+      <View>
+        <View
+          className={
+            Platform.OS === "android"
+              ? "flex-row gap-2 px-3 pb-2 pt-1"
+              : "flex-row gap-2 px-2 pb-2 pt-0.5"
+          }
+        >
+          {props.onOpenAssistants ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("助手")}
+              onPress={props.onOpenAssistants}
+              className={
+                darkRainySidebar
+                  ? "flex-1 flex-row items-center justify-between px-3 py-2 active:opacity-75"
+                  : "flex-1 flex-row items-center justify-between rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+              }
+              style={
+                darkRainySidebar
+                  ? {
+                      backgroundColor: glimmerTokens.seg,
+                      borderColor: glimmerTokens.activeCardSubtleBorder,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderRadius: 14,
+                    }
+                  : undefined
+              }
+            >
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <SymbolView
+                  name="robot"
+                  size={15}
+                  {...(darkRainySidebar
+                    ? { tintColor: glimmerTokens.lampText }
+                    : { tintColorClassName: "accent-primary" })}
                 />
-              ) : null}
-              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
-            </View>
-          </Pressable>
-        ) : null}
-        {props.onOpenFileTransfer ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("文件互传")}
-            onPress={props.onOpenFileTransfer}
-            className="flex-1 flex-row items-center justify-between gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
-          >
-            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <Text
+                  textRole="footnote"
+                  numberOfLines={1}
+                  className={
+                    darkRainySidebar
+                      ? "shrink font-t3-medium"
+                      : "shrink font-t3-medium text-foreground"
+                  }
+                  style={darkRainySidebar ? { color: glimmerTokens.t1 } : undefined}
+                >
+                  {gt("助手")}
+                </Text>
+              </View>
+              <View className="shrink-0 flex-row items-center gap-1.5">
+                {assistantHubStatus.badgeKind !== "none" ? (
+                  darkRainySidebar && assistantHubStatus.badgeKind === "working" ? (
+                    <GlimmerLampDot appearance="dark" size="sm" />
+                  ) : (
+                    <View
+                      accessibilityLabel={
+                        assistantHubStatus.badgeKind === "waiting"
+                          ? gt("助手待确认")
+                          : assistantHubStatus.badgeKind === "error"
+                            ? gt("助手有异常")
+                            : assistantHubStatus.badgeKind === "working"
+                              ? gt("助手运行中")
+                              : gt("助手有未读回复")
+                      }
+                      className={
+                        darkRainySidebar
+                          ? "h-2 w-2 rounded-full"
+                          : assistantHubStatus.badgeKind === "waiting"
+                            ? "h-2 w-2 rounded-full bg-amber-500"
+                            : assistantHubStatus.badgeKind === "error"
+                              ? "h-2 w-2 rounded-full bg-red-500"
+                              : assistantHubStatus.badgeKind === "working"
+                                ? "h-2 w-2 rounded-full bg-emerald-500"
+                                : "h-2 w-2 rounded-full bg-primary"
+                      }
+                      style={
+                        darkRainySidebar
+                          ? {
+                              backgroundColor:
+                                assistantHubStatus.badgeKind === "waiting"
+                                  ? glimmerTokens.statusWarnColor
+                                  : assistantHubStatus.badgeKind === "error"
+                                    ? glimmerTokens.statusErrorColor
+                                    : glimmerTokens.statusAccentColor,
+                            }
+                          : undefined
+                      }
+                    />
+                  )
+                ) : null}
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  {...(darkRainySidebar
+                    ? { tintColor: glimmerTokens.t4 }
+                    : { tintColorClassName: "accent-chevron" })}
+                />
+              </View>
+            </Pressable>
+          ) : null}
+          {props.onOpenFileTransfer ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("文件互传")}
+              onPress={props.onOpenFileTransfer}
+              className={
+                darkRainySidebar
+                  ? "flex-1 flex-row items-center justify-between gap-1.5 px-3 py-2 active:opacity-75"
+                  : "flex-1 flex-row items-center justify-between gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2 active:opacity-75"
+              }
+              style={
+                darkRainySidebar
+                  ? {
+                      backgroundColor: glimmerTokens.seg,
+                      borderColor: glimmerTokens.activeCardSubtleBorder,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderRadius: 14,
+                    }
+                  : undefined
+              }
+            >
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <SymbolView
+                  name="arrow.left.arrow.right"
+                  size={15}
+                  {...(darkRainySidebar
+                    ? { tintColor: glimmerTokens.lampText }
+                    : { tintColorClassName: "accent-primary" })}
+                />
+                <Text
+                  textRole="footnote"
+                  numberOfLines={1}
+                  className={
+                    darkRainySidebar
+                      ? "shrink font-t3-medium"
+                      : "shrink font-t3-medium text-foreground"
+                  }
+                  style={darkRainySidebar ? { color: glimmerTokens.t1 } : undefined}
+                >
+                  {gt("文件互传")}
+                </Text>
+              </View>
+              <View className="shrink-0">
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  {...(darkRainySidebar
+                    ? { tintColor: glimmerTokens.t4 }
+                    : { tintColorClassName: "accent-chevron" })}
+                />
+              </View>
+            </Pressable>
+          ) : null}
+          {props.onOpenSystemMetrics ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("电脑性能")}
+              onPress={props.onOpenSystemMetrics}
+              className={
+                darkRainySidebar
+                  ? "flex-row items-center justify-center px-2.5 py-2 active:opacity-75"
+                  : "flex-row items-center justify-center rounded-xl border border-border-subtle bg-card px-2.5 py-2 active:opacity-75"
+              }
+              style={
+                darkRainySidebar
+                  ? {
+                      backgroundColor: glimmerTokens.seg,
+                      borderColor: glimmerTokens.activeCardSubtleBorder,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderRadius: 14,
+                    }
+                  : undefined
+              }
+            >
               <SymbolView
-                name="arrow.left.arrow.right"
+                name="chart.bar.xaxis"
                 size={15}
-                tintColorClassName="accent-primary"
+                {...(darkRainySidebar
+                  ? { tintColor: glimmerTokens.lampText }
+                  : { tintColorClassName: "accent-primary" })}
               />
-              <Text
-                textRole="footnote"
-                numberOfLines={1}
-                className="shrink font-t3-medium text-foreground"
-              >
-                {gt("文件互传")}
-              </Text>
-            </View>
-            <View className="shrink-0">
-              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
-            </View>
-          </Pressable>
-        ) : null}
-        {props.onOpenSystemMetrics ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("电脑性能")}
-            onPress={props.onOpenSystemMetrics}
-            className="flex-row items-center justify-center rounded-xl border border-border-subtle bg-card px-2.5 py-2 active:opacity-75"
-          >
-            <SymbolView name="chart.bar.xaxis" size={15} tintColorClassName="accent-primary" />
-          </Pressable>
+            </Pressable>
+          ) : null}
+        </View>
+        {darkRainySidebar ? (
+          <View
+            style={{
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: glimmerTokens.line,
+              marginHorizontal: 12,
+              marginTop: 2,
+              marginBottom: 4,
+            }}
+          />
         ) : null}
       </View>
     ) : null;
@@ -720,6 +834,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       <>
         {header}
         <View className="flex-1">
+          {darkRainySidebar ? <RainyWindowBackground appearance="dark" intensity={0.42} /> : null}
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
@@ -769,12 +884,19 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         style={{
           marginHorizontal: 4,
           paddingBottom: insets.bottom,
-          backgroundColor: drawerColor,
-          borderTopLeftRadius: 28,
-          borderTopRightRadius: 28,
+          backgroundColor: darkRainySidebar ? "#0B1526" : drawerColor,
+          borderTopLeftRadius: darkRainySidebar ? 24 : 28,
+          borderTopRightRadius: darkRainySidebar ? 24 : 28,
+          ...(darkRainySidebar
+            ? {
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: "rgba(165, 205, 250, 0.11)",
+              }
+            : null),
           overflow: "hidden",
         }}
       >
+        {darkRainySidebar ? <RainyWindowBackground appearance="dark" intensity={0.42} /> : null}
         {listItems.length === 0 ? (
           <View className="flex-1">
             {sidebarAssistantHeader}

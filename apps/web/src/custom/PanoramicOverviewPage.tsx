@@ -223,28 +223,32 @@ function TallyFilterButton({
       aria-pressed={selected}
       onClick={onClick}
       className={cn(
-        "inline-flex h-9.5 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3 text-stardust-body leading-snug whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs leading-none font-medium whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "bg-(--glimmer-pick-desk) text-foreground"
-          : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+          ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground shadow-xs"
+          : "border-(--glimmer-line) bg-(--glimmer-desk)/70 text-muted-foreground hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-hover) hover:text-foreground",
       )}
     >
-      {tone === "running" && !isZero ? <span aria-hidden className="glimmer-lamp" /> : null}
+      {tone === "running" && !isZero ? <span aria-hidden className="glimmer-lamp-sm" /> : null}
+      <span>{label}</span>
       {tone === "needs_you" && !isZero ? (
-        <span className="glimmer-num inline-flex h-6.5 min-w-6.5 items-center justify-center rounded-full bg-(--glimmer-inv) px-2 text-base leading-none font-semibold text-(--glimmer-inv-ink)">
+        <span className="glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-(--glimmer-inv) px-1.5 text-2xs leading-none font-semibold text-(--glimmer-inv-ink)">
           {count}
         </span>
       ) : (
         <span
           className={cn(
-            "glimmer-num text-2xl leading-none font-semibold",
-            isZero ? "text-muted-foreground/65" : "text-foreground",
+            "glimmer-num inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-(--glimmer-seg) px-1.5 text-2xs leading-none font-semibold",
+            isZero
+              ? "text-muted-foreground/60"
+              : selected
+                ? "text-foreground"
+                : "text-foreground/85",
           )}
         >
           {count}
         </span>
       )}
-      <span>{label}</span>
     </button>
   );
 }
@@ -724,13 +728,13 @@ export function PanoramicOverviewPage() {
 
         {activeTab === "sessions" ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            {/* Layer 2: Frameless tally numbers + compact segmented control & search */}
-            <div className="flex shrink-0 flex-col gap-2 bg-transparent px-5 pt-4 pb-2.5 sm:px-8">
+            {/* Layer 2: Compact filter pills + segmented control & search */}
+            <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="-ml-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
                     count={sessionsData.kpi.total}
@@ -964,13 +968,13 @@ export function PanoramicOverviewPage() {
           </div>
         ) : activeTab === "assistants" ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            {/* Layer 2: Frameless tally numbers + compact filter controls */}
-            <div className="flex shrink-0 flex-col gap-2 bg-transparent px-5 pt-4 pb-2.5 sm:px-8">
+            {/* Layer 2: Compact filter pills + filter controls */}
+            <div className="flex shrink-0 flex-col gap-2 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-4 py-2.5 sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="group"
                   aria-label={t("Filter by status")}
-                  className="-ml-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <TallyFilterButton
                     count={assistantsData.kpi.total}

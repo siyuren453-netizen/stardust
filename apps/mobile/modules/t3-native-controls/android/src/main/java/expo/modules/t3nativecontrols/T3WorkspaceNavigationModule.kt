@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -119,6 +120,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("actionContentColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.actionContentColor = value
       }
+      Prop("actionBorderColor") { view: T3WorkspaceNavigationView, value: Int ->
+        view.actionBorderColor = value
+      }
       Events("onTabSelected", "onNewThread", "onOverlayChange")
     }
   }
@@ -154,6 +158,7 @@ class T3WorkspaceNavigationView(
   var unselectedColor by mutableStateOf(0)
   var actionColor by mutableStateOf(0)
   var actionContentColor by mutableStateOf(0)
+  var actionBorderColor by mutableStateOf(0)
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     // Fabric measures the replacement bar before attaching it on a fold.
@@ -362,7 +367,8 @@ class T3WorkspaceNavigationView(
       shape = MaterialTheme.shapes.large,
       color = Color(actionColor),
       contentColor = Color(actionContentColor),
-      shadowElevation = 3.dp,
+      border = if (actionBorderColor != 0) BorderStroke(0.75.dp, Color(actionBorderColor)) else null,
+      shadowElevation = if (dark && actionBorderColor != 0) 0.dp else 3.dp,
       modifier = Modifier
         .padding(start = RAIL_INSET, top = 12.dp)
         .height(FAB_SIZE)

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hasCloudPublicConfig, hasTracingPublicConfig, resolveCloudPublicConfig } from "./publicConfig";
+import {
+  hasCloudPublicConfig,
+  hasTracingPublicConfig,
+  resolveCloudPublicConfig,
+} from "./publicConfig";
 
 describe("Stardust mobile public config", () => {
   it("has no hosted relay or diagnostics", () => {

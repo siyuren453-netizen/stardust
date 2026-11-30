@@ -43,6 +43,10 @@ public final class T3NativeControlsModule: Module {
       Prop("tabs") { (view: T3SidebarTabBarView, value: [String]) in view.tabs = value }
       Prop("selectedTab") { (view: T3SidebarTabBarView, value: String) in view.selectedTab = value }
       Prop("selectedColor") { (view: T3SidebarTabBarView, value: UIColor) in view.selectedColor = value }
+      Prop("unselectedColor") { (view: T3SidebarTabBarView, value: UIColor?) in view.unselectedColor = value }
+      Prop("selectionBackgroundColor") { (view: T3SidebarTabBarView, value: UIColor?) in
+        view.selectionBackgroundColor = value
+      }
       Prop("showsCompose") { (view: T3SidebarTabBarView, value: Bool) in view.showsCompose = value }
       Prop("compact") { (view: T3SidebarTabBarView, value: Bool) in view.compact = value }
       Prop("appearance") { (view: T3SidebarTabBarView, value: String) in view.appearance = value }
@@ -224,6 +228,21 @@ public final class T3NativeControlsModule: Module {
   @MainActor
   func isProtectedDataAvailable() async -> Bool {
     UIApplication.shared.isProtectedDataAvailable
+  }
+
+  @JS
+  @MainActor
+  func setInterfaceAppearance(appearance: String) async {
+    let style: UIUserInterfaceStyle = appearance == "dark" ? .dark : .light
+    for case let windowScene as UIWindowScene in UIApplication.shared.connectedScenes {
+      for window in windowScene.windows {
+        if window.overrideUserInterfaceStyle != style {
+          window.overrideUserInterfaceStyle = style
+        }
+        window.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+        window.rootViewController?.presentedViewController?.setNeedsStatusBarAppearanceUpdate()
+      }
+    }
   }
 
   private func launchArgument(_ flag: String) -> String? {

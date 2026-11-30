@@ -41,32 +41,39 @@ function RainyWindowGlowSvg(props: {
 
   return (
     <Animated.View pointerEvents="none" style={[CONTAINER_STYLE, { opacity: animatedOpacity }]}>
-      <Svg
-        pointerEvents="none"
-        width="100%"
-        height="100%"
-        viewBox="0 0 390 844"
-        preserveAspectRatio="xMidYMin slice"
-      >
-        <Defs>
-          <RadialGradient
-            id={skyGradientId}
-            cx="18%"
-            cy="0%"
-            rx={isDark ? "138%" : "144%"}
-            ry={isDark ? "51%" : "53%"}
-            fx="18%"
-            fy="0%"
-          >
-            <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
-            <Stop offset={isDark ? "34%" : "36%"} stopColor={stop1} stopOpacity={1} />
-            <Stop offset={isDark ? "66%" : "68%"} stopColor={stop2} stopOpacity={1} />
-            <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
+      {isDark ? (
+        <Svg pointerEvents="none" width="100%" height="100%">
+          <Defs>
+            <RadialGradient id={skyGradientId} cx="20%" cy="0%" rx="112%" ry="52%" fx="20%" fy="0%">
+              <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
+              <Stop offset="34%" stopColor={stop1} stopOpacity={1} />
+              <Stop offset="66%" stopColor={stop2} stopOpacity={1} />
+              <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
 
-        <Rect x="0" y="0" width="390" height="844" fill={`url(#${skyGradientId})`} />
-      </Svg>
+          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${skyGradientId})`} />
+        </Svg>
+      ) : (
+        <Svg
+          pointerEvents="none"
+          width="100%"
+          height="100%"
+          viewBox="0 0 390 844"
+          preserveAspectRatio="xMidYMin slice"
+        >
+          <Defs>
+            <RadialGradient id={skyGradientId} cx="18%" cy="0%" rx="144%" ry="53%" fx="18%" fy="0%">
+              <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
+              <Stop offset="36%" stopColor={stop1} stopOpacity={1} />
+              <Stop offset="68%" stopColor={stop2} stopOpacity={1} />
+              <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
+            </RadialGradient>
+          </Defs>
+
+          <Rect x="0" y="0" width="390" height="844" fill={`url(#${skyGradientId})`} />
+        </Svg>
+      )}
     </Animated.View>
   );
 }

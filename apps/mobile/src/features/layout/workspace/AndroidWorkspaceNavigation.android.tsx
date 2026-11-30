@@ -57,6 +57,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly unselectedColor: number;
   readonly actionColor: number;
   readonly actionContentColor: number;
+  readonly actionBorderColor?: number;
   readonly onTabSelected: (
     event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
   ) => void;
@@ -108,10 +109,18 @@ export function AndroidWorkspaceNavigation(props: {
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
   const glimmerTokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
-  const actionBgColor = glimmerTokens ? glimmerTokens.inv : colors["--color-primary"];
-  const actionInkColor = glimmerTokens
-    ? glimmerTokens.invInk
-    : colors["--color-primary-foreground"];
+  const darkRainyAction = themeId === "rainy-window" && themeAppearance === "dark";
+  const actionBgColor = darkRainyAction
+    ? "#172E4E"
+    : glimmerTokens
+      ? glimmerTokens.inv
+      : colors["--color-primary"];
+  const actionInkColor = darkRainyAction
+    ? "#DCEFFF"
+    : glimmerTokens
+      ? glimmerTokens.invInk
+      : colors["--color-primary-foreground"];
+  const actionBorderColor = darkRainyAction ? nativeColor("rgba(150, 206, 255, 0.24)") : 0;
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,
@@ -158,6 +167,7 @@ export function AndroidWorkspaceNavigation(props: {
         unselectedColor={nativeColor(unselectedColor)}
         actionColor={nativeColor(actionBgColor)}
         actionContentColor={nativeColor(actionInkColor)}
+        actionBorderColor={actionBorderColor}
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
