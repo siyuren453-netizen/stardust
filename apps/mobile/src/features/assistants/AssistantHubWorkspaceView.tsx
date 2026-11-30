@@ -51,12 +51,13 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
+import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
-  AssistantAvatarBadge,
   AssistantAvatarSvg,
   AssistantHubPanel,
+  resolveAssistantThreadRunStartedAtMs,
   type CreateAssistantPayload,
   type OpenAssistantPayload,
   type OpenDelegatedTaskPayload,
@@ -66,6 +67,8 @@ import {
   collectMobileAssistantFamilyRoots,
   createAssistantPresetDraft,
   type AssistantMood,
+  type DelegatedAssistantTaskItem,
+  type MobileAssistantThread,
 } from "../../custom/assistantProfiles";
 import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
@@ -77,7 +80,12 @@ import {
 } from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
-import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  formatGlimmerClockDuration,
+  getGlimmerDepthTokens,
+  getGlimmerLargeTitleStyle,
+  GLIMMER_TABULAR_NUM_STYLE,
+} from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import {
   buildThreadFeed,
@@ -256,6 +264,45 @@ export function getButlerHeroTonePalette(
         haloBg: tokens.statusAccentBg,
       };
   }
+}
+
+function isAssistantThreadRunning(thread: MobileAssistantThread): boolean {
+  const runtimeStatus = thread.runtime?.status ?? null;
+  const runStatus = thread.latestRun?.status ?? null;
+  return (
+    runtimeStatus === "preparing" ||
+    runtimeStatus === "queued" ||
+    runtimeStatus === "starting" ||
+    runtimeStatus === "running" ||
+    runStatus === "preparing" ||
+    runStatus === "queued" ||
+    runStatus === "starting" ||
+    runStatus === "running"
+  );
+}
+
+export function resolveButlerRunningStartedAtMs(input: {
+  readonly history: ReadonlyArray<MobileAssistantThread>;
+  readonly delegatedTasks: ReadonlyArray<DelegatedAssistantTaskItem>;
+}): number | null {
+  let earliestMs: number | null = null;
+  for (const thread of input.history) {
+    if (!isAssistantThreadRunning(thread)) continue;
+    const startedAtMs = resolveAssistantThreadRunStartedAtMs(thread);
+    if (startedAtMs !== null && (earliestMs === null || startedAtMs < earliestMs)) {
+      earliestMs = startedAtMs;
+    }
+  }
+  if (earliestMs !== null) return earliestMs;
+
+  for (const task of input.delegatedTasks) {
+    if (task.status !== "running") continue;
+    const startedAtMs = resolveAssistantThreadRunStartedAtMs(task.thread);
+    if (startedAtMs !== null && (earliestMs === null || startedAtMs < earliestMs)) {
+      earliestMs = startedAtMs;
+    }
+  }
+  return earliestMs;
 }
 
 function formatMessageTime(iso: string): string {
@@ -480,6 +527,7 @@ function MobileAssistantConversationView(props: {
 }) {
   const { onBack } = props;
   const insets = useSafeAreaInsets();
+  const depthTokens = getGlimmerDepthTokens(props.themeAppearance);
   const markdownStyles = useMarkdownPreviewStyles();
   const threadId = ThreadId.make(props.chat.conversationThreadId);
   const threadShell = useThreadShell({ environmentId: props.chat.environmentId, threadId });
@@ -791,10 +839,25 @@ function MobileAssistantConversationView(props: {
                 {props.chat.name}
               </AppText>
               {props.chat.isButler ? (
-                <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                <View
+                  style={{
+                    height: 20,
+                    paddingHorizontal: 7,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: depthTokens.t4,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
                   <AppText
-                    textRole="micro"
-                    className="text-[10px] font-t3-medium text-foreground-muted"
+                    style={{
+                      fontSize: 11,
+                      lineHeight: 14,
+                      fontWeight: "500",
+                      color: depthTokens.t2,
+                      includeFontPadding: false,
+                    }}
                   >
                     常驻
                   </AppText>
@@ -861,10 +924,7 @@ function MobileAssistantConversationView(props: {
                         props.isRainyWindow
                           ? {
                               borderWidth: 1,
-                              borderColor:
-                                props.themeAppearance === "dark"
-                                  ? "rgba(170, 184, 232, 0.22)"
-                                  : "rgba(120, 108, 92, 0.14)",
+                              borderColor: depthTokens.line,
                             }
                           : undefined
                       }
@@ -1068,26 +1128,24 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [activeChat, setActiveChat] = useState<ActiveMobileAssistantChat | null>(null);
   const localVisitsByKey = useMobileAssistantVisits();
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const prevResumeActiveRef = useRef(isFocused && AppState.currentState === "active");
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
   const depthTokens = getGlimmerDepthTokens(themeAppearance);
-  const heroCardStyle = getGlimmerDepthCardStyle(themeAppearance, "hero", 20);
-  const groupCardStyle = getGlimmerDepthCardStyle(themeAppearance, "group", 18);
   const chatSurfaceStyle: ViewStyle | undefined = isRainyWindow
     ? {
-        backgroundColor: depthTokens.groupCardBg,
-        borderColor: depthTokens.groupCardSubtleBorder,
-        borderTopColor: depthTokens.groupCardTopHighlight,
+        backgroundColor: depthTokens.raise,
+        borderColor: depthTokens.line,
       }
     : undefined;
   const presetSheetStyle: ViewStyle = {
-    backgroundColor: isDark ? "rgba(18, 21, 40, 0.96)" : "rgba(250, 247, 241, 0.98)",
-    borderTopWidth: 1,
-    borderTopColor: depthTokens.activeCardTopHighlight,
-    ...depthTokens.cardShadow,
+    backgroundColor: depthTokens.sheet,
+    borderTopLeftRadius: 34,
+    borderTopRightRadius: 34,
   };
+  const presetScrimColor = isDark ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 26, 32, 0.28)";
 
   const activeEnvironment =
     (selectedEnvironmentId !== null
@@ -1119,6 +1177,26 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const existingButler = hubSnapshot.configured.find((card) => card.isButler) ?? null;
   const butlerPreset = hubSnapshot.presets.find((card) => card.isButler) ?? null;
   const familyRootsKey = JSON.stringify(collectMobileAssistantFamilyRoots(hubSnapshot.groups));
+  const butlerRunningStartedAtMs = existingButler
+    ? resolveButlerRunningStartedAtMs(existingButler)
+    : null;
+  const hasLiveRunningClock =
+    activeChat === null &&
+    (butlerRunningStartedAtMs !== null ||
+      hubSnapshot.tasks.some((task) => task.status === "running"));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates tabular elapsed clocks once per second only while this screen is visible in the foreground with a live task
+  useEffect(() => {
+    if (!isFocused || !appActive || !hasLiveRunningClock) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1_000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [appActive, hasLiveRunningClock, isFocused]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes AppState foreground transitions to refresh delegated task families on resume
   useEffect(() => {
@@ -1365,10 +1443,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         connectionPhase: activeEnvironment?.connection.phase ?? null,
       })
     : null;
-  const butlerPalette = getButlerHeroTonePalette(
-    butlerPresentation?.statusTone ?? "idle",
-    themeAppearance,
-  );
+  const butlerRunningClockLabel =
+    butlerRunningStartedAtMs !== null
+      ? formatGlimmerClockDuration(Math.max(0, nowMs - butlerRunningStartedAtMs))
+      : (butlerPresentation?.statusLabel ?? "运行中");
 
   const toggleSearch = () => {
     void Haptics.selectionAsync();
@@ -1402,160 +1480,403 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     },
   ];
 
-  const butlerHero = (
-    <View className="px-4 pb-3.5 pt-1">
-      {existingButler && butlerPresentation ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`打开常驻管家 ${existingButler.name}`}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
-            openAssistantChat({
-              environmentId: existingButler.thread.environmentId,
-              assistantThreadId: existingButler.thread.id,
-              conversationThreadId: targetConversationId,
-              name: existingButler.name,
-              role: existingButler.role,
-              preset: "butler",
-              isButler: true,
-            });
-          }}
-          className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-80"
-          style={heroCardStyle}
-        >
-          <View
-            className="h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full"
-            style={{ backgroundColor: butlerPalette.haloBg }}
+  const pageTitleHeader = (
+    <View
+      style={{
+        paddingHorizontal: 20,
+        paddingTop: 2,
+        paddingBottom: 0,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      <AppText accessibilityRole="header" style={getGlimmerLargeTitleStyle(themeAppearance)}>
+        助手
+      </AppText>
+      {props.mode === "workspace" && Platform.OS === "android" ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={searchOpen ? "关闭搜索" : "搜索助手或交办任务"}
+            onPress={toggleSearch}
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: searchOpen ? depthTokens.inv : depthTokens.seg,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.6 : 1,
+            })}
           >
-            <AssistantAvatarSvg
-              preset="butler"
-              seed={existingButler.thread.id}
-              mood={existingButler.mood}
-              appearance={themeAppearance}
-              size={44}
-              hideStatusDot
+            <SymbolView
+              name={searchOpen ? "xmark" : "magnifyingglass"}
+              size={17}
+              tintColor={searchOpen ? depthTokens.invInk : depthTokens.t1}
             />
-          </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="添置专长助手"
+            onPress={openPresetPicker}
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 36,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: depthTokens.seg,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
 
-          <View className="min-w-0 flex-1 gap-1">
-            <AppText
-              textRole="body"
-              numberOfLines={1}
-              className="font-t3-semibold text-[16px] text-foreground"
+  const butlerHero =
+    existingButler && butlerPresentation ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`打开常驻管家 ${existingButler.name}`}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
+          openAssistantChat({
+            environmentId: existingButler.thread.environmentId,
+            assistantThreadId: existingButler.thread.id,
+            conversationThreadId: targetConversationId,
+            name: existingButler.name,
+            role: existingButler.role,
+            preset: "butler",
+            isButler: true,
+          });
+        }}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 16,
+          paddingVertical: 16,
+          paddingHorizontal: 20,
+          opacity: pressed ? 0.6 : 1,
+        })}
+      >
+        <AssistantAvatarSvg
+          preset="butler"
+          seed={existingButler.thread.id}
+          mood={existingButler.mood}
+          appearance={themeAppearance}
+          size={64}
+          hideStatusDot
+        />
+
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 1,
+                minWidth: 0,
+              }}
             >
-              {existingButler.name}
-            </AppText>
-
-            <AppText
-              textRole="caption"
-              numberOfLines={1}
-              className="text-[13px] leading-[18px] text-foreground-muted"
-              style={
-                butlerPresentation.statusTone === "error"
-                  ? { color: butlerPalette.textColor }
-                  : undefined
-              }
-            >
-              {butlerPresentation.summaryText}
-            </AppText>
-          </View>
-
-          <View className="shrink-0 flex-row items-center gap-2">
-            <View className="items-end gap-0.5">
-              <View className="flex-row items-center gap-1.5">
-                <View
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: butlerPalette.dotColor }}
-                />
+              <AppText
+                numberOfLines={1}
+                style={{
+                  flexShrink: 1,
+                  fontSize: 20,
+                  lineHeight: 25,
+                  fontWeight: "600",
+                  color: depthTokens.t1,
+                  includeFontPadding: false,
+                }}
+              >
+                {existingButler.name}
+              </AppText>
+              <View
+                style={{
+                  height: 20,
+                  paddingHorizontal: 7,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: depthTokens.t4,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
                 <AppText
-                  textRole="micro"
-                  className="text-[12px] font-t3-medium"
-                  style={{ color: butlerPalette.textColor }}
+                  style={{
+                    fontSize: 11,
+                    lineHeight: 14,
+                    fontWeight: "500",
+                    color: depthTokens.t2,
+                    includeFontPadding: false,
+                  }}
+                >
+                  常驻
+                </AppText>
+              </View>
+            </View>
+
+            {butlerPresentation.statusTone === "waiting" ? (
+              <View
+                style={{
+                  height: 22,
+                  paddingHorizontal: 9,
+                  borderRadius: 11,
+                  backgroundColor: depthTokens.inv,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <AppText
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 16,
+                    fontWeight: "600",
+                    color: depthTokens.invInk,
+                    includeFontPadding: false,
+                  }}
                 >
                   {butlerPresentation.statusLabel}
                 </AppText>
               </View>
-              {butlerPresentation.timeLabel ? (
-                <AppText
-                  textRole="micro"
-                  className="tabular-nums text-[11px] text-foreground-tertiary"
-                >
-                  {butlerPresentation.timeLabel}
-                </AppText>
-              ) : null}
-            </View>
-            <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
-          </View>
-        </Pressable>
-      ) : (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="启用常驻管家"
-          disabled={creatingPreset !== null}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            void handleCreateAssistant({
-              preset: "butler",
-              name: butlerDraft.name,
-              profile: butlerDraft.profile,
-            });
-          }}
-          className={cn(
-            "flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-80",
-            creatingPreset !== null && !butlerCreating && "opacity-60",
-          )}
-          style={heroCardStyle}
-        >
-          <View
-            className="h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full"
-            style={{ backgroundColor: depthTokens.statusAccentBg }}
-          >
-            <AssistantAvatarSvg
-              preset="butler"
-              appearance={themeAppearance}
-              size={44}
-              hideStatusDot
-            />
-          </View>
-
-          <View className="min-w-0 flex-1 gap-1">
-            <AppText
-              textRole="body"
-              numberOfLines={1}
-              className="font-t3-semibold text-[16px] text-foreground"
-            >
-              {butlerDraft.name}
-            </AppText>
-            <AppText
-              textRole="caption"
-              numberOfLines={1}
-              className="text-[13px] leading-[18px] text-foreground-muted"
-            >
-              {butlerDraft.profile.role}
-            </AppText>
-          </View>
-
-          <View
-            className="shrink-0 flex-row items-center justify-center rounded-full px-3 py-1.5"
-            style={{ backgroundColor: depthTokens.statusAccentBg }}
-          >
-            {butlerCreating ? (
-              <AppActivityIndicator colorClassName="accent-primary" />
-            ) : (
-              <AppText
-                textRole="micro"
-                className="text-[12px] font-t3-semibold"
-                style={{ color: depthTokens.statusAccentColor }}
+            ) : butlerPresentation.statusTone === "running" ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  flexShrink: 0,
+                }}
               >
-                启用
+                <GlimmerLampDot appearance={themeAppearance} size="sm" />
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 14,
+                      lineHeight: 20,
+                      fontWeight: "500",
+                      color: depthTokens.lampText,
+                    },
+                  ]}
+                >
+                  {butlerRunningClockLabel}
+                </AppText>
+              </View>
+            ) : butlerPresentation.statusTone === "error" ? (
+              <AppText
+                style={{
+                  fontSize: 12,
+                  lineHeight: 18,
+                  fontWeight: "500",
+                  color: depthTokens.bad,
+                  flexShrink: 0,
+                  includeFontPadding: false,
+                }}
+              >
+                {butlerPresentation.statusLabel}
               </AppText>
-            )}
+            ) : butlerPresentation.statusTone === "unread" ? (
+              existingButler.unreadCount > 1 ? (
+                <View
+                  style={{
+                    minWidth: 18,
+                    height: 18,
+                    paddingHorizontal: 5,
+                    borderRadius: 9,
+                    backgroundColor: depthTokens.t1,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <AppText
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      {
+                        fontSize: 11,
+                        lineHeight: 14,
+                        fontWeight: "600",
+                        color: depthTokens.invInk,
+                      },
+                    ]}
+                  >
+                    {existingButler.unreadCount > 99 ? "99+" : String(existingButler.unreadCount)}
+                  </AppText>
+                </View>
+              ) : (
+                <View
+                  accessibilityLabel="有新动态"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 3.5,
+                    backgroundColor: depthTokens.t1,
+                    flexShrink: 0,
+                  }}
+                />
+              )
+            ) : null}
           </View>
-        </Pressable>
-      )}
-    </View>
-  );
+
+          <AppText
+            numberOfLines={2}
+            style={{
+              marginTop: 4,
+              fontSize: 14,
+              lineHeight: 20,
+              fontWeight: "400",
+              color: butlerPresentation.statusTone === "error" ? depthTokens.bad : depthTokens.t2,
+              includeFontPadding: false,
+            }}
+          >
+            {butlerPresentation.summaryText}
+          </AppText>
+        </View>
+      </Pressable>
+    ) : (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="启用常驻管家"
+        disabled={creatingPreset !== null}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          void handleCreateAssistant({
+            preset: "butler",
+            name: butlerDraft.name,
+            profile: butlerDraft.profile,
+          });
+        }}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 16,
+          paddingVertical: 16,
+          paddingHorizontal: 20,
+          opacity: creatingPreset !== null && !butlerCreating ? 0.55 : pressed ? 0.6 : 1,
+        })}
+      >
+        <AssistantAvatarSvg preset="butler" appearance={themeAppearance} size={64} hideStatusDot />
+
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                flexShrink: 1,
+                minWidth: 0,
+              }}
+            >
+              <AppText
+                numberOfLines={1}
+                style={{
+                  flexShrink: 1,
+                  fontSize: 20,
+                  lineHeight: 25,
+                  fontWeight: "600",
+                  color: depthTokens.t1,
+                  includeFontPadding: false,
+                }}
+              >
+                {butlerDraft.name}
+              </AppText>
+              <View
+                style={{
+                  height: 20,
+                  paddingHorizontal: 7,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: depthTokens.t4,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <AppText
+                  style={{
+                    fontSize: 11,
+                    lineHeight: 14,
+                    fontWeight: "500",
+                    color: depthTokens.t2,
+                    includeFontPadding: false,
+                  }}
+                >
+                  常驻
+                </AppText>
+              </View>
+            </View>
+
+            <View
+              style={{
+                height: 28,
+                paddingHorizontal: 13,
+                borderRadius: 14,
+                backgroundColor: depthTokens.inv,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              {butlerCreating ? (
+                <AppActivityIndicator color={depthTokens.invInk} />
+              ) : (
+                <AppText
+                  style={{
+                    fontSize: 13,
+                    lineHeight: 16,
+                    fontWeight: "600",
+                    color: depthTokens.invInk,
+                    includeFontPadding: false,
+                  }}
+                >
+                  启用
+                </AppText>
+              )}
+            </View>
+          </View>
+
+          <AppText
+            numberOfLines={2}
+            style={{
+              marginTop: 4,
+              fontSize: 14,
+              lineHeight: 20,
+              fontWeight: "400",
+              color: depthTokens.t2,
+              includeFontPadding: false,
+            }}
+          >
+            {butlerDraft.profile.role}
+          </AppText>
+        </View>
+      </Pressable>
+    );
 
   const showIosWorkspaceBar = props.mode === "workspace" && Platform.OS === "ios";
 
@@ -1579,7 +1900,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             identifier="assistants-search"
             accessibilityLabel={searchOpen ? "关闭搜索" : "搜索助手或交办任务"}
             icon={searchOpen ? "xmark" : "magnifyingglass"}
-            tintColor={searchOpen ? themeVariables?.["--color-primary"] : undefined}
+            tintColor={
+              searchOpen
+                ? isRainyWindow
+                  ? depthTokens.lampText
+                  : themeVariables?.["--color-primary"]
+                : undefined
+            }
             onPress={toggleSearch}
           />
         </Toolbar>
@@ -1587,7 +1914,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
       {props.mode === "route" ? (
         <AppBar
-          title="助手"
+          title=""
           subtitle={
             environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
           }
@@ -1597,7 +1924,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         />
       ) : Platform.OS === "android" ? (
         <AppBar
-          title="助手"
+          title=""
           subtitle={
             environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
           }
@@ -1609,7 +1936,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       <View
         className="flex-1"
         style={{
-          paddingTop: showIosWorkspaceBar ? barOverlap + 8 : 0,
+          paddingTop: showIosWorkspaceBar ? barOverlap : 0,
         }}
       >
         {environments.length > 1 ? (
@@ -1617,7 +1944,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="flex-row items-center gap-2 px-4 py-1"
+              contentContainerStyle={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 20,
+                paddingVertical: 4,
+              }}
             >
               {environments.map((entry) => (
                 <Chip
@@ -1639,13 +1972,14 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
           appearance={themeAppearance}
+          nowMs={nowMs}
           showSearch={searchOpen}
           query={searchQuery}
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
+          titleHeader={pageTitleHeader}
           header={butlerHero}
           excludeButler
-          cardStyle={groupCardStyle}
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
@@ -1660,36 +1994,66 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         animationType="fade"
         onRequestClose={closePresetPicker}
       >
-        <View className="flex-1 justify-end bg-black/45">
+        <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: presetScrimColor }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="关闭专长助手菜单"
             onPress={closePresetPicker}
-            className="flex-1"
+            style={{ flex: 1 }}
           />
           <View
-            className="max-h-[76%] rounded-t-[26px] px-4 pt-2"
-            style={[presetSheetStyle, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
+            style={[
+              presetSheetStyle,
+              {
+                maxHeight: "76%",
+                paddingTop: 10,
+                paddingBottom: Math.max(insets.bottom + 18, 28),
+              },
+            ]}
           >
-            <View className="items-center pb-3 pt-1">
+            <View style={{ alignItems: "center", paddingBottom: 14 }}>
               <View
-                className="h-1 w-9 rounded-full"
                 style={{
-                  backgroundColor: isDark ? "rgba(255, 255, 255, 0.24)" : "rgba(15, 23, 42, 0.18)",
+                  width: 36,
+                  height: 5,
+                  borderRadius: 3,
+                  backgroundColor: depthTokens.t4,
                 }}
               />
             </View>
 
-            <View className="mb-3 flex-row items-center justify-between px-1">
-              <View className="flex-row items-center gap-2">
-                <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingHorizontal: 20,
+                paddingBottom: 12,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+                <AppText
+                  style={{
+                    fontSize: 22,
+                    lineHeight: 28,
+                    fontWeight: "700",
+                    color: depthTokens.t1,
+                    includeFontPadding: false,
+                  }}
+                >
                   添置专长助手
                 </AppText>
                 {hubSnapshot.presets.length > 0 ? (
                   <AppText
-                    textRole="micro"
-                    className="tabular-nums text-[12px] font-t3-medium"
-                    style={{ color: depthTokens.sectionTitleColor }}
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      {
+                        fontSize: 13,
+                        lineHeight: 18,
+                        fontWeight: "500",
+                        color: depthTokens.t3,
+                      },
+                    ]}
                   >
                     {hubSnapshot.presets.length}
                   </AppText>
@@ -1700,95 +2064,120 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 accessibilityLabel="关闭"
                 onPress={closePresetPicker}
                 hitSlop={8}
-                className="h-8 w-8 items-center justify-center rounded-full active:opacity-70"
-                style={{
-                  backgroundColor: depthTokens.iconButtonBg,
-                  borderTopWidth: 1,
-                  borderTopColor: depthTokens.iconButtonTopHighlight,
-                }}
+                style={({ pressed }) => ({
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: depthTokens.sheet2,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.6 : 1,
+                })}
               >
-                <SymbolView name="xmark" size={14} tintColorClassName="accent-foreground" />
+                <SymbolView name="xmark" size={14} tintColor={depthTokens.t2} />
               </Pressable>
             </View>
 
             {hubSnapshot.presets.length === 0 ? (
-              <View className="items-center px-4 py-8" style={groupCardStyle}>
-                <AppText textRole="footnote" className="text-foreground-muted">
+              <View style={{ alignItems: "center", paddingHorizontal: 20, paddingVertical: 32 }}>
+                <AppText style={{ fontSize: 14, color: depthTokens.t2 }}>
                   内置专长助手均已添置完毕
                 </AppText>
               </View>
             ) : (
               <ScrollView showsVerticalScrollIndicator={false}>
-                <View className="overflow-hidden" style={groupCardStyle}>
-                  {hubSnapshot.presets.map((card, index) => {
-                    const isCreating = creatingPreset === card.preset;
-                    return (
-                      <View key={card.key}>
-                        {index > 0 ? (
-                          <View
-                            className="ml-[64px] h-px"
-                            style={{ backgroundColor: depthTokens.insetDividerColor }}
-                          />
-                        ) : null}
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`新建并打开${card.name}`}
-                          disabled={creatingPreset !== null}
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            void handleCreateAssistant({
-                              preset: card.preset,
-                              name: card.name,
-                              profile: card.profile,
-                            });
+                {hubSnapshot.presets.map((card, index) => {
+                  const isCreating = creatingPreset === card.preset;
+                  return (
+                    <View key={card.key}>
+                      {index > 0 ? (
+                        <View
+                          style={{
+                            marginLeft: 74,
+                            height: 1,
+                            backgroundColor: depthTokens.line,
                           }}
-                          className={cn(
-                            "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
-                            creatingPreset !== null && !isCreating && "opacity-55",
-                          )}
-                        >
-                          <AssistantAvatarBadge
-                            preset={card.preset}
-                            appearance={themeAppearance}
-                            boxSize={38}
-                            avatarSize={26}
-                            borderRadius={11}
-                          />
-                          <View className="min-w-0 flex-1 gap-0.5">
-                            <AppText
-                              textRole="body"
-                              numberOfLines={1}
-                              className="font-t3-semibold text-[15px] text-foreground"
-                            >
-                              {card.name}
-                            </AppText>
-                            <AppText
-                              textRole="caption"
-                              numberOfLines={1}
-                              className="text-[13px] leading-[18px] text-foreground-muted"
-                            >
-                              {card.role}
-                            </AppText>
-                          </View>
-                          <View
-                            className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                            style={{ backgroundColor: depthTokens.statusAccentBg }}
+                        />
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`新建并打开${card.name}`}
+                        disabled={creatingPreset !== null}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          void handleCreateAssistant({
+                            preset: card.preset,
+                            name: card.name,
+                            profile: card.profile,
+                          });
+                        }}
+                        style={({ pressed }) => ({
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 14,
+                          paddingVertical: 12,
+                          paddingHorizontal: 20,
+                          opacity:
+                            creatingPreset !== null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
+                        })}
+                      >
+                        <AssistantAvatarSvg
+                          preset={card.preset}
+                          slotIndex={index}
+                          appearance={themeAppearance}
+                          eyeColor={depthTokens.sheet}
+                          size={40}
+                          hideStatusDot
+                        />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <AppText
+                            numberOfLines={1}
+                            style={{
+                              fontSize: 17,
+                              lineHeight: 22,
+                              fontWeight: "500",
+                              color: depthTokens.t1,
+                              includeFontPadding: false,
+                            }}
                           >
-                            {isCreating ? (
-                              <AppActivityIndicator colorClassName="accent-primary" />
-                            ) : (
-                              <SymbolView
-                                name="plus"
-                                size={13}
-                                tintColorClassName="accent-primary"
-                              />
-                            )}
-                          </View>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </View>
+                            {card.name}
+                          </AppText>
+                          <AppText
+                            numberOfLines={1}
+                            style={{
+                              marginTop: 1,
+                              fontSize: 13,
+                              lineHeight: 18,
+                              fontWeight: "400",
+                              color: depthTokens.t2,
+                              includeFontPadding: false,
+                            }}
+                          >
+                            {card.role}
+                          </AppText>
+                        </View>
+                        <View
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: 15,
+                            borderWidth: 1.5,
+                            borderColor: depthTokens.t4,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isCreating ? (
+                            <AppActivityIndicator color={depthTokens.t2} />
+                          ) : (
+                            <SymbolView name="plus" size={14} tintColor={depthTokens.t2} />
+                          )}
+                        </View>
+                      </Pressable>
+                    </View>
+                  );
+                })}
               </ScrollView>
             )}
           </View>

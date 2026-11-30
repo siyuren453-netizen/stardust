@@ -18,15 +18,13 @@ export function ListSection(props: {
   const glimmerTokens = isRainyWindow ? getGlimmerDepthTokens(colorScheme) : null;
 
   return (
-    <View className={isRainyWindow && props.title ? "gap-2 pt-1.5" : "gap-2"}>
+    <View className={isRainyWindow && props.title ? "gap-2 pt-2" : "gap-2"}>
       {props.title ? (
         <View className="flex-row items-center justify-between gap-3">
           <View
             className={
               isRainyWindow
-                ? Platform.OS === "android"
-                  ? "min-w-0 flex-1 flex-row items-center gap-2 px-3"
-                  : "min-w-0 flex-1 flex-row items-center gap-2 px-2"
+                ? "min-w-0 flex-1 flex-row items-center gap-2 px-4"
                 : Platform.OS === "android"
                   ? "min-w-0 flex-1 flex-row items-center gap-2 px-4"
                   : "min-w-0 flex-1 flex-row items-center gap-2 px-2"
@@ -35,9 +33,9 @@ export function ListSection(props: {
             {props.titleIcon}
             {isRainyWindow ? (
               <Text
-                textRole="label"
-                className="shrink font-t3-semibold tracking-[0.4px]"
-                style={{ color: glimmerTokens?.sectionTitleColor }}
+                textRole="footnote"
+                className="shrink font-t3-normal"
+                style={{ color: glimmerTokens?.t2 }}
               >
                 {props.title}
               </Text>
@@ -58,7 +56,7 @@ export function ListSection(props: {
         }
         style={
           isRainyWindow
-            ? getGlimmerDepthCardStyle(colorScheme, "group", 18)
+            ? getGlimmerDepthCardStyle(colorScheme, "group", 24)
             : {
                 borderRadius:
                   Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
@@ -69,11 +67,7 @@ export function ListSection(props: {
       </View>
       {props.footer ? (
         isRainyWindow ? (
-          <Text
-            textRole="caption"
-            className="px-3"
-            style={{ color: glimmerTokens?.sectionTitleColor }}
-          >
+          <Text textRole="caption" className="px-4" style={{ color: glimmerTokens?.t3 }}>
             {props.footer}
           </Text>
         ) : (

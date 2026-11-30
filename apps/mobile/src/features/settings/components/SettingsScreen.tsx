@@ -50,7 +50,7 @@ export function SettingsScreen(
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <AppBar
-        title={props.title}
+        title={isRainyWindow && workspaceRoot ? "" : props.title}
         actions={props.actions}
         refresh={props.refresh}
         search={props.search}

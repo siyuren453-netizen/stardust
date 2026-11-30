@@ -5,38 +5,38 @@ import { getMobileThemeVariables } from "../../lib/mobileTheme";
 import { segmentedControlColors } from "./segmentedControlColors";
 
 describe("segmentedControlColors", () => {
-  it("returns borderless track and glimmer-depth thumb tokens for rainy-window in dark mode", () => {
+  it("returns borderless capsule track and thumb tokens for rainy-window in dark mode", () => {
     const vars = getMobileThemeVariables("rainy-window", "dark");
     const glimmer = getGlimmerDepthTokens("dark");
     const standalone = segmentedControlColors(vars, "dark", "standalone", "ios", "rainy-window");
     const card = segmentedControlColors(vars, "dark", "card", "ios", "rainy-window");
 
-    expect(standalone.trackColor).toBe("rgba(8, 11, 24, 0.48)");
-    expect(card.trackColor).toBe("rgba(6, 9, 20, 0.42)");
+    expect(standalone.trackColor).toBe(glimmer.seg);
+    expect(card.trackColor).toBe(glimmer.seg);
+    expect(standalone.selectedColor).toBe(glimmer.segOn);
+    expect(standalone.selectedTextColor).toBe(glimmer.t1);
+    expect(standalone.mutedColor).toBe(glimmer.t2);
     expect(standalone.trackBorderColor).toBeUndefined();
     expect(card.trackBorderColor).toBeUndefined();
-    expect(standalone.selectedColor).toBe("rgba(129, 140, 248, 0.22)");
-    expect(standalone.selectedBorderColor).toBe(glimmer.activeCardSubtleBorder);
-    expect(standalone.selectedTopHighlightColor).toBe(glimmer.heroCardTopHighlight);
-    expect(standalone.selectedTextColor).toBe("#F5F7FF");
-    expect(standalone.mutedColor).toBe("#9BA6C4");
+    expect(standalone.selectedBorderColor).toBeUndefined();
+    expect(standalone.selectedTopHighlightColor).toBeUndefined();
   });
 
-  it("returns borderless soft track and glimmer-depth white thumb for rainy-window in light mode", () => {
+  it("returns borderless capsule track and white thumb tokens for rainy-window in light mode", () => {
     const vars = getMobileThemeVariables("rainy-window", "light");
     const glimmer = getGlimmerDepthTokens("light");
     const standalone = segmentedControlColors(vars, "light", "standalone", "ios", "rainy-window");
     const card = segmentedControlColors(vars, "light", "card", "ios", "rainy-window");
 
-    expect(standalone.trackColor).toBe("rgba(15, 23, 42, 0.065)");
-    expect(card.trackColor).toBe("rgba(15, 23, 42, 0.055)");
+    expect(standalone.trackColor).toBe(glimmer.seg);
+    expect(card.trackColor).toBe(glimmer.seg);
+    expect(standalone.selectedColor).toBe(glimmer.segOn);
+    expect(standalone.selectedTextColor).toBe(glimmer.t1);
+    expect(standalone.mutedColor).toBe(glimmer.t2);
     expect(standalone.trackBorderColor).toBeUndefined();
     expect(card.trackBorderColor).toBeUndefined();
-    expect(standalone.selectedColor).toBe("rgba(255, 255, 255, 0.96)");
-    expect(standalone.selectedBorderColor).toBe(glimmer.groupCardSubtleBorder);
-    expect(standalone.selectedTopHighlightColor).toBe(glimmer.activeCardTopHighlight);
-    expect(standalone.selectedTextColor).toBe("#1E2436");
-    expect(standalone.mutedColor).toBe("#646B7D");
+    expect(standalone.selectedBorderColor).toBeUndefined();
+    expect(standalone.selectedTopHighlightColor).toBeUndefined();
   });
 
   it("omits glimmer border tokens for non-rainy-window themes", () => {

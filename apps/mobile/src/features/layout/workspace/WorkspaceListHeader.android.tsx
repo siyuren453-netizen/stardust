@@ -1,11 +1,13 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard } from "react-native";
+import { BackHandler, Keyboard, View } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
+import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
@@ -16,6 +18,8 @@ import {
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { themeId } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
   const workspace = useWorkspaceTabs();
   const isTabActive = workspace?.isTabActive;
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
@@ -71,11 +75,20 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   return (
     <AppBar
       title={gt("微光")}
+      hideBottomBorder={isRainyWindow && !sidebar}
       titleContent={
-        <WorkspaceBrandTitle
-          accessibilityLabel={props.accessibilityLabel}
-          onOpenEnvironments={props.onOpenEnvironments}
-        />
+        isRainyWindow && !sidebar ? (
+          <WorkspaceConnectionTitle
+            grow
+            onPress={props.onOpenEnvironments}
+            brand={<View style={{ width: 1, height: 1 }} />}
+          />
+        ) : (
+          <WorkspaceBrandTitle
+            accessibilityLabel={props.accessibilityLabel}
+            onOpenEnvironments={props.onOpenEnvironments}
+          />
+        )
       }
       search={{
         value: search.value,

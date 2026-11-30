@@ -32,6 +32,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Text as RNText,
   useWindowDimensions,
   View,
   type ScrollViewProps,
@@ -93,14 +94,19 @@ import {
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { keepMarked } from "../../i18n/messages";
+import { relativeTime } from "../../lib/time";
 import {
   resolveThreadListV2RowStatus,
+  threadHasUnseenCompletion,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
+import { extractHomeGlimmerHeroThreads, HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import type {
   HomeListFilterMenuEnvironment,
@@ -144,6 +150,7 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onToggleShowAssistants?: () => void;
   readonly onAddConnection: () => void;
+  readonly onOpenEnvironments?: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenSystemMetrics?: () => void;
   readonly onOpenSettings: () => void;
@@ -186,7 +193,7 @@ function HomeTopContentSpacer() {
   return <View className="h-2" />;
 }
 
-function HomeIosFilterMenuButton(props: {
+interface HomeFilterMenuProps {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -195,17 +202,22 @@ function HomeIosFilterMenuButton(props: {
   readonly onToggleShowAssistants: () => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
-  readonly appearance: MobileThemeAppearance;
-}) {
-  const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+}
+
+function buildHomeFilterMenuActions(
+  props: Pick<
+    HomeFilterMenuProps,
+    "environments" | "projects" | "selectedEnvironmentId" | "selectedProjectKey" | "showAssistants"
+  >,
+  gt: ReturnType<typeof useGT>,
+): MenuAction[] {
   const hasAnyFilter =
     props.selectedEnvironmentId !== null ||
     props.selectedProjectKey !== null ||
     props.showAssistants;
   const showEnvironmentMenu = props.environments.length > 1 || props.selectedEnvironmentId !== null;
 
-  const actions: MenuAction[] = [
+  return [
     ...(showEnvironmentMenu
       ? [
           {
@@ -265,59 +277,70 @@ function HomeIosFilterMenuButton(props: {
         ]
       : []),
   ];
+}
+
+function handleHomeFilterMenuSelection(props: HomeFilterMenuProps, id: string) {
+  if (id === "reset") {
+    void Haptics.selectionAsync();
+    props.onEnvironmentChange(null);
+    props.onProjectChange(null);
+    if (props.showAssistants) props.onToggleShowAssistants();
+    return;
+  }
+  if (id === "assistants:toggle") {
+    void Haptics.selectionAsync();
+    props.onToggleShowAssistants();
+    return;
+  }
+  if (id === "env:all") {
+    if (props.selectedEnvironmentId !== null) void Haptics.selectionAsync();
+    props.onEnvironmentChange(null);
+    return;
+  }
+  if (id.startsWith("env:")) {
+    const encoded = id.slice("env:".length);
+    const environment = props.environments.find(
+      (candidate) => JSON.stringify(candidate.environmentId) === encoded,
+    );
+    if (environment) {
+      if (environment.environmentId !== props.selectedEnvironmentId) {
+        void Haptics.selectionAsync();
+      }
+      props.onEnvironmentChange(environment.environmentId);
+    }
+    return;
+  }
+  if (id === "project:all") {
+    if (props.selectedProjectKey !== null) void Haptics.selectionAsync();
+    props.onProjectChange(null);
+    return;
+  }
+  if (id.startsWith("project:")) {
+    const encoded = id.slice("project:".length);
+    const project = props.projects.find((candidate) => JSON.stringify(candidate.key) === encoded);
+    if (project) {
+      if (project.key !== props.selectedProjectKey) void Haptics.selectionAsync();
+      props.onProjectChange(project.key);
+    }
+  }
+}
+
+function HomeIosFilterMenuButton(
+  props: HomeFilterMenuProps & { readonly appearance: MobileThemeAppearance },
+) {
+  const gt = useGT();
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const hasAnyFilter =
+    props.selectedEnvironmentId !== null ||
+    props.selectedProjectKey !== null ||
+    props.showAssistants;
+  const actions = buildHomeFilterMenuActions(props, gt);
 
   return (
     <Menu
       title={gt("Filter threads")}
       actions={actions}
-      onPressAction={({ nativeEvent }) => {
-        const id = nativeEvent.event;
-        if (id === "reset") {
-          void Haptics.selectionAsync();
-          props.onEnvironmentChange(null);
-          props.onProjectChange(null);
-          if (props.showAssistants) props.onToggleShowAssistants();
-          return;
-        }
-        if (id === "assistants:toggle") {
-          void Haptics.selectionAsync();
-          props.onToggleShowAssistants();
-          return;
-        }
-        if (id === "env:all") {
-          if (props.selectedEnvironmentId !== null) void Haptics.selectionAsync();
-          props.onEnvironmentChange(null);
-          return;
-        }
-        if (id.startsWith("env:")) {
-          const encoded = id.slice("env:".length);
-          const environment = props.environments.find(
-            (candidate) => JSON.stringify(candidate.environmentId) === encoded,
-          );
-          if (environment) {
-            if (environment.environmentId !== props.selectedEnvironmentId) {
-              void Haptics.selectionAsync();
-            }
-            props.onEnvironmentChange(environment.environmentId);
-          }
-          return;
-        }
-        if (id === "project:all") {
-          if (props.selectedProjectKey !== null) void Haptics.selectionAsync();
-          props.onProjectChange(null);
-          return;
-        }
-        if (id.startsWith("project:")) {
-          const encoded = id.slice("project:".length);
-          const project = props.projects.find(
-            (candidate) => JSON.stringify(candidate.key) === encoded,
-          );
-          if (project) {
-            if (project.key !== props.selectedProjectKey) void Haptics.selectionAsync();
-            props.onProjectChange(project.key);
-          }
-        }
-      }}
+      onPressAction={({ nativeEvent }) => handleHomeFilterMenuSelection(props, nativeEvent.event)}
     >
       <Pressable
         accessibilityRole="button"
@@ -348,6 +371,128 @@ function HomeIosFilterMenuButton(props: {
         />
       </Pressable>
     </Menu>
+  );
+}
+
+function HomeGlimmerThreadsSectionHeader(
+  props: HomeFilterMenuProps & {
+    readonly showTitle?: boolean;
+    readonly selectedEnvironmentLabel: string | null;
+    readonly selectedProjectLabel: string | null;
+    readonly onResetFilters: () => void;
+    readonly appearance: MobileThemeAppearance;
+  },
+) {
+  const gt = useGT();
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const showTitle = props.showTitle !== false;
+  const hasAnyFilter =
+    props.selectedEnvironmentId !== null ||
+    props.selectedProjectKey !== null ||
+    props.showAssistants;
+  const actions = buildHomeFilterMenuActions(props, gt);
+
+  const activeParts = [
+    props.selectedEnvironmentLabel,
+    props.selectedProjectLabel,
+    props.showAssistants ? gt("含助手") : null,
+  ].filter((part): part is string => Boolean(part));
+  const triggerLabel = activeParts.length > 0 ? activeParts.join(" · ") : gt("全部项目");
+
+  return (
+    <View
+      style={{
+        marginTop: showTitle ? 24 : 14,
+        paddingHorizontal: 20,
+        height: showTitle ? 34 : 28,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: showTitle ? "space-between" : "flex-end",
+        gap: 12,
+      }}
+    >
+      {showTitle ? (
+        <RNText
+          style={{
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: "600",
+            letterSpacing: 0.2,
+            color: tokens.t2,
+            includeFontPadding: false,
+          }}
+        >
+          {gt("会话")}
+        </RNText>
+      ) : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 }}>
+        {hasAnyFilter ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Reset thread filters")}
+            hitSlop={8}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              props.onResetFilters();
+            }}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <RNText
+              style={{
+                fontSize: 12,
+                lineHeight: 18,
+                fontWeight: "500",
+                color: tokens.lampText,
+                includeFontPadding: false,
+              }}
+            >
+              {gt("清除")}
+            </RNText>
+          </Pressable>
+        ) : null}
+        <Menu
+          title={gt("Filter threads")}
+          actions={actions}
+          onPressAction={({ nativeEvent }) =>
+            handleHomeFilterMenuSelection(props, nativeEvent.event)
+          }
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Filter threads")}
+            accessibilityState={{ selected: hasAnyFilter }}
+            hitSlop={8}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <RNText
+              numberOfLines={1}
+              style={{
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: "500",
+                color: hasAnyFilter ? tokens.t1 : tokens.t3,
+                maxWidth: 168,
+                includeFontPadding: false,
+              }}
+            >
+              {triggerLabel}
+            </RNText>
+            <SymbolView
+              name="chevron.down"
+              size={11}
+              tintColor={hasAnyFilter ? tokens.t2 : tokens.t3}
+              type="monochrome"
+              weight="semibold"
+            />
+          </Pressable>
+        </Menu>
+      </View>
+    </View>
   );
 }
 
@@ -409,9 +554,10 @@ function HomeActiveFilterNotice(props: {
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
   const primaryColumn = use(NativePrimaryColumnContext);
-  const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
+  const paneRole = usePaneRole();
+  const sidebarSurface = paneRole === "sidebar" && primaryColumn !== null;
   const { themeId } = useAppearancePreferences();
-  const isRainyWindow = !sidebarSurface && themeId === "rainy-window";
+  const isRainyWindow = !sidebarSurface && paneRole !== "sidebar" && themeId === "rainy-window";
   if (Platform.OS !== "ios") return <ScrollView {...props} />;
 
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
@@ -452,8 +598,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const toggleShowAssistants =
     props.onToggleShowAssistants ?? (() => setLocalShowAssistants((current) => !current));
   const primaryColumn = use(NativePrimaryColumnContext);
-  const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
-  const isRainyWindow = !sidebarSurface && themeId === "rainy-window";
+  const paneRole = usePaneRole();
+  const sidebarSurface = paneRole === "sidebar" && primaryColumn !== null;
+  const isRainyWindow = !sidebarSurface && paneRole !== "sidebar" && themeId === "rainy-window";
   const contentBackground = sidebarSurface ? "bg-drawer" : "bg-screen";
   const containerClassName = cn(
     "flex-1",
@@ -693,6 +840,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const effectiveWorkingShelfEnabled = isRainyWindow ? false : workingShelfEnabled;
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,
@@ -714,12 +862,68 @@ export function HomeScreen(props: HomeScreenProps) {
     now,
     pendingOrder,
     shelfPreferencesLoaded,
-    workingShelfEnabled,
+    workingShelfEnabled: effectiveWorkingShelfEnabled,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const showGlimmerHero = isRainyWindow && !hasSearchQuery;
+  const heroPartition = useMemo(
+    () =>
+      showGlimmerHero
+        ? extractHomeGlimmerHeroThreads(threadListV2Items)
+        : { attentionThreads: [], runningThreads: [], heroItemKeys: new Set<string>() },
+    [showGlimmerHero, threadListV2Items],
+  );
+  const hasHeroThreads =
+    heroPartition.attentionThreads.length > 0 || heroPartition.runningThreads.length > 0;
+  const nowMs = Date.parse(now);
+  const displayListItems = useMemo(() => {
+    if (!isRainyWindow) return threadListV2Items;
+    const filtered = showGlimmerHero
+      ? threadListV2Items.filter(
+          (item) =>
+            item.type !== "v2-working-shelf" &&
+            !(item.type === "v2-thread" && heroPartition.heroItemKeys.has(item.key)),
+        )
+      : threadListV2Items;
+    return filtered.map((entry, index): ThreadListV2ListItem => {
+      if (entry.type === "v2-pending") {
+        const next = filtered[index + 1];
+        const showTrailingDivider =
+          (next?.type === "v2-pending" && !next.showPendingDivider) ||
+          (next?.type === "v2-thread" && next.item.variant === "card");
+        return showTrailingDivider === entry.showTrailingDivider
+          ? entry
+          : { ...entry, showTrailingDivider };
+      }
+      if (entry.type !== "v2-thread") return entry;
+      const next = filtered[index + 1];
+      const showTrailingDivider =
+        entry.item.variant === "card" &&
+        next?.type === "v2-thread" &&
+        next.item.variant === "card" &&
+        next.showActiveDivider !== true;
+      const needsUnreadTimeLabel =
+        entry.item.variant === "card" &&
+        entry.timeLabel === "" &&
+        entry.item.wokeAt === null &&
+        resolveThreadListV2RowStatus(entry.item.thread) === "ready" &&
+        threadHasUnseenCompletion(entry.item.thread);
+      const timeLabel = needsUnreadTimeLabel
+        ? relativeTime(
+            resolveThreadActivityTimestamp(entry.item.thread) ?? entry.item.thread.createdAt,
+            Number.isFinite(nowMs) ? nowMs : undefined,
+            keepMarked,
+          )
+        : entry.timeLabel;
+      if (showTrailingDivider === entry.showTrailingDivider && timeLabel === entry.timeLabel) {
+        return entry;
+      }
+      return { ...entry, showTrailingDivider, timeLabel };
+    });
+  }, [heroPartition.heroItemKeys, isRainyWindow, nowMs, showGlimmerHero, threadListV2Items]);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -738,8 +942,8 @@ export function HomeScreen(props: HomeScreenProps) {
   useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
-    if (swipeEnabled) activateVisibleRows(threadListV2Items);
-  }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
+    if (swipeEnabled) activateVisibleRows(displayListItems);
+  }, [activateVisibleRows, displayListItems, swipeEnabled]);
 
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
@@ -864,7 +1068,7 @@ export function HomeScreen(props: HomeScreenProps) {
         reorderSupported={
           item.item.pinned
             ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+            : !effectiveWorkingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
         }
         canMoveUp={item.canMoveUp}
         canMoveDown={item.canMoveDown}
@@ -894,7 +1098,7 @@ export function HomeScreen(props: HomeScreenProps) {
     searchQuery: props.searchQuery,
     selectedThreadKey,
     threadSearchMatchByKey,
-    workingShelfEnabled,
+    workingShelfEnabled: effectiveWorkingShelfEnabled,
     themeId,
     themeAppearance,
   };
@@ -904,7 +1108,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
   // A hidden list gets no layout, so it never reports its rows as laid out.
-  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
+  const hasRowsToLayOut = props.visible && hasAnyThreads && displayListItems.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
   useLayoutEffect(() => {
     return hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined;
@@ -1012,6 +1216,19 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   ) : null;
 
+  const environmentLabelById = new Map<EnvironmentId, string>();
+  if (Object.keys(props.savedConnectionsById).length > 1) {
+    for (const [id, connection] of Object.entries(props.savedConnectionsById)) {
+      if (connection.environmentLabel) {
+        environmentLabelById.set(id as EnvironmentId, connection.environmentLabel);
+      }
+    }
+  }
+  const hasRemainingRegularRows = displayListItems.some(
+    (item) =>
+      item.type === "v2-pending" || (item.type === "v2-thread" && item.item.variant === "card"),
+  );
+
   const statusBarRow = sidebarSurface ? null : showIosFilterButton ? (
     hasConnectedEnvironment || hasActiveFilters ? (
       <View className="mx-4 mt-1 mb-2.5 flex-row items-center justify-end gap-2">
@@ -1022,6 +1239,7 @@ export function HomeScreen(props: HomeScreenProps) {
           sidebar={sidebarSurface}
           embeddedInRow
           onOpenSystemMetrics={props.onOpenSystemMetrics}
+          onOpenEnvironments={props.onOpenEnvironments}
         />
         <HomeIosFilterMenuButton
           environments={props.environments}
@@ -1043,10 +1261,64 @@ export function HomeScreen(props: HomeScreenProps) {
       workingCount={workingThreadCount}
       sidebar={sidebarSurface}
       onOpenSystemMetrics={props.onOpenSystemMetrics}
+      onOpenEnvironments={props.onOpenEnvironments}
     />
   );
 
-  const v2ListHeader = (
+  const v2ListHeader = isRainyWindow ? (
+    <>
+      {listHeader}
+      <HomeGlimmerStatusBar
+        visible={props.visible}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        workingCount={workingThreadCount}
+        sidebar={sidebarSurface}
+        onOpenSystemMetrics={props.onOpenSystemMetrics}
+        onOpenEnvironments={props.onOpenEnvironments}
+      />
+      {showGlimmerHero ? (
+        <HomeGlimmerHeroSection
+          visible={props.visible}
+          appearance={themeAppearance}
+          attentionThreads={heroPartition.attentionThreads}
+          runningThreads={heroPartition.runningThreads}
+          allThreads={threads}
+          projectByKey={projectByKey}
+          resolveProviderInstance={resolveProviderInstance}
+          environmentLabelById={environmentLabelById}
+          settlementEnvironmentIds={settlementEnvironmentIds}
+          onSelectThread={selectThread}
+          onRenameThread={handleRenameThread}
+          onSettleThread={handleSettleThread}
+          onDeleteThread={handleDeleteThread}
+        />
+      ) : null}
+      {!hasSearchQuery &&
+      (hasRemainingRegularRows ||
+        hasActiveFilters ||
+        filterProjects.length > 1 ||
+        props.environments.length > 1 ||
+        hiddenAssistantThreadCount > 0) ? (
+        <HomeGlimmerThreadsSectionHeader
+          showTitle={hasRemainingRegularRows || hasActiveFilters}
+          environments={props.environments}
+          projects={filterProjects}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          selectedEnvironmentLabel={selectedFilterEnvironmentLabel}
+          selectedProjectKey={props.selectedProjectKey}
+          selectedProjectLabel={selectedFilterProjectLabel}
+          showAssistants={showAssistants}
+          onToggleShowAssistants={toggleShowAssistants}
+          onEnvironmentChange={props.onEnvironmentChange}
+          onProjectChange={props.onProjectChange}
+          onResetFilters={resetAllFilters}
+          appearance={themeAppearance}
+        />
+      ) : hasSearchQuery ? (
+        activeFilterNotice
+      ) : null}
+    </>
+  ) : (
     <>
       {listHeader}
       {statusBarRow}
@@ -1109,7 +1381,11 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  if (
+    Platform.OS === "android" &&
+    displayListItems.length === 0 &&
+    !(hasHeroThreads && !hasSearchQuery)
+  ) {
     return (
       <ScreenContent surface="screen">
         <View className="flex-1" style={{ paddingBottom: insets.bottom }}>
@@ -1135,13 +1411,13 @@ export function HomeScreen(props: HomeScreenProps) {
                 ref={listRef}
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
-                  activateVisibleRows(threadListV2Items);
+                  activateVisibleRows(displayListItems);
                 }}
                 onTouchStart={(event) => trackListTouches(event, true)}
                 onTouchEnd={(event) => trackListTouches(event, false)}
                 onTouchCancel={(event) => trackListTouches(event, false)}
                 renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
-                data={threadListV2Items}
+                data={displayListItems}
                 renderItem={renderV2Item}
                 keyExtractor={v2KeyExtractor}
                 getItemType={(item) => item.type}
@@ -1169,7 +1445,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     />
                   ) : null
                 }
-                ListEmptyComponent={v2ListEmpty}
+                ListEmptyComponent={hasHeroThreads && !hasSearchQuery ? null : v2ListEmpty}
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"

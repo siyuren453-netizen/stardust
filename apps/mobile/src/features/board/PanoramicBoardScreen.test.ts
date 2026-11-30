@@ -1,6 +1,6 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("@legendapp/list/react-native", () => ({
@@ -10,21 +10,12 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
 }));
 vi.mock("react-native", () => ({
-  Animated: {
-    View: () => null,
-    loop: () => ({ start: vi.fn(), stop: vi.fn() }),
-    timing: () => ({ start: vi.fn(), stop: vi.fn() }),
-  },
-  Easing: { ease: (value: number) => value, out: (fn: (value: number) => number) => fn },
   Keyboard: { dismiss: vi.fn() },
   Modal: () => null,
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
-  useAnimatedValue: () => ({
-    setValue: vi.fn(),
-    interpolate: () => 0,
-  }),
+  Text: () => null,
   View: () => null,
 }));
 vi.mock("expo-haptics", () => ({
@@ -55,11 +46,11 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: () => null,
   AppTextInput: () => null,
 }));
+vi.mock("../../components/ui/GlimmerLampDot", () => ({
+  GlimmerLampDot: () => null,
+}));
 vi.mock("../../components/ui/RefreshControl", () => ({
   RefreshControl: () => null,
-}));
-vi.mock("../../components/ui/SegmentedControl", () => ({
-  SegmentedControl: () => null,
 }));
 vi.mock("../../components/ui/Toolbar", () => ({
   Toolbar: Object.assign(() => null, {
@@ -75,7 +66,6 @@ vi.mock("../../connection/catalog", () => ({
 }));
 vi.mock("../../lib/appState", () => ({
   useAppActive: () => true,
-  useReduceMotionEnabled: () => false,
 }));
 vi.mock("../../lib/cn", () => ({
   cn: (...values: ReadonlyArray<string | false | null | undefined>) =>
@@ -83,6 +73,9 @@ vi.mock("../../lib/cn", () => ({
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({
   NativeScrollView: () => null,
+}));
+vi.mock("../../native/StackHeader", () => ({
+  NativeStackScreenOptions: () => null,
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
@@ -117,26 +110,36 @@ vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => null,
 }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "light" }),
+  useAppearancePreferences: () => ({ themeId: "rainy-window", themeAppearance: "dark" }),
 }));
 vi.mock("../threads/RainyWindowBackground", () => ({
   RainyWindowBackground: () => null,
 }));
+vi.mock("../threads/use-visible-second-clock", () => ({
+  useVisibleSecondClock: () => Date.parse("2026-11-30T10:00:00.000Z"),
+}));
 
 import type { CustomServerConnection } from "../../custom/customHttp";
-import type { BoardSwarmSummary } from "../../custom/panoramicBoard";
-import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  buildPanoramicBoard,
+  type BoardChildItem,
+  type BoardSwarmSummary,
+} from "../../custom/panoramicBoard";
+import { getGlimmerDepthTokens, getGlimmerLargeTitleStyle } from "../../lib/glimmerDepthSurface";
+import { makeThreadShellFixture } from "../../test-fixtures";
 import {
   TASK_REFRESH_TIMEOUT_MS,
   createSwarmSnapshotController,
   createTaskBoardRefreshController,
+  formatBoardChildSourceLabel,
+  formatBoardTreeSummary,
   hasTaskShellRefreshSettled,
+  resolveBoardItemRunningStartedAt,
   resolveBoardSurface,
-  resolveBoardTaskCardVariant,
-  selectBoardKpiCards,
+  resolveThreadRunningStartedAt,
+  selectBoardTallyItems,
   selectTaskRefreshEnvironmentIds,
   selectVisibleStatusBuckets,
-  shouldRunPulseAnimation,
   shouldShowProjectFilterRow,
   shouldShowSearchInput,
   type SwarmSnapshotFetchResult,
@@ -191,44 +194,44 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("PanoramicBoardScreen helpers and controllers", () => {
-  it("gates pulse animation on focus, tab activity, foreground AppState, and reduceMotion, and uses native Animated.loop instead of Reanimated withRepeat", () => {
-    expect(shouldRunPulseAnimation({ isFocused: true, appActive: true, reduceMotion: false })).toBe(
-      true,
-    );
-    expect(
-      shouldRunPulseAnimation({
-        isFocused: true,
-        tabActive: true,
-        appActive: true,
-        reduceMotion: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldRunPulseAnimation({
-        isFocused: true,
-        tabActive: false,
-        appActive: true,
-        reduceMotion: false,
-      }),
-    ).toBe(false);
-    expect(
-      shouldRunPulseAnimation({ isFocused: false, appActive: true, reduceMotion: false }),
-    ).toBe(false);
-    expect(
-      shouldRunPulseAnimation({ isFocused: true, appActive: false, reduceMotion: false }),
-    ).toBe(false);
-    expect(shouldRunPulseAnimation({ isFocused: true, appActive: true, reduceMotion: true })).toBe(
-      false,
-    );
-
+describe("PanoramicBoardScreen Fable 5.2 Teal Glimmer helpers and controllers", () => {
+  it("eliminates all continuous looping animations and card boxes while enforcing Teal Glimmer tokens", () => {
     const source = NodeFS.readFileSync(
       NodePath.resolve(import.meta.dirname, "./PanoramicBoardScreen.tsx"),
       "utf8",
     );
+
+    // Zero continuous looping animations (static GlimmerLampDot + 1s text-only timer).
     expect(source).not.toContain("withRepeat");
-    expect(source).toContain("NativeAnimated.loop");
-    expect(source).toContain("useNativeDriver: true");
+    expect(source).not.toContain("Animated.loop");
+    expect(source).not.toContain("useAnimatedValue");
+
+    // Zero card boxes around KPI tally or task rows.
+    expect(source).not.toContain("getGlimmerDepthCardStyle");
+
+    // Required Teal Glimmer primitives and layout tokens.
+    expect(source).toContain("GlimmerLampDot");
+    expect(source).toContain("getGlimmerLargeTitleStyle");
+    expect(source).toContain("GLIMMER_TABULAR_NUM_STYLE");
+    expect(source).toContain("formatGlimmerClockDuration");
+    expect(source).toContain("tokens.seg");
+    expect(source).toContain("tokens.segOn");
+    expect(source).toContain("tokens.sheet");
+    expect(source).toContain("tokens.line");
+    expect(source).toContain("tokens.t4");
+  });
+
+  it("resolves cardless Teal Glimmer board surfaces in both dark and light modes", () => {
+    for (const appearance of ["dark", "light"] as const) {
+      const surface = resolveBoardSurface(appearance, true);
+      const tokens = getGlimmerDepthTokens(appearance);
+      expect(surface.tokens).toEqual(tokens);
+      expect(surface.largeTitleStyle).toEqual(getGlimmerLargeTitleStyle(appearance));
+      expect(surface.segmentedTrackStyle.backgroundColor).toBe(tokens.seg);
+      expect(surface.segmentedSelectedStyle.backgroundColor).toBe(tokens.segOn);
+      expect(surface.sheetStyle.backgroundColor).toBe(tokens.sheet);
+      expect(surface.sheetStyle.borderWidth).toBeUndefined();
+    }
   });
 
   it("hides zero-count secondary status buckets unless selected and gates search/project rows", () => {
@@ -261,28 +264,28 @@ describe("PanoramicBoardScreen helpers and controllers", () => {
     expect(shouldShowSearchInput(false, "codex")).toBe(true);
   });
 
-  it("renders 3 Glimmer Depth KPI cards by default, expands to 4 with errors, and conserves total counts", () => {
+  it("renders 3 borderless tally columns by default, expands to 4 with errors, and conserves total counts", () => {
     const healthyCounts = { total: 9, running: 2, needsYou: 1, error: 0, done: 6 };
-    const healthyCards = selectBoardKpiCards(healthyCounts, "all");
-    expect(healthyCards).toEqual([
+    const healthyColumns = selectBoardTallyItems(healthyCounts, "all");
+    expect(healthyColumns).toEqual([
       { bucket: "running", label: "运行中", count: 2, tone: "live" },
       { bucket: "needs_you", label: "待确认", count: 1, tone: "warn" },
       { bucket: "done", label: "已完成", count: 6, tone: "done" },
     ]);
-    expect(healthyCards.reduce((sum, item) => sum + item.count, 0)).toBe(healthyCounts.total);
+    expect(healthyColumns.reduce((sum, item) => sum + item.count, 0)).toBe(healthyCounts.total);
 
     const errorCounts = { total: 11, running: 3, needsYou: 2, error: 1, done: 5 };
-    const errorCards = selectBoardKpiCards(errorCounts, "all");
-    expect(errorCards).toEqual([
+    const errorColumns = selectBoardTallyItems(errorCounts, "all");
+    expect(errorColumns).toEqual([
       { bucket: "running", label: "运行中", count: 3, tone: "live" },
       { bucket: "needs_you", label: "待确认", count: 2, tone: "warn" },
       { bucket: "error", label: "异常", count: 1, tone: "error" },
       { bucket: "done", label: "已完成", count: 5, tone: "done" },
     ]);
-    expect(errorCards.reduce((sum, item) => sum + item.count, 0)).toBe(errorCounts.total);
+    expect(errorColumns.reduce((sum, item) => sum + item.count, 0)).toBe(errorCounts.total);
 
-    // Keeps the error KPI card visible while filtered on error even after error count clears to 0.
-    expect(selectBoardKpiCards(healthyCounts, "error").map((item) => item.bucket)).toEqual([
+    // Keeps the error tally column visible while filtered on error even after error count clears to 0.
+    expect(selectBoardTallyItems(healthyCounts, "error").map((item) => item.bucket)).toEqual([
       "running",
       "needs_you",
       "error",
@@ -290,42 +293,129 @@ describe("PanoramicBoardScreen helpers and controllers", () => {
     ]);
 
     const emptyCounts = { total: 0, running: 0, needsYou: 0, error: 0, done: 0 };
-    expect(selectBoardKpiCards(emptyCounts, "all").map((item) => item.bucket)).toEqual([
+    expect(selectBoardTallyItems(emptyCounts, "all").map((item) => item.bucket)).toEqual([
       "running",
       "needs_you",
       "done",
     ]);
   });
 
-  it("separates active and done task cards using Glimmer Depth variants in both dark and light modes", () => {
-    expect(resolveBoardTaskCardVariant("running")).toEqual({
-      variant: "active",
-      borderRadius: 18,
-      showAccentBar: true,
+  it("formats delegation tree summaries, child short source names, and running timer start timestamps", () => {
+    const envId = EnvironmentId.make("env-1");
+    const projectId = ProjectId.make("proj-surge");
+    const rootId = ThreadId.make("root-1");
+    const childRunningId = ThreadId.make("child-run");
+    const childDoneId = ThreadId.make("child-done");
+    const soloId = ThreadId.make("solo-1");
+
+    const rootThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId,
+      id: rootId,
+      title: "Surge Verge 魔改开发",
+      runtime: {
+        status: "idle",
+        activeRunId: null,
+        providerInstanceId: "claudeAgent" as never,
+        providerName: "Claude",
+        lastError: null,
+        updatedAt: "2026-11-30T09:00:00.000Z",
+      },
     });
-    expect(resolveBoardTaskCardVariant("needs_you")).toEqual({
-      variant: "active",
-      borderRadius: 18,
-      showAccentBar: true,
+    const childRunning = makeThreadShellFixture({
+      environmentId: envId,
+      projectId,
+      id: childRunningId,
+      title: "Surge Verge 适配审查员",
+      lineage: {
+        parentThreadId: rootId,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+      } as never,
+      runtime: {
+        status: "running",
+        activeRunId: null,
+        activityStartedAt: "2026-11-30T09:51:48.000Z",
+        providerInstanceId: "claudeAgent" as never,
+        providerName: "Claude",
+        lastError: null,
+        updatedAt: "2026-11-30T09:52:00.000Z",
+      },
     });
-    expect(resolveBoardTaskCardVariant("error")).toEqual({
-      variant: "active",
-      borderRadius: 18,
-      showAccentBar: true,
+    const childDone = makeThreadShellFixture({
+      environmentId: envId,
+      projectId,
+      id: childDoneId,
+      title: "Surge Verge 前端视觉改造",
+      settledOverride: "settled",
+      lineage: {
+        parentThreadId: rootId,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+      } as never,
+      modelSelection: {
+        ...rootThread.modelSelection,
+        model: "google/gemini-pro-orchestrator-neon",
+      },
     });
-    expect(resolveBoardTaskCardVariant("done")).toEqual({
-      variant: "group",
-      borderRadius: 16,
-      showAccentBar: false,
+    const soloThread = makeThreadShellFixture({
+      environmentId: envId,
+      projectId,
+      id: soloId,
+      title: "Claude 守卫全量重构",
+      hasPendingApprovals: true,
     });
 
-    for (const appearance of ["dark", "light"] as const) {
-      const surface = resolveBoardSurface(appearance, true);
-      expect(surface.tokens).toEqual(getGlimmerDepthTokens(appearance));
-      expect(surface.activeCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "active", 18));
-      expect(surface.doneCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "group", 16));
-      expect(surface.groupCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "group", 18));
-    }
+    const board = buildPanoramicBoard({
+      threads: [rootThread, childRunning, childDone, soloThread],
+      projects: [{ environmentId: envId, id: projectId, title: "Surge Verge" }],
+      range: "all",
+      bucket: "all",
+      now: Date.parse("2026-11-30T10:00:00.000Z"),
+    });
+
+    const rootItem = board.items.find((entry) => entry.thread.id === rootId)!;
+    const soloItem = board.items.find((entry) => entry.thread.id === soloId)!;
+
+    expect(formatBoardTreeSummary(rootItem)).toBe("Surge Verge，2 个子任务，1 个在跑");
+    expect(formatBoardTreeSummary(soloItem)).toBe("Surge Verge，没有子任务");
+
+    // Root is idle while its child runs -> timer start falls back to running child's activity start.
+    expect(resolveThreadRunningStartedAt(childRunning)).toBe("2026-11-30T09:51:48.000Z");
+    expect(resolveBoardItemRunningStartedAt(rootItem)).toBe("2026-11-30T09:51:48.000Z");
+    expect(resolveBoardItemRunningStartedAt(soloItem)).toBeNull();
+
+    const doneChildItem = rootItem.childItems.find((child) => child.thread.id === childDoneId)!;
+    const runningChildItem = rootItem.childItems.find(
+      (child) => child.thread.id === childRunningId,
+    )!;
+    expect(formatBoardChildSourceLabel(doneChildItem)).toBe("Gemini");
+    expect(formatBoardChildSourceLabel(runningChildItem)).toBe("Claude");
+
+    const codexChild: BoardChildItem = {
+      ...doneChildItem,
+      modelLabel: "gpt-5.4-codex",
+      thread: {
+        ...doneChildItem.thread,
+        runtime: null,
+        providerInstanceId: "codex" as never,
+      },
+    };
+    expect(formatBoardChildSourceLabel(codexChild)).toBe("Codex");
+
+    const fallbackChild: BoardChildItem = {
+      ...doneChildItem,
+      relation: "delegated",
+      modelLabel: null,
+      thread: {
+        ...doneChildItem.thread,
+        runtime: null,
+        providerInstanceId: "custom-local" as never,
+      },
+    };
+    expect(formatBoardChildSourceLabel(fallbackChild)).toBe("交办任务");
   });
 
   it("selects only enabled and supported environments for task refresh", () => {

@@ -5,6 +5,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
+  Animated: {
+    Value: class {
+      constructor(public value: number) {}
+    },
+    View: ({ children }: { readonly children?: ReactNode }) => createElement("div", null, children),
+    timing: () => ({ start: () => {}, stop: () => {} }),
+  },
+  Easing: {
+    cubic: (x: number) => x,
+    out: (fn: (x: number) => number) => fn,
+  },
+  Platform: { OS: "ios" },
   StyleSheet: {
     absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 },
   },
@@ -19,13 +31,17 @@ vi.mock("react-native-svg", () => {
   return {
     default: leaf("svg"),
     Defs: leaf("defs"),
-    LinearGradient: leaf("linearGradient"),
     RadialGradient: leaf("radialGradient"),
     Rect: leaf("rect"),
     Stop: leaf("stop"),
   };
 });
 
+vi.mock("../../state/glimmerSkyIntensity", () => ({
+  useGlimmerSkyIntensity: () => 1,
+}));
+
+import { getGlimmerDepthTokens, resolveGlimmerSkyIntensity } from "../../lib/glimmerDepthSurface";
 import DefaultRainyWindowBackground, { RainyWindowBackground } from "./RainyWindowBackground";
 
 describe("RainyWindowBackground", () => {
@@ -34,39 +50,45 @@ describe("RainyWindowBackground", () => {
     "utf8",
   );
 
-  it("never reads prefers-color-scheme or useColorScheme directly", () => {
+  it("never reads prefers-color-scheme or useColorScheme directly and never loops", () => {
     expect(source).not.toContain("prefers-color-scheme");
     expect(source).not.toContain("useColorScheme");
+    expect(source).not.toContain("withRepeat");
+    expect(source).not.toContain("Animated.loop");
   });
 
-  it("keeps touch pass-through enabled and defines glimmer depth dark and light palettes", () => {
-    expect(source).toContain('pointerEvents="none"');
-    for (const darkColor of ["#121528", "#0D1020", "#0A0C18", "#6366F1", "#38BDF8"]) {
-      expect(source).toContain(darkColor);
-    }
-    for (const lightColor of ["#F6F3EC", "#F1ECE3", "#EBE5D9", "#FAF7F1"]) {
-      expect(source).toContain(lightColor);
-    }
+  it("uses the Moon-White dark and Teal light radial sky stops with zero legacy purple", () => {
+    const darkTokens = getGlimmerDepthTokens("dark");
+    const lightTokens = getGlimmerDepthTokens("light");
+    expect(darkTokens.bg).toBe("#0C0E11");
+    expect(darkTokens.skyStops).toEqual(["#555D6A", "#31363F", "#191C21", "#0C0E11"]);
+    expect(lightTokens.bg).toBe("#F6F7F9");
+    expect(lightTokens.skyStops).toEqual(["#9BD2E4", "#C3E4EE", "#E6F1F5", "#F6F7F9"]);
+
+    const darkMarkup = renderToStaticMarkup(
+      createElement(RainyWindowBackground, { appearance: "dark", intensity: 1 }),
+    );
+    expect(darkMarkup).toContain("#555D6A");
+    expect(darkMarkup).toContain("#31363F");
+    expect(darkMarkup).toContain("#191C21");
+    expect(darkMarkup).not.toContain("#6366F1");
+
+    const lightMarkup = renderToStaticMarkup(
+      createElement(RainyWindowBackground, { appearance: "light", intensity: 0.3 }),
+    );
+    expect(lightMarkup).toContain("#9BD2E4");
+    expect(lightMarkup).toContain("#C3E4EE");
+    expect(lightMarkup).toContain("#E6F1F5");
   });
 
-  it("omits noisy patterns, star fields, rain streaks, and droplets while keeping a readable top vignette", () => {
-    expect(source).toContain("stopOpacity={isDark ? 0.56 : 0.62}");
-    expect(source).toContain("stopOpacity={isDark ? 0.24 : 0.08}");
-    expect(source).toContain("stopOpacity={isDark ? 0.11 : 0.08}");
-    for (const forbidden of [
-      "Pattern",
-      "STAR_POINTS",
-      "DARK_RAIN_STREAKS",
-      "AMBIENT_EDGE_GLOWS",
-      "LIGHT_RAIN_DROPLETS",
-      "dotMatrixId",
-      "rainPatternId",
-    ]) {
-      expect(source).not.toContain(forbidden);
-    }
+  it("maps running, online-idle, and offline states to 1.0, 0.3, and 0.0 sky intensities", () => {
+    expect(resolveGlimmerSkyIntensity({ hasRunningTask: true, isOnline: true })).toBe(1);
+    expect(resolveGlimmerSkyIntensity({ hasRunningTask: true, isOnline: false })).toBe(1);
+    expect(resolveGlimmerSkyIntensity({ hasRunningTask: false, isOnline: true })).toBe(0.3);
+    expect(resolveGlimmerSkyIntensity({ hasRunningTask: false, isOnline: false })).toBe(0);
   });
 
-  it("exports a React.memo-wrapped minimal gradient canvas for dark and light modes", () => {
+  it("exports a React.memo-wrapped minimal radial sky canvas with touch pass-through", () => {
     expect(RainyWindowBackground).toBe(DefaultRainyWindowBackground);
     const memoComponent = RainyWindowBackground as unknown as {
       $$typeof?: symbol;
@@ -76,28 +98,6 @@ describe("RainyWindowBackground", () => {
     expect(memoComponent.$$typeof).toBe(Symbol.for("react.memo"));
     expect(memoComponent.compare).toBeNull();
     expect(typeof memoComponent.type).toBe("function");
-    expect(source).toContain("const CONTAINER_STYLE = StyleSheet.absoluteFill");
-
-    const darkMarkup = renderToStaticMarkup(
-      createElement(RainyWindowBackground, { appearance: "dark" }),
-    );
-    expect(darkMarkup).toContain("#121528");
-    expect(darkMarkup).toContain("#0D1020");
-    expect(darkMarkup).toContain("#0A0C18");
-    expect(darkMarkup).toContain("#6366F1");
-    expect(darkMarkup).toContain("#38BDF8");
-    expect(darkMarkup).not.toContain("#F6F3EC");
-    expect(darkMarkup).not.toContain("<pattern");
-
-    const lightMarkup = renderToStaticMarkup(
-      createElement(RainyWindowBackground, { appearance: "light" }),
-    );
-    expect(lightMarkup).toContain("#F6F3EC");
-    expect(lightMarkup).toContain("#F1ECE3");
-    expect(lightMarkup).toContain("#EBE5D9");
-    expect(lightMarkup).toContain("#6366F1");
-    expect(lightMarkup).toContain("#38BDF8");
-    expect(lightMarkup).not.toContain("#121528");
-    expect(lightMarkup).not.toContain("<pattern");
+    expect(source).toContain('pointerEvents="none"');
   });
 });

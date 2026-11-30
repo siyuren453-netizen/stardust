@@ -1,29 +1,36 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getGlimmerDepthCardStyle } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { getMobileThemeVariables } from "../../lib/mobileTheme";
 import { getThreadListV2RowAppearance } from "./thread-list-v2-row-appearance";
 
 const darkRainyTheme = getMobileThemeVariables("rainy-window", "dark");
 const lightRainyTheme = getMobileThemeVariables("rainy-window", "light");
+const darkT3Theme = getMobileThemeVariables("t3-code", "dark");
 
 describe("getThreadListV2RowAppearance", () => {
-  it("uses glimmer depth group surface with top highlight for idle dark rainy-window cards", () => {
+  it("renders flat cardless transparent rows with zero margin and radius for dark rainy-window", () => {
     const appearance = getThreadListV2RowAppearance(darkRainyTheme, false, false, {
       themeId: "rainy-window",
       themeAppearance: "dark",
       variant: "card",
     });
 
-    expect(appearance.swipeContainerStyle).toMatchObject({
-      marginHorizontal: 16,
-      borderRadius: 18,
+    expect(appearance.swipeContainerStyle).toEqual({
+      borderRadius: 0,
+      overflow: "hidden",
+      marginHorizontal: 0,
+      marginVertical: 0,
     });
-    expect(appearance.cardStyle).toEqual(getGlimmerDepthCardStyle("dark", "group", 18));
-    expect(appearance.providerIconSurfaceColor).toBe("#181B2B");
+    expect(appearance.cardStyle).toEqual({
+      backgroundColor: "transparent",
+      borderWidth: 0,
+      borderRadius: 0,
+    });
+    expect(appearance.providerIconSurfaceColor).toBe(getGlimmerDepthTokens("dark").bg);
   });
 
-  it("elevates working cards with glimmer depth active surface instead of bright green borders", () => {
+  it("keeps working rows cardless in dark rainy-window without bright green borders", () => {
     const appearance = getThreadListV2RowAppearance(darkRainyTheme, false, false, {
       themeId: "rainy-window",
       themeAppearance: "dark",
@@ -31,23 +38,56 @@ describe("getThreadListV2RowAppearance", () => {
       variant: "card",
     });
 
-    expect(appearance.cardStyle).toEqual(getGlimmerDepthCardStyle("dark", "active", 18));
-    expect(String(appearance.cardStyle.borderColor)).not.toContain("52, 211, 153");
-    expect(appearance.providerIconSurfaceColor).toBe("#202334");
+    expect(appearance.cardStyle).toEqual({
+      backgroundColor: "transparent",
+      borderWidth: 0,
+      borderRadius: 0,
+    });
+    expect(String(appearance.cardStyle.borderColor ?? "")).not.toContain("52, 211, 153");
+    expect(appearance.providerIconSurfaceColor).toBe(getGlimmerDepthTokens("dark").bg);
   });
 
-  it("aligns slim rows to the 16px grid with glimmer depth group surface in light rainy-window", () => {
+  it("renders flat cardless transparent slim rows in light rainy-window", () => {
     const slimAppearance = getThreadListV2RowAppearance(lightRainyTheme, false, false, {
       themeId: "rainy-window",
       themeAppearance: "light",
       variant: "slim",
     });
 
-    expect(slimAppearance.swipeContainerStyle).toMatchObject({
-      marginHorizontal: 16,
-      borderRadius: 15,
+    expect(slimAppearance.swipeContainerStyle).toEqual({
+      borderRadius: 0,
+      overflow: "hidden",
+      marginHorizontal: 0,
+      marginVertical: 0,
     });
-    expect(slimAppearance.style).toEqual(getGlimmerDepthCardStyle("light", "group", 15));
-    expect(slimAppearance.providerIconSurfaceColor).toBe("#F9F7F2");
+    expect(slimAppearance.style).toEqual({
+      backgroundColor: "transparent",
+      borderWidth: 0,
+      borderRadius: 0,
+    });
+    expect(slimAppearance.providerIconSurfaceColor).toBe(getGlimmerDepthTokens("light").bg);
+  });
+
+  it("preserves rounded card rows for non-rainy-window themes and sidebar panes", () => {
+    const nonRainy = getThreadListV2RowAppearance(darkT3Theme, false, false, {
+      themeId: "t3-code",
+      themeAppearance: "dark",
+      variant: "card",
+    });
+    expect(nonRainy.swipeContainerStyle).toMatchObject({
+      marginHorizontal: 16,
+      borderRadius: 18,
+    });
+    expect(nonRainy.cardStyle.backgroundColor).toBe(darkT3Theme["--color-card"]);
+
+    const sidebar = getThreadListV2RowAppearance(darkRainyTheme, true, false, {
+      themeId: "rainy-window",
+      themeAppearance: "dark",
+      variant: "card",
+    });
+    expect(sidebar.swipeContainerStyle).toMatchObject({
+      borderRadius: 12,
+    });
+    expect(sidebar.style.backgroundColor).toBe(darkRainyTheme["--color-drawer"]);
   });
 });

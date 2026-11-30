@@ -23,19 +23,19 @@ const GLASS_SPRING_CONFIG = {
 } as const;
 
 const DARK_THUMB_SHADOW: ViewStyle = {
-  shadowColor: "#040610",
-  shadowOpacity: 0.3,
-  shadowRadius: 8,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
+  shadowColor: "#000000",
+  shadowOpacity: 0.18,
+  shadowRadius: 3,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
 };
 
 const LIGHT_THUMB_SHADOW: ViewStyle = {
-  shadowColor: "#1E293B",
-  shadowOpacity: 0.08,
-  shadowRadius: 7,
-  shadowOffset: { width: 0, height: 2 },
-  elevation: 2,
+  shadowColor: "#000000",
+  shadowOpacity: 0.12,
+  shadowRadius: 3,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
 };
 
 export function SegmentedControl<Value extends string | number>(
@@ -72,7 +72,10 @@ export function SegmentedControl<Value extends string | number>(
     width: segmentWidth,
     transform: [{ translateX: selectedPosition.value * segmentWidth * direction }],
   }));
-  const minHeight = props.size === "compact" ? 32 : Platform.OS === "android" ? 40 : 36;
+  const isCompact = props.size === "compact";
+  const minHeight = isCompact ? 32 : isRainyWindow ? 36 : Platform.OS === "android" ? 40 : 36;
+  const trackRadius = isRainyWindow ? (isCompact ? 16 : 18) : 999;
+  const thumbRadius = isRainyWindow ? (isCompact ? 13 : 15) : 999;
   const thumbShadow = isRainyWindow
     ? colorScheme === "dark"
       ? DARK_THUMB_SHADOW
@@ -89,9 +92,10 @@ export function SegmentedControl<Value extends string | number>(
     <View collapsable={false} className={props.className}>
       <View
         onLayout={(event) => setLayout(event.nativeEvent.layout)}
-        className="flex-row rounded-full p-[3px]"
+        className="flex-row p-[3px]"
         style={{
           minHeight,
+          borderRadius: trackRadius,
           backgroundColor: trackColor,
           ...(trackBorderColor ? { borderWidth: 1, borderColor: trackBorderColor } : {}),
         }}
@@ -99,9 +103,10 @@ export function SegmentedControl<Value extends string | number>(
         {selectedIndex >= 0 && width > 0 ? (
           <Animated.View
             pointerEvents="none"
-            className="absolute bottom-[3px] start-[3px] top-[3px] rounded-full"
+            className="absolute bottom-[3px] start-[3px] top-[3px]"
             style={[
               {
+                borderRadius: thumbRadius,
                 backgroundColor: selectedColor,
                 ...(selectedBorderColor || selectedTopHighlightColor
                   ? {
@@ -127,16 +132,30 @@ export function SegmentedControl<Value extends string | number>(
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}
               onPress={() => handleSelect(option.value)}
-              className="flex-1 items-center justify-center rounded-full px-2 py-1 active:opacity-70"
-              style={{ minHeight: minHeight - horizontalInset * 2 }}
+              className="flex-1 items-center justify-center px-2 py-1 active:opacity-70"
+              style={{ minHeight: minHeight - horizontalInset * 2, borderRadius: thumbRadius }}
             >
               <AppText
                 numberOfLines={1}
                 textRole="footnote"
-                className={selected ? "font-t3-bold" : "font-t3-medium"}
-                style={{
-                  color: selected ? selectedTextColor : mutedColor,
-                }}
+                className={
+                  isRainyWindow
+                    ? selected
+                      ? "font-t3-semibold"
+                      : "font-t3-medium"
+                    : selected
+                      ? "font-t3-bold"
+                      : "font-t3-medium"
+                }
+                style={[
+                  { color: selected ? selectedTextColor : mutedColor },
+                  isRainyWindow
+                    ? {
+                        fontSize: isCompact ? 13 : 14,
+                        lineHeight: isCompact ? 18 : 20,
+                      }
+                    : null,
+                ]}
               >
                 {option.label}
               </AppText>

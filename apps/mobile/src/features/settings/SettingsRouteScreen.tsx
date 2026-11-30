@@ -12,6 +12,7 @@ import { currentWorkspaceSelections } from "../layout/workspace/workspace-select
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import { AppText } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
@@ -22,10 +23,13 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { isChineseLocale } from "../../custom/codexQuotaPool";
+import { getGlimmerLargeTitleStyle } from "../../lib/glimmerDepthSurface";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -35,7 +39,7 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -119,12 +123,56 @@ interface SettingsListSection {
   readonly rows: readonly SettingsListRow[];
 }
 
+/* oxlint-disable t3code/no-untranslated-copy -- Fable 5.2 Teal Glimmer Chinese connection status label */
+function formatRainyOnlineStatus(
+  connectedCount: number,
+  totalCount: number,
+  zh: boolean,
+  offlineLabel: string,
+): string {
+  if (connectedCount > 0) {
+    if (totalCount <= 1) return zh ? "在线" : "Online";
+    return zh ? `在线 · ${connectedCount}/${totalCount}` : `${connectedCount}/${totalCount} online`;
+  }
+  if (totalCount > 0) return offlineLabel;
+  return "0";
+}
+/* oxlint-enable t3code/no-untranslated-copy */
+
+function useEnvironmentsRow(): SettingsListRow {
+  const gt = useGT();
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
+  const isSidebar = use(SettingsSidebarContext) !== null;
+  const { themeId } = useAppearancePreferences();
+  const isRainyWindow = !isSidebar && themeId === "rainy-window";
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const workspaceEnvironments = useWorkspaceEnvironments();
+  const savedCount = Object.keys(savedConnectionsById).length;
+  const connectedCount = workspaceEnvironments.filter(
+    (environment) => environment.isEnabled && environment.connectionState === "connected",
+  ).length;
+  const totalCount = Math.max(savedCount, workspaceEnvironments.length);
+
+  return {
+    id: "SettingsEnvironments",
+    icon: "desktopcomputer",
+    label: gt("Environments"),
+    value: isRainyWindow
+      ? formatRainyOnlineStatus(connectedCount, totalCount, zh, gt("Offline"))
+      : `${savedCount}`,
+    valuePosition: "trailing",
+    showOnlineDot: isRainyWindow && connectedCount > 0,
+    target: "SettingsEnvironments",
+  };
+}
+
 function ConfiguredSettingsRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const environments = useEnvironmentsRow();
   const accountLabel = !isLoaded
     ? gt("Checking")
     : !isSignedIn
@@ -142,7 +190,7 @@ function ConfiguredSettingsRouteScreen() {
           disabled: !isLoaded,
           onPress: () => navigation.navigate("SettingsAuth"),
         },
-        environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
+        environments,
         fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
         systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
         {
@@ -159,11 +207,11 @@ function ConfiguredSettingsRouteScreen() {
 function LocalSettingsRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
-  const { savedConnectionsById } = useSavedRemoteConnections();
+  const environments = useEnvironmentsRow();
   return (
     <SettingsList
       connections={[
-        environmentsRow(gt("Environments"), Object.keys(savedConnectionsById).length),
+        environments,
         fileTransferRow(gt("文件互传"), () => navigation.navigate("FileTransfer")),
         systemMetricsRow(gt("电脑性能"), () => navigation.navigate("SystemMetrics")),
         {
@@ -175,17 +223,6 @@ function LocalSettingsRouteScreen() {
       ]}
     />
   );
-}
-
-function environmentsRow(label: string, count: number): SettingsListRow {
-  return {
-    id: "SettingsEnvironments",
-    icon: "desktopcomputer",
-    label,
-    value: `${count}`,
-    valuePosition: "trailing",
-    target: "SettingsEnvironments",
-  };
 }
 
 function fileTransferRow(label: string, onPress: () => void): SettingsListRow {
@@ -210,7 +247,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const gt = useGT();
   const m = useMessages();
   const isSidebar = use(SettingsSidebarContext) !== null;
-  const { themeId } = useAppearancePreferences();
+  const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
@@ -240,8 +277,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName="gap-5 px-4 pt-4"
+        contentContainerClassName={isRainyWindow ? undefined : "gap-5 px-4 pt-4"}
         contentContainerStyle={{
+          ...(isRainyWindow ? { paddingTop: 2 } : null),
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom:
             Platform.OS === "ios"
@@ -252,13 +290,19 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 48, (workspace?.bottomClearance ?? 0) + 48),
         }}
       >
+        {isRainyWindow ? (
+          <View style={{ paddingHorizontal: 20 }}>
+            <AppText style={getGlimmerLargeTitleStyle(themeAppearance)}>{gt("Settings")}</AppText>
+          </View>
+        ) : null}
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection
               key={section.title ?? `untitled-${index}`}
               title={section.title}
+              edgeToEdge={isRainyWindow}
               showDividers
-              dividerInsetLeft={62}
+              dividerInsetLeft={isRainyWindow ? 53 : 62}
             >
               {section.rows.map(({ id, ...row }) => (
                 <SettingsRow key={id} {...row} />
@@ -266,11 +310,13 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             </SettingsSection>
           ))
         ) : (
-          <EmptyState
-            variant="plain"
-            title={gt("No results")}
-            detail={gt("No settings match “{query}”.", { query: query.trim() })}
-          />
+          <View style={isRainyWindow ? { paddingHorizontal: 20, paddingTop: 24 } : undefined}>
+            <EmptyState
+              variant="plain"
+              title={gt("No results")}
+              detail={gt("No settings match “{query}”.", { query: query.trim() })}
+            />
+          </View>
         )}
       </ScrollView>
     </View>
@@ -279,6 +325,16 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const isSidebar = use(SettingsSidebarContext) !== null;
+  const { themeId, themeMode } = useAppearancePreferences();
+  const isRainyWindow = !isSidebar && themeId === "rainy-window";
+  const appearanceValue = isRainyWindow
+    ? themeMode === "light"
+      ? gt("Light")
+      : themeMode === "dark"
+        ? gt("Dark")
+        : gt("System")
+    : undefined;
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -309,7 +365,12 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       rows: [
         page("SettingsOrganization", "gearshape", gt("General")),
-        page("SettingsAppearance", "paintbrush", gt("Appearance")),
+        page(
+          "SettingsAppearance",
+          "paintbrush",
+          gt("Appearance"),
+          appearanceValue ? { value: appearanceValue } : undefined,
+        ),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
         ...(navigationCustomizationAvailable()
           ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]

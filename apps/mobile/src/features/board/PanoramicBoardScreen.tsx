@@ -1,21 +1,25 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile panoramic board screen intentionally renders concise Chinese UI copy */
 import { LegendList } from "@legendapp/list/react-native";
 import { useIsFocused } from "@react-navigation/native";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  resolveThreadWorkingStartedAt,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Animated as NativeAnimated,
-  Easing as NativeEasing,
   Keyboard,
   Modal,
   Platform,
   Pressable,
   ScrollView,
-  useAnimatedValue,
+  Text as RNText,
   View,
+  type TextStyle,
   type ViewStyle,
 } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -23,11 +27,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
@@ -45,24 +48,25 @@ import {
   type BoardBucket,
   type BoardChildItem,
   type BoardCounts,
-  type BoardDelegationTree,
   type BoardItem,
   type BoardProjectOption,
   type BoardRange,
   type BoardRelationKind,
-  type BoardStatus,
   type BoardSwarmMember,
   type BoardSwarmSummary,
 } from "../../custom/panoramicBoard";
-import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import {
-  getGlimmerDepthCardStyle,
+  formatGlimmerClockDuration,
   getGlimmerDepthTokens,
+  getGlimmerLargeTitleStyle,
+  GLIMMER_TABULAR_NUM_STYLE,
   type GlimmerDepthTokens,
 } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -74,6 +78,7 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
+import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 
 type BoardSegment = "tasks" | "collaboration";
 
@@ -97,16 +102,14 @@ const RELATION_LABELS: Readonly<Record<BoardRelationKind, string>> = {
 };
 
 const SWARM_POLL_INTERVAL_MS = 4_000;
+const DEFAULT_VISIBLE_TREE_CHILDREN = 4;
 export const TASK_REFRESH_TIMEOUT_MS = 6_000;
 
-export function shouldRunPulseAnimation(input: {
-  readonly isFocused: boolean;
-  readonly appActive: boolean;
-  readonly reduceMotion: boolean;
-  readonly tabActive?: boolean | undefined;
-}): boolean {
-  return input.isFocused && input.appActive && !input.reduceMotion && input.tabActive !== false;
-}
+// System font avoids DM Sans non-tabular glyph jitter when live timers tick every second.
+const TABULAR_NUM_TEXT_STYLE: TextStyle = {
+  ...GLIMMER_TABULAR_NUM_STYLE,
+  fontFamily: Platform.OS === "ios" ? "System" : "sans-serif",
+};
 
 export interface VisibleStatusBucketItem {
   readonly bucket: BoardBucket;
@@ -134,20 +137,20 @@ export function selectVisibleStatusBuckets(
   return items;
 }
 
-export type BoardKpiTone = "live" | "warn" | "error" | "done";
+export type BoardTallyTone = "live" | "warn" | "error" | "done";
 
-export interface BoardKpiCardItem {
+export interface BoardTallyItem {
   readonly bucket: Exclude<BoardBucket, "all">;
   readonly label: string;
   readonly count: number;
-  readonly tone: BoardKpiTone;
+  readonly tone: BoardTallyTone;
 }
 
-export function selectBoardKpiCards(
+export function selectBoardTallyItems(
   counts: BoardCounts,
   activeBucket: BoardBucket,
-): readonly BoardKpiCardItem[] {
-  const items: BoardKpiCardItem[] = [
+): readonly BoardTallyItem[] {
+  const items: BoardTallyItem[] = [
     { bucket: "running", label: "运行中", count: counts.running, tone: "live" },
     { bucket: "needs_you", label: "待确认", count: counts.needsYou, tone: "warn" },
   ];
@@ -158,17 +161,89 @@ export function selectBoardKpiCards(
   return items;
 }
 
-export interface BoardTaskCardVariant {
-  readonly variant: "active" | "group";
-  readonly borderRadius: number;
-  readonly showAccentBar: boolean;
+export function formatBoardTreeSummary(item: BoardItem): string {
+  const totalChildren = item.childItems.length;
+  if (totalChildren === 0) {
+    return `${item.projectName}，没有子任务`;
+  }
+  const childStatusParts: string[] = [];
+  if (item.activeChildren > 0) {
+    childStatusParts.push(`${item.activeChildren} 个在跑`);
+  }
+  if (item.needsYouChildren > 0) {
+    childStatusParts.push(`${item.needsYouChildren} 个待确认`);
+  }
+  if (item.errorChildren > 0) {
+    childStatusParts.push(`${item.errorChildren} 个出错`);
+  }
+  if (childStatusParts.length === 0) {
+    childStatusParts.push("都完成了");
+  }
+  return `${item.projectName}，${totalChildren} 个子任务，${childStatusParts.join("，")}`;
 }
 
-export function resolveBoardTaskCardVariant(status: BoardStatus): BoardTaskCardVariant {
-  if (status === "done") {
-    return { variant: "group", borderRadius: 16, showAccentBar: false };
+export function formatBoardChildSourceLabel(child: BoardChildItem): string {
+  const candidates = [
+    child.modelLabel,
+    child.thread.runtime?.providerName,
+    String(child.thread.providerInstanceId ?? ""),
+  ]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map((value) => value.trim());
+
+  for (const candidate of candidates) {
+    const lower = candidate.toLowerCase();
+    if (lower.includes("claude")) return "Claude";
+    if (lower.includes("gemini") || lower.includes("antigravity")) return "Gemini";
+    if (lower.includes("codex") || lower.includes("gpt") || lower.includes("openai")) {
+      return "Codex";
+    }
+    if (lower.includes("devin")) return "Devin";
+    if (lower.includes("cursor")) return "Cursor";
+    if (lower.includes("grok")) return "Grok";
+    if (lower.includes("opencode")) return "OpenCode";
+    if (lower.includes("kiro")) return "Kiro";
   }
-  return { variant: "active", borderRadius: 18, showAccentBar: true };
+
+  const providerName = child.thread.runtime?.providerName?.trim();
+  if (providerName) return providerName;
+  if (child.modelLabel) return child.modelLabel;
+  return RELATION_LABELS[child.relation];
+}
+
+function validTimestampIso(value: string | null | undefined): string | null {
+  if (!value) return null;
+  return Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+export function resolveThreadRunningStartedAt(thread: EnvironmentThreadShell): string | null {
+  return (
+    resolveThreadWorkingStartedAt(thread) ??
+    validTimestampIso(thread.latestRun?.startedAt) ??
+    validTimestampIso(thread.latestRun?.requestedAt) ??
+    validTimestampIso(thread.runtime?.updatedAt) ??
+    validTimestampIso(thread.updatedAt)
+  );
+}
+
+export function resolveBoardItemRunningStartedAt(item: BoardItem): string | null {
+  if (item.status !== "running") return null;
+  if (item.ownStatus === "running") {
+    return resolveThreadRunningStartedAt(item.thread);
+  }
+  let earliestIso: string | null = null;
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const child of item.childItems) {
+    if (child.status !== "running") continue;
+    const candidate = resolveThreadRunningStartedAt(child.thread);
+    if (!candidate) continue;
+    const ms = Date.parse(candidate);
+    if (Number.isFinite(ms) && ms < earliestMs) {
+      earliestMs = ms;
+      earliestIso = candidate;
+    }
+  }
+  return earliestIso ?? resolveThreadRunningStartedAt(item.thread);
 }
 
 export function shouldShowProjectFilterRow(
@@ -463,12 +538,8 @@ export function createSwarmSnapshotController(
   };
 }
 
-function taskCardKeyExtractor(item: BoardItem): string {
+function taskTreeKeyExtractor(item: BoardItem): string {
   return item.threadKey;
-}
-
-function TaskCardSeparator() {
-  return <View className="h-2.5" />;
 }
 
 export interface BoardSurface {
@@ -476,14 +547,14 @@ export interface BoardSurface {
   readonly isRainyWindow: boolean;
   readonly isDark: boolean;
   readonly tokens: GlimmerDepthTokens;
-  readonly activeCardStyle: ViewStyle;
-  readonly doneCardStyle: ViewStyle;
-  readonly groupCardStyle: ViewStyle;
-  readonly subtleNestedStyle: ViewStyle;
-  readonly inputStyle: ViewStyle;
+  readonly largeTitleStyle: TextStyle;
+  readonly segmentedTrackStyle: ViewStyle;
+  readonly segmentedSelectedStyle: ViewStyle;
+  readonly searchInputStyle: ViewStyle;
   readonly chipStyle: ViewStyle;
   readonly selectedChipStyle: ViewStyle;
-  readonly modalCardStyle: ViewStyle;
+  readonly sheetScrimColor: string;
+  readonly sheetStyle: ViewStyle;
 }
 
 export function resolveBoardSurface(
@@ -497,294 +568,356 @@ export function resolveBoardSurface(
     isRainyWindow,
     isDark,
     tokens,
-    activeCardStyle: getGlimmerDepthCardStyle(appearance, "active", 18),
-    doneCardStyle: getGlimmerDepthCardStyle(appearance, "group", 16),
-    groupCardStyle: getGlimmerDepthCardStyle(appearance, "group", 18),
-    subtleNestedStyle: {
-      borderRadius: 12,
-      backgroundColor: tokens.subtleChipBg,
+    largeTitleStyle: getGlimmerLargeTitleStyle(appearance),
+    segmentedTrackStyle: {
+      marginHorizontal: 16,
+      marginTop: 14,
+      height: 36,
+      padding: 3,
+      borderRadius: 18,
+      backgroundColor: tokens.seg,
+      flexDirection: "row",
     },
-    inputStyle: getGlimmerDepthCardStyle(appearance, "group", 16),
+    segmentedSelectedStyle: {
+      backgroundColor: tokens.segOn,
+      borderRadius: 15,
+      ...(Platform.OS === "ios"
+        ? {
+            shadowColor: "#000000",
+            shadowOffset: { width: 0, height: 1 },
+            shadowOpacity: isDark ? 0.24 : 0.14,
+            shadowRadius: 3,
+          }
+        : { elevation: 1 }),
+    },
+    searchInputStyle: {
+      marginHorizontal: 16,
+      marginTop: 14,
+      minHeight: 40,
+      borderRadius: 14,
+      backgroundColor: tokens.seg,
+      paddingHorizontal: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+    },
     chipStyle: {
-      backgroundColor: tokens.subtleChipBg,
+      backgroundColor: tokens.seg,
     },
     selectedChipStyle: {
-      backgroundColor: tokens.statusAccentBg,
+      backgroundColor: tokens.segOn,
     },
-    modalCardStyle: {
-      borderRadius: 20,
-      backgroundColor: isDark ? "#171C36F5" : "#FAF8F4FA",
-      borderWidth: 1,
-      borderColor: tokens.activeCardSubtleBorder,
-      borderTopColor: tokens.activeCardTopHighlight,
-      ...tokens.cardShadow,
+    sheetScrimColor: isDark ? "rgba(0, 0, 0, 0.5)" : "rgba(14, 26, 32, 0.28)",
+    sheetStyle: {
+      backgroundColor: tokens.sheet,
+      borderRadius: 32,
+      ...(Platform.OS === "ios"
+        ? {
+            shadowColor: "#000000",
+            shadowOffset: { width: 0, height: -8 },
+            shadowOpacity: isDark ? 0.36 : 0.18,
+            shadowRadius: 28,
+          }
+        : { elevation: 12 }),
     },
   };
 }
 
-function statusColors(status: BoardStatus, tokens: GlimmerDepthTokens) {
-  switch (status) {
-    case "running":
-      return {
-        dot: tokens.statusLiveColor,
-        accentBar: tokens.isDark ? "rgba(110, 231, 183, 0.72)" : "rgba(5, 150, 105, 0.78)",
-        badgeBg: tokens.statusLiveBg,
-        badgeText: tokens.statusLiveColor,
-      };
-    case "needs_you":
-      return {
-        dot: tokens.isDark ? "#FBBF24" : "#D97706",
-        accentBar: tokens.isDark ? "rgba(253, 230, 138, 0.74)" : "rgba(217, 119, 6, 0.78)",
-        badgeBg: tokens.statusWarnBg,
-        badgeText: tokens.statusWarnColor,
-      };
-    case "error":
-      return {
-        dot: tokens.statusErrorColor,
-        accentBar: tokens.isDark ? "rgba(252, 165, 165, 0.76)" : "rgba(220, 38, 38, 0.78)",
-        badgeBg: tokens.statusErrorBg,
-        badgeText: tokens.statusErrorColor,
-      };
-    case "done":
-      return {
-        dot: tokens.isDark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.55)",
-        accentBar: undefined,
-        badgeBg: tokens.subtleChipBg,
-        badgeText: tokens.sectionTitleColor,
-      };
-  }
-}
-
-function resolveKpiToneStyle(tone: BoardKpiTone, tokens: GlimmerDepthTokens) {
-  switch (tone) {
-    case "live":
-      return {
-        bg: tokens.statusLiveBg,
-        selectedBg: tokens.isDark ? "rgba(52, 211, 153, 0.21)" : "rgba(16, 185, 129, 0.19)",
-        numberColor: tokens.statusLiveColor,
-        dotColor: tokens.statusLiveColor,
-        topHighlight: tokens.isDark ? "rgba(110, 231, 183, 0.24)" : "rgba(5, 150, 105, 0.18)",
-        selectedTopHighlight: tokens.isDark
-          ? "rgba(110, 231, 183, 0.78)"
-          : "rgba(5, 150, 105, 0.58)",
-        selectedLabelColor: tokens.statusLiveColor,
-        useSubtleBorder: false,
-      };
-    case "warn":
-      return {
-        bg: tokens.statusWarnBg,
-        selectedBg: tokens.isDark ? "rgba(251, 191, 36, 0.21)" : "rgba(245, 158, 11, 0.22)",
-        numberColor: tokens.statusWarnColor,
-        dotColor: tokens.isDark ? "#FBBF24" : "#D97706",
-        topHighlight: tokens.isDark ? "rgba(253, 230, 138, 0.22)" : "rgba(180, 83, 9, 0.16)",
-        selectedTopHighlight: tokens.isDark
-          ? "rgba(253, 230, 138, 0.78)"
-          : "rgba(180, 83, 9, 0.56)",
-        selectedLabelColor: tokens.statusWarnColor,
-        useSubtleBorder: false,
-      };
-    case "error":
-      return {
-        bg: tokens.statusErrorBg,
-        selectedBg: tokens.isDark ? "rgba(248, 113, 113, 0.22)" : "rgba(239, 68, 68, 0.19)",
-        numberColor: tokens.statusErrorColor,
-        dotColor: tokens.statusErrorColor,
-        topHighlight: tokens.isDark ? "rgba(252, 165, 165, 0.24)" : "rgba(220, 38, 38, 0.18)",
-        selectedTopHighlight: tokens.isDark
-          ? "rgba(252, 165, 165, 0.78)"
-          : "rgba(220, 38, 38, 0.58)",
-        selectedLabelColor: tokens.statusErrorColor,
-        useSubtleBorder: false,
-      };
-    case "done":
-      return {
-        bg: tokens.groupCardBg,
-        selectedBg: tokens.activeCardBg,
-        numberColor: undefined,
-        dotColor: tokens.isDark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.55)",
-        topHighlight: tokens.groupCardTopHighlight,
-        selectedTopHighlight: tokens.isDark
-          ? "rgba(165, 180, 252, 0.72)"
-          : "rgba(79, 70, 229, 0.48)",
-        selectedLabelColor: undefined,
-        useSubtleBorder: true,
-      };
-  }
-}
-
-function PulseStatusDot(props: {
-  readonly color: string;
-  readonly pulsing: boolean;
-  readonly active: boolean;
-  readonly size?: number | undefined;
+function BoardLiveTimer(props: {
+  readonly environmentId: EnvironmentId;
+  readonly startedAt: string | null;
+  readonly enabled: boolean;
+  readonly fallback: string;
+  readonly style: TextStyle;
 }) {
-  const size = props.size ?? 7;
-  const shouldPulse = props.pulsing && props.active;
-  // Native-driver Animated.loop avoids Reanimated per-frame shadow-tree commits while commit pausing is disabled.
-  const progress = useAnimatedValue(0, { useNativeDriver: true });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a native-driver Animated.loop pulse for active running indicators and stops immediately when inactive
-  useEffect(() => {
-    progress.setValue(0);
-    if (!shouldPulse) return;
-    const loop = NativeAnimated.loop(
-      NativeAnimated.timing(progress, {
-        toValue: 1,
-        duration: 1500,
-        easing: NativeEasing.out(NativeEasing.ease),
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => {
-      loop.stop();
-      progress.setValue(0);
-    };
-  }, [progress, shouldPulse]);
-
-  const haloOpacity = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.5, 0],
-  });
-  const haloScale = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 2.45],
-  });
+  const startedAtMs = Date.parse(props.startedAt ?? "");
+  const hasStart = Number.isFinite(startedAtMs);
+  const nowMs = useVisibleSecondClock(props.enabled && hasStart);
+  const text = hasStart
+    ? formatGlimmerClockDuration(toServerClock(props.environmentId, nowMs) - startedAtMs)
+    : props.fallback;
 
   return (
-    <View style={{ width: size + 5, height: size + 5 }} className="items-center justify-center">
-      {shouldPulse ? (
-        <NativeAnimated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            backgroundColor: props.color,
-            opacity: haloOpacity,
-            transform: [{ scale: haloScale }],
-          }}
-        />
-      ) : null}
+    <RNText numberOfLines={1} style={[TABULAR_NUM_TEXT_STYLE, props.style]}>
+      {text}
+    </RNText>
+  );
+}
+
+function BoardSegmentedControl(props: {
+  readonly options: readonly { readonly value: BoardSegment; readonly label: string }[];
+  readonly selected: BoardSegment;
+  readonly surface: BoardSurface;
+  readonly onSelect: (next: BoardSegment) => void;
+}) {
+  const { surface } = props;
+  const { tokens } = surface;
+  return (
+    <View
+      accessibilityRole="tablist"
+      accessibilityLabel="看板内容"
+      style={surface.segmentedTrackStyle}
+    >
+      {props.options.map((option) => {
+        const selected = option.value === props.selected;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="tab"
+            accessibilityLabel={option.label}
+            accessibilityState={{ selected }}
+            onPress={() => props.onSelect(option.value)}
+            style={[
+              {
+                flex: 1,
+                borderRadius: 15,
+                alignItems: "center",
+                justifyContent: "center",
+                paddingHorizontal: 8,
+              },
+              selected ? surface.segmentedSelectedStyle : undefined,
+            ]}
+            className="active:opacity-75"
+          >
+            <AppText
+              numberOfLines={1}
+              style={{
+                fontSize: 14,
+                lineHeight: 18,
+                fontWeight: selected ? "600" : "500",
+                color: selected ? tokens.t1 : tokens.t2,
+                includeFontPadding: false,
+              }}
+            >
+              {option.label}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function BoardPageHeader(props: {
+  readonly segment: BoardSegment;
+  readonly segmentOptions: readonly { readonly value: BoardSegment; readonly label: string }[];
+  readonly searchExpanded: boolean;
+  readonly hasSearchQuery: boolean;
+  readonly isCustomRange: boolean;
+  readonly currentRangeLabel: string;
+  readonly surface: BoardSurface;
+  readonly onSelectSegment: (next: BoardSegment) => void;
+  readonly onToggleSearch: () => void;
+  readonly onOpenRangeMenu: () => void;
+}) {
+  const { surface } = props;
+  const { tokens } = surface;
+  const showAndroidInlineActions = Platform.OS !== "ios" && props.segment === "tasks";
+  const searchHighlighted = props.searchExpanded || props.hasSearchQuery;
+
+  return (
+    <View>
       <View
         style={{
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor: props.color,
+          paddingHorizontal: 20,
+          paddingTop: 2,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
         }}
+      >
+        <AppText accessibilityRole="header" style={surface.largeTitleStyle}>
+          看板
+        </AppText>
+        {showAndroidInlineActions ? (
+          <View
+            style={{
+              height: 36,
+              borderRadius: 18,
+              paddingHorizontal: 3,
+              backgroundColor: tokens.seg,
+              flexDirection: "row",
+              alignItems: "center",
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={props.searchExpanded ? "收起搜索" : "搜索任务"}
+              accessibilityState={{ selected: searchHighlighted }}
+              onPress={props.onToggleSearch}
+              style={{
+                width: 34,
+                height: 30,
+                borderRadius: 15,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              className="active:opacity-60"
+            >
+              <SymbolView
+                name={props.searchExpanded ? "xmark" : "magnifyingglass"}
+                size={17}
+                tintColor={searchHighlighted ? tokens.lampText : tokens.t2}
+              />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`筛选时间范围，当前${props.currentRangeLabel}`}
+              accessibilityState={{ selected: props.isCustomRange }}
+              onPress={props.onOpenRangeMenu}
+              style={{
+                width: 34,
+                height: 30,
+                borderRadius: 15,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              className="active:opacity-60"
+            >
+              <SymbolView
+                name="clock"
+                size={17}
+                tintColor={props.isCustomRange ? tokens.lampText : tokens.t2}
+              />
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+
+      <BoardSegmentedControl
+        options={props.segmentOptions}
+        selected={props.segment}
+        surface={surface}
+        onSelect={props.onSelectSegment}
       />
     </View>
   );
 }
 
-function BoardKpiCard(props: {
-  readonly item: BoardKpiCardItem;
-  readonly selected: boolean;
-  readonly dimmed: boolean;
-  readonly compact: boolean;
-  readonly pulseActive: boolean;
+function BoardTallyBar(props: {
+  readonly items: readonly BoardTallyItem[];
+  readonly activeBucket: BoardBucket;
   readonly surface: BoardSurface;
-  readonly onPress: () => void;
+  readonly onSelectBucket: (bucket: BoardBucket) => void;
 }) {
-  const { item, selected, dimmed, compact, surface } = props;
+  const { items, activeBucket, surface } = props;
   const { tokens } = surface;
-  const toneStyle = resolveKpiToneStyle(item.tone, tokens);
-  const showPulseDot = item.bucket === "running" && item.count > 0;
+  const hasBucketFilter = activeBucket !== "all";
+  const isFourCols = items.length > 3;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${item.label} ${item.count} 项${selected ? "，已筛选，再次点击查看全部" : ""}`}
-      accessibilityState={{ selected }}
-      onPress={() => {
-        triggerLightSelectionHaptic();
-        props.onPress();
+    <View
+      style={{
+        marginHorizontal: 20,
+        marginTop: 18,
+        flexDirection: "row",
+        alignItems: "stretch",
       }}
-      className={cn(
-        "min-w-0 flex-1 overflow-hidden rounded-[16px] py-2.5 active:opacity-80",
-        compact ? "px-2.5" : "px-3",
-      )}
-      style={[
-        {
-          backgroundColor: selected ? toneStyle.selectedBg : toneStyle.bg,
-          borderWidth: toneStyle.useSubtleBorder ? 1 : 0,
-          borderColor: toneStyle.useSubtleBorder
-            ? selected
-              ? tokens.activeCardSubtleBorder
-              : tokens.groupCardSubtleBorder
-            : undefined,
-        },
-        selected ? tokens.cardShadow : undefined,
-        dimmed ? { opacity: 0.58 } : undefined,
-      ]}
     >
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          top: 0,
-          left: selected ? 10 : 14,
-          right: selected ? 10 : 14,
-          height: selected ? 2 : 1,
-          borderBottomLeftRadius: 2,
-          borderBottomRightRadius: 2,
-          backgroundColor: selected ? toneStyle.selectedTopHighlight : toneStyle.topHighlight,
-        }}
-      />
+      {items.map((item, index) => {
+        const selected = activeBucket === item.bucket;
+        const dimmed = hasBucketFilter && !selected;
+        const showLiveLamp = item.bucket === "running" && item.count > 0;
+        const numberColor =
+          item.tone === "error" && (item.count > 0 || selected)
+            ? tokens.bad
+            : selected
+              ? item.tone === "live"
+                ? tokens.lampText
+                : tokens.t1
+              : item.count === 0
+                ? tokens.t3
+                : tokens.t1;
+        const labelColor = selected
+          ? item.tone === "error"
+            ? tokens.bad
+            : item.tone === "live"
+              ? tokens.lampText
+              : tokens.t1
+          : item.tone === "error" && item.count > 0
+            ? tokens.bad
+            : tokens.t2;
+        const indicatorColor =
+          item.tone === "error" ? tokens.bad : item.tone === "live" ? tokens.lamp : tokens.t1;
 
-      <View className="gap-0.5">
-        <View className="flex-row items-center justify-between gap-1">
-          <AppText
-            textRole="title"
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            className="font-t3-bold tabular-nums text-foreground"
+        return (
+          <Pressable
+            key={item.bucket}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.label} ${item.count} 项${selected ? "，已筛选，再次点击查看全部" : ""}`}
+            accessibilityState={{ selected }}
+            onPress={() => {
+              triggerLightSelectionHaptic();
+              props.onSelectBucket(item.bucket);
+            }}
             style={[
-              toneStyle.numberColor ? { color: toneStyle.numberColor } : undefined,
-              item.count === 0 && !selected ? { opacity: 0.55 } : undefined,
+              {
+                flex: 1,
+                minWidth: 0,
+                paddingLeft: index === 0 ? 0 : isFourCols ? 10 : 14,
+                paddingRight: index < items.length - 1 ? 6 : 0,
+                paddingVertical: 2,
+                borderLeftWidth: index === 0 ? 0 : 1,
+                borderLeftColor: tokens.line,
+              },
+              dimmed ? { opacity: 0.45 } : undefined,
             ]}
+            className="active:opacity-60"
           >
-            {item.count}
-          </AppText>
-          {showPulseDot ? (
-            <PulseStatusDot
-              color={toneStyle.dotColor}
-              pulsing
-              active={props.pulseActive}
-              size={6}
-            />
-          ) : (
             <View
               style={{
-                width: 6,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: toneStyle.dotColor,
-                opacity: item.count > 0 || selected ? 0.85 : 0.35,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: isFourCols ? 6 : 9,
               }}
-            />
-          )}
-        </View>
-        <AppText
-          textRole="micro"
-          numberOfLines={1}
-          className={cn(
-            selected
-              ? "font-t3-semibold text-foreground"
-              : "font-t3-medium text-foreground-secondary",
-          )}
-          style={
-            selected && toneStyle.selectedLabelColor
-              ? { color: toneStyle.selectedLabelColor }
-              : undefined
-          }
-        >
-          {item.label}
-        </AppText>
-      </View>
-    </Pressable>
+            >
+              {showLiveLamp ? <GlimmerLampDot appearance={surface.appearance} size="md" /> : null}
+              <RNText
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  TABULAR_NUM_TEXT_STYLE,
+                  {
+                    fontSize: 26,
+                    lineHeight: 30,
+                    fontWeight: "600",
+                    color: numberColor,
+                  },
+                ]}
+              >
+                {item.count}
+              </RNText>
+            </View>
+            <AppText
+              numberOfLines={1}
+              style={{
+                marginTop: 2,
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: selected ? "600" : "400",
+                color: labelColor,
+                includeFontPadding: false,
+              }}
+            >
+              {item.label}
+            </AppText>
+            {selected ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  marginTop: 5,
+                  width: 18,
+                  height: 2,
+                  borderRadius: 1,
+                  backgroundColor: indicatorColor,
+                }}
+              />
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -805,405 +938,577 @@ function CompactFilterPill(props: {
         triggerLightSelectionHaptic();
         props.onPress();
       }}
-      className="h-[30px] flex-row items-center gap-1 rounded-full px-3 active:opacity-75"
-      style={props.selected ? props.surface.selectedChipStyle : props.surface.chipStyle}
+      style={[
+        {
+          height: 30,
+          borderRadius: 15,
+          paddingHorizontal: 12,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+        },
+        props.selected ? props.surface.selectedChipStyle : props.surface.chipStyle,
+      ]}
+      className="active:opacity-70"
     >
       <AppText
-        textRole="micro"
         numberOfLines={1}
-        className={cn(
-          "max-w-[130px]",
-          props.selected ? "font-t3-semibold" : "font-t3-medium text-foreground-muted",
-        )}
-        style={props.selected ? { color: tokens.statusAccentColor } : undefined}
+        style={{
+          maxWidth: 132,
+          fontSize: 12,
+          lineHeight: 16,
+          fontWeight: props.selected ? "600" : "500",
+          color: props.selected ? tokens.t1 : tokens.t2,
+          includeFontPadding: false,
+        }}
       >
         {props.label}
       </AppText>
       {props.count !== undefined ? (
-        <AppText
-          textRole="micro"
-          className={cn(
-            "tabular-nums",
-            props.selected ? "font-t3-medium" : "text-foreground-tertiary",
-          )}
-          style={props.selected ? { color: tokens.statusAccentColor } : undefined}
+        <RNText
+          style={[
+            TABULAR_NUM_TEXT_STYLE,
+            {
+              fontSize: 12,
+              lineHeight: 16,
+              fontWeight: props.selected ? "600" : "400",
+              color: props.selected ? tokens.lampText : tokens.t3,
+            },
+          ]}
         >
           {props.count}
-        </AppText>
+        </RNText>
       ) : null}
     </Pressable>
   );
 }
 
-function BoardTaskCard(props: {
-  readonly item: BoardItem;
-  readonly nowMs: number;
-  readonly surface: BoardSurface;
-  readonly pulseActive: boolean;
-  readonly errorExpanded: boolean;
-  readonly onToggleErrorDetail: (threadKey: string) => void;
-  readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
-}) {
-  const { item, surface } = props;
-  const { tokens } = surface;
-  const cardVariant = resolveBoardTaskCardVariant(item.status);
-  const isActiveCard = cardVariant.variant === "active";
-  const palette = statusColors(item.status, tokens);
-  const relativeTime = formatBoardRelativeTime(
-    new Date(item.effectiveUpdatedAtMs).toISOString(),
-    props.nowMs,
-  );
-  const childCount = item.childItems.length;
-  const errorSummary =
-    item.status === "error" ? summarizeBoardError(item.thread.runtime?.lastError) : null;
-  const canExpandErrorDetail =
-    errorSummary !== null &&
-    (errorSummary.matched || errorSummary.detail.length > 26 || errorSummary.detail.includes("\n"));
-
-  const metaParts: string[] = [item.projectName];
-  if (item.modelLabel) {
-    metaParts.push(item.modelLabel);
-  }
-  if (childCount > 0) {
-    metaParts.push(
-      item.activeChildren > 0
-        ? `${childCount} 子任务 (${item.activeChildren} 运行中)`
-        : `${childCount} 子任务`,
-    );
-  }
-  const metaLine = metaParts.join(" · ");
-
-  const errorBannerStyle: ViewStyle = {
-    backgroundColor: tokens.statusErrorBg,
-  };
-  const errorIconColor = tokens.statusErrorColor;
-  const errorSummaryColor = surface.isDark ? "#FECACA" : "#B91C1C";
-  const errorActionColor = surface.isDark ? "rgba(252, 165, 165, 0.88)" : "rgba(185, 28, 28, 0.78)";
-  const errorDetailBg = surface.isDark ? "rgba(15, 18, 36, 0.48)" : "rgba(127, 29, 29, 0.06)";
-  const errorDetailColor = surface.isDark ? "rgba(254, 202, 202, 0.84)" : "rgba(153, 27, 27, 0.88)";
-
+function BoardChildConnector(props: { readonly isLast: boolean; readonly lineColor: string }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`打开任务 ${item.thread.title}，状态${item.statusLabel}`}
-      onPress={() => {
-        triggerLightSelectionHaptic();
-        props.onOpenThread(item.thread.environmentId, item.thread.id);
+    <View
+      pointerEvents="none"
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        bottom: 0,
+        width: 13,
       }}
-      className={cn(
-        "relative overflow-hidden active:opacity-80",
-        isActiveCard ? "py-3 pl-[18px] pr-3.5" : "px-3.5 py-2.5",
-      )}
-      style={isActiveCard ? surface.activeCardStyle : surface.doneCardStyle}
     >
-      {cardVariant.showAccentBar && palette.accentBar ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 6,
-            top: 11,
-            bottom: 11,
-            width: 3,
-            borderRadius: 999,
-            backgroundColor: palette.accentBar,
-          }}
-        />
-      ) : null}
-
-      <View className="flex-row items-center gap-2.5">
-        <View className="min-w-0 flex-1 gap-1.5">
-          <View className="flex-row items-center gap-2">
-            <PulseStatusDot
-              color={palette.dot}
-              pulsing={item.status === "running"}
-              active={props.pulseActive}
-              size={isActiveCard ? 7 : 6}
-            />
-            <AppText
-              textRole={isActiveCard ? "body" : "footnote"}
-              numberOfLines={1}
-              className={cn(
-                "min-w-0 flex-1",
-                isActiveCard
-                  ? "font-t3-semibold text-foreground"
-                  : "font-t3-medium text-foreground-secondary",
-              )}
-            >
-              {item.thread.title}
-            </AppText>
-            {isActiveCard ? (
-              <View
-                className="shrink-0 rounded-full px-2 py-0.5"
-                style={{ backgroundColor: palette.badgeBg }}
-              >
-                <AppText
-                  textRole="micro"
-                  className="font-t3-medium"
-                  style={{ color: palette.badgeText }}
-                >
-                  {item.statusLabel}
-                </AppText>
-              </View>
-            ) : (
-              <AppText textRole="micro" className="shrink-0 text-foreground-tertiary">
-                {item.statusLabel}
-              </AppText>
-            )}
-          </View>
-
-          <View
-            className={cn(
-              "flex-row items-center justify-between gap-2",
-              isActiveCard ? "pl-[19px]" : "pl-[18px]",
-            )}
-          >
-            <AppText
-              textRole="micro"
-              numberOfLines={1}
-              className="min-w-0 flex-1 text-foreground-muted"
-            >
-              {metaLine}
-            </AppText>
-            {relativeTime.length > 0 ? (
-              <AppText textRole="micro" className="shrink-0 tabular-nums text-foreground-tertiary">
-                {relativeTime}
-              </AppText>
-            ) : null}
-          </View>
-        </View>
-
-        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
-      </View>
-
-      {errorSummary !== null ? (
-        canExpandErrorDetail ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: props.errorExpanded }}
-            accessibilityLabel={props.errorExpanded ? "收起错误详情" : "查看错误详情"}
-            onPress={(event) => {
-              event.stopPropagation();
-              triggerLightSelectionHaptic();
-              props.onToggleErrorDetail(item.threadKey);
-            }}
-            className="mt-2.5 rounded-xl px-2.5 py-2 active:opacity-80"
-            style={errorBannerStyle}
-          >
-            <View className="flex-row items-center gap-2">
-              <SymbolView name="exclamationmark.triangle" size={13} tintColor={errorIconColor} />
-              <AppText
-                textRole="micro"
-                numberOfLines={props.errorExpanded ? undefined : 1}
-                className="min-w-0 flex-1 font-t3-medium"
-                style={{ color: errorSummaryColor }}
-              >
-                {errorSummary.summary}
-              </AppText>
-              <View className="shrink-0 flex-row items-center gap-0.5">
-                <AppText textRole="micro" style={{ color: errorActionColor }}>
-                  {props.errorExpanded ? "收起" : errorSummary.matched ? "查看详情" : "展开"}
-                </AppText>
-                <SymbolView
-                  name={props.errorExpanded ? "chevron.up" : "chevron.down"}
-                  size={10}
-                  tintColor={errorIconColor}
-                />
-              </View>
-            </View>
-            {props.errorExpanded ? (
-              <View
-                className="mt-1.5 rounded-lg px-2 py-1.5"
-                style={{ backgroundColor: errorDetailBg }}
-              >
-                <AppText
-                  textRole="micro"
-                  numberOfLines={6}
-                  selectable
-                  style={{ color: errorDetailColor }}
-                >
-                  {errorSummary.detail}
-                </AppText>
-              </View>
-            ) : null}
-          </Pressable>
-        ) : (
-          <View
-            className="mt-2.5 flex-row items-center gap-2 rounded-xl px-2.5 py-2"
-            style={errorBannerStyle}
-          >
-            <SymbolView name="exclamationmark.triangle" size={13} tintColor={errorIconColor} />
-            <AppText
-              textRole="micro"
-              numberOfLines={1}
-              className="min-w-0 flex-1 font-t3-medium"
-              style={{ color: errorSummaryColor }}
-            >
-              {errorSummary.summary}
-            </AppText>
-          </View>
-        )
-      ) : null}
-    </Pressable>
+      <View style={{ flex: 1, borderLeftWidth: 1, borderLeftColor: props.lineColor }} />
+      <View style={{ height: 1, width: 13, backgroundColor: props.lineColor }} />
+      <View
+        style={{
+          flex: 1,
+          borderLeftWidth: props.isLast ? 0 : 1,
+          borderLeftColor: props.lineColor,
+        }}
+      />
+    </View>
   );
 }
 
-function DelegationChildRow(props: {
+function BoardDelegationChildRow(props: {
   readonly child: BoardChildItem;
-  readonly nowMs: number;
+  readonly isLast: boolean;
+  readonly timerActive: boolean;
   readonly surface: BoardSurface;
-  readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
-  const { child, surface } = props;
-  const palette = statusColors(child.status, surface.tokens);
-  const indent = Math.min(child.depth - 1, 2) * 12;
-  const relativeTime = formatBoardRelativeTime(
-    new Date(child.updatedAtMs).toISOString(),
-    props.nowMs,
-  );
-  const metaParts = [RELATION_LABELS[child.relation]];
-  if (child.modelLabel) metaParts.push(child.modelLabel);
-  if (relativeTime.length > 0) metaParts.push(relativeTime);
+  const { child, isLast, surface } = props;
+  const { tokens } = surface;
+  const isDone = child.status === "done";
+  const isRunning = child.status === "running";
+  const isNeedsYou = child.status === "needs_you";
+  const isError = child.status === "error";
+  const startedAt = isRunning ? resolveThreadRunningStartedAt(child.thread) : null;
+  const sourceLabel = formatBoardChildSourceLabel(child);
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`打开子任务 ${child.thread.title}，状态${child.statusLabel}`}
-      onPress={() => props.onOpenThread(child.thread.environmentId, child.thread.id)}
-      className="flex-row items-center gap-2 px-3 py-2 active:opacity-80"
-      style={[surface.subtleNestedStyle, indent > 0 ? { marginLeft: indent } : undefined]}
+      onPress={() => {
+        triggerLightSelectionHaptic();
+        props.onOpenThread(child.thread.environmentId, child.thread.id);
+      }}
+      style={{
+        position: "relative",
+        minHeight: 36,
+        paddingVertical: 8,
+        paddingLeft: 19,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 9,
+      }}
+      className="active:opacity-60"
     >
-      <PulseStatusDot
-        color={palette.dot}
-        pulsing={child.status === "running"}
-        active={props.pulseActive}
-        size={6}
-      />
-      <View className="min-w-0 flex-1">
-        <AppText textRole="footnote" numberOfLines={1} className="font-t3-medium text-foreground">
-          {child.thread.title}
-        </AppText>
-        <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
-          {metaParts.join(" · ")}
-        </AppText>
+      <BoardChildConnector isLast={isLast} lineColor={tokens.t4} />
+
+      <View
+        style={{
+          width: 16,
+          height: 20,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        {isRunning ? (
+          <GlimmerLampDot appearance={surface.appearance} size="sm" />
+        ) : isError ? (
+          <SymbolView name="exclamationmark.triangle" size={13} tintColor={tokens.bad} />
+        ) : isNeedsYou ? (
+          <View
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: tokens.inv,
+            }}
+          />
+        ) : (
+          <SymbolView name="checkmark" size={13} tintColor={tokens.t3} weight="semibold" />
+        )}
       </View>
-      {child.status === "done" ? (
-        <AppText textRole="micro" className="text-foreground-tertiary">
+
+      <AppText
+        numberOfLines={1}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: 15,
+          lineHeight: 20,
+          fontWeight: "400",
+          color: isDone ? tokens.t2 : tokens.t1,
+          includeFontPadding: false,
+        }}
+      >
+        {child.thread.title}
+      </AppText>
+
+      {isRunning ? (
+        <BoardLiveTimer
+          environmentId={child.thread.environmentId}
+          startedAt={startedAt}
+          enabled={props.timerActive}
+          fallback={child.statusLabel}
+          style={{
+            fontSize: 13,
+            lineHeight: 20,
+            fontWeight: "500",
+            color: tokens.lampText,
+            flexShrink: 0,
+          }}
+        />
+      ) : isNeedsYou ? (
+        <View
+          style={{
+            height: 20,
+            paddingHorizontal: 8,
+            borderRadius: 10,
+            backgroundColor: tokens.inv,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <AppText
+            numberOfLines={1}
+            style={{
+              fontSize: 11,
+              lineHeight: 14,
+              fontWeight: "600",
+              color: tokens.invInk,
+              includeFontPadding: false,
+            }}
+          >
+            等你确认
+          </AppText>
+        </View>
+      ) : isError ? (
+        <AppText
+          numberOfLines={1}
+          style={{
+            fontSize: 12,
+            lineHeight: 20,
+            fontWeight: "500",
+            color: tokens.bad,
+            flexShrink: 0,
+            includeFontPadding: false,
+          }}
+        >
           {child.statusLabel}
         </AppText>
       ) : (
-        <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: palette.badgeBg }}>
-          <AppText textRole="micro" className="font-t3-medium" style={{ color: palette.badgeText }}>
-            {child.statusLabel}
-          </AppText>
-        </View>
+        <AppText
+          numberOfLines={1}
+          style={{
+            maxWidth: 88,
+            fontSize: 12,
+            lineHeight: 20,
+            fontWeight: "400",
+            color: tokens.t3,
+            flexShrink: 0,
+            includeFontPadding: false,
+          }}
+        >
+          {sourceLabel}
+        </AppText>
       )}
-      <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
     </Pressable>
   );
 }
 
-function DelegationTreeCard(props: {
-  readonly tree: BoardDelegationTree;
+function BoardTreeBlock(props: {
+  readonly item: BoardItem;
+  readonly showTopDivider: boolean;
   readonly nowMs: number;
+  readonly timerActive: boolean;
   readonly surface: BoardSurface;
-  readonly pulseActive: boolean;
+  readonly errorExpanded: boolean;
+  readonly childrenExpanded: boolean;
+  readonly onToggleErrorDetail: (threadKey: string) => void;
+  readonly onToggleExpandChildren: (threadKey: string) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
-  const { tree, surface } = props;
-  const [expandedAll, setExpandedAll] = useState(false);
-  const rootPalette = statusColors(tree.root.status, surface.tokens);
-  const isTreeActive =
-    tree.root.status !== "done" ||
-    tree.runningChildren > 0 ||
-    tree.needsYouChildren > 0 ||
-    tree.errorChildren > 0;
+  const { item, surface } = props;
+  const { tokens } = surface;
+  const isRunning = item.status === "running";
+  const isNeedsYou = item.status === "needs_you";
+  const isError = item.status === "error";
+  const startedAt = isRunning ? resolveBoardItemRunningStartedAt(item) : null;
+  const relativeTime = formatBoardRelativeTime(
+    new Date(item.effectiveUpdatedAtMs).toISOString(),
+    props.nowMs,
+  );
+  const summaryLine = formatBoardTreeSummary(item);
+
+  const rawError =
+    item.thread.runtime?.lastError ??
+    item.childItems.find((child) => child.status === "error")?.thread.runtime?.lastError ??
+    null;
+  const errorSummary = isError ? summarizeBoardError(rawError) : null;
+  const canExpandErrorDetail =
+    errorSummary !== null &&
+    (errorSummary.matched || errorSummary.detail.length > 26 || errorSummary.detail.includes("\n"));
+
+  const totalChildren = item.childItems.length;
+  const hasCollapsibleChildren = totalChildren > DEFAULT_VISIBLE_TREE_CHILDREN;
   const visibleChildren =
-    expandedAll || tree.children.length <= 3 ? tree.children : tree.children.slice(0, 3);
-  const hiddenCount = tree.children.length - visibleChildren.length;
+    props.childrenExpanded || !hasCollapsibleChildren
+      ? item.childItems
+      : item.childItems.slice(0, DEFAULT_VISIBLE_TREE_CHILDREN);
+  const hiddenCount = totalChildren - visibleChildren.length;
 
   return (
     <View
-      className="gap-2 p-3.5"
-      style={isTreeActive ? surface.activeCardStyle : surface.groupCardStyle}
+      style={
+        props.showTopDivider
+          ? {
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+              marginTop: 8,
+              paddingTop: 12,
+              paddingBottom: 2,
+            }
+          : {
+              paddingTop: 6,
+              paddingBottom: 2,
+            }
+      }
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`打开父任务 ${tree.root.thread.title}`}
-        onPress={() => props.onOpenThread(tree.root.thread.environmentId, tree.root.thread.id)}
-        className="flex-row items-center gap-2 active:opacity-75"
+        accessibilityLabel={`打开任务 ${item.thread.title}，状态${item.statusLabel}`}
+        onPress={() => {
+          triggerLightSelectionHaptic();
+          props.onOpenThread(item.thread.environmentId, item.thread.id);
+        }}
+        style={{
+          paddingHorizontal: 20,
+          paddingVertical: 6,
+        }}
+        className="active:opacity-65"
       >
-        <PulseStatusDot
-          color={rootPalette.dot}
-          pulsing={tree.root.status === "running"}
-          active={props.pulseActive}
-          size={7}
-        />
-        <View className="min-w-0 flex-1">
-          <AppText textRole="body" numberOfLines={1} className="font-t3-semibold text-foreground">
-            {tree.root.thread.title}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 12,
+          }}
+        >
+          <AppText
+            numberOfLines={2}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 17,
+              lineHeight: 23,
+              fontWeight: "600",
+              color: tokens.t1,
+              includeFontPadding: false,
+            }}
+          >
+            {item.thread.title}
           </AppText>
-          <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
-            {tree.root.projectName} · {tree.totalChildren} 子任务
-            {tree.runningChildren > 0 ? ` · ${tree.runningChildren} 运行中` : ""}
-            {tree.needsYouChildren > 0 ? ` · ${tree.needsYouChildren} 待确认` : ""}
+
+          {isRunning ? (
+            <BoardLiveTimer
+              environmentId={item.thread.environmentId}
+              startedAt={startedAt}
+              enabled={props.timerActive}
+              fallback={item.statusLabel}
+              style={{
+                fontSize: 15,
+                lineHeight: 23,
+                fontWeight: "500",
+                color: tokens.lampText,
+                flexShrink: 0,
+              }}
+            />
+          ) : isNeedsYou ? (
+            <View
+              style={{
+                height: 22,
+                paddingHorizontal: 9,
+                borderRadius: 11,
+                backgroundColor: tokens.inv,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+                marginTop: 1,
+              }}
+            >
+              <AppText
+                numberOfLines={1}
+                style={{
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: "600",
+                  color: tokens.invInk,
+                  includeFontPadding: false,
+                }}
+              >
+                等你确认
+              </AppText>
+            </View>
+          ) : isError ? (
+            <AppText
+              numberOfLines={1}
+              style={{
+                fontSize: 13,
+                lineHeight: 23,
+                fontWeight: "500",
+                color: tokens.bad,
+                flexShrink: 0,
+                includeFontPadding: false,
+              }}
+            >
+              {item.statusLabel}
+            </AppText>
+          ) : relativeTime.length > 0 ? (
+            <RNText
+              numberOfLines={1}
+              style={[
+                TABULAR_NUM_TEXT_STYLE,
+                {
+                  fontSize: 13,
+                  lineHeight: 23,
+                  fontWeight: "400",
+                  color: tokens.t3,
+                  flexShrink: 0,
+                },
+              ]}
+            >
+              {relativeTime}
+            </RNText>
+          ) : null}
+        </View>
+
+        <View
+          style={{
+            marginTop: 3,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 7,
+          }}
+        >
+          {isRunning ? <GlimmerLampDot appearance={surface.appearance} size="sm" /> : null}
+          <AppText
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              fontSize: 13,
+              lineHeight: 18,
+              fontWeight: "400",
+              color: tokens.t2,
+              includeFontPadding: false,
+            }}
+          >
+            {summaryLine}
           </AppText>
         </View>
-        {tree.root.status === "done" ? (
-          <AppText textRole="micro" className="text-foreground-tertiary">
-            {tree.root.statusLabel}
-          </AppText>
-        ) : (
-          <View
-            className="rounded-full px-2 py-0.5"
-            style={{ backgroundColor: rootPalette.badgeBg }}
-          >
-            <AppText
-              textRole="micro"
-              className="font-t3-medium"
-              style={{ color: rootPalette.badgeText }}
-            >
-              {tree.root.statusLabel}
-            </AppText>
-          </View>
-        )}
-        <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
       </Pressable>
 
-      <View
-        className="gap-1.5 pl-2.5"
-        style={{ borderLeftWidth: 2, borderLeftColor: surface.tokens.insetDividerColor }}
-      >
-        {visibleChildren.map((child) => (
-          <DelegationChildRow
-            key={child.threadKey}
-            child={child}
-            nowMs={props.nowMs}
-            surface={surface}
-            pulseActive={props.pulseActive}
-            onOpenThread={props.onOpenThread}
-          />
-        ))}
-        {hiddenCount > 0 || (expandedAll && tree.children.length > 3) ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              triggerLightSelectionHaptic();
-              setExpandedAll((current) => !current);
-            }}
-            className="self-start py-0.5 active:opacity-65"
-          >
-            <AppText
-              textRole="micro"
-              className="font-t3-medium"
-              style={{ color: surface.tokens.statusAccentColor }}
+      {errorSummary !== null ? (
+        <View style={{ marginHorizontal: 20, marginTop: 4, marginBottom: 4 }}>
+          {canExpandErrorDetail ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: props.errorExpanded }}
+              accessibilityLabel={props.errorExpanded ? "收起错误详情" : "查看错误详情"}
+              onPress={(event) => {
+                event.stopPropagation();
+                triggerLightSelectionHaptic();
+                props.onToggleErrorDetail(item.threadKey);
+              }}
+              style={{
+                borderRadius: 12,
+                paddingHorizontal: 11,
+                paddingVertical: 8,
+                backgroundColor: tokens.statusErrorBg,
+              }}
+              className="active:opacity-75"
             >
-              {expandedAll ? "收起部分子任务" : `展开其余 ${hiddenCount} 个子任务`}
-            </AppText>
-          </Pressable>
-        ) : null}
-      </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                <SymbolView name="exclamationmark.triangle" size={13} tintColor={tokens.bad} />
+                <AppText
+                  numberOfLines={props.errorExpanded ? undefined : 1}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    fontSize: 12,
+                    lineHeight: 17,
+                    fontWeight: "500",
+                    color: tokens.bad,
+                    includeFontPadding: false,
+                  }}
+                >
+                  {errorSummary.summary}
+                </AppText>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 }}>
+                  <AppText
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 16,
+                      fontWeight: "500",
+                      color: tokens.bad,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {props.errorExpanded ? "收起" : errorSummary.matched ? "查看详情" : "展开"}
+                  </AppText>
+                  <SymbolView
+                    name={props.errorExpanded ? "chevron.up" : "chevron.down"}
+                    size={10}
+                    tintColor={tokens.bad}
+                  />
+                </View>
+              </View>
+              {props.errorExpanded ? (
+                <View
+                  style={{
+                    marginTop: 7,
+                    borderRadius: 8,
+                    paddingHorizontal: 9,
+                    paddingVertical: 7,
+                    backgroundColor: tokens.seg,
+                  }}
+                >
+                  <AppText
+                    numberOfLines={6}
+                    selectable
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 17,
+                      color: tokens.t2,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {errorSummary.detail}
+                  </AppText>
+                </View>
+              ) : null}
+            </Pressable>
+          ) : (
+            <View
+              style={{
+                borderRadius: 12,
+                paddingHorizontal: 11,
+                paddingVertical: 8,
+                backgroundColor: tokens.statusErrorBg,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 7,
+              }}
+            >
+              <SymbolView name="exclamationmark.triangle" size={13} tintColor={tokens.bad} />
+              <AppText
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  fontWeight: "500",
+                  color: tokens.bad,
+                  includeFontPadding: false,
+                }}
+              >
+                {errorSummary.summary}
+              </AppText>
+            </View>
+          )}
+        </View>
+      ) : null}
+
+      {visibleChildren.length > 0 ? (
+        <View style={{ marginLeft: 26, marginRight: 20 }}>
+          {visibleChildren.map((child, index) => (
+            <BoardDelegationChildRow
+              key={child.threadKey}
+              child={child}
+              isLast={!hasCollapsibleChildren && index === visibleChildren.length - 1}
+              timerActive={props.timerActive}
+              surface={surface}
+              onOpenThread={props.onOpenThread}
+            />
+          ))}
+          {hasCollapsibleChildren ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                triggerLightSelectionHaptic();
+                props.onToggleExpandChildren(item.threadKey);
+              }}
+              style={{
+                position: "relative",
+                minHeight: 34,
+                paddingVertical: 7,
+                paddingLeft: 19,
+                flexDirection: "row",
+                alignItems: "center",
+              }}
+              className="active:opacity-60"
+            >
+              <BoardChildConnector isLast lineColor={tokens.t4} />
+              <AppText
+                style={{
+                  fontSize: 13,
+                  lineHeight: 18,
+                  fontWeight: "500",
+                  color: tokens.lampText,
+                  includeFontPadding: false,
+                }}
+              >
+                {props.childrenExpanded ? "收起部分子任务" : `展开其余 ${hiddenCount} 个子任务`}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1213,34 +1518,46 @@ function SwarmMemberBadge(props: {
   readonly surface: BoardSurface;
 }) {
   const { member, surface } = props;
-  const memberStatus: BoardStatus =
-    member.state === "running" ? "running" : member.state === "waiting" ? "needs_you" : "done";
-  const palette = statusColors(memberStatus, surface.tokens);
+  const { tokens } = surface;
+  const isRunning = member.state === "running";
+  const isWaiting = member.state === "waiting";
   const ended = member.state === "killed" || member.state === "stopped";
 
   return (
     <View
-      className={cn("flex-row items-center gap-1 rounded-full px-2 py-0.5", ended && "opacity-65")}
       style={{
-        backgroundColor:
-          member.state === "running" ? surface.tokens.statusLiveBg : surface.tokens.subtleChipBg,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        height: 24,
+        paddingHorizontal: 9,
+        borderRadius: 12,
+        backgroundColor: isRunning ? tokens.statusLiveBg : tokens.seg,
+        opacity: ended ? 0.6 : 1,
       }}
     >
-      <View
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: 3,
-          backgroundColor: palette.dot,
-        }}
-      />
+      {isRunning ? (
+        <GlimmerLampDot appearance={surface.appearance} size="sm" />
+      ) : (
+        <View
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: isWaiting ? tokens.t2 : tokens.t4,
+          }}
+        />
+      )}
       <AppText
-        textRole="micro"
         numberOfLines={1}
-        className={cn(
-          "max-w-[120px]",
-          ended ? "text-foreground-muted" : "font-t3-medium text-foreground",
-        )}
+        style={{
+          maxWidth: 120,
+          fontSize: 12,
+          lineHeight: 16,
+          fontWeight: ended ? "400" : "500",
+          color: isRunning ? tokens.lampText : ended ? tokens.t3 : tokens.t1,
+          includeFontPadding: false,
+        }}
       >
         @{member.name}
       </AppText>
@@ -1248,18 +1565,16 @@ function SwarmMemberBadge(props: {
   );
 }
 
-function ActiveSwarmCard(props: {
+function ActiveSwarmRow(props: {
   readonly swarm: BoardSwarmSummary;
+  readonly showTopDivider: boolean;
   readonly nowMs: number;
   readonly surface: BoardSurface;
-  readonly pulseActive: boolean;
 }) {
   const { swarm, surface } = props;
+  const { tokens } = surface;
   const [showAllMembers, setShowAllMembers] = useState(false);
   const hasRunning = swarm.runningMembers > 0;
-  const runningPalette = statusColors("running", surface.tokens);
-  const waitingPalette = statusColors("needs_you", surface.tokens);
-  const headerPalette = hasRunning ? runningPalette : waitingPalette;
   const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
   const summaryText = formatSwarmMemberSummary(swarm);
 
@@ -1273,63 +1588,87 @@ function ActiveSwarmCard(props: {
 
   return (
     <View
-      className="relative gap-2 overflow-hidden py-3.5 pl-[18px] pr-3.5"
-      style={surface.activeCardStyle}
+      style={[
+        {
+          paddingHorizontal: 20,
+          paddingVertical: 12,
+          gap: 7,
+        },
+        props.showTopDivider
+          ? {
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+            }
+          : undefined,
+      ]}
     >
-      {headerPalette.accentBar ? (
-        <View
-          pointerEvents="none"
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+        {hasRunning ? <GlimmerLampDot appearance={surface.appearance} size="sm" /> : null}
+        <AppText
+          numberOfLines={1}
           style={{
-            position: "absolute",
-            left: 6,
-            top: 12,
-            bottom: 12,
-            width: 3,
-            borderRadius: 999,
-            backgroundColor: headerPalette.accentBar,
+            flex: 1,
+            minWidth: 0,
+            fontSize: 17,
+            lineHeight: 23,
+            fontWeight: "600",
+            color: tokens.t1,
+            includeFontPadding: false,
           }}
-        />
-      ) : null}
-      <View className="flex-row items-center justify-between gap-2">
-        <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <PulseStatusDot
-            color={headerPalette.dot}
-            pulsing={hasRunning}
-            active={props.pulseActive}
-            size={8}
-          />
-          <AppText
-            textRole="body"
-            numberOfLines={1}
-            className="min-w-0 flex-1 font-t3-semibold text-foreground"
-          >
-            {swarm.title}
-          </AppText>
-        </View>
-        <View
-          className="shrink-0 rounded-full px-2 py-0.5"
-          style={{ backgroundColor: headerPalette.badgeBg }}
         >
-          <AppText
-            textRole="micro"
-            className="font-t3-medium tabular-nums"
-            style={{ color: headerPalette.badgeText }}
-          >
-            {hasRunning ? `${swarm.runningMembers} 运行中` : "协作中"}
-          </AppText>
-        </View>
+          {swarm.title}
+        </AppText>
+        <RNText
+          numberOfLines={1}
+          style={[
+            TABULAR_NUM_TEXT_STYLE,
+            {
+              fontSize: 13,
+              lineHeight: 20,
+              fontWeight: "500",
+              color: hasRunning ? tokens.lampText : tokens.t2,
+              flexShrink: 0,
+            },
+          ]}
+        >
+          {hasRunning ? `${swarm.runningMembers} 运行中` : "协作中"}
+        </RNText>
       </View>
 
       {swarm.goalTitle || swarm.goalLine ? (
-        <AppText textRole="caption" numberOfLines={1} className="text-foreground-secondary">
+        <AppText
+          numberOfLines={2}
+          style={{
+            fontSize: 13,
+            lineHeight: 18,
+            color: tokens.t2,
+            includeFontPadding: false,
+          }}
+        >
           {swarm.goalTitle ?? swarm.goalLine}
         </AppText>
       ) : null}
 
-      <View className="flex-row items-center justify-between gap-2">
-        <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <RNText
+          style={[
+            TABULAR_NUM_TEXT_STYLE,
+            {
+              fontSize: 13,
+              lineHeight: 18,
+              color: tokens.t3,
+            },
+          ]}
+        >
           {summaryText}
-        </AppText>
+        </RNText>
         {endedMembers.length > 0 ? (
           <Pressable
             accessibilityRole="button"
@@ -1338,21 +1677,25 @@ function ActiveSwarmCard(props: {
               setShowAllMembers((current) => !current);
             }}
             hitSlop={6}
-            className="active:opacity-65"
+            className="active:opacity-60"
           >
             <AppText
-              textRole="micro"
-              className="font-t3-medium"
-              style={{ color: surface.tokens.statusAccentColor }}
+              style={{
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: "500",
+                color: tokens.lampText,
+                includeFontPadding: false,
+              }}
             >
-              {showAllMembers ? "收起已结束" : `查看全部成员 (${swarm.members.length})`}
+              {showAllMembers ? "收起已结束" : `全部成员 (${swarm.members.length})`}
             </AppText>
           </Pressable>
         ) : null}
       </View>
 
       {displayedMembers.length > 0 ? (
-        <View className="flex-row flex-wrap gap-1.5">
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 }}>
           {displayedMembers.map((member) => (
             <SwarmMemberBadge
               key={`${swarm.swarmId}:${member.name}`}
@@ -1364,18 +1707,59 @@ function ActiveSwarmCard(props: {
       ) : null}
 
       {swarm.latestMessage ? (
-        <View className="gap-0.5 px-2.5 py-2" style={surface.subtleNestedStyle}>
-          <View className="flex-row items-center justify-between gap-2">
-            <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+        <View
+          style={{
+            marginTop: 4,
+            borderLeftWidth: 2,
+            borderLeftColor: tokens.t4,
+            paddingLeft: 10,
+            gap: 2,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+            }}
+          >
+            <AppText
+              numberOfLines={1}
+              style={{
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: "500",
+                color: tokens.t3,
+                includeFontPadding: false,
+              }}
+            >
               @{swarm.latestMessage.agent}
             </AppText>
             {updatedLabel.length > 0 ? (
-              <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+              <RNText
+                style={[
+                  TABULAR_NUM_TEXT_STYLE,
+                  {
+                    fontSize: 12,
+                    lineHeight: 16,
+                    color: tokens.t3,
+                  },
+                ]}
+              >
                 {updatedLabel}
-              </AppText>
+              </RNText>
             ) : null}
           </View>
-          <AppText textRole="caption" numberOfLines={2} className="text-foreground">
+          <AppText
+            numberOfLines={2}
+            style={{
+              fontSize: 13,
+              lineHeight: 18,
+              color: tokens.t2,
+              includeFontPadding: false,
+            }}
+          >
             {swarm.latestMessage.text}
           </AppText>
         </View>
@@ -1386,23 +1770,26 @@ function ActiveSwarmCard(props: {
 
 function CompletedSwarmRow(props: {
   readonly swarm: BoardSwarmSummary;
+  readonly showTopDivider: boolean;
   readonly nowMs: number;
   readonly surface: BoardSurface;
-  readonly isLast: boolean;
 }) {
   const { swarm, surface } = props;
+  const { tokens } = surface;
   const [expanded, setExpanded] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
-  const donePalette = statusColors("done", surface.tokens);
   const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
   const summaryText = formatSwarmMemberSummary(swarm);
 
   return (
     <View
       style={
-        props.isLast
-          ? undefined
-          : { borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }
+        props.showTopDivider
+          ? {
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+            }
+          : undefined
       }
     >
       <Pressable
@@ -1413,56 +1800,101 @@ function CompletedSwarmRow(props: {
           triggerLightSelectionHaptic();
           setExpanded((current) => !current);
         }}
-        className="flex-row items-center gap-2 px-3.5 py-2.5 active:opacity-75"
+        style={{
+          paddingHorizontal: 20,
+          paddingVertical: 11,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+        }}
+        className="active:opacity-65"
       >
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: donePalette.dot,
-          }}
-        />
         <AppText
-          textRole="footnote"
           numberOfLines={1}
-          className="min-w-0 flex-1 font-t3-medium text-foreground"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 15,
+            lineHeight: 20,
+            fontWeight: "400",
+            color: tokens.t2,
+            includeFontPadding: false,
+          }}
         >
           {swarm.title}
         </AppText>
-        <AppText textRole="micro" className="shrink-0 tabular-nums text-foreground-tertiary">
+        <RNText
+          numberOfLines={1}
+          style={[
+            TABULAR_NUM_TEXT_STYLE,
+            {
+              fontSize: 13,
+              lineHeight: 18,
+              color: tokens.t3,
+              flexShrink: 0,
+            },
+          ]}
+        >
           {swarm.totalMembers} 人{updatedLabel.length > 0 ? ` · ${updatedLabel}` : ""}
-        </AppText>
+        </RNText>
         <SymbolView
           name={expanded ? "chevron.down" : "chevron.right"}
           size={11}
-          tintColorClassName="accent-chevron"
+          tintColor={tokens.t3}
         />
       </Pressable>
 
       {expanded ? (
-        <View className="gap-2 px-3.5 pb-3 pl-[26px]">
+        <View style={{ paddingHorizontal: 20, paddingBottom: 12, gap: 7 }}>
           {swarm.goalTitle || swarm.goalLine ? (
-            <AppText textRole="caption" numberOfLines={2} className="text-foreground-secondary">
+            <AppText
+              numberOfLines={2}
+              style={{
+                fontSize: 13,
+                lineHeight: 18,
+                color: tokens.t2,
+                includeFontPadding: false,
+              }}
+            >
               {swarm.goalTitle ?? swarm.goalLine}
             </AppText>
           ) : null}
 
-          <View className="flex-row items-center justify-between gap-2">
-            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <RNText
+              style={[
+                TABULAR_NUM_TEXT_STYLE,
+                {
+                  fontSize: 12,
+                  lineHeight: 17,
+                  color: tokens.t3,
+                },
+              ]}
+            >
               {summaryText}
-            </AppText>
+            </RNText>
             {swarm.members.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setShowMembers((current) => !current)}
                 hitSlop={6}
-                className="active:opacity-65"
+                className="active:opacity-60"
               >
                 <AppText
-                  textRole="micro"
-                  className="font-t3-medium"
-                  style={{ color: surface.tokens.statusAccentColor }}
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 16,
+                    fontWeight: "500",
+                    color: tokens.lampText,
+                    includeFontPadding: false,
+                  }}
                 >
                   {showMembers ? "收起成员" : `查看全部成员 (${swarm.members.length})`}
                 </AppText>
@@ -1471,7 +1903,7 @@ function CompletedSwarmRow(props: {
           </View>
 
           {showMembers && swarm.members.length > 0 ? (
-            <View className="flex-row flex-wrap gap-1.5">
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {swarm.members.map((member) => (
                 <SwarmMemberBadge
                   key={`${swarm.swarmId}:${member.name}`}
@@ -1483,11 +1915,35 @@ function CompletedSwarmRow(props: {
           ) : null}
 
           {swarm.latestMessage ? (
-            <View className="gap-0.5 px-2.5 py-2" style={surface.subtleNestedStyle}>
-              <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+            <View
+              style={{
+                marginTop: 2,
+                borderLeftWidth: 2,
+                borderLeftColor: tokens.t4,
+                paddingLeft: 10,
+                gap: 2,
+              }}
+            >
+              <AppText
+                style={{
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: "500",
+                  color: tokens.t3,
+                  includeFontPadding: false,
+                }}
+              >
                 最后动态 · @{swarm.latestMessage.agent}
               </AppText>
-              <AppText textRole="caption" numberOfLines={2} className="text-foreground-secondary">
+              <AppText
+                numberOfLines={2}
+                style={{
+                  fontSize: 13,
+                  lineHeight: 18,
+                  color: tokens.t2,
+                  includeFontPadding: false,
+                }}
+              >
                 {swarm.latestMessage.text}
               </AppText>
             </View>
@@ -1499,6 +1955,8 @@ function CompletedSwarmRow(props: {
 }
 
 function TasksListHeader(props: {
+  readonly segment: BoardSegment;
+  readonly segmentOptions: readonly { readonly value: BoardSegment; readonly label: string }[];
   readonly counts: BoardCounts;
   readonly projectOptions: readonly BoardProjectOption[];
   readonly bucket: BoardBucket;
@@ -1509,7 +1967,9 @@ function TasksListHeader(props: {
   readonly range: BoardRange;
   readonly currentRangeOption: (typeof RANGE_OPTIONS)[number];
   readonly surface: BoardSurface;
-  readonly pulseActive: boolean;
+  readonly onSelectSegment: (next: BoardSegment) => void;
+  readonly onToggleSearch: () => void;
+  readonly onOpenRangeMenu: () => void;
   readonly onSelectBucket: (target: BoardBucket) => void;
   readonly onChangeQuery: (value: string) => void;
   readonly onSelectProjectKey: (projectKey: string | null) => void;
@@ -1518,58 +1978,84 @@ function TasksListHeader(props: {
   const { surface } = props;
   const { tokens } = surface;
   const isCustomRange = props.range !== "all";
-  const kpiCards = selectBoardKpiCards(props.counts, props.bucket);
-  const compactKpi = kpiCards.length > 3;
-  const hasBucketFilter = props.bucket !== "all";
-  const activeKpiCard = hasBucketFilter
-    ? kpiCards.find((card) => card.bucket === props.bucket)
-    : undefined;
+  const tallyItems = selectBoardTallyItems(props.counts, props.bucket);
+  const activeTallyItem =
+    props.bucket !== "all" ? tallyItems.find((item) => item.bucket === props.bucket) : undefined;
   const showProjectRow = shouldShowProjectFilterRow(
     props.projectOptions.length,
     props.selectedProjectKey,
   );
 
   return (
-    <View className="gap-2.5 pb-3">
-      <View className="flex-row gap-2">
-        {kpiCards.map((item) => {
-          const selected = props.bucket === item.bucket;
-          return (
-            <BoardKpiCard
-              key={item.bucket}
-              item={item}
-              selected={selected}
-              dimmed={hasBucketFilter && !selected}
-              compact={compactKpi}
-              pulseActive={props.pulseActive}
-              surface={surface}
-              onPress={() => props.onSelectBucket(item.bucket)}
-            />
-          );
-        })}
-      </View>
+    <View style={{ paddingBottom: 4 }}>
+      <BoardPageHeader
+        segment={props.segment}
+        segmentOptions={props.segmentOptions}
+        searchExpanded={props.searchExpanded}
+        hasSearchQuery={props.query.trim().length > 0}
+        isCustomRange={isCustomRange}
+        currentRangeLabel={props.currentRangeOption.label}
+        surface={surface}
+        onSelectSegment={props.onSelectSegment}
+        onToggleSearch={props.onToggleSearch}
+        onOpenRangeMenu={props.onOpenRangeMenu}
+      />
 
-      {activeKpiCard || isCustomRange ? (
-        <View className="flex-row flex-wrap items-center gap-1.5">
-          {activeKpiCard ? (
+      <BoardTallyBar
+        items={tallyItems}
+        activeBucket={props.bucket}
+        surface={surface}
+        onSelectBucket={props.onSelectBucket}
+      />
+
+      {activeTallyItem || isCustomRange ? (
+        <View
+          style={{
+            marginHorizontal: 20,
+            marginTop: 12,
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          {activeTallyItem ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`清除状态筛选：${activeKpiCard.label}，查看全部 ${props.counts.total} 项`}
+              accessibilityLabel={`清除状态筛选：${activeTallyItem.label}，查看全部 ${props.counts.total} 项`}
               onPress={() => {
                 triggerLightSelectionHaptic();
                 props.onSelectBucket("all");
               }}
-              className="h-[28px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
-              style={surface.selectedChipStyle}
+              style={{
+                height: 28,
+                borderRadius: 14,
+                paddingHorizontal: 10,
+                backgroundColor: tokens.seg,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+              }}
+              className="active:opacity-65"
             >
-              <AppText
-                textRole="micro"
-                className="font-t3-medium tabular-nums"
-                style={{ color: tokens.statusAccentColor }}
+              <RNText
+                style={[
+                  TABULAR_NUM_TEXT_STYLE,
+                  {
+                    fontSize: 12,
+                    lineHeight: 16,
+                    fontWeight: "500",
+                    color: activeTallyItem.tone === "error" ? tokens.bad : tokens.lampText,
+                  },
+                ]}
               >
-                筛选：{activeKpiCard.label} · 全部 {props.counts.total}
-              </AppText>
-              <SymbolView name="xmark.circle.fill" size={13} tintColor={tokens.statusAccentColor} />
+                筛选：{activeTallyItem.label} · 全部 {props.counts.total}
+              </RNText>
+              <SymbolView
+                name="xmark.circle.fill"
+                size={13}
+                tintColor={activeTallyItem.tone === "error" ? tokens.bad : tokens.lampText}
+              />
             </Pressable>
           ) : null}
           {isCustomRange ? (
@@ -1580,22 +2066,30 @@ function TasksListHeader(props: {
                 triggerLightSelectionHaptic();
                 props.onClearRange();
               }}
-              className="h-[28px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
-              style={surface.selectedChipStyle}
+              style={{
+                height: 28,
+                borderRadius: 14,
+                paddingHorizontal: 10,
+                backgroundColor: tokens.seg,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+              }}
+              className="active:opacity-65"
             >
-              <SymbolView
-                name="calendar.badge.clock"
-                size={12}
-                tintColor={tokens.statusAccentColor}
-              />
+              <SymbolView name="clock" size={12} tintColor={tokens.lampText} />
               <AppText
-                textRole="micro"
-                className="font-t3-medium"
-                style={{ color: tokens.statusAccentColor }}
+                style={{
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: "500",
+                  color: tokens.lampText,
+                  includeFontPadding: false,
+                }}
               >
-                时间：{props.currentRangeOption.label}
+                {props.currentRangeOption.label}
               </AppText>
-              <SymbolView name="xmark.circle.fill" size={13} tintColor={tokens.statusAccentColor} />
+              <SymbolView name="xmark.circle.fill" size={13} tintColor={tokens.lampText} />
             </Pressable>
           ) : null}
         </View>
@@ -1604,10 +2098,9 @@ function TasksListHeader(props: {
       {props.searchExpanded ? (
         <Animated.View
           entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
-          className="flex-row items-center gap-2 px-3"
-          style={surface.inputStyle}
+          style={surface.searchInputStyle}
         >
-          <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
+          <SymbolView name="magnifyingglass" size={15} tintColor={tokens.t3} />
           <AppTextInput
             accessibilityLabel="搜索任务标题、项目或模型"
             value={props.query}
@@ -1616,6 +2109,7 @@ function TasksListHeader(props: {
             placeholder="搜索任务、项目或模型"
             returnKeyType="search"
             className="min-h-9 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
+            style={{ color: tokens.t1 }}
           />
           {props.query.length > 0 ? (
             <Pressable
@@ -1628,11 +2122,7 @@ function TasksListHeader(props: {
               hitSlop={8}
               className="p-0.5 active:opacity-60"
             >
-              <SymbolView
-                name="xmark.circle.fill"
-                size={15}
-                tintColorClassName="accent-icon-muted"
-              />
+              <SymbolView name="xmark.circle.fill" size={15} tintColor={tokens.t3} />
             </Pressable>
           ) : null}
         </Animated.View>
@@ -1642,10 +2132,16 @@ function TasksListHeader(props: {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerClassName="flex-row items-center gap-1.5 pr-1"
+          style={{ marginTop: 14 }}
+          contentContainerStyle={{
+            paddingHorizontal: 20,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+          }}
         >
           <CompactFilterPill
-            label="全部"
+            label="全部项目"
             selected={props.selectedProjectKey === null}
             surface={surface}
             onPress={() => props.onSelectProjectKey(null)}
@@ -1666,6 +2162,50 @@ function TasksListHeader(props: {
           ))}
         </ScrollView>
       ) : null}
+
+      <View
+        style={{
+          marginTop: 24,
+          paddingHorizontal: 20,
+          height: 34,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <AppText
+          style={{
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: "600",
+            letterSpacing: 0.2,
+            color: tokens.t2,
+            includeFontPadding: false,
+          }}
+        >
+          会话委派树
+        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`切换时间范围，当前${props.currentRangeOption.label}`}
+          onPress={props.onOpenRangeMenu}
+          hitSlop={8}
+          style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          className="active:opacity-60"
+        >
+          <AppText
+            style={{
+              fontSize: 13,
+              lineHeight: 18,
+              fontWeight: "500",
+              color: isCustomRange ? tokens.lampText : tokens.t3,
+              includeFontPadding: false,
+            }}
+          >
+            {props.currentRangeOption.label}
+          </AppText>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -1675,16 +2215,38 @@ function TasksEmptyState(props: {
   readonly surface: BoardSurface;
   readonly onResetFilters: () => void;
 }) {
+  const { tokens } = props.surface;
   return (
     <View
-      className="items-center justify-center gap-2 px-5 py-8"
-      style={props.surface.groupCardStyle}
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 24,
+        paddingVertical: 40,
+        gap: 8,
+      }}
     >
-      <SymbolView name="square.grid.2x2" size={22} tintColorClassName="accent-icon-muted" />
-      <AppText textRole="footnote" className="font-t3-medium text-foreground">
+      <SymbolView name="square.grid.2x2" size={24} tintColor={tokens.t3} />
+      <AppText
+        style={{
+          fontSize: 15,
+          lineHeight: 21,
+          fontWeight: "600",
+          color: tokens.t1,
+          includeFontPadding: false,
+        }}
+      >
         当前条件下没有任务
       </AppText>
-      <AppText textRole="caption" className="text-center text-foreground-muted">
+      <AppText
+        style={{
+          fontSize: 13,
+          lineHeight: 19,
+          color: tokens.t3,
+          textAlign: "center",
+          includeFontPadding: false,
+        }}
+      >
         {props.hasActiveFilter
           ? "试试放宽时间范围、切换状态或清空搜索关键词。"
           : "开始一次对话后，所有任务的实时状态会汇总在这里。"}
@@ -1696,13 +2258,25 @@ function TasksEmptyState(props: {
             triggerLightSelectionHaptic();
             props.onResetFilters();
           }}
-          className="mt-1 rounded-full px-3.5 py-1.5 active:opacity-75"
-          style={props.surface.selectedChipStyle}
+          style={{
+            marginTop: 6,
+            height: 32,
+            borderRadius: 16,
+            paddingHorizontal: 14,
+            backgroundColor: tokens.seg,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          className="active:opacity-65"
         >
           <AppText
-            textRole="micro"
-            className="font-t3-semibold"
-            style={{ color: props.surface.tokens.statusAccentColor }}
+            style={{
+              fontSize: 13,
+              lineHeight: 18,
+              fontWeight: "600",
+              color: tokens.lampText,
+              includeFontPadding: false,
+            }}
           >
             重置筛选
           </AppText>
@@ -1787,8 +2361,7 @@ export function PanoramicBoardScreen() {
   const isFocused = useIsFocused();
   const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
   const appActive = useAppActive();
-  const reduceMotion = useReduceMotionEnabled();
-  const pulseActive = shouldRunPulseAnimation({ isFocused, tabActive, appActive, reduceMotion });
+  const timerActive = isFocused && tabActive && appActive;
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const contentBottomInset = useContentBottomInset();
@@ -1807,6 +2380,7 @@ export function PanoramicBoardScreen() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [expandedErrorKeys, setExpandedErrorKeys] = useState<readonly string[]>([]);
+  const [expandedTreeKeys, setExpandedTreeKeys] = useState<readonly string[]>([]);
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1818,6 +2392,7 @@ export function PanoramicBoardScreen() {
     () => resolveBoardSurface(themeAppearance, isRainyWindow),
     [isRainyWindow, themeAppearance],
   );
+  const { tokens } = surface;
 
   const activeEnvironment = useMemo(
     () =>
@@ -1965,7 +2540,7 @@ export function PanoramicBoardScreen() {
 
   const searchExpanded = shouldShowSearchInput(searchOpen, query);
   const isCustomRange = range !== "all";
-  const activeToolbarTint = surface.tokens.statusAccentColor;
+  const activeToolbarTint = tokens.lampText;
 
   const handleToggleSearch = () => {
     triggerLightSelectionHaptic();
@@ -1986,6 +2561,14 @@ export function PanoramicBoardScreen() {
 
   const handleToggleErrorDetail = (threadKey: string) => {
     setExpandedErrorKeys((current) =>
+      current.includes(threadKey)
+        ? current.filter((key) => key !== threadKey)
+        : [...current, threadKey],
+    );
+  };
+
+  const handleToggleExpandChildren = (threadKey: string) => {
+    setExpandedTreeKeys((current) =>
       current.includes(threadKey)
         ? current.filter((key) => key !== threadKey)
         : [...current, threadKey],
@@ -2025,29 +2608,11 @@ export function PanoramicBoardScreen() {
     });
   };
 
-  const runningPalette = statusColors("running", surface.tokens);
   const expandedErrorKeySet = useMemo(() => new Set(expandedErrorKeys), [expandedErrorKeys]);
-  const taskListExtraData = `${nowMs}:${pulseActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}:${expandedErrorKeys.join("|")}`;
-  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 10 : isRainyWindow ? 16 : 10;
-  const androidBarActions: ReadonlyArray<AppBarAction> | undefined =
-    Platform.OS === "android" && segment === "tasks"
-      ? [
-          {
-            accessibilityLabel: searchExpanded ? "收起搜索" : "搜索任务",
-            icon: searchExpanded ? "xmark" : "magnifyingglass",
-            selected: searchExpanded || query.trim().length > 0,
-            tintColor: searchExpanded || query.trim().length > 0 ? activeToolbarTint : undefined,
-            onPress: handleToggleSearch,
-          },
-          {
-            accessibilityLabel: `筛选时间范围，当前${currentRangeOption.label}`,
-            icon: "calendar.badge.clock",
-            selected: isCustomRange,
-            tintColor: isCustomRange ? activeToolbarTint : undefined,
-            onPress: handleOpenRangeMenu,
-          },
-        ]
-      : undefined;
+  const expandedTreeKeySet = useMemo(() => new Set(expandedTreeKeys), [expandedTreeKeys]);
+  const taskListExtraData = `${nowMs}:${timerActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}:${expandedErrorKeys.join("|")}:${expandedTreeKeys.join("|")}`;
+  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 2 : 4;
+
   const emptySwarmTitle = swarmError
     ? "暂时无法读取协作状态"
     : customConnection === null
@@ -2064,274 +2629,377 @@ export function PanoramicBoardScreen() {
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
 
       {Platform.OS === "ios" ? (
-        <Toolbar placement="right">
-          {segment === "tasks" ? (
-            <>
-              <Toolbar.Button
-                identifier="board-search"
-                accessibilityLabel={searchExpanded ? "收起搜索" : "搜索任务"}
-                icon={searchExpanded ? "xmark" : "magnifyingglass"}
-                tintColor={
-                  searchExpanded || query.trim().length > 0 ? activeToolbarTint : undefined
-                }
-                onPress={handleToggleSearch}
-              />
-              <Toolbar.Button
-                identifier="board-range"
-                accessibilityLabel={`筛选时间范围，当前${currentRangeOption.label}`}
-                icon="calendar"
-                tintColor={isCustomRange ? activeToolbarTint : undefined}
-                onPress={handleOpenRangeMenu}
-              />
-            </>
+        <>
+          {!isRainyWindow ? (
+            <NativeStackScreenOptions options={{ title: "" }} optionsVersion={[segment]} />
           ) : null}
-        </Toolbar>
+          <Toolbar placement="right">
+            {segment === "tasks" ? (
+              <>
+                <Toolbar.Button
+                  identifier="board-search"
+                  accessibilityLabel={searchExpanded ? "收起搜索" : "搜索任务"}
+                  icon={searchExpanded ? "xmark" : "magnifyingglass"}
+                  tintColor={
+                    searchExpanded || query.trim().length > 0 ? activeToolbarTint : undefined
+                  }
+                  onPress={handleToggleSearch}
+                />
+                <Toolbar.Button
+                  identifier="board-range"
+                  accessibilityLabel={`筛选时间范围，当前${currentRangeOption.label}`}
+                  icon="clock"
+                  tintColor={isCustomRange ? activeToolbarTint : undefined}
+                  onPress={handleOpenRangeMenu}
+                />
+              </>
+            ) : null}
+          </Toolbar>
+        </>
       ) : (
-        <AppBar title="看板" hideBottomBorder actions={androidBarActions} />
+        <AppBar title="" hideBottomBorder />
       )}
 
-      <View
-        className="px-4 pb-2"
-        style={{
-          paddingTop: headerTopPadding,
-        }}
-      >
-        <SegmentedControl
-          options={segmentOptions}
-          selected={segment}
-          onSelect={handleSelectSegment}
-          size="compact"
-          role="tab"
-        />
-      </View>
-
-      {segment === "tasks" ? (
-        <LegendList
-          className="flex-1"
-          renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
-          data={board.items}
-          extraData={taskListExtraData}
-          keyExtractor={taskCardKeyExtractor}
-          estimatedItemSize={84}
-          drawDistance={500}
-          recycleItems
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingTop: 2,
-            paddingBottom: bottomPadding,
-          }}
-          ItemSeparatorComponent={TaskCardSeparator}
-          refreshControl={
-            <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
-          }
-          ListHeaderComponent={
-            <TasksListHeader
-              counts={board.counts}
-              projectOptions={board.projectOptions}
-              bucket={bucket}
-              selectedProjectKey={selectedProjectKey}
-              query={query}
+      <View className="flex-1" style={{ paddingTop: headerTopPadding }}>
+        {segment === "tasks" ? (
+          <LegendList
+            className="flex-1"
+            renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
+            data={board.items}
+            extraData={taskListExtraData}
+            keyExtractor={taskTreeKeyExtractor}
+            estimatedItemSize={120}
+            drawDistance={500}
+            recycleItems
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              paddingBottom: bottomPadding,
+            }}
+            refreshControl={
+              <RefreshControl refreshing={taskRefreshing} onRefresh={handleTaskRefresh} />
+            }
+            ListHeaderComponent={
+              <TasksListHeader
+                segment={segment}
+                segmentOptions={segmentOptions}
+                counts={board.counts}
+                projectOptions={board.projectOptions}
+                bucket={bucket}
+                selectedProjectKey={selectedProjectKey}
+                query={query}
+                searchExpanded={searchExpanded}
+                autoFocusSearch={searchOpen && query.length === 0}
+                range={range}
+                currentRangeOption={currentRangeOption}
+                surface={surface}
+                onSelectSegment={handleSelectSegment}
+                onToggleSearch={handleToggleSearch}
+                onOpenRangeMenu={handleOpenRangeMenu}
+                onSelectBucket={selectBucket}
+                onChangeQuery={setQuery}
+                onSelectProjectKey={setSelectedProjectKey}
+                onClearRange={() => {
+                  setRange("all");
+                  setNowMs(Date.now());
+                }}
+              />
+            }
+            ListEmptyComponent={
+              <TasksEmptyState
+                hasActiveFilter={hasActiveFilter}
+                surface={surface}
+                onResetFilters={resetAllFilters}
+              />
+            }
+            renderItem={({ item, index }) => (
+              <BoardTreeBlock
+                item={item}
+                showTopDivider={index > 0}
+                nowMs={nowMs}
+                timerActive={timerActive}
+                surface={surface}
+                errorExpanded={expandedErrorKeySet.has(item.threadKey)}
+                childrenExpanded={expandedTreeKeySet.has(item.threadKey)}
+                onToggleErrorDetail={handleToggleErrorDetail}
+                onToggleExpandChildren={handleToggleExpandChildren}
+                onOpenThread={openThread}
+              />
+            )}
+          />
+        ) : (
+          <ScrollView
+            className="flex-1"
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: bottomPadding }}
+            refreshControl={
+              <RefreshControl refreshing={swarmRefreshing} onRefresh={handleSwarmRefresh} />
+            }
+          >
+            <BoardPageHeader
+              segment={segment}
+              segmentOptions={segmentOptions}
               searchExpanded={searchExpanded}
-              autoFocusSearch={searchOpen && query.length === 0}
-              range={range}
-              currentRangeOption={currentRangeOption}
+              hasSearchQuery={query.trim().length > 0}
+              isCustomRange={isCustomRange}
+              currentRangeLabel={currentRangeOption.label}
               surface={surface}
-              pulseActive={pulseActive}
-              onSelectBucket={selectBucket}
-              onChangeQuery={setQuery}
-              onSelectProjectKey={setSelectedProjectKey}
-              onClearRange={() => {
-                setRange("all");
-                setNowMs(Date.now());
-              }}
+              onSelectSegment={handleSelectSegment}
+              onToggleSearch={handleToggleSearch}
+              onOpenRangeMenu={handleOpenRangeMenu}
             />
-          }
-          ListEmptyComponent={
-            <TasksEmptyState
-              hasActiveFilter={hasActiveFilter}
-              surface={surface}
-              onResetFilters={resetAllFilters}
-            />
-          }
-          renderItem={({ item }) => (
-            <BoardTaskCard
-              item={item}
-              nowMs={nowMs}
-              surface={surface}
-              pulseActive={pulseActive}
-              errorExpanded={expandedErrorKeySet.has(item.threadKey)}
-              onToggleErrorDetail={handleToggleErrorDetail}
-              onOpenThread={openThread}
-            />
-          )}
-        />
-      ) : (
-        <ScrollView
-          className="flex-1"
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerClassName="gap-3 px-4 pt-0.5"
-          contentContainerStyle={{ paddingBottom: bottomPadding }}
-          refreshControl={
-            <RefreshControl refreshing={swarmRefreshing} onRefresh={handleSwarmRefresh} />
-          }
-        >
-          <View className="gap-2">
-            <View className="flex-row items-center justify-between">
-              <View className="flex-row items-center gap-1.5">
-                <AppText
-                  textRole="caption"
-                  className="font-t3-semibold"
-                  style={{ color: surface.tokens.sectionTitleColor }}
-                >
-                  进行中的协作
-                </AppText>
-                {activeSwarms.length > 0 ? (
-                  <View
-                    className="rounded-full px-1.5 py-0.5"
-                    style={{ backgroundColor: runningPalette.badgeBg }}
+
+            <View>
+              <View
+                style={{
+                  marginTop: 24,
+                  paddingHorizontal: 20,
+                  height: 34,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <AppText
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18,
+                      fontWeight: "600",
+                      letterSpacing: 0.2,
+                      color: tokens.t2,
+                      includeFontPadding: false,
+                    }}
                   >
-                    <AppText
-                      textRole="micro"
-                      className="font-t3-semibold tabular-nums"
-                      style={{ color: runningPalette.badgeText }}
+                    进行中的协作
+                  </AppText>
+                  {activeSwarms.length > 0 ? (
+                    <RNText
+                      style={[
+                        TABULAR_NUM_TEXT_STYLE,
+                        {
+                          fontSize: 13,
+                          lineHeight: 18,
+                          fontWeight: "500",
+                          color: tokens.lampText,
+                        },
+                      ]}
                     >
                       {activeSwarms.length}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="刷新协作状态"
-                onPress={handleSwarmRefresh}
-                hitSlop={8}
-                className="flex-row items-center gap-1 rounded-full px-2 py-1 active:opacity-65"
-              >
-                {swarmRefreshing ? (
-                  <AppActivityIndicator colorClassName="accent-primary" />
-                ) : (
-                  <SymbolView
-                    name="arrow.clockwise"
-                    size={13}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                )}
-                <AppText textRole="micro" className="text-foreground-muted">
-                  刷新
-                </AppText>
-              </Pressable>
-            </View>
-
-            {activeSwarms.length > 0 ? (
-              <View className="gap-2.5">
-                {activeSwarms.map((swarm) => (
-                  <ActiveSwarmCard
-                    key={swarm.swarmId}
-                    swarm={swarm}
-                    nowMs={nowMs}
-                    surface={surface}
-                    pulseActive={pulseActive}
-                  />
-                ))}
-              </View>
-            ) : (
-              <View
-                className="items-center justify-center gap-1 px-4 py-6"
-                style={surface.groupCardStyle}
-              >
-                <SymbolView name="person.2" size={20} tintColorClassName="accent-icon-muted" />
-                <AppText textRole="footnote" className="font-t3-medium text-foreground">
-                  {emptySwarmTitle}
-                </AppText>
-                <AppText textRole="micro" className="text-center text-foreground-muted">
-                  {emptySwarmDetail}
-                </AppText>
-              </View>
-            )}
-          </View>
-
-          {board.delegationTrees.length > 0 ? (
-            <View className="gap-2">
-              <View className="flex-row items-center justify-between">
-                <AppText
-                  textRole="caption"
-                  className="font-t3-semibold"
-                  style={{ color: surface.tokens.sectionTitleColor }}
-                >
-                  会话委派树
-                </AppText>
-                <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                  {board.delegationTrees.length} 组
-                  {board.totalActiveSubagents > 0 ? ` · ${board.totalActiveSubagents} 运行中` : ""}
-                </AppText>
-              </View>
-              <View className="gap-2">
-                {board.delegationTrees.map((tree) => (
-                  <DelegationTreeCard
-                    key={tree.root.threadKey}
-                    tree={tree}
-                    nowMs={nowMs}
-                    surface={surface}
-                    pulseActive={pulseActive}
-                    onOpenThread={openThread}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : null}
-
-          {completedSwarms.length > 0 ? (
-            <View className="overflow-hidden" style={surface.groupCardStyle}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: historyExpanded }}
-                accessibilityLabel={`历史协作 ${completedSwarms.length} 项`}
-                onPress={() => {
-                  triggerLightSelectionHaptic();
-                  setHistoryExpanded((current) => !current);
-                }}
-                className="flex-row items-center justify-between px-3.5 py-2.5 active:opacity-75"
-                style={
-                  historyExpanded
-                    ? { borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }
-                    : undefined
-                }
-              >
-                <View className="flex-row items-center gap-1.5">
-                  <SymbolView
-                    name={historyExpanded ? "chevron.down" : "chevron.right"}
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                  <AppText textRole="footnote" className="font-t3-medium text-foreground-secondary">
-                    历史协作 ({completedSwarms.length})
-                  </AppText>
+                    </RNText>
+                  ) : null}
                 </View>
-                <AppText textRole="micro" className="text-foreground-tertiary">
-                  {historyExpanded ? "收起" : "展开"}
-                </AppText>
-              </Pressable>
 
-              {historyExpanded
-                ? completedSwarms.map((swarm, index) => (
-                    <CompletedSwarmRow
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="刷新协作状态"
+                  onPress={handleSwarmRefresh}
+                  hitSlop={8}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 5 }}
+                  className="active:opacity-60"
+                >
+                  {swarmRefreshing ? (
+                    <AppActivityIndicator color={tokens.lampText} />
+                  ) : (
+                    <SymbolView name="arrow.clockwise" size={13} tintColor={tokens.t3} />
+                  )}
+                  <AppText
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18,
+                      fontWeight: "500",
+                      color: tokens.t3,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    刷新
+                  </AppText>
+                </Pressable>
+              </View>
+
+              {activeSwarms.length > 0 ? (
+                <View>
+                  {activeSwarms.map((swarm, index) => (
+                    <ActiveSwarmRow
                       key={swarm.swarmId}
                       swarm={swarm}
+                      showTopDivider={index > 0}
                       nowMs={nowMs}
                       surface={surface}
-                      isLast={index === completedSwarms.length - 1}
                     />
-                  ))
-                : null}
+                  ))}
+                </View>
+              ) : (
+                <View
+                  style={{
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingHorizontal: 24,
+                    paddingVertical: 30,
+                    gap: 6,
+                  }}
+                >
+                  <SymbolView name="person.2" size={22} tintColor={tokens.t3} />
+                  <AppText
+                    style={{
+                      fontSize: 15,
+                      lineHeight: 20,
+                      fontWeight: "600",
+                      color: tokens.t1,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {emptySwarmTitle}
+                  </AppText>
+                  <AppText
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18,
+                      color: tokens.t3,
+                      textAlign: "center",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {emptySwarmDetail}
+                  </AppText>
+                </View>
+              )}
             </View>
-          ) : null}
-        </ScrollView>
-      )}
+
+            {board.delegationTrees.length > 0 ? (
+              <View>
+                <View
+                  style={{
+                    marginTop: 24,
+                    paddingHorizontal: 20,
+                    height: 34,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <AppText
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18,
+                      fontWeight: "600",
+                      letterSpacing: 0.2,
+                      color: tokens.t2,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    会话委派树
+                  </AppText>
+                  <RNText
+                    style={[
+                      TABULAR_NUM_TEXT_STYLE,
+                      {
+                        fontSize: 13,
+                        lineHeight: 18,
+                        fontWeight: "500",
+                        color: board.totalActiveSubagents > 0 ? tokens.lampText : tokens.t3,
+                      },
+                    ]}
+                  >
+                    {board.delegationTrees.length} 组
+                    {board.totalActiveSubagents > 0
+                      ? ` · ${board.totalActiveSubagents} 个在跑`
+                      : ""}
+                  </RNText>
+                </View>
+                <View>
+                  {board.delegationTrees.map((tree, index) => (
+                    <BoardTreeBlock
+                      key={tree.root.threadKey}
+                      item={tree.root}
+                      showTopDivider={index > 0}
+                      nowMs={nowMs}
+                      timerActive={timerActive}
+                      surface={surface}
+                      errorExpanded={expandedErrorKeySet.has(tree.root.threadKey)}
+                      childrenExpanded={expandedTreeKeySet.has(tree.root.threadKey)}
+                      onToggleErrorDetail={handleToggleErrorDetail}
+                      onToggleExpandChildren={handleToggleExpandChildren}
+                      onOpenThread={openThread}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            {completedSwarms.length > 0 ? (
+              <View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: historyExpanded }}
+                  accessibilityLabel={`历史协作 ${completedSwarms.length} 项`}
+                  onPress={() => {
+                    triggerLightSelectionHaptic();
+                    setHistoryExpanded((current) => !current);
+                  }}
+                  style={{
+                    marginTop: 24,
+                    paddingHorizontal: 20,
+                    height: 34,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                  className="active:opacity-65"
+                >
+                  <AppText
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 18,
+                      fontWeight: "600",
+                      letterSpacing: 0.2,
+                      color: tokens.t2,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    历史协作
+                  </AppText>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <RNText
+                      style={[
+                        TABULAR_NUM_TEXT_STYLE,
+                        {
+                          fontSize: 13,
+                          lineHeight: 18,
+                          fontWeight: "500",
+                          color: tokens.t3,
+                        },
+                      ]}
+                    >
+                      {completedSwarms.length}
+                    </RNText>
+                    <SymbolView
+                      name={historyExpanded ? "chevron.down" : "chevron.right"}
+                      size={11}
+                      tintColor={tokens.t3}
+                    />
+                  </View>
+                </Pressable>
+
+                {historyExpanded
+                  ? completedSwarms.map((swarm, index) => (
+                      <CompletedSwarmRow
+                        key={swarm.swarmId}
+                        swarm={swarm}
+                        showTopDivider={index > 0}
+                        nowMs={nowMs}
+                        surface={surface}
+                      />
+                    ))
+                  : null}
+              </View>
+            ) : null}
+          </ScrollView>
+        )}
+      </View>
 
       <Modal
         visible={rangeMenuOpen}
@@ -2343,21 +3011,74 @@ export function PanoramicBoardScreen() {
           accessibilityRole="button"
           accessibilityLabel="关闭时间范围选择"
           onPress={() => setRangeMenuOpen(false)}
-          className="flex-1 items-center justify-center bg-black/35 px-6"
+          style={{
+            flex: 1,
+            justifyContent: "flex-end",
+            backgroundColor: surface.sheetScrimColor,
+            paddingHorizontal: 8,
+            paddingBottom: Math.max(insets.bottom, 10),
+          }}
         >
           <Pressable
             onPress={() => undefined}
-            className="w-full max-w-xs overflow-hidden"
-            style={surface.modalCardStyle}
+            style={[
+              surface.sheetStyle,
+              {
+                paddingTop: 10,
+                paddingBottom: 14,
+              },
+            ]}
           >
             <View
-              className="px-4 py-3"
-              style={{ borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }}
+              pointerEvents="none"
+              style={{
+                width: 36,
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: tokens.t4,
+                alignSelf: "center",
+                marginBottom: 14,
+              }}
+            />
+
+            <View
+              style={{
+                paddingHorizontal: 22,
+                paddingBottom: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
             >
-              <AppText textRole="footnote" className="font-t3-semibold text-foreground">
-                筛选时间范围
+              <AppText
+                style={{
+                  fontSize: 18,
+                  lineHeight: 24,
+                  fontWeight: "700",
+                  color: tokens.t1,
+                  includeFontPadding: false,
+                }}
+              >
+                时间范围
               </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭"
+                onPress={() => setRangeMenuOpen(false)}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 15,
+                  backgroundColor: tokens.sheet2,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                className="active:opacity-65"
+              >
+                <SymbolView name="xmark" size={13} tintColor={tokens.t2} />
+              </Pressable>
             </View>
+
             {RANGE_OPTIONS.map((option, index) => {
               const selected = option.value === range;
               return (
@@ -2371,25 +3092,41 @@ export function PanoramicBoardScreen() {
                     setNowMs(Date.now());
                     setRangeMenuOpen(false);
                   }}
-                  className="flex-row items-center justify-between px-4 py-3 active:opacity-70"
-                  style={
-                    index < RANGE_OPTIONS.length - 1
+                  style={[
+                    {
+                      height: 50,
+                      paddingHorizontal: 22,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    },
+                    index > 0
                       ? {
-                          borderBottomWidth: 1,
-                          borderBottomColor: surface.tokens.insetDividerColor,
+                          borderTopWidth: 1,
+                          borderTopColor: tokens.line,
                         }
-                      : undefined
-                  }
+                      : undefined,
+                  ]}
+                  className="active:opacity-65"
                 >
                   <AppText
-                    textRole="body"
-                    className={selected ? "font-t3-semibold text-foreground" : "text-foreground"}
-                    style={selected ? { color: activeToolbarTint } : undefined}
+                    style={{
+                      fontSize: 16,
+                      lineHeight: 22,
+                      fontWeight: selected ? "600" : "400",
+                      color: selected ? tokens.lampText : tokens.t1,
+                      includeFontPadding: false,
+                    }}
                   >
                     {option.label}
                   </AppText>
                   {selected ? (
-                    <SymbolView name="checkmark" size={15} tintColor={activeToolbarTint} />
+                    <SymbolView
+                      name="checkmark"
+                      size={15}
+                      tintColor={tokens.lampText}
+                      weight="semibold"
+                    />
                   ) : null}
                 </Pressable>
               );

@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   ComposerContextId,
@@ -23,7 +25,14 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
+  useColorScheme: () => "light",
   View: () => null,
+}));
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  G: () => null,
+  Path: () => null,
+  Rect: () => null,
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardAvoidingView: () => null,
@@ -60,6 +69,9 @@ vi.mock("../../components/ui/Chip", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: vi.fn(),
 }));
+vi.mock("../../components/ui/GlimmerLampDot", () => ({
+  GlimmerLampDot: () => null,
+}));
 vi.mock("../../components/ui/Toolbar", () => ({
   Toolbar: Object.assign(() => null, {
     Button: () => null,
@@ -67,11 +79,6 @@ vi.mock("../../components/ui/Toolbar", () => ({
 }));
 vi.mock("../../components/ui/useBarInset", () => ({
   useBarOverlap: () => 0,
-}));
-vi.mock("../../custom/AssistantHubPanel", () => ({
-  AssistantAvatarBadge: () => null,
-  AssistantAvatarSvg: () => null,
-  AssistantHubPanel: () => null,
 }));
 vi.mock("../../lib/uuid", () => ({
   uuidv4: () => "test-uuid",
@@ -138,6 +145,13 @@ vi.mock("../threads/RainyWindowBackground", () => ({
   RainyWindowBackground: () => null,
 }));
 
+import {
+  formatAssistantListTime,
+  resolveAssistantThreadRunStartedAtMs,
+  resolveGlimmerAvatarVisual,
+  SPECIALIST_AVATAR_SLOTS,
+} from "../../custom/AssistantHubPanel";
+import { SPECIALIST_PRESETS } from "../../custom/assistantProfiles";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
@@ -148,6 +162,7 @@ import {
   resolveAssistantRuntimeStatus,
   resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
+  resolveButlerRunningStartedAtMs,
 } from "./AssistantHubWorkspaceView";
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
@@ -552,5 +567,134 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       textColor: lightTokens.statusAccentColor,
       haloBg: lightTokens.statusAccentBg,
     });
+  });
+
+  it("maps butler and specialist avatars onto Fable 5.2 organic shapes and dual-theme palette tokens", () => {
+    const darkTokens = getGlimmerDepthTokens("dark");
+    const lightTokens = getGlimmerDepthTokens("light");
+
+    const butlerDark = resolveGlimmerAvatarVisual({ preset: "butler", appearance: "dark" });
+    expect(butlerDark.shape.id).toBe("squircle");
+    expect(butlerDark.fillColor).toBe(darkTokens.avatarPalette.violet);
+    expect(butlerDark.eyeColor).toBe(darkTokens.bg);
+
+    const butlerSheetLight = resolveGlimmerAvatarVisual({
+      preset: "butler",
+      appearance: "light",
+      eyeColor: lightTokens.sheet,
+    });
+    expect(butlerSheetLight.fillColor).toBe(lightTokens.avatarPalette.violet);
+    expect(butlerSheetLight.eyeColor).toBe(lightTokens.sheet);
+
+    const specialistVisuals = SPECIALIST_PRESETS.map((preset) =>
+      resolveGlimmerAvatarVisual({ preset, appearance: "dark" }),
+    );
+    expect(specialistVisuals.map((item) => item.shape.id)).toEqual([
+      "hex",
+      "capsule",
+      "teardrop",
+      "star",
+      "cloud",
+      "clover",
+    ]);
+    expect(specialistVisuals.map((item) => item.fillColor)).toEqual([
+      darkTokens.avatarPalette.green,
+      darkTokens.avatarPalette.coral,
+      darkTokens.avatarPalette.rose,
+      darkTokens.avatarPalette.olive,
+      darkTokens.avatarPalette.teal,
+      darkTokens.avatarPalette.sky,
+    ]);
+
+    const indexedCustomVisuals = SPECIALIST_AVATAR_SLOTS.map((_, index) =>
+      resolveGlimmerAvatarVisual({ slotIndex: index, appearance: "light" }),
+    );
+    expect(new Set(indexedCustomVisuals.map((item) => item.shape.id)).size).toBe(6);
+    expect(new Set(indexedCustomVisuals.map((item) => item.fillColor)).size).toBe(6);
+  });
+
+  it("resolves live running clock start timestamps and formats concise Chinese list activity time", () => {
+    const runningThread = makeShell({
+      runtime: {
+        ...makeRuntime("running"),
+        activityStartedAt: "2026-11-30T05:00:00.000Z",
+      },
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "running",
+        requestedAt: "2026-11-30T04:59:00.000Z",
+        startedAt: "2026-11-30T05:01:00.000Z",
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    });
+    expect(resolveAssistantThreadRunStartedAtMs(runningThread)).toBe(
+      Date.parse("2026-11-30T05:00:00.000Z"),
+    );
+
+    const delegatedThread = makeShell({
+      id: ThreadId.make("delegated-1"),
+      runtime: makeRuntime("running"),
+      updatedAt: "2026-11-30T05:05:00.000Z",
+    });
+    const idleButler = makeShell({ runtime: makeRuntime("idle") });
+    expect(
+      resolveButlerRunningStartedAtMs({
+        history: [idleButler],
+        delegatedTasks: [
+          {
+            key: "env-1:delegated-1",
+            thread: delegatedThread,
+            assistant: idleButler,
+            status: "running",
+            unread: false,
+          },
+        ],
+      }),
+    ).toBe(Date.parse("2026-11-30T00:00:00.000Z"));
+
+    expect(
+      resolveButlerRunningStartedAtMs({
+        history: [idleButler],
+        delegatedTasks: [],
+      }),
+    ).toBeNull();
+
+    const nowMs = new Date(2026, 10, 30, 15, 30, 0).getTime();
+    expect(formatAssistantListTime(new Date(nowMs - 20_000).toISOString(), nowMs)).toBe("刚刚");
+    expect(formatAssistantListTime(new Date(nowMs - 5 * 60_000).toISOString(), nowMs)).toBe(
+      "5 分钟前",
+    );
+    expect(formatAssistantListTime(new Date(nowMs - 3 * 3_600_000).toISOString(), nowMs)).toBe(
+      "3 小时前",
+    );
+    expect(formatAssistantListTime(new Date(2026, 10, 29, 10, 0, 0).toISOString(), nowMs)).toBe(
+      "昨天",
+    );
+    expect(formatAssistantListTime(new Date(2026, 10, 27, 10, 0, 0).toISOString(), nowMs)).toBe(
+      "周五",
+    );
+    expect(formatAssistantListTime(new Date(2026, 10, 20, 10, 0, 0).toISOString(), nowMs)).toBe(
+      "11月20日",
+    );
+  });
+
+  it("enforces frameless Teal Glimmer constraints with zero looping animations or legacy card shells", () => {
+    const workspaceSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
+      "utf8",
+    );
+    const panelSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "../../custom/AssistantHubPanel.tsx"),
+      "utf8",
+    );
+    const combined = `${workspaceSource}\n${panelSource}`;
+
+    expect(combined).not.toContain("Animated.loop");
+    expect(combined).not.toContain("withRepeat");
+    expect(combined).not.toContain("getGlimmerDepthCardStyle");
+    expect(combined).not.toContain("rgba(18, 21, 40");
+    expect(combined).not.toContain("rgba(170, 184, 232");
+    expect(combined).not.toContain("#7692FF");
   });
 });

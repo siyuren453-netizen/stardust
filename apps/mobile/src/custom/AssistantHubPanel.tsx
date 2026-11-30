@@ -1,73 +1,155 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub panel intentionally renders concise Chinese UI copy */
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { memo, useId, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
-import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
+import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
-import { cn } from "../lib/cn";
+import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import {
-  getGlimmerDepthCardStyle,
+  formatGlimmerClockDuration,
   getGlimmerDepthTokens,
+  GLIMMER_TABULAR_NUM_STYLE,
   type GlimmerDepthTokens,
 } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
+  ASSISTANT_BOT_SHAPES,
   buildMobileAssistantCards,
   filterMobileAssistantHub,
   resolveAssistantVisual,
   type AssistantMood,
   type AssistantPaletteId,
+  type AssistantShapeId,
+  type AssistantShapeSpec,
   type DelegatedAssistantTaskItem,
   type MobileAssistantThread,
 } from "./assistantProfiles";
 
-const BOT_AVATAR_GRADIENTS: Readonly<
-  Record<
-    AssistantPaletteId,
-    { readonly light: readonly [string, string]; readonly dark: readonly [string, string] }
-  >
-> = {
-  violet: { light: ["#7692FF", "#4D68EE"], dark: ["#809BFF", "#526DF0"] },
-  amber: { light: ["#FFD15C", "#F59E0B"], dark: ["#FFC947", "#E89008"] },
-  emerald: { light: ["#9BE44D", "#4EBD34"], dark: ["#8EDD3F", "#43AE2B"] },
-  sky: { light: ["#65C5FF", "#2592EE"], dark: ["#56BFFF", "#1D84E0"] },
-  rose: { light: ["#FF7FBD", "#EB4690"], dark: ["#FF70B5", "#DC3A84"] },
-  indigo: { light: ["#9384FF", "#5C4CE6"], dark: ["#8C7CFF", "#5242D8"] },
-  teal: { light: ["#58D8E6", "#1CA3BA"], dark: ["#48CEE0", "#1792AA"] },
-  coral: { light: ["#FF8578", "#E44D5A"], dark: ["#FF776A", "#D63F4C"] },
-};
+export type GlimmerAvatarColorKey = keyof GlimmerDepthTokens["avatarPalette"];
+
+export interface GlimmerAvatarVisual {
+  readonly shape: AssistantShapeSpec;
+  readonly fillColor: string;
+  readonly eyeColor: string;
+  readonly colorKey: GlimmerAvatarColorKey;
+}
+
+export const SPECIALIST_AVATAR_SLOTS: readonly {
+  readonly shape: AssistantShapeId;
+  readonly colorKey: Exclude<GlimmerAvatarColorKey, "violet">;
+}[] = [
+  { shape: "hex", colorKey: "green" },
+  { shape: "capsule", colorKey: "coral" },
+  { shape: "teardrop", colorKey: "rose" },
+  { shape: "star", colorKey: "olive" },
+  { shape: "cloud", colorKey: "teal" },
+  { shape: "clover", colorKey: "sky" },
+];
+
+function mapPaletteIdToGlimmerKey(paletteId: AssistantPaletteId): GlimmerAvatarColorKey {
+  switch (paletteId) {
+    case "violet":
+    case "indigo":
+      return "violet";
+    case "emerald":
+      return "green";
+    case "coral":
+      return "coral";
+    case "rose":
+      return "rose";
+    case "amber":
+      return "olive";
+    case "teal":
+      return "teal";
+    case "sky":
+    default:
+      return "sky";
+  }
+}
+
+function hashSeed(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export function resolveGlimmerAvatarVisual(input: {
+  readonly preset?: AssistantPreset | undefined;
+  readonly seed?: string | undefined;
+  readonly slotIndex?: number | undefined;
+  readonly appearance: MobileThemeAppearance;
+  readonly eyeColor?: string | undefined;
+}): GlimmerAvatarVisual {
+  const tokens = getGlimmerDepthTokens(input.appearance);
+  const eyeColor = input.eyeColor ?? tokens.bg;
+
+  if (input.preset !== undefined) {
+    const visual = resolveAssistantVisual(input.preset, input.seed);
+    const colorKey = mapPaletteIdToGlimmerKey(visual.palette.id);
+    return {
+      shape: visual.shape,
+      fillColor: tokens.avatarPalette[colorKey],
+      eyeColor,
+      colorKey,
+    };
+  }
+
+  const slotNumber =
+    input.seed && input.seed.length > 0
+      ? hashSeed(input.seed) % SPECIALIST_AVATAR_SLOTS.length
+      : input.slotIndex !== undefined
+        ? ((input.slotIndex % SPECIALIST_AVATAR_SLOTS.length) + SPECIALIST_AVATAR_SLOTS.length) %
+          SPECIALIST_AVATAR_SLOTS.length
+        : 0;
+  const slot = SPECIALIST_AVATAR_SLOTS[slotNumber] ?? SPECIALIST_AVATAR_SLOTS[0]!;
+  return {
+    shape: ASSISTANT_BOT_SHAPES[slot.shape],
+    fillColor: tokens.avatarPalette[slot.colorKey],
+    eyeColor,
+    colorKey: slot.colorKey,
+  };
+}
 
 export interface AssistantAvatarSvgProps {
   readonly preset?: AssistantPreset | undefined;
   readonly seed?: string | undefined;
+  readonly slotIndex?: number | undefined;
   readonly size?: number | undefined;
   readonly mood?: AssistantMood | undefined;
   readonly appearance?: MobileThemeAppearance | undefined;
+  readonly eyeColor?: string | undefined;
+  readonly customEmoji?: string | undefined;
   readonly hideStatusDot?: boolean | undefined;
 }
 
 export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
   preset,
   seed,
+  slotIndex,
   size = 40,
   mood = "idle",
   appearance,
+  eyeColor,
+  customEmoji,
   hideStatusDot = false,
 }: AssistantAvatarSvgProps) {
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance = appearance ?? systemScheme;
-  const id = useId();
-  const visual = resolveAssistantVisual(preset, seed);
-  const paletteOverride = BOT_AVATAR_GRADIENTS[visual.palette.id];
-  const [fromColor, toColor] =
-    resolvedAppearance === "dark"
-      ? (paletteOverride?.dark ?? visual.palette.dark)
-      : (paletteOverride?.light ?? visual.palette.light);
-  const gradId = `assistant-grad-${id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const tokens = getGlimmerDepthTokens(resolvedAppearance);
+  const visual = resolveGlimmerAvatarVisual({
+    preset,
+    seed,
+    slotIndex,
+    appearance: resolvedAppearance,
+    eyeColor,
+  });
 
   const cy = 20 + visual.shape.eyeShiftY;
   const leftX = 20 - visual.shape.eyeGap;
@@ -77,32 +159,27 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
   const leftH = mood === "waiting" ? eyeH * 1.08 : mood === "working" ? eyeH * 0.86 : eyeH;
   const rightH = mood === "waiting" ? eyeH * 0.78 : mood === "working" ? eyeH * 0.86 : eyeH;
   const rightOffsetY = mood === "waiting" ? -0.8 : 0;
+  const cleanedEmoji = customEmoji?.trim() ?? "";
 
   const dotColor = hideStatusDot
     ? null
     : mood === "working"
-      ? "#10B981"
+      ? tokens.lamp
       : mood === "waiting"
-        ? "#F59E0B"
+        ? tokens.inv
         : mood === "error"
-          ? "#EF4444"
+          ? tokens.bad
           : null;
 
   return (
     <View style={{ width: size, height: size }} className="relative items-center justify-center">
       <Svg width={size} height={size} viewBox="0 0 40 40" accessibilityElementsHidden>
-        <Defs>
-          <LinearGradient id={gradId} x1="14%" y1="6%" x2="86%" y2="94%">
-            <Stop offset="0%" stopColor={fromColor} />
-            <Stop offset="100%" stopColor={toColor} />
-          </LinearGradient>
-        </Defs>
         <G rotation={visual.shape.tiltDeg} origin="20, 20">
-          <Path d={visual.shape.path} fill={`url(#${gradId})`} />
-          {mood === "happy" ? (
+          <Path d={visual.shape.path} fill={visual.fillColor} />
+          {cleanedEmoji.length > 0 ? null : mood === "happy" ? (
             <G
               fill="none"
-              stroke="#FFFFFF"
+              stroke={visual.eyeColor}
               strokeWidth={2.6}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -117,7 +194,7 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
           ) : mood === "error" ? (
             <G
               fill="none"
-              stroke="#FFFFFF"
+              stroke={visual.eyeColor}
               strokeWidth={2.4}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -137,7 +214,7 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
                 width={eyeW}
                 height={leftH}
                 rx={eyeW / 2}
-                fill="#FFFFFF"
+                fill={visual.eyeColor}
               />
               <Rect
                 x={rightX - eyeW / 2}
@@ -145,17 +222,51 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
                 width={eyeW}
                 height={rightH}
                 rx={eyeW / 2}
-                fill="#FFFFFF"
+                fill={visual.eyeColor}
               />
             </G>
           )}
         </G>
       </Svg>
 
+      {cleanedEmoji.length > 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <AppText
+            style={{
+              fontSize: Math.round(size * 0.46),
+              lineHeight: Math.round(size * 0.56),
+              includeFontPadding: false,
+            }}
+          >
+            {cleanedEmoji}
+          </AppText>
+        </View>
+      ) : null}
+
       {dotColor ? (
         <View
-          style={{ backgroundColor: dotColor }}
-          className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-screen"
+          style={{
+            position: "absolute",
+            right: -1,
+            bottom: -1,
+            width: 10,
+            height: 10,
+            borderRadius: 5,
+            backgroundColor: dotColor,
+            borderWidth: 2,
+            borderColor: visual.eyeColor,
+          }}
         />
       ) : null}
     </View>
@@ -176,47 +287,42 @@ export function getAssistantAvatarTrayColor(
   seed: string | undefined,
   appearance: MobileThemeAppearance,
 ): string {
-  const visual = resolveAssistantVisual(preset, seed);
-  const paletteOverride = BOT_AVATAR_GRADIENTS[visual.palette.id];
-  const [primaryHex] =
-    appearance === "dark"
-      ? (paletteOverride?.dark ?? visual.palette.dark)
-      : (paletteOverride?.light ?? visual.palette.light);
-  return hexToRgba(primaryHex, appearance === "dark" ? 0.18 : 0.12);
+  const visual = resolveGlimmerAvatarVisual({ preset, seed, appearance });
+  return hexToRgba(visual.fillColor, appearance === "dark" ? 0.16 : 0.12);
 }
 
 export interface AssistantAvatarBadgeProps {
   readonly preset?: AssistantPreset | undefined;
   readonly seed?: string | undefined;
+  readonly slotIndex?: number | undefined;
   readonly mood?: AssistantMood | undefined;
   readonly appearance?: MobileThemeAppearance | undefined;
   readonly boxSize?: number | undefined;
   readonly avatarSize?: number | undefined;
   readonly borderRadius?: number | undefined;
+  readonly eyeColor?: string | undefined;
   readonly hideStatusDot?: boolean | undefined;
 }
 
 export const AssistantAvatarBadge = memo(function AssistantAvatarBadge({
   preset,
   seed,
+  slotIndex,
   mood = "idle",
   appearance,
   boxSize = 40,
-  avatarSize = 28,
-  borderRadius = 12,
+  avatarSize,
+  eyeColor,
   hideStatusDot = true,
 }: AssistantAvatarBadgeProps) {
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance = appearance ?? systemScheme;
-  const trayColor = getAssistantAvatarTrayColor(preset, seed, resolvedAppearance);
 
   return (
     <View
       style={{
         width: boxSize,
         height: boxSize,
-        borderRadius,
-        backgroundColor: trayColor,
         alignItems: "center",
         justifyContent: "center",
       }}
@@ -224,14 +330,86 @@ export const AssistantAvatarBadge = memo(function AssistantAvatarBadge({
       <AssistantAvatarSvg
         preset={preset}
         seed={seed}
+        slotIndex={slotIndex}
         mood={mood}
         appearance={resolvedAppearance}
-        size={avatarSize}
+        eyeColor={eyeColor}
+        size={avatarSize ?? boxSize}
         hideStatusDot={hideStatusDot}
       />
     </View>
   );
 });
+
+type ThreadTimingFields = {
+  readonly runtime?:
+    | {
+        readonly activityStartedAt?: string | null | undefined;
+        readonly updatedAt?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  readonly latestRun?:
+    | {
+        readonly startedAt?: string | null | undefined;
+        readonly requestedAt?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  readonly updatedAt?: string | null | undefined;
+};
+
+export function resolveAssistantThreadRunStartedAtMs(
+  thread: MobileAssistantThread | null | undefined,
+): number | null {
+  if (!thread) return null;
+  const timed = thread as MobileAssistantThread & ThreadTimingFields;
+  const candidates = [
+    timed.runtime?.activityStartedAt,
+    timed.latestRun?.startedAt,
+    timed.latestRun?.requestedAt,
+    timed.runtime?.updatedAt,
+    timed.updatedAt,
+  ];
+  for (const iso of candidates) {
+    if (typeof iso !== "string" || iso.length === 0) continue;
+    const parsed = Date.parse(iso);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+const WEEKDAY_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+export function formatAssistantListTime(iso: string, nowMs: number): string {
+  const parsed = new Date(iso);
+  const parsedMs = parsed.getTime();
+  if (Number.isNaN(parsedMs)) return "";
+
+  const diffMs = Math.max(0, nowMs - parsedMs);
+  if (diffMs < 60_000) return "刚刚";
+  if (diffMs < 3_600_000) {
+    return `${Math.floor(diffMs / 60_000)} 分钟前`;
+  }
+
+  const now = new Date(nowMs);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((startOfToday - startOfTarget) / 86_400_000);
+
+  if (dayDiff === 0) {
+    return `${Math.max(1, Math.floor(diffMs / 3_600_000))} 小时前`;
+  }
+  if (dayDiff === 1) return "昨天";
+  if (dayDiff > 1 && dayDiff < 7) {
+    return WEEKDAY_LABELS[parsed.getDay()] ?? `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
+  }
+  return `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
+}
 
 export interface OpenAssistantPayload<T extends MobileAssistantThread = MobileAssistantThread> {
   readonly threadId: string;
@@ -262,6 +440,8 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly localVisitsByKey?: Readonly<Record<string, string>> | undefined;
   /** 当前外观主题（浅色/深色） */
   readonly appearance?: MobileThemeAppearance | undefined;
+  /** 可选实时时钟时间戳（毫秒），驱动进行中交办每秒计时 */
+  readonly nowMs?: number | undefined;
   /** 是否展开搜索输入框（默认 false，由顶栏搜索按钮控制） */
   readonly showSearch?: boolean | undefined;
   /** 是否保留旧版筛选接口（极简模式下默认隐藏） */
@@ -282,11 +462,13 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly onCreateAssistant?: ((payload: CreateAssistantPayload) => void) | undefined;
   /** 点击交办任务行，打开对应子会话 */
   readonly onOpenDelegatedTask?: ((payload: OpenDelegatedTaskPayload<T>) => void) | undefined;
-  /** 可选顶部插槽（例如置顶常驻管家方格头像卡），随列表自然滚动 */
+  /** 顶部大标题插槽（搜索展开时依然可见） */
+  readonly titleHeader?: ReactNode | undefined;
+  /** 可选顶部插槽（例如常驻管家主区），随列表自然滚动 */
   readonly header?: ReactNode | undefined;
-  /** 隐藏列表中的常驻管家项（当顶部已用独立主卡展示时避免重复） */
+  /** 隐藏列表中的常驻管家项（当顶部已用独立主区展示时避免重复） */
   readonly excludeButler?: boolean | undefined;
-  /** 可选雨窗等主题下的半透明表面样式 */
+  /** 兼容旧版样式透传参数 */
   readonly cardStyle?: ViewStyle | undefined;
   /** 可选搜索框表面样式 */
   readonly inputStyle?: ViewStyle | undefined;
@@ -294,90 +476,82 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly bottomPadding?: number | undefined;
 }
 
-function getDelegatedStatusMeta(
-  status: DelegatedAssistantTaskItem["status"],
-  tokens: GlimmerDepthTokens,
-): { readonly label: string; readonly dotColor: string } {
-  switch (status) {
-    case "running":
-      return { label: "运行中", dotColor: tokens.statusLiveColor };
-    case "waiting":
-      return { label: "待确认", dotColor: tokens.statusWarnColor };
-    case "error":
-      return { label: "报错", dotColor: tokens.statusErrorColor };
-    case "done":
-    default:
-      return { label: "已完成", dotColor: tokens.sectionTitleColor };
-  }
-}
-
-function formatCompactMobileDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  const now = new Date();
-  const sameDay =
-    parsed.getFullYear() === now.getFullYear() &&
-    parsed.getMonth() === now.getMonth() &&
-    parsed.getDate() === now.getDate();
-  if (sameDay) {
-    const hours = String(parsed.getHours()).padStart(2, "0");
-    const minutes = String(parsed.getMinutes()).padStart(2, "0");
-    return `${hours}:${minutes}`;
-  }
-  return `${parsed.getMonth() + 1}月${parsed.getDate()}日`;
-}
-
-function CompactStatusDot(props: {
-  readonly waitingCount: number;
-  readonly errorCount: number;
-  readonly runningCount: number;
-  readonly unreadCount: number;
+function SectionHeading(props: {
+  readonly title: string;
+  readonly count: number;
   readonly tokens: GlimmerDepthTokens;
 }) {
-  if (props.waitingCount > 0) {
-    return (
-      <View
-        accessibilityLabel="待确认"
-        className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: props.tokens.statusWarnColor }}
-      />
-    );
-  }
-  if (props.errorCount > 0) {
-    return (
-      <View
-        accessibilityLabel="报错"
-        className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: props.tokens.statusErrorColor }}
-      />
-    );
-  }
-  if (props.runningCount > 0) {
-    return (
-      <View
-        accessibilityLabel="运行中"
-        className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: props.tokens.statusLiveColor }}
-      />
-    );
-  }
-  if (props.unreadCount > 0) {
-    return (
-      <View
-        className="min-w-[18px] items-center justify-center rounded-full px-1.5 py-[1px]"
-        style={{ backgroundColor: props.tokens.statusAccentBg }}
+  return (
+    <View
+      style={{
+        marginTop: 24,
+        height: 34,
+        paddingHorizontal: 20,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      <AppText
+        style={{
+          fontSize: 13,
+          lineHeight: 18,
+          fontWeight: "600",
+          letterSpacing: 0.2,
+          color: props.tokens.t2,
+          includeFontPadding: false,
+        }}
       >
-        <AppText
-          textRole="micro"
-          className="tabular-nums text-[10px] font-t3-semibold"
-          style={{ color: props.tokens.statusAccentColor }}
-        >
-          {props.unreadCount > 99 ? "99+" : String(props.unreadCount)}
-        </AppText>
-      </View>
+        {props.title}
+      </AppText>
+      <AppText
+        style={[
+          GLIMMER_TABULAR_NUM_STYLE,
+          {
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: "500",
+            color: props.tokens.t3,
+          },
+        ]}
+      >
+        {props.count}
+      </AppText>
+    </View>
+  );
+}
+
+function DelegatedTaskStatusMark(props: {
+  readonly status: DelegatedAssistantTaskItem["status"];
+  readonly appearance: MobileThemeAppearance;
+  readonly tokens: GlimmerDepthTokens;
+}) {
+  if (props.status === "running") {
+    return <GlimmerLampDot appearance={props.appearance} size="md" />;
+  }
+  if (props.status === "error") {
+    return (
+      <View
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: 4,
+          backgroundColor: props.tokens.bad,
+        }}
+      />
     );
   }
-  return null;
+  return (
+    <View
+      style={{
+        width: 9,
+        height: 9,
+        borderRadius: 4.5,
+        borderWidth: 1.6,
+        borderColor: props.tokens.t3,
+      }}
+    />
+  );
 }
 
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
@@ -386,14 +560,12 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance: MobileThemeAppearance = props.appearance ?? systemScheme;
   const depthTokens = getGlimmerDepthTokens(resolvedAppearance);
-  const groupCardStyle =
-    props.cardStyle ?? getGlimmerDepthCardStyle(resolvedAppearance, "group", 18);
+  const [fallbackNowMs] = useState(() => Date.now());
+  const effectiveNowMs = props.nowMs ?? fallbackNowMs;
+
   const searchSurfaceStyle: ViewStyle = props.inputStyle ?? {
     borderRadius: 16,
-    backgroundColor: depthTokens.groupCardBg,
-    borderWidth: 1,
-    borderColor: depthTokens.groupCardSubtleBorder,
-    borderTopColor: depthTokens.groupCardTopHighlight,
+    backgroundColor: depthTokens.seg,
   };
 
   const [internalQuery, setInternalQuery] = useState("");
@@ -431,27 +603,34 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       : rawFiltered;
 
   const showSearch = props.showSearch === true;
+  const allowPresets = props.showPresets ?? true;
   const activeDelegatedTasks = filtered.tasks.filter(
     (task) => task.status === "running" || task.status === "waiting",
   );
   const idleDelegatedTasks = filtered.tasks.filter(
     (task) => task.status !== "running" && task.status !== "waiting",
   );
-  const showDelegatedList = delegatedExpanded || hasQuery;
+  const showDelegatedHistory = delegatedExpanded || hasQuery;
+  const showAddRow =
+    !hasQuery && allowPresets && (filtered.presets.length > 0 || props.onOpenPresets !== undefined);
   const showInlinePresets =
+    !hasQuery &&
+    allowPresets &&
     filtered.presets.length > 0 &&
-    (filtered.configured.length === 0 || (presetsExpanded && !props.onOpenPresets));
+    ((filtered.configured.length === 0 && !props.onOpenPresets) ||
+      (presetsExpanded && !props.onOpenPresets));
+  const showSpecialistSection = filtered.configured.length > 0 || showAddRow || showInlinePresets;
   const hasAnyResult =
-    filtered.configured.length > 0 || filtered.presets.length > 0 || filtered.tasks.length > 0;
+    filtered.configured.length > 0 || filtered.tasks.length > 0 || showAddRow || showInlinePresets;
 
-  let delegatedDotColor: string | null = null;
+  let historyAccentColor: string | null = null;
   for (const task of idleDelegatedTasks) {
     if (task.status === "error") {
-      delegatedDotColor = depthTokens.statusErrorColor;
+      historyAccentColor = depthTokens.bad;
       break;
     }
-    if (task.unread && delegatedDotColor === null) {
-      delegatedDotColor = depthTokens.statusAccentColor;
+    if (task.unread && historyAccentColor === null) {
+      historyAccentColor = depthTokens.t1;
     }
   }
 
@@ -461,13 +640,24 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
-      contentContainerClassName="pt-1"
       contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 36 }}
     >
+      {props.titleHeader}
+
       {showSearch ? (
-        <View className="px-4 pb-2.5 pt-1">
-          <View className="flex-row items-center gap-2 px-3.5" style={searchSurfaceStyle}>
-            <SymbolView name="magnifyingglass" size={15} tintColorClassName="accent-icon-muted" />
+        <View style={{ paddingHorizontal: 20, paddingTop: 10, paddingBottom: 4 }}>
+          <View
+            style={[
+              searchSurfaceStyle,
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 14,
+              },
+            ]}
+          >
+            <SymbolView name="magnifyingglass" size={15} tintColor={depthTokens.t3} />
             <AppTextInput
               autoFocus
               accessibilityLabel="搜索助手或交办任务"
@@ -476,6 +666,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               placeholder="搜索助手或交办任务"
               returnKeyType="search"
               className="min-h-10 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
+              style={{ color: depthTokens.t1 }}
             />
             {query.length > 0 ? (
               <Pressable
@@ -488,11 +679,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 hitSlop={8}
                 className="p-1 active:opacity-60"
               >
-                <SymbolView
-                  name="xmark.circle.fill"
-                  size={15}
-                  tintColorClassName="accent-icon-muted"
-                />
+                <SymbolView name="xmark.circle.fill" size={15} tintColor={depthTokens.t3} />
               </Pressable>
             ) : null}
           </View>
@@ -501,390 +688,443 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 
       {!hasQuery ? props.header : null}
 
-      {filtered.configured.length > 0 ? (
-        <View className="mt-1">
-          <View className="mb-2 flex-row items-center justify-between px-5">
-            <AppText
-              textRole="caption"
-              className="text-[12px] font-t3-medium tracking-wide"
-              style={{ color: depthTokens.sectionTitleColor }}
-            >
-              {hasQuery ? "匹配的助手" : "专长助手"}
-            </AppText>
-            <AppText
-              textRole="micro"
-              className="tabular-nums text-[12px] font-t3-medium"
-              style={{ color: depthTokens.sectionTitleColor }}
-            >
-              {filtered.configured.length}
-            </AppText>
-          </View>
-          <View className="mx-4 overflow-hidden" style={groupCardStyle}>
-            {filtered.configured.map((card, index) => {
-              const isSelected = card.thread.id === props.selectedThreadId;
-              const latestConversationId = card.history[0]?.id ?? card.thread.id;
-              const dateLabel = formatCompactMobileDate(card.latestActivityAt);
-              return (
-                <View key={card.key}>
-                  {index > 0 ? (
-                    <View
-                      className="ml-[68px] h-px"
-                      style={{ backgroundColor: depthTokens.insetDividerColor }}
-                    />
-                  ) : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`打开助手 ${card.name}`}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      props.onOpenAssistant?.({
-                        threadId: card.thread.id,
-                        environmentId: card.thread.environmentId,
-                        assistant: card.thread,
-                        latestConversationId,
-                      });
-                    }}
-                    className="flex-row items-center px-3.5 py-3 active:opacity-75"
-                    style={isSelected ? { backgroundColor: depthTokens.subtleChipBg } : undefined}
-                  >
-                    <View className="mr-3.5 shrink-0">
-                      <AssistantAvatarBadge
-                        preset={card.preset}
-                        seed={card.thread.id}
-                        mood={card.mood}
-                        appearance={resolvedAppearance}
-                        boxSize={40}
-                        avatarSize={28}
-                        borderRadius={12}
-                      />
-                    </View>
-
-                    <View className="min-w-0 flex-1 gap-0.5">
-                      <View className="flex-row items-center gap-1.5">
-                        <AppText
-                          textRole="body"
-                          numberOfLines={1}
-                          className="shrink font-t3-semibold text-[15px] text-foreground"
-                        >
-                          {card.name}
-                        </AppText>
-                        {card.isButler ? (
-                          <View
-                            className="rounded-md px-1.5 py-[1px]"
-                            style={{ backgroundColor: depthTokens.statusAccentBg }}
-                          >
-                            <AppText
-                              textRole="micro"
-                              className="text-[10px] font-t3-medium"
-                              style={{ color: depthTokens.statusAccentColor }}
-                            >
-                              常驻
-                            </AppText>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      <AppText
-                        textRole="caption"
-                        numberOfLines={1}
-                        className="text-[13px] leading-[18px] text-foreground-muted"
-                      >
-                        {card.subtitle || "轻点开始对话"}
-                      </AppText>
-                    </View>
-
-                    <View className="ml-3 shrink-0 flex-row items-center gap-1.5">
-                      <CompactStatusDot
-                        waitingCount={card.waitingCount}
-                        errorCount={card.errorCount}
-                        runningCount={card.runningCount}
-                        unreadCount={card.unreadCount}
-                        tokens={depthTokens}
-                      />
-                      {dateLabel ? (
-                        <AppText
-                          textRole="micro"
-                          className="tabular-nums text-[12px] text-foreground-tertiary"
-                        >
-                          {dateLabel}
-                        </AppText>
-                      ) : null}
-                      <SymbolView
-                        name="chevron.right"
-                        size={11}
-                        tintColorClassName="accent-chevron"
-                      />
-                    </View>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      ) : null}
-
       {activeDelegatedTasks.length > 0 ? (
-        <View className="mt-4 px-4">
-          <View className="mb-2 flex-row items-center justify-between px-1">
-            <View className="flex-row items-center gap-2">
-              <View
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: depthTokens.statusLiveColor }}
-              />
-              <AppText
-                textRole="caption"
-                className="text-[12px] font-t3-semibold tracking-wide"
-                style={{ color: depthTokens.statusLiveColor }}
-              >
-                进行中的交办任务
-              </AppText>
-            </View>
-            <AppText
-              textRole="micro"
-              className="tabular-nums text-[12px] font-t3-medium"
-              style={{ color: depthTokens.statusLiveColor }}
-            >
-              {activeDelegatedTasks.length}
-            </AppText>
-          </View>
-          <View className="overflow-hidden" style={groupCardStyle}>
-            {activeDelegatedTasks.map((task, index) => {
-              const statusMeta = getDelegatedStatusMeta(task.status, depthTokens);
-              return (
-                <View key={task.key}>
-                  {index > 0 ? (
-                    <View
-                      className="ml-[34px] h-px"
-                      style={{ backgroundColor: depthTokens.insetDividerColor }}
-                    />
-                  ) : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`打开交办任务 ${task.thread.title}`}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      props.onOpenDelegatedTask?.({
-                        threadId: task.thread.id,
-                        environmentId: task.thread.environmentId,
-                        thread: task.thread,
-                        assistant: task.assistant,
-                      });
+        <View>
+          <SectionHeading
+            title="进行中的交办"
+            count={activeDelegatedTasks.length}
+            tokens={depthTokens}
+          />
+          {activeDelegatedTasks.map((task, index) => {
+            const startedAtMs = resolveAssistantThreadRunStartedAtMs(task.thread);
+            const clockLabel = formatGlimmerClockDuration(
+              startedAtMs !== null ? Math.max(0, effectiveNowMs - startedAtMs) : 0,
+            );
+            return (
+              <View key={task.key}>
+                {index > 0 ? (
+                  <View
+                    style={{
+                      marginLeft: 50,
+                      height: 1,
+                      backgroundColor: depthTokens.line,
                     }}
-                    className="flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75"
+                  />
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    props.onOpenDelegatedTask?.({
+                      threadId: task.thread.id,
+                      environmentId: task.thread.environmentId,
+                      thread: task.thread,
+                      assistant: task.assistant,
+                    });
+                  }}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    gap: 10,
+                    paddingVertical: 12,
+                    paddingHorizontal: 20,
+                    opacity: pressed ? 0.6 : 1,
+                  })}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 22,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
                   >
-                    <View
-                      className="h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: statusMeta.dotColor }}
+                    <DelegatedTaskStatusMark
+                      status={task.status}
+                      appearance={resolvedAppearance}
+                      tokens={depthTokens}
                     />
-                    <View className="min-w-0 flex-1 gap-0.5">
+                  </View>
+
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                      }}
+                    >
                       <AppText
-                        textRole="footnote"
                         numberOfLines={1}
-                        className="font-t3-medium text-foreground"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          fontSize: 16,
+                          lineHeight: 22,
+                          fontWeight: "500",
+                          color: depthTokens.t1,
+                          includeFontPadding: false,
+                        }}
                       >
                         {task.thread.title}
                       </AppText>
-                      <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
-                        {task.assistant.title} · {statusMeta.label}
-                      </AppText>
+
+                      {task.status === "waiting" ? (
+                        <View
+                          style={{
+                            height: 22,
+                            paddingHorizontal: 9,
+                            borderRadius: 11,
+                            backgroundColor: depthTokens.inv,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <AppText
+                            style={{
+                              fontSize: 12,
+                              lineHeight: 16,
+                              fontWeight: "600",
+                              color: depthTokens.invInk,
+                              includeFontPadding: false,
+                            }}
+                          >
+                            待确认
+                          </AppText>
+                        </View>
+                      ) : (
+                        <AppText
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 15,
+                              lineHeight: 22,
+                              fontWeight: "500",
+                              color: depthTokens.lampText,
+                              flexShrink: 0,
+                            },
+                          ]}
+                        >
+                          {clockLabel}
+                        </AppText>
+                      )}
                     </View>
-                    {task.unread ? (
-                      <View
-                        accessibilityLabel="未读交办更新"
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: depthTokens.statusAccentColor }}
-                      />
-                    ) : null}
-                    <SymbolView
-                      name="chevron.right"
-                      size={11}
-                      tintColorClassName="accent-chevron"
-                    />
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
+
+                    <AppText
+                      numberOfLines={1}
+                      style={{
+                        marginTop: 1,
+                        fontSize: 13,
+                        lineHeight: 18,
+                        fontWeight: "400",
+                        color: depthTokens.t2,
+                        includeFontPadding: false,
+                      }}
+                    >
+                      {task.assistant.title}
+                    </AppText>
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
         </View>
       ) : null}
 
-      {idleDelegatedTasks.length > 0 ? (
-        <View className="mt-4 px-4">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showDelegatedList }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setDelegatedExpanded((current) => !current);
-            }}
-            className="mb-1.5 flex-row items-center justify-between px-1 py-1 active:opacity-70"
-          >
-            <View className="flex-row items-center gap-2">
-              <SymbolView name="list.number" size={13} tintColorClassName="accent-icon-muted" />
-              <AppText
-                textRole="caption"
-                className="text-[12px] font-t3-medium tracking-wide"
-                style={{ color: depthTokens.sectionTitleColor }}
-              >
-                {activeDelegatedTasks.length > 0 ? "历史交办任务" : "交办任务"}
-              </AppText>
-              {delegatedDotColor ? (
-                <View
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: delegatedDotColor }}
-                />
-              ) : null}
-            </View>
-            <View className="flex-row items-center gap-1.5">
-              <AppText
-                textRole="micro"
-                className="tabular-nums text-[12px] font-t3-medium"
-                style={{ color: depthTokens.sectionTitleColor }}
-              >
-                {idleDelegatedTasks.length}
-              </AppText>
-              <SymbolView
-                name={showDelegatedList ? "chevron.down" : "chevron.right"}
-                size={11}
-                tintColorClassName="accent-chevron"
-              />
-            </View>
-          </Pressable>
+      {showSpecialistSection ? (
+        <View>
+          <SectionHeading
+            title={hasQuery ? "匹配的助手" : "专长助手"}
+            count={filtered.configured.length}
+            tokens={depthTokens}
+          />
 
-          {showDelegatedList ? (
-            <View className="mt-0.5 overflow-hidden" style={groupCardStyle}>
-              {idleDelegatedTasks.map((task, index) => {
-                const statusMeta = getDelegatedStatusMeta(task.status, depthTokens);
-                return (
-                  <View key={task.key}>
-                    {index > 0 ? (
-                      <View
-                        className="ml-[34px] h-px"
-                        style={{ backgroundColor: depthTokens.insetDividerColor }}
-                      />
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`打开交办任务 ${task.thread.title}`}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        props.onOpenDelegatedTask?.({
-                          threadId: task.thread.id,
-                          environmentId: task.thread.environmentId,
-                          thread: task.thread,
-                          assistant: task.assistant,
-                        });
+          {filtered.configured.map((card, index) => {
+            const isSelected = card.thread.id === props.selectedThreadId;
+            const latestConversationId = card.history[0]?.id ?? card.thread.id;
+            const dateLabel = formatAssistantListTime(card.latestActivityAt, effectiveNowMs);
+
+            return (
+              <View key={card.key}>
+                {index > 0 ? (
+                  <View
+                    style={{
+                      marginLeft: 74,
+                      height: 1,
+                      backgroundColor: depthTokens.line,
+                    }}
+                  />
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`打开助手 ${card.name}`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    props.onOpenAssistant?.({
+                      threadId: card.thread.id,
+                      environmentId: card.thread.environmentId,
+                      assistant: card.thread,
+                      latestConversationId,
+                    });
+                  }}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 14,
+                    paddingVertical: 11,
+                    paddingHorizontal: 20,
+                    backgroundColor: isSelected ? depthTokens.seg : undefined,
+                    opacity: pressed ? 0.6 : 1,
+                  })}
+                >
+                  <AssistantAvatarSvg
+                    preset={card.preset}
+                    seed={card.thread.id}
+                    slotIndex={index}
+                    mood={card.mood}
+                    appearance={resolvedAppearance}
+                    size={40}
+                    hideStatusDot
+                  />
+
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <AppText
+                        numberOfLines={1}
+                        style={{
+                          flexShrink: 1,
+                          fontSize: 17,
+                          lineHeight: 22,
+                          fontWeight: card.unread ? "600" : "500",
+                          color: depthTokens.t1,
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {card.name}
+                      </AppText>
+                      {card.isButler ? (
+                        <View
+                          style={{
+                            height: 20,
+                            paddingHorizontal: 7,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor: depthTokens.t4,
+                            alignItems: "center",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <AppText
+                            style={{
+                              fontSize: 11,
+                              lineHeight: 14,
+                              fontWeight: "500",
+                              color: depthTokens.t2,
+                              includeFontPadding: false,
+                            }}
+                          >
+                            常驻
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <AppText
+                      numberOfLines={1}
+                      style={{
+                        marginTop: 1,
+                        fontSize: 13,
+                        lineHeight: 18,
+                        fontWeight: "400",
+                        color: depthTokens.t2,
+                        includeFontPadding: false,
                       }}
-                      className="flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75"
                     >
+                      {card.subtitle || card.role || "轻点开始对话"}
+                    </AppText>
+                  </View>
+
+                  <View
+                    style={{
+                      flexShrink: 0,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 7,
+                    }}
+                  >
+                    {card.waitingCount > 0 ? (
                       <View
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: statusMeta.dotColor }}
-                      />
-                      <View className="min-w-0 flex-1 gap-0.5">
+                        style={{
+                          height: 22,
+                          paddingHorizontal: 9,
+                          borderRadius: 11,
+                          backgroundColor: depthTokens.inv,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
                         <AppText
-                          textRole="footnote"
-                          numberOfLines={1}
-                          className="font-t3-medium text-foreground"
+                          style={{
+                            fontSize: 12,
+                            lineHeight: 16,
+                            fontWeight: "600",
+                            color: depthTokens.invInk,
+                            includeFontPadding: false,
+                          }}
                         >
-                          {task.thread.title}
-                        </AppText>
-                        <AppText
-                          textRole="micro"
-                          numberOfLines={1}
-                          className="text-foreground-muted"
-                        >
-                          {task.assistant.title} · {statusMeta.label}
+                          待确认
                         </AppText>
                       </View>
-                      {task.unread ? (
-                        <View
-                          accessibilityLabel="未读交办更新"
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: depthTokens.statusAccentColor }}
-                        />
-                      ) : null}
-                      <SymbolView
-                        name="chevron.right"
-                        size={11}
-                        tintColorClassName="accent-chevron"
-                      />
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
+                    ) : (
+                      <>
+                        {card.runningCount > 0 ? (
+                          <GlimmerLampDot appearance={resolvedAppearance} size="sm" />
+                        ) : card.errorCount > 0 ? (
+                          <View
+                            accessibilityLabel="报错"
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: 3.5,
+                              backgroundColor: depthTokens.bad,
+                            }}
+                          />
+                        ) : card.unreadCount > 1 ? (
+                          <View
+                            accessibilityLabel={`${card.unreadCount} 条未读`}
+                            style={{
+                              minWidth: 18,
+                              height: 18,
+                              paddingHorizontal: 5,
+                              borderRadius: 9,
+                              backgroundColor: depthTokens.t1,
+                              alignItems: "center",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <AppText
+                              style={[
+                                GLIMMER_TABULAR_NUM_STYLE,
+                                {
+                                  fontSize: 11,
+                                  lineHeight: 14,
+                                  fontWeight: "600",
+                                  color: depthTokens.invInk,
+                                },
+                              ]}
+                            >
+                              {card.unreadCount > 99 ? "99+" : String(card.unreadCount)}
+                            </AppText>
+                          </View>
+                        ) : card.unreadCount === 1 ? (
+                          <View
+                            accessibilityLabel="有新动态"
+                            style={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: 3.5,
+                              backgroundColor: depthTokens.t1,
+                            }}
+                          />
+                        ) : null}
 
-      {filtered.presets.length > 0 && !hasQuery ? (
-        <View className="mt-4 px-4">
-          {filtered.configured.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="添加专长助手"
-              onPress={() => {
-                void Haptics.selectionAsync();
-                if (props.onOpenPresets) props.onOpenPresets();
-                else setPresetsExpanded((current) => !current);
-              }}
-              className="mb-1.5 flex-row items-center justify-between px-1 py-1.5 active:opacity-70"
-            >
-              <View className="flex-row items-center gap-2">
-                <SymbolView name="plus" size={13} tintColorClassName="accent-icon-muted" />
+                        {dateLabel ? (
+                          <AppText
+                            style={[
+                              GLIMMER_TABULAR_NUM_STYLE,
+                              {
+                                fontSize: 13,
+                                lineHeight: 18,
+                                fontWeight: "400",
+                                color:
+                                  card.runningCount > 0 ? depthTokens.lampText : depthTokens.t3,
+                              },
+                            ]}
+                          >
+                            {dateLabel}
+                          </AppText>
+                        ) : null}
+                      </>
+                    )}
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
+
+          {showAddRow ? (
+            <View>
+              {filtered.configured.length > 0 ? (
+                <View
+                  style={{
+                    marginLeft: 74,
+                    height: 1,
+                    backgroundColor: depthTokens.line,
+                  }}
+                />
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="添加专长助手"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  if (props.onOpenPresets) props.onOpenPresets();
+                  else setPresetsExpanded((current) => !current);
+                }}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 14,
+                  paddingVertical: 12,
+                  paddingHorizontal: 20,
+                  opacity: pressed ? 0.6 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 20,
+                    borderWidth: 1.5,
+                    borderColor: depthTokens.t4,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <SymbolView name="plus" size={18} tintColor={depthTokens.t2} />
+                </View>
                 <AppText
-                  textRole="caption"
-                  className="text-[12px] font-t3-medium tracking-wide"
-                  style={{ color: depthTokens.sectionTitleColor }}
+                  style={{
+                    fontSize: 16,
+                    lineHeight: 22,
+                    fontWeight: "500",
+                    color: depthTokens.t2,
+                    includeFontPadding: false,
+                  }}
                 >
                   添加专长助手
                 </AppText>
-              </View>
-              <View className="flex-row items-center gap-1.5">
-                <AppText
-                  textRole="micro"
-                  className="tabular-nums text-[12px] font-t3-medium"
-                  style={{ color: depthTokens.sectionTitleColor }}
-                >
-                  {filtered.presets.length}
-                </AppText>
-                <SymbolView
-                  name={showInlinePresets ? "chevron.down" : "chevron.right"}
-                  size={11}
-                  tintColorClassName="accent-chevron"
-                />
-              </View>
-            </Pressable>
-          ) : (
-            <View className="mb-2 flex-row items-center justify-between px-1">
-              <AppText
-                textRole="caption"
-                className="text-[12px] font-t3-medium tracking-wide"
-                style={{ color: depthTokens.sectionTitleColor }}
-              >
-                添加专长助手开始对话
-              </AppText>
-              <AppText
-                textRole="micro"
-                className="tabular-nums text-[12px] font-t3-medium"
-                style={{ color: depthTokens.sectionTitleColor }}
-              >
-                {filtered.presets.length}
-              </AppText>
+              </Pressable>
             </View>
-          )}
+          ) : null}
 
-          {showInlinePresets ? (
-            <View className="mt-0.5 overflow-hidden" style={groupCardStyle}>
-              {filtered.presets.map((card, index) => {
+          {showInlinePresets
+            ? filtered.presets.map((card, index) => {
                 const isCreating = props.creatingPreset === card.preset;
                 return (
                   <View key={card.key}>
-                    {index > 0 ? (
+                    {index > 0 || showAddRow ? (
                       <View
-                        className="ml-[64px] h-px"
-                        style={{ backgroundColor: depthTokens.insetDividerColor }}
+                        style={{
+                          marginLeft: 74,
+                          height: 1,
+                          backgroundColor: depthTokens.line,
+                        }}
                       />
                     ) : null}
                     <Pressable
@@ -899,60 +1139,270 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           profile: card.profile,
                         });
                       }}
-                      className={cn(
-                        "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
-                        props.creatingPreset != null && !isCreating && "opacity-55",
-                      )}
+                      style={({ pressed }) => ({
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 14,
+                        paddingVertical: 11,
+                        paddingHorizontal: 20,
+                        opacity:
+                          props.creatingPreset != null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
+                      })}
                     >
-                      <AssistantAvatarBadge
+                      <AssistantAvatarSvg
                         preset={card.preset}
+                        slotIndex={index}
                         appearance={resolvedAppearance}
-                        boxSize={38}
-                        avatarSize={26}
-                        borderRadius={11}
+                        size={40}
+                        hideStatusDot
                       />
-                      <View className="min-w-0 flex-1 gap-0.5">
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <AppText
-                          textRole="body"
                           numberOfLines={1}
-                          className="font-t3-semibold text-[15px] text-foreground"
+                          style={{
+                            fontSize: 17,
+                            lineHeight: 22,
+                            fontWeight: "500",
+                            color: depthTokens.t1,
+                            includeFontPadding: false,
+                          }}
                         >
                           {card.name}
                         </AppText>
                         <AppText
-                          textRole="caption"
                           numberOfLines={1}
-                          className="text-[13px] leading-[18px] text-foreground-muted"
+                          style={{
+                            marginTop: 1,
+                            fontSize: 13,
+                            lineHeight: 18,
+                            fontWeight: "400",
+                            color: depthTokens.t2,
+                            includeFontPadding: false,
+                          }}
                         >
                           {card.role}
                         </AppText>
                       </View>
                       <View
-                        className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                        style={{ backgroundColor: depthTokens.statusAccentBg }}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 15,
+                          borderWidth: 1.5,
+                          borderColor: depthTokens.t4,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
                       >
                         {isCreating ? (
-                          <AppActivityIndicator colorClassName="accent-primary" />
+                          <AppActivityIndicator color={depthTokens.t2} />
                         ) : (
-                          <SymbolView name="plus" size={13} tintColorClassName="accent-primary" />
+                          <SymbolView name="plus" size={14} tintColor={depthTokens.t2} />
                         )}
                       </View>
                     </Pressable>
                   </View>
                 );
-              })}
+              })
+            : null}
+        </View>
+      ) : null}
+
+      {idleDelegatedTasks.length > 0 ? (
+        <View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showDelegatedHistory }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setDelegatedExpanded((current) => !current);
+            }}
+            style={({ pressed }) => ({
+              marginTop: 24,
+              height: 34,
+              paddingHorizontal: 20,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <AppText
+                style={{
+                  fontSize: 13,
+                  lineHeight: 18,
+                  fontWeight: "600",
+                  letterSpacing: 0.2,
+                  color: depthTokens.t2,
+                  includeFontPadding: false,
+                }}
+              >
+                {activeDelegatedTasks.length > 0 ? "历史交办" : "已结束交办"}
+              </AppText>
+              {historyAccentColor ? (
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: historyAccentColor,
+                  }}
+                />
+              ) : null}
             </View>
-          ) : null}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  {
+                    fontSize: 13,
+                    lineHeight: 18,
+                    fontWeight: "500",
+                    color: depthTokens.t3,
+                  },
+                ]}
+              >
+                {idleDelegatedTasks.length}
+              </AppText>
+              <SymbolView
+                name={showDelegatedHistory ? "chevron.down" : "chevron.right"}
+                size={11}
+                tintColor={depthTokens.t3}
+              />
+            </View>
+          </Pressable>
+
+          {showDelegatedHistory
+            ? idleDelegatedTasks.map((task, index) => {
+                const dateLabel = formatAssistantListTime(task.thread.updatedAt, effectiveNowMs);
+                return (
+                  <View key={task.key}>
+                    {index > 0 ? (
+                      <View
+                        style={{
+                          marginLeft: 50,
+                          height: 1,
+                          backgroundColor: depthTokens.line,
+                        }}
+                      />
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onOpenDelegatedTask?.({
+                          threadId: task.thread.id,
+                          environmentId: task.thread.environmentId,
+                          thread: task.thread,
+                          assistant: task.assistant,
+                        });
+                      }}
+                      style={({ pressed }) => ({
+                        flexDirection: "row",
+                        alignItems: "flex-start",
+                        gap: 10,
+                        paddingVertical: 11,
+                        paddingHorizontal: 20,
+                        opacity: pressed ? 0.6 : 1,
+                      })}
+                    >
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <DelegatedTaskStatusMark
+                          status={task.status}
+                          appearance={resolvedAppearance}
+                          tokens={depthTokens}
+                        />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
+                          }}
+                        >
+                          <AppText
+                            numberOfLines={1}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              fontSize: 15,
+                              lineHeight: 20,
+                              fontWeight: task.unread ? "500" : "400",
+                              color: task.status === "error" ? depthTokens.bad : depthTokens.t2,
+                              includeFontPadding: false,
+                            }}
+                          >
+                            {task.thread.title}
+                          </AppText>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                            {task.unread ? (
+                              <View
+                                accessibilityLabel="未读交办更新"
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: 3,
+                                  backgroundColor: depthTokens.t1,
+                                }}
+                              />
+                            ) : null}
+                            {dateLabel ? (
+                              <AppText
+                                style={[
+                                  GLIMMER_TABULAR_NUM_STYLE,
+                                  {
+                                    fontSize: 13,
+                                    lineHeight: 20,
+                                    color: depthTokens.t3,
+                                  },
+                                ]}
+                              >
+                                {dateLabel}
+                              </AppText>
+                            ) : null}
+                          </View>
+                        </View>
+                        <AppText
+                          numberOfLines={1}
+                          style={{
+                            marginTop: 1,
+                            fontSize: 13,
+                            lineHeight: 18,
+                            color: depthTokens.t3,
+                            includeFontPadding: false,
+                          }}
+                        >
+                          {task.assistant.title}
+                        </AppText>
+                      </View>
+                    </Pressable>
+                  </View>
+                );
+              })
+            : null}
         </View>
       ) : null}
 
       {!hasAnyResult ? (
-        <View className="items-center justify-center gap-1.5 px-6 py-12">
-          <SymbolView name="robot" size={24} tintColorClassName="accent-icon-muted" />
-          <AppText textRole="footnote" className="font-t3-medium text-foreground">
+        <View style={{ alignItems: "center", justifyContent: "center", gap: 6, padding: 40 }}>
+          <SymbolView name="robot" size={24} tintColor={depthTokens.t3} />
+          <AppText style={{ fontSize: 15, fontWeight: "500", color: depthTokens.t1 }}>
             {hasQuery ? "没有找到匹配的助手或交办任务" : "暂无助手"}
           </AppText>
-          <AppText textRole="caption" className="text-foreground-muted">
+          <AppText style={{ fontSize: 13, color: depthTokens.t3 }}>
             {hasQuery ? "换个关键词试试" : "点右上角「+」即可添置常用专长助手"}
           </AppText>
         </View>

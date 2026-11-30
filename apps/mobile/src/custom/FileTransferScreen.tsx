@@ -25,14 +25,17 @@ import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
 import * as Dialog from "../components/ui/Dialog";
+import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView, ScreenScrollViewBottomInset } from "../components/ui/ScreenScrollView";
 import { cn } from "../lib/cn";
 import { beginForegroundHandoff } from "../lib/foreground-handoff";
 import {
+  GLIMMER_TABULAR_NUM_STYLE,
   getGlimmerDepthCardStyle,
   getGlimmerDepthTokens,
+  getGlimmerLargeTitleStyle,
   type GlimmerDepthTokens,
 } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
@@ -175,12 +178,10 @@ function mergeHostFsEntries(
 
 interface SurfacePalette {
   readonly tokens: GlimmerDepthTokens | null;
-  readonly activeCardStyle: ViewStyle | undefined;
-  readonly groupCardStyle: ViewStyle | undefined;
-  readonly heroCardStyle: ViewStyle | undefined;
-  readonly subtleStyle: ViewStyle | undefined;
+  readonly panelStyle: ViewStyle | undefined;
   readonly pillStyle: ViewStyle | undefined;
   readonly inputStyle: ViewStyle | undefined;
+  readonly invertedButtonStyle: ViewStyle | undefined;
   readonly trackBg: string | undefined;
 }
 
@@ -191,34 +192,31 @@ function resolveSurfacePalette(
   if (!isRainyWindow) {
     return {
       tokens: null,
-      activeCardStyle: undefined,
-      groupCardStyle: undefined,
-      heroCardStyle: undefined,
-      subtleStyle: undefined,
+      panelStyle: undefined,
       pillStyle: undefined,
       inputStyle: undefined,
+      invertedButtonStyle: undefined,
       trackBg: undefined,
     };
   }
   const tokens = getGlimmerDepthTokens(appearance);
-  const isDark = appearance === "dark";
   return {
     tokens,
-    activeCardStyle: getGlimmerDepthCardStyle(appearance, "active", 18),
-    groupCardStyle: getGlimmerDepthCardStyle(appearance, "group", 18),
-    heroCardStyle: getGlimmerDepthCardStyle(appearance, "hero", 18),
-    subtleStyle: {
-      backgroundColor: isDark ? "rgba(255, 255, 255, 0.055)" : "rgba(15, 23, 42, 0.045)",
-    },
+    panelStyle: getGlimmerDepthCardStyle(appearance, "group", 20),
     pillStyle: {
-      backgroundColor: tokens.subtleChipBg,
+      backgroundColor: tokens.seg,
     },
     inputStyle: {
-      backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 23, 42, 0.045)",
-      borderColor: tokens.groupCardSubtleBorder,
-      borderWidth: 1,
+      backgroundColor: tokens.raise,
+      borderRadius: 14,
+      ...(tokens.isDark
+        ? { borderWidth: 0 }
+        : { borderWidth: 0.5, borderColor: "rgba(14, 20, 32, 0.08)" }),
     },
-    trackBg: isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.08)",
+    invertedButtonStyle: {
+      backgroundColor: tokens.inv,
+    },
+    trackBg: tokens.line,
   };
 }
 
@@ -586,6 +584,7 @@ function TransferImageThumbnail(props: {
 
 function TransferItemCard(props: {
   readonly item: FileTransferItem;
+  readonly isLast?: boolean;
   readonly connection: CustomServerConnection | null;
   readonly connectionKey: string | null;
   readonly copied: boolean;
@@ -615,17 +614,254 @@ function TransferItemCard(props: {
 
   const tokens = props.surface.tokens;
 
+  if (tokens) {
+    return (
+      <View
+        style={{
+          paddingHorizontal: 20,
+          paddingVertical: 14,
+          gap: 10,
+          ...(!props.isLast ? { borderBottomWidth: 1, borderBottomColor: tokens.line } : null),
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+          {item.isImage ? (
+            <TransferImageThumbnail
+              connection={props.connection}
+              connectionKey={props.connectionKey}
+              itemId={item.id}
+            />
+          ) : (
+            <View
+              style={{
+                width: 24,
+                height: 24,
+                marginTop: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <SymbolView name={isText ? "doc.text" : "doc"} size={21} tintColor={tokens.t2} />
+            </View>
+          )}
+
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
+              <AppText
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: 16,
+                  lineHeight: 22,
+                  fontWeight: "500",
+                  color: tokens.t1,
+                }}
+              >
+                {item.name}
+              </AppText>
+              <AppText
+                style={{
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: "500",
+                  color: tokens.t3,
+                }}
+              >
+                {isText ? "文字" : item.isImage ? "图片" : "文件"}
+              </AppText>
+            </View>
+
+            {isText && previewBody.length > 0 ? (
+              <AppText
+                selectable
+                numberOfLines={4}
+                style={{ fontSize: 14, lineHeight: 20, color: tokens.t2 }}
+              >
+                {previewBody}
+              </AppText>
+            ) : null}
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <SymbolView
+                  name={sourceIconName(item.sourceClient)}
+                  size={11}
+                  tintColor={tokens.t3}
+                />
+                <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>
+                  {sourceLabel}
+                </AppText>
+              </View>
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 12, lineHeight: 16, color: tokens.t3 },
+                ]}
+              >
+                {sizeText}
+              </AppText>
+              {timeText.length > 0 ? (
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    { fontSize: 12, lineHeight: 16, color: tokens.t3 },
+                  ]}
+                >
+                  {timeText}
+                </AppText>
+              ) : null}
+              {expiryText.length > 0 ? (
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 12,
+                      lineHeight: 16,
+                      fontWeight: expired ? "500" : "400",
+                      color: expired ? tokens.bad : tokens.t3,
+                    },
+                  ]}
+                >
+                  {expiryText}
+                </AppText>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        <View
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}
+        >
+          {isText ? (
+            <>
+              {canPreviewText ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`预览全文 ${item.name}`}
+                  disabled={props.loadingText}
+                  onPress={() => props.onPreviewText(item)}
+                  hitSlop={4}
+                  className={cn(
+                    "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-65",
+                    props.loadingText && "opacity-60",
+                  )}
+                  style={props.surface.pillStyle}
+                >
+                  {props.loadingText ? (
+                    <AppActivityIndicator size="small" color={tokens.t1} />
+                  ) : (
+                    <SymbolView name="doc.text" size={13} tintColor={tokens.t2} />
+                  )}
+                  <AppText
+                    style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
+                  >
+                    全文
+                  </AppText>
+                </Pressable>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={props.copied ? "已复制文字" : "一键复制文字"}
+                disabled={props.loadingText}
+                onPress={() => props.onCopyText(item)}
+                hitSlop={4}
+                className={cn(
+                  "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-70",
+                  props.loadingText && "opacity-75",
+                )}
+                style={props.copied ? props.surface.pillStyle : props.surface.invertedButtonStyle}
+              >
+                {props.loadingText ? (
+                  <AppActivityIndicator
+                    size="small"
+                    color={props.copied ? tokens.t1 : tokens.invInk}
+                  />
+                ) : (
+                  <SymbolView
+                    name={props.copied ? "checkmark" : "doc.on.doc"}
+                    size={13}
+                    tintColor={props.copied ? tokens.lampText : tokens.invInk}
+                  />
+                )}
+                <AppText
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 16,
+                    fontWeight: "600",
+                    color: props.copied ? tokens.lampText : tokens.invInk,
+                  }}
+                >
+                  {props.loadingText ? "读取中…" : props.copied ? "已复制" : "一键复制"}
+                </AppText>
+              </Pressable>
+            </>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`下载并保存 ${item.name}`}
+              disabled={props.transferBusy || props.deleting}
+              onPress={() => props.onDownloadFile(item)}
+              hitSlop={4}
+              className={cn(
+                "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-70",
+                props.transferBusy && !props.downloading && "opacity-55",
+              )}
+              style={
+                props.transferBusy && !props.downloading
+                  ? props.surface.pillStyle
+                  : props.surface.invertedButtonStyle
+              }
+            >
+              {props.downloading ? (
+                <AppActivityIndicator size="small" color={tokens.invInk} />
+              ) : (
+                <SymbolView
+                  name="square.and.arrow.up"
+                  size={13}
+                  tintColor={props.transferBusy && !props.downloading ? tokens.t2 : tokens.invInk}
+                />
+              )}
+              <AppText
+                style={{
+                  fontSize: 12,
+                  lineHeight: 16,
+                  fontWeight: "600",
+                  color: props.transferBusy && !props.downloading ? tokens.t2 : tokens.invInk,
+                }}
+              >
+                {props.downloading ? "下载中…" : "下载 / 保存"}
+              </AppText>
+            </Pressable>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`删除 ${item.name}`}
+            disabled={props.deleting}
+            onPress={() => props.onDelete(item)}
+            hitSlop={6}
+            className="flex-row items-center gap-1 rounded-full px-2.5 py-1.5 active:opacity-65"
+          >
+            {props.deleting ? (
+              <AppActivityIndicator size="small" color={tokens.bad} />
+            ) : (
+              <SymbolView name="trash" size={13} tintColor={tokens.bad} />
+            )}
+            <AppText style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: tokens.bad }}>
+              删除
+            </AppText>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
-      className={cn(
-        "gap-3 p-3.5",
-        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
-      )}
-      style={
-        props.isRainyWindow
-          ? props.surface.activeCardStyle
-          : { borderWidth: StyleSheet.hairlineWidth }
-      }
+      className="gap-3 rounded-2xl border border-border-subtle bg-card p-3.5"
+      style={{ borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row items-start gap-3">
         {item.isImage ? (
@@ -635,13 +871,7 @@ function TransferItemCard(props: {
             itemId={item.id}
           />
         ) : (
-          <View
-            className={cn(
-              "h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl",
-              !props.isRainyWindow && "bg-subtle",
-            )}
-            style={props.surface.subtleStyle}
-          >
+          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
             <SymbolView
               name={isText ? "doc.text" : "doc"}
               size={20}
@@ -652,15 +882,8 @@ function TransferItemCard(props: {
 
         <View className="min-w-0 flex-1 gap-1.5">
           <View className="flex-row items-center gap-1.5">
-            <View
-              className={cn("rounded-full px-2 py-0.5", !tokens && "rounded-md bg-subtle px-1.5")}
-              style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
-            >
-              <AppText
-                textRole="micro"
-                className={cn("font-t3-semibold", !tokens && "text-primary-text")}
-                style={tokens ? { color: tokens.statusAccentColor } : undefined}
-              >
+            <View className="rounded-md bg-subtle px-1.5 py-0.5">
+              <AppText textRole="micro" className="font-t3-semibold text-primary-text">
                 {isText ? "文字" : item.isImage ? "图片" : "文件"}
               </AppText>
             </View>
@@ -725,20 +948,7 @@ function TransferItemCard(props: {
         </View>
       </View>
 
-      <View
-        className={cn(
-          "flex-row items-center justify-end gap-2 pt-2.5",
-          !tokens && "border-t border-border-subtle",
-        )}
-        style={
-          tokens
-            ? {
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: tokens.insetDividerColor,
-              }
-            : undefined
-        }
-      >
+      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
         {isText ? (
           <>
             {canPreviewText ? (
@@ -749,27 +959,17 @@ function TransferItemCard(props: {
                 onPress={() => props.onPreviewText(item)}
                 hitSlop={4}
                 className={cn(
-                  "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
-                  !tokens && "border border-border-subtle bg-subtle",
+                  "flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70",
                   props.loadingText && "opacity-60",
                 )}
-                style={tokens ? props.surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
+                style={{ borderWidth: StyleSheet.hairlineWidth }}
               >
                 {props.loadingText ? (
                   <AppActivityIndicator size="small" colorClassName="accent-primary" />
                 ) : (
-                  <SymbolView
-                    name="doc.text"
-                    size={13}
-                    tintColor={tokens?.statusAccentColor}
-                    tintColorClassName={tokens ? undefined : "accent-primary"}
-                  />
+                  <SymbolView name="doc.text" size={13} tintColorClassName="accent-primary" />
                 )}
-                <AppText
-                  textRole="micro"
-                  className={cn("font-t3-medium", !tokens && "text-primary-text")}
-                  style={tokens ? { color: tokens.statusAccentColor } : undefined}
-                >
+                <AppText textRole="micro" className="font-t3-medium text-primary-text">
                   全文
                 </AppText>
               </Pressable>
@@ -841,31 +1041,15 @@ function TransferItemCard(props: {
           disabled={props.deleting}
           onPress={() => props.onDelete(item)}
           hitSlop={6}
-          className={cn(
-            "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
-            !tokens && "border border-border-subtle bg-subtle",
-          )}
-          style={
-            tokens
-              ? { backgroundColor: tokens.statusErrorBg }
-              : { borderWidth: StyleSheet.hairlineWidth }
-          }
+          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
+          style={{ borderWidth: StyleSheet.hairlineWidth }}
         >
           {props.deleting ? (
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
-            <SymbolView
-              name="trash"
-              size={13}
-              tintColor={tokens?.statusErrorColor}
-              tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
-            />
+            <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
           )}
-          <AppText
-            textRole="micro"
-            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-            style={tokens ? { color: tokens.statusErrorColor } : undefined}
-          >
+          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
             删除
           </AppText>
         </Pressable>
@@ -891,31 +1075,93 @@ function HostFsEntryRow(props: {
   const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, props.nowMs);
   const iconName = hostEntryIconName(entry);
   const tokens = props.surface.tokens;
-  const rainyRowStyle: ViewStyle | undefined = tokens
-    ? {
-        backgroundColor: tokens.groupCardBg,
-        borderLeftWidth: 1,
-        borderLeftColor: tokens.groupCardSubtleBorder,
-        borderRightWidth: 1,
-        borderRightColor: tokens.groupCardSubtleBorder,
-        ...(props.isFirst
-          ? {
-              borderTopLeftRadius: 18,
-              borderTopRightRadius: 18,
-              borderTopWidth: 1,
-              borderTopColor: tokens.groupCardTopHighlight,
-            }
-          : {}),
-        ...(props.isLast
-          ? {
-              borderBottomLeftRadius: 18,
-              borderBottomRightRadius: 18,
-              borderBottomWidth: 1,
-              borderBottomColor: tokens.groupCardSubtleBorder,
-            }
-          : {}),
-      }
-    : undefined;
+
+  if (tokens) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={isDir ? `打开文件夹 ${entry.name}` : `下载并保存 ${entry.name}`}
+        disabled={!isDir && props.transferBusy && !props.downloading}
+        onPress={() => {
+          if (isDir) {
+            props.onOpenFolder(entry);
+          } else {
+            props.onDownloadFile(entry);
+          }
+        }}
+        className="relative flex-row items-center active:opacity-65"
+        style={{
+          paddingHorizontal: 20,
+          paddingVertical: 13,
+          gap: 13,
+          opacity: !isDir && props.transferBusy && !props.downloading ? 0.5 : 1,
+        }}
+      >
+        <View
+          style={{
+            width: 24,
+            height: 24,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <SymbolView name={iconName} size={21} tintColor={isDir ? tokens.lampText : tokens.t2} />
+        </View>
+
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <AppText
+            numberOfLines={2}
+            style={{ fontSize: 16, lineHeight: 22, fontWeight: "500", color: tokens.t1 }}
+          >
+            {entry.name}
+          </AppText>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <AppText
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                { fontSize: 13, lineHeight: 18, color: tokens.t2 },
+              ]}
+            >
+              {isDir ? "文件夹" : formatFileTransferSize(entry.size)}
+            </AppText>
+            {modifiedLabel.length > 0 ? (
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 12, lineHeight: 18, color: tokens.t3 },
+                ]}
+              >
+                {modifiedLabel}
+              </AppText>
+            ) : null}
+          </View>
+        </View>
+
+        {isDir ? (
+          <SymbolView name="chevron.right" size={13} tintColor={tokens.t4} weight="semibold" />
+        ) : props.downloading ? (
+          <AppActivityIndicator size="small" color={tokens.lampText} />
+        ) : (
+          <SymbolView name="tray.and.arrow.down" size={17} tintColor={tokens.t2} />
+        )}
+
+        {!props.isLast ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 57,
+              right: 0,
+              bottom: 0,
+              height: 1,
+              backgroundColor: tokens.line,
+            }}
+          />
+        ) : null}
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable
@@ -930,29 +1176,20 @@ function HostFsEntryRow(props: {
         }
       }}
       className={cn(
-        "relative flex-row items-center gap-3 px-3.5 py-3 active:opacity-70",
-        !props.isRainyWindow && "border-x border-border-subtle bg-card",
-        !props.isRainyWindow && props.isFirst && "rounded-t-2xl border-t",
-        !props.isRainyWindow && props.isLast && "rounded-b-2xl border-b",
-        !props.isRainyWindow && !props.isLast && "border-b",
+        "relative flex-row items-center gap-3 border-x border-border-subtle bg-card px-3.5 py-3 active:opacity-70",
+        props.isFirst && "rounded-t-2xl border-t",
+        props.isLast && "rounded-b-2xl border-b",
+        !props.isLast && "border-b",
         !isDir && props.transferBusy && !props.downloading && "opacity-55",
       )}
-      style={
-        rainyRowStyle ?? {
-          borderLeftWidth: StyleSheet.hairlineWidth,
-          borderRightWidth: StyleSheet.hairlineWidth,
-          ...(props.isFirst ? { borderTopWidth: StyleSheet.hairlineWidth } : {}),
-          borderBottomWidth: StyleSheet.hairlineWidth,
-        }
-      }
+      style={{
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderRightWidth: StyleSheet.hairlineWidth,
+        ...(props.isFirst ? { borderTopWidth: StyleSheet.hairlineWidth } : {}),
+        borderBottomWidth: StyleSheet.hairlineWidth,
+      }}
     >
-      <View
-        className={cn(
-          "h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-          !props.isRainyWindow && "bg-subtle",
-        )}
-        style={props.surface.subtleStyle}
-      >
+      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle">
         <SymbolView
           name={iconName}
           size={19}
@@ -985,29 +1222,10 @@ function HostFsEntryRow(props: {
       ) : props.downloading ? (
         <AppActivityIndicator size="small" colorClassName="accent-primary" />
       ) : (
-        <View
-          className={cn(
-            "h-8 w-8 shrink-0 items-center justify-center rounded-full",
-            !props.isRainyWindow && "bg-subtle",
-          )}
-          style={props.surface.pillStyle}
-        >
+        <View className="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle">
           <SymbolView name="tray.and.arrow.down" size={14} tintColorClassName="accent-primary" />
         </View>
       )}
-      {tokens && !props.isLast ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: 66,
-            right: 14,
-            bottom: 0,
-            height: StyleSheet.hairlineWidth,
-            backgroundColor: tokens.insetDividerColor,
-          }}
-        />
-      ) : null}
     </Pressable>
   );
 }
@@ -1043,6 +1261,7 @@ function LocalImageThumbnail(props: {
 
 function DownloadedFileCard(props: {
   readonly file: DownloadedMobileFile;
+  readonly isLast?: boolean;
   readonly opening: boolean;
   readonly deleting: boolean;
   readonly busy: boolean;
@@ -1062,29 +1281,159 @@ function DownloadedFileCard(props: {
   const iconName = downloadedFileIconName(file);
   const tokens = props.surface.tokens;
 
+  if (tokens) {
+    return (
+      <View
+        style={{
+          paddingHorizontal: 20,
+          paddingVertical: 14,
+          gap: 10,
+          ...(!props.isLast ? { borderBottomWidth: 1, borderBottomColor: tokens.line } : null),
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
+          {file.isImage ? (
+            <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
+          ) : (
+            <View
+              style={{
+                width: 24,
+                height: 24,
+                marginTop: 1,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              <SymbolView
+                name={iconName}
+                size={21}
+                tintColor={file.category === "installer" ? tokens.lampText : tokens.t2}
+              />
+            </View>
+          )}
+
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <AppText
+              numberOfLines={2}
+              style={{ fontSize: 16, lineHeight: 22, fontWeight: "500", color: tokens.t1 }}
+            >
+              {file.name}
+            </AppText>
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t2 }}>
+                {sourceLabel}
+              </AppText>
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 12, lineHeight: 16, color: tokens.t3 },
+                ]}
+              >
+                {sizeText}
+              </AppText>
+              {timeText.length > 0 ? (
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    { fontSize: 12, lineHeight: 16, color: tokens.t3 },
+                  ]}
+                >
+                  {timeText}
+                </AppText>
+              ) : null}
+              {file.storageLocation === "legacy-cache" ? (
+                <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>旧缓存</AppText>
+              ) : null}
+            </View>
+
+            {file.originPath ? (
+              <AppText
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}
+              >
+                {file.originPath}
+              </AppText>
+            ) : null}
+          </View>
+        </View>
+
+        <View
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              apkInstallable ? `安装或分享 ${file.name}` : `打开或分享 ${file.name}`
+            }
+            disabled={props.busy || props.deleting}
+            onPress={() => props.onOpenOrShare(file)}
+            hitSlop={4}
+            className={cn(
+              "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-70",
+              props.busy && !props.opening && "opacity-55",
+            )}
+            style={
+              props.busy && !props.opening
+                ? props.surface.pillStyle
+                : props.surface.invertedButtonStyle
+            }
+          >
+            {props.opening ? (
+              <AppActivityIndicator size="small" color={tokens.invInk} />
+            ) : (
+              <SymbolView
+                name={apkInstallable ? "cube" : "square.and.arrow.up"}
+                size={13}
+                tintColor={props.busy && !props.opening ? tokens.t2 : tokens.invInk}
+              />
+            )}
+            <AppText
+              style={{
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: "600",
+                color: props.busy && !props.opening ? tokens.t2 : tokens.invInk,
+              }}
+            >
+              {props.opening ? "打开中…" : apkInstallable ? "安装 / 分享" : "打开 / 分享"}
+            </AppText>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`删除本地文件 ${file.name}`}
+            disabled={props.busy || props.deleting}
+            onPress={() => props.onDelete(file)}
+            hitSlop={6}
+            className="flex-row items-center gap-1 rounded-full px-2.5 py-1.5 active:opacity-65"
+          >
+            {props.deleting ? (
+              <AppActivityIndicator size="small" color={tokens.bad} />
+            ) : (
+              <SymbolView name="trash" size={13} tintColor={tokens.bad} />
+            )}
+            <AppText style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: tokens.bad }}>
+              删除
+            </AppText>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View
-      className={cn(
-        "gap-3 p-3.5",
-        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
-      )}
-      style={
-        props.isRainyWindow
-          ? props.surface.activeCardStyle
-          : { borderWidth: StyleSheet.hairlineWidth }
-      }
+      className="gap-3 rounded-2xl border border-border-subtle bg-card p-3.5"
+      style={{ borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row items-start gap-3">
         {file.isImage ? (
           <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
         ) : (
-          <View
-            className={cn(
-              "h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl",
-              !props.isRainyWindow && "bg-subtle",
-            )}
-            style={props.surface.subtleStyle}
-          >
+          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
             <SymbolView
               name={iconName}
               size={20}
@@ -1105,24 +1454,13 @@ function DownloadedFileCard(props: {
           </AppText>
 
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <View
-              className={cn(
-                "flex-row items-center gap-1 rounded-full px-2 py-0.5",
-                !tokens && "rounded-md bg-subtle px-1.5",
-              )}
-              style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
-            >
+            <View className="flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5">
               <SymbolView
                 name={file.source === "host-fs" ? "desktopcomputer" : "arrow.left.arrow.right"}
                 size={10}
-                tintColor={tokens?.statusAccentColor}
-                tintColorClassName={tokens ? undefined : "accent-primary"}
+                tintColorClassName="accent-primary"
               />
-              <AppText
-                textRole="micro"
-                className={cn("font-t3-medium", !tokens && "text-primary-text")}
-                style={tokens ? { color: tokens.statusAccentColor } : undefined}
-              >
+              <AppText textRole="micro" className="font-t3-medium text-primary-text">
                 {sourceLabel}
               </AppText>
             </View>
@@ -1138,10 +1476,7 @@ function DownloadedFileCard(props: {
             ) : null}
 
             {file.storageLocation === "legacy-cache" ? (
-              <View
-                className={cn("rounded-full px-2 py-0.5", !tokens && "rounded-md bg-subtle px-1.5")}
-                style={props.surface.pillStyle}
-              >
+              <View className="rounded-md bg-subtle px-1.5 py-0.5">
                 <AppText textRole="micro" className="text-foreground-tertiary">
                   旧缓存
                 </AppText>
@@ -1162,20 +1497,7 @@ function DownloadedFileCard(props: {
         </View>
       </View>
 
-      <View
-        className={cn(
-          "flex-row items-center justify-end gap-2 pt-2.5",
-          !tokens && "border-t border-border-subtle",
-        )}
-        style={
-          tokens
-            ? {
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: tokens.insetDividerColor,
-              }
-            : undefined
-        }
-      >
+      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -1209,31 +1531,15 @@ function DownloadedFileCard(props: {
           disabled={props.busy || props.deleting}
           onPress={() => props.onDelete(file)}
           hitSlop={6}
-          className={cn(
-            "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
-            !tokens && "border border-border-subtle bg-subtle",
-          )}
-          style={
-            tokens
-              ? { backgroundColor: tokens.statusErrorBg }
-              : { borderWidth: StyleSheet.hairlineWidth }
-          }
+          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
+          style={{ borderWidth: StyleSheet.hairlineWidth }}
         >
           {props.deleting ? (
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
-            <SymbolView
-              name="trash"
-              size={13}
-              tintColor={tokens?.statusErrorColor}
-              tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
-            />
+            <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
           )}
-          <AppText
-            textRole="micro"
-            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-            style={tokens ? { color: tokens.statusErrorColor } : undefined}
-          >
+          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
             删除
           </AppText>
         </Pressable>
@@ -1337,11 +1643,13 @@ function DownloadedImagePreviewModal(props: {
 function TextContentPreviewModal(props: {
   readonly item: TextPreviewPayload | null;
   readonly copied: boolean;
+  readonly surface: SurfacePalette;
   readonly onClose: () => void;
   readonly onCopy: (item: TextPreviewPayload) => void;
 }) {
   const insets = useSafeAreaInsets();
   const item = props.item;
+  const tokens = props.surface.tokens;
 
   return (
     <Modal
@@ -1351,22 +1659,39 @@ function TextContentPreviewModal(props: {
       onRequestClose={props.onClose}
     >
       <View
-        className="flex-1 bg-screen"
+        className={cn("flex-1", !tokens && "bg-screen")}
         style={{
+          ...(tokens ? { backgroundColor: tokens.sheet } : null),
           paddingTop: Math.max(insets.top, 16),
           paddingBottom: Math.max(insets.bottom, 16),
         }}
       >
         <View
-          className="flex-row items-center justify-between gap-3 border-b border-border-subtle px-4 py-3"
-          style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
+          className={cn(
+            "flex-row items-center justify-between gap-3 px-4 py-3",
+            !tokens && "border-b border-border-subtle",
+          )}
+          style={
+            tokens
+              ? { borderBottomWidth: 1, borderBottomColor: tokens.line }
+              : { borderBottomWidth: StyleSheet.hairlineWidth }
+          }
         >
           <View className="min-w-0 flex-1 gap-0.5">
-            <AppText textRole="body" numberOfLines={1} className="font-t3-semibold text-foreground">
+            <AppText
+              textRole="body"
+              numberOfLines={1}
+              className={cn("font-t3-semibold", !tokens && "text-foreground")}
+              style={tokens ? { color: tokens.t1 } : undefined}
+            >
               {item?.name ?? ""}
             </AppText>
             {item ? (
-              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+              <AppText
+                textRole="micro"
+                className={cn("tabular-nums", !tokens && "text-foreground-muted")}
+                style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
+              >
                 {formatFileTransferSize(item.sizeBytes)} · {item.sourceLabel}
               </AppText>
             ) : null}
@@ -1376,9 +1701,18 @@ function TextContentPreviewModal(props: {
             accessibilityLabel="关闭文字预览"
             onPress={props.onClose}
             hitSlop={10}
-            className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70"
+            className={cn(
+              "h-9 w-9 items-center justify-center rounded-full active:opacity-70",
+              !tokens && "bg-subtle",
+            )}
+            style={tokens ? { backgroundColor: tokens.sheet2 } : undefined}
           >
-            <SymbolView name="xmark" size={16} tintColorClassName="accent-icon-muted" />
+            <SymbolView
+              name="xmark"
+              size={16}
+              tintColor={tokens?.t2}
+              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+            />
           </Pressable>
         </View>
 
@@ -1388,7 +1722,12 @@ function TextContentPreviewModal(props: {
           showsVerticalScrollIndicator
         >
           {item ? (
-            <AppText selectable textRole="body" className="leading-6 text-foreground">
+            <AppText
+              selectable
+              textRole="body"
+              className={cn("leading-6", !tokens && "text-foreground")}
+              style={tokens ? { color: tokens.t1 } : undefined}
+            >
               {item.content}
             </AppText>
           ) : null}
@@ -1396,16 +1735,28 @@ function TextContentPreviewModal(props: {
 
         {item ? (
           <View
-            className="flex-row items-center justify-end gap-2.5 border-t border-border-subtle px-4 pt-3"
-            style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+            className={cn(
+              "flex-row items-center justify-end gap-2.5 px-4 pt-3",
+              !tokens && "border-t border-border-subtle",
+            )}
+            style={
+              tokens
+                ? { borderTopWidth: 1, borderTopColor: tokens.line }
+                : { borderTopWidth: StyleSheet.hairlineWidth }
+            }
           >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="关闭预览"
               onPress={props.onClose}
-              className="rounded-full bg-subtle px-4 py-2 active:opacity-75"
+              className={cn("rounded-full px-4 py-2 active:opacity-75", !tokens && "bg-subtle")}
+              style={tokens ? props.surface.pillStyle : undefined}
             >
-              <AppText textRole="footnote" className="font-t3-medium text-foreground">
+              <AppText
+                textRole="footnote"
+                className={cn("font-t3-medium", !tokens && "text-foreground")}
+                style={tokens ? { color: tokens.t1 } : undefined}
+              >
                 关闭
               </AppText>
             </Pressable>
@@ -1415,20 +1766,33 @@ function TextContentPreviewModal(props: {
               onPress={() => props.onCopy(item)}
               className={cn(
                 "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-80",
-                props.copied ? "bg-subtle-strong" : "bg-primary",
+                !tokens && (props.copied ? "bg-subtle-strong" : "bg-primary"),
               )}
+              style={
+                tokens
+                  ? props.copied
+                    ? props.surface.pillStyle
+                    : props.surface.invertedButtonStyle
+                  : undefined
+              }
             >
               <SymbolView
                 name={props.copied ? "checkmark" : "doc.on.doc"}
                 size={14}
-                tintColorClassName={props.copied ? "accent-primary" : "accent-primary-foreground"}
+                tintColor={tokens ? (props.copied ? tokens.lampText : tokens.invInk) : undefined}
+                tintColorClassName={
+                  tokens ? undefined : props.copied ? "accent-primary" : "accent-primary-foreground"
+                }
               />
               <AppText
                 textRole="footnote"
                 className={cn(
                   "font-t3-semibold",
-                  props.copied ? "text-primary-text" : "text-primary-foreground",
+                  !tokens && (props.copied ? "text-primary-text" : "text-primary-foreground"),
                 )}
+                style={
+                  tokens ? { color: props.copied ? tokens.lampText : tokens.invInk } : undefined
+                }
               >
                 {props.copied ? "已复制" : "复制全文"}
               </AppText>
@@ -1442,6 +1806,7 @@ function TextContentPreviewModal(props: {
 
 function ActiveTransferProgressCard(props: {
   readonly isRainyWindow: boolean;
+  readonly appearance: MobileThemeAppearance;
   readonly surface: SurfacePalette;
   readonly onCancel: () => void;
 }) {
@@ -1460,25 +1825,29 @@ function ActiveTransferProgressCard(props: {
         !props.isRainyWindow && "rounded-2xl border border-primary bg-card",
       )}
       style={
-        props.isRainyWindow
-          ? props.surface.heroCardStyle
+        tokens
+          ? [props.surface.panelStyle, { marginHorizontal: 16 }]
           : { borderWidth: StyleSheet.hairlineWidth }
       }
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <SymbolView
-            name={
-              activeTransfer.direction === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
-            }
-            size={15}
-            tintColor={tokens?.statusAccentColor}
-            tintColorClassName={tokens ? undefined : "accent-primary"}
-          />
+          {tokens ? (
+            <GlimmerLampDot appearance={props.appearance} size="sm" />
+          ) : (
+            <SymbolView
+              name={
+                activeTransfer.direction === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
+              }
+              size={15}
+              tintColorClassName="accent-primary"
+            />
+          )}
           <AppText
             textRole="footnote"
             numberOfLines={1}
-            className="min-w-0 flex-1 font-t3-semibold text-foreground"
+            className={cn("min-w-0 flex-1 font-t3-semibold", !tokens && "text-foreground")}
+            style={tokens ? { color: tokens.t1 } : undefined}
           >
             {activeTransfer.direction === "upload" ? "正在上传" : "正在下载"}
             {activeTransfer.batchIndex !== undefined && activeTransfer.batchTotal !== undefined
@@ -1499,7 +1868,7 @@ function ActiveTransferProgressCard(props: {
           <AppText
             textRole="micro"
             className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-            style={tokens ? { color: tokens.statusErrorColor } : undefined}
+            style={tokens ? { color: tokens.bad } : undefined}
           >
             取消
           </AppText>
@@ -1507,19 +1876,28 @@ function ActiveTransferProgressCard(props: {
       </View>
 
       <View
-        className={cn("h-2 overflow-hidden rounded-full", !props.surface.trackBg && "bg-subtle")}
-        style={props.surface.trackBg ? { backgroundColor: props.surface.trackBg } : undefined}
+        className={cn("overflow-hidden rounded-full", !props.surface.trackBg && "h-2 bg-subtle")}
+        style={
+          props.surface.trackBg
+            ? { height: 6, borderRadius: 3, backgroundColor: props.surface.trackBg }
+            : undefined
+        }
       >
         <View
-          className="h-full rounded-full bg-primary"
+          className={cn("h-full rounded-full", !tokens && "bg-primary")}
           style={{
             width: `${progressPercent !== null ? Math.max(4, progressPercent) : 35}%`,
+            ...(tokens ? { backgroundColor: tokens.t1, opacity: 0.86 } : null),
           }}
         />
       </View>
 
       <View className="flex-row items-center justify-between">
-        <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+        <AppText
+          textRole="micro"
+          className={cn("tabular-nums", !tokens && "text-foreground-muted")}
+          style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
+        >
           {formatFileTransferSize(activeTransfer.bytesTransferred)}
           {activeTransfer.totalBytes > 0
             ? ` / ${formatFileTransferSize(activeTransfer.totalBytes)}`
@@ -1528,7 +1906,7 @@ function ActiveTransferProgressCard(props: {
         <AppText
           textRole="micro"
           className={cn("font-t3-semibold tabular-nums", !tokens && "text-primary-text")}
-          style={tokens ? { color: tokens.statusAccentColor } : undefined}
+          style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.lampText }] : undefined}
         >
           {progressPercent !== null ? `${progressPercent}%` : "传输中…"}
         </AppText>
@@ -1551,11 +1929,19 @@ function TransferListPaginationFooter(props: {
   }
   const tokens = props.surface.tokens;
   return (
-    <View className="items-center pt-3">
+    <View className="items-center pt-4">
       {props.loadingMore ? (
         <View className="flex-row items-center gap-2 py-2">
-          <AppActivityIndicator size="small" colorClassName="accent-primary" />
-          <AppText textRole="caption" className="tabular-nums text-foreground-muted">
+          <AppActivityIndicator
+            size="small"
+            color={tokens?.lampText}
+            colorClassName={tokens ? undefined : "accent-primary"}
+          />
+          <AppText
+            textRole="caption"
+            className={cn("tabular-nums", !tokens && "text-foreground-muted")}
+            style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
+          >
             正在加载更多…
           </AppText>
         </View>
@@ -1577,13 +1963,13 @@ function TransferListPaginationFooter(props: {
           <SymbolView
             name="chevron.down"
             size={12}
-            tintColor={tokens?.statusAccentColor}
+            tintColor={tokens?.t2}
             tintColorClassName={tokens ? undefined : "accent-primary"}
           />
           <AppText
             textRole="caption"
             className={cn("font-t3-medium tabular-nums", !tokens && "text-primary-text")}
-            style={tokens ? { color: tokens.statusAccentColor } : undefined}
+            style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
           >
             加载更多（已显示 {props.visibleCount}
             {props.totalCount > props.visibleCount ? ` / ${props.totalCount}` : ""}）
@@ -2878,8 +3264,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const listContentContainerStyle: ViewStyle = {
-    paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingHorizontal: isRainyWindow ? 0 : 16,
+    paddingTop: isRainyWindow ? 2 : 10,
     paddingBottom: Math.max(insets.bottom + 28, 36),
     ...(Platform.OS === "android"
       ? {
@@ -2904,12 +3290,51 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const tokens = surface.tokens;
 
   const sharedTopHeader = (
-    <View className="gap-3">
+    <View style={{ gap: tokens ? 14 : 12 }}>
+      {tokens ? (
+        <View style={{ paddingHorizontal: 20 }}>
+          <AppText style={getGlimmerLargeTitleStyle(props.appearance)}>文件互传</AppText>
+          <View
+            style={{
+              marginTop: 4,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            {isConnected ? (
+              <GlimmerLampDot appearance={props.appearance} size="sm" />
+            ) : (
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 3.5,
+                  backgroundColor: tokens.t3,
+                }}
+              />
+            )}
+            <AppText numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, color: tokens.t2 }}>
+              {isConnected
+                ? props.environmentLabel
+                  ? `${props.environmentLabel} · 已连接`
+                  : "电脑在线"
+                : "未连接主机 · 可离线管理已下载"}
+            </AppText>
+          </View>
+        </View>
+      ) : null}
+
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerClassName="flex-row items-center gap-2 py-0.5"
+          contentContainerStyle={
+            tokens
+              ? { paddingHorizontal: 20, flexDirection: "row", alignItems: "center", gap: 8 }
+              : undefined
+          }
+          contentContainerClassName={tokens ? undefined : "flex-row items-center gap-2 py-0.5"}
         >
           {props.environments.map((env) => (
             <Chip
@@ -2925,10 +3350,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {/* Segmented three-tab switcher: 电脑文件 | 中转箱 | 已下载 (always available offline) */}
       <View
         className={cn(
-          "flex-row p-1",
-          !isRainyWindow && "rounded-2xl border border-border-subtle bg-subtle",
+          "flex-row",
+          !tokens && "rounded-2xl border border-border-subtle bg-subtle p-1",
         )}
-        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+        style={
+          tokens
+            ? {
+                marginHorizontal: 16,
+                height: 36,
+                padding: 3,
+                borderRadius: 18,
+                backgroundColor: tokens.seg,
+              }
+            : { borderWidth: StyleSheet.hairlineWidth }
+        }
       >
         <Pressable
           accessibilityRole="tab"
@@ -2941,24 +3376,47 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
           }}
           className={cn(
-            "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
-            activeTab === "host-fs" && "bg-primary",
+            "flex-1 flex-row items-center justify-center gap-1 active:opacity-80",
+            !tokens && "rounded-xl px-1.5 py-2",
+            !tokens && activeTab === "host-fs" && "bg-primary",
           )}
+          style={
+            tokens
+              ? {
+                  borderRadius: 15,
+                  paddingHorizontal: 6,
+                  backgroundColor: activeTab === "host-fs" ? tokens.segOn : "transparent",
+                }
+              : undefined
+          }
         >
-          <SymbolView
-            name="internaldrive"
-            size={13}
-            tintColorClassName={
-              activeTab === "host-fs" ? "accent-primary-foreground" : "accent-icon-muted"
-            }
-          />
+          {!tokens ? (
+            <SymbolView
+              name="internaldrive"
+              size={13}
+              tintColorClassName={
+                activeTab === "host-fs" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+          ) : null}
           <AppText
             textRole="footnote"
             numberOfLines={1}
             className={cn(
-              "font-t3-semibold",
-              activeTab === "host-fs" ? "text-primary-foreground" : "text-foreground-muted",
+              !tokens && "font-t3-semibold",
+              !tokens &&
+                (activeTab === "host-fs" ? "text-primary-foreground" : "text-foreground-muted"),
             )}
+            style={
+              tokens
+                ? {
+                    fontSize: 14,
+                    lineHeight: 18,
+                    fontWeight: activeTab === "host-fs" ? "600" : "500",
+                    color: activeTab === "host-fs" ? tokens.t1 : tokens.t2,
+                  }
+                : undefined
+            }
           >
             电脑文件
           </AppText>
@@ -2975,24 +3433,47 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
           }}
           className={cn(
-            "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
-            activeTab === "dropbox" && "bg-primary",
+            "flex-1 flex-row items-center justify-center gap-1 active:opacity-80",
+            !tokens && "rounded-xl px-1.5 py-2",
+            !tokens && activeTab === "dropbox" && "bg-primary",
           )}
+          style={
+            tokens
+              ? {
+                  borderRadius: 15,
+                  paddingHorizontal: 6,
+                  backgroundColor: activeTab === "dropbox" ? tokens.segOn : "transparent",
+                }
+              : undefined
+          }
         >
-          <SymbolView
-            name="arrow.left.arrow.right"
-            size={13}
-            tintColorClassName={
-              activeTab === "dropbox" ? "accent-primary-foreground" : "accent-icon-muted"
-            }
-          />
+          {!tokens ? (
+            <SymbolView
+              name="arrow.left.arrow.right"
+              size={13}
+              tintColorClassName={
+                activeTab === "dropbox" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+          ) : null}
           <AppText
             textRole="footnote"
             numberOfLines={1}
             className={cn(
-              "font-t3-semibold",
-              activeTab === "dropbox" ? "text-primary-foreground" : "text-foreground-muted",
+              !tokens && "font-t3-semibold",
+              !tokens &&
+                (activeTab === "dropbox" ? "text-primary-foreground" : "text-foreground-muted"),
             )}
+            style={
+              tokens
+                ? {
+                    fontSize: 14,
+                    lineHeight: 18,
+                    fontWeight: activeTab === "dropbox" ? "600" : "500",
+                    color: activeTab === "dropbox" ? tokens.t1 : tokens.t2,
+                  }
+                : undefined
+            }
           >
             中转箱
           </AppText>
@@ -3013,24 +3494,50 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
           }}
           className={cn(
-            "flex-1 flex-row items-center justify-center gap-1 rounded-xl px-1.5 py-2 active:opacity-80",
-            activeTab === "downloads" && "bg-primary",
+            "flex-1 flex-row items-center justify-center gap-1 active:opacity-80",
+            !tokens && "rounded-xl px-1.5 py-2",
+            !tokens && activeTab === "downloads" && "bg-primary",
           )}
+          style={
+            tokens
+              ? {
+                  borderRadius: 15,
+                  paddingHorizontal: 6,
+                  backgroundColor: activeTab === "downloads" ? tokens.segOn : "transparent",
+                }
+              : undefined
+          }
         >
-          <SymbolView
-            name="tray.and.arrow.down"
-            size={13}
-            tintColorClassName={
-              activeTab === "downloads" ? "accent-primary-foreground" : "accent-icon-muted"
-            }
-          />
+          {!tokens ? (
+            <SymbolView
+              name="tray.and.arrow.down"
+              size={13}
+              tintColorClassName={
+                activeTab === "downloads" ? "accent-primary-foreground" : "accent-icon-muted"
+              }
+            />
+          ) : null}
           <AppText
             textRole="footnote"
             numberOfLines={1}
             className={cn(
-              "font-t3-semibold tabular-nums",
-              activeTab === "downloads" ? "text-primary-foreground" : "text-foreground-muted",
+              !tokens && "font-t3-semibold tabular-nums",
+              !tokens &&
+                (activeTab === "downloads" ? "text-primary-foreground" : "text-foreground-muted"),
             )}
+            style={
+              tokens
+                ? [
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 14,
+                      lineHeight: 18,
+                      fontWeight: activeTab === "downloads" ? "600" : "500",
+                      color: activeTab === "downloads" ? tokens.t1 : tokens.t2,
+                    },
+                  ]
+                : undefined
+            }
           >
             {downloadedFiles.length > 0 ? `已下载 ${downloadedFiles.length}` : "已下载"}
           </AppText>
@@ -3040,56 +3547,89 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {/* Isolated active transfer progress card: subscribes to throttled progress without re-rendering FileTransferScreen */}
       <ActiveTransferProgressCard
         isRainyWindow={isRainyWindow}
+        appearance={props.appearance}
         surface={surface}
         onCancel={handleCancelActiveTransfer}
       />
 
       {displayFeedback ? (
-        <Notice
-          message={displayFeedback.message}
-          tone={displayFeedback.tone}
-          icon={displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"}
-          onDismiss={() => {
-            setFeedback(null);
-            clearFileTransferNotice();
-          }}
-        />
+        <View style={tokens ? { paddingHorizontal: 16 } : undefined}>
+          <Notice
+            message={displayFeedback.message}
+            tone={displayFeedback.tone}
+            icon={
+              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
+            }
+            onDismiss={() => {
+              setFeedback(null);
+              clearFileTransferNotice();
+            }}
+          />
+        </View>
       ) : null}
     </View>
   );
 
   const downloadsHeaderElement = (
-    <View className="gap-3 pb-3">
+    <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
 
-      {/* Overview card: total count, storage usage, refresh & clear all */}
+      {/* Overview section: total count, storage usage, refresh & clear all */}
       <View
-        className={cn(
-          "gap-3 p-4",
-          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
-        )}
-        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+        className={cn("gap-3", !tokens && "rounded-2xl border border-border-subtle bg-card p-4")}
+        style={
+          tokens
+            ? {
+                paddingHorizontal: 20,
+                paddingTop: 14,
+                paddingBottom: 14,
+                borderBottomWidth: 1,
+                borderBottomColor: tokens.line,
+              }
+            : { borderWidth: StyleSheet.hairlineWidth }
+        }
       >
         <View className="flex-row items-start justify-between gap-3">
           <View className="min-w-0 flex-1 gap-1">
-            <View className="flex-row items-center gap-1.5">
-              <SymbolView
-                name="tray.and.arrow.down"
-                size={15}
-                tintColorClassName="accent-primary"
-              />
-              <AppText textRole="body" className="font-t3-semibold tabular-nums text-foreground">
+            <View className="flex-row items-center gap-2">
+              {!tokens ? (
+                <SymbolView
+                  name="tray.and.arrow.down"
+                  size={15}
+                  tintColorClassName="accent-primary"
+                />
+              ) : null}
+              <AppText
+                textRole="body"
+                className={cn("font-t3-semibold tabular-nums", !tokens && "text-foreground")}
+                style={
+                  tokens
+                    ? [
+                        GLIMMER_TABULAR_NUM_STYLE,
+                        { fontSize: 17, lineHeight: 22, fontWeight: "600", color: tokens.t1 },
+                      ]
+                    : undefined
+                }
+              >
                 {downloadedFiles.length > 0
                   ? `${downloadedFiles.length} 个文件 · 共 ${formatFileTransferSize(downloadedTotalBytes)}`
                   : "暂无已下载文件 · 共 0 B"}
               </AppText>
             </View>
-            <AppText textRole="micro" className="text-foreground-muted">
+            <AppText
+              textRole="micro"
+              className={cn(!tokens && "text-foreground-muted")}
+              style={tokens ? { fontSize: 12, lineHeight: 17, color: tokens.t3 } : undefined}
+            >
               持久化保存在本机，未连接电脑时也能预览、安装、分享或清理。
             </AppText>
           </View>
           {downloadsLoading ? (
-            <AppActivityIndicator size="small" colorClassName="accent-primary" />
+            <AppActivityIndicator
+              size="small"
+              color={tokens?.lampText}
+              colorClassName={tokens ? undefined : "accent-primary"}
+            />
           ) : null}
         </View>
 
@@ -3104,13 +3644,22 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }}
             className={cn(
               "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+              !tokens && "rounded-xl border border-border-subtle bg-subtle",
               (downloadsLoading || clearingDownloads) && "opacity-50",
             )}
-            style={isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
+            style={tokens ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
-            <SymbolView name="arrow.clockwise" size={13} tintColorClassName="accent-icon-muted" />
-            <AppText textRole="micro" className="font-t3-medium text-foreground">
+            <SymbolView
+              name="arrow.clockwise"
+              size={13}
+              tintColor={tokens?.t2}
+              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+            />
+            <AppText
+              textRole="micro"
+              className={cn("font-t3-medium", !tokens && "text-foreground")}
+              style={tokens ? { color: tokens.t1 } : undefined}
+            >
               刷新
             </AppText>
           </Pressable>
@@ -3124,7 +3673,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             onPress={handleClearAllDownloads}
             className={cn(
               "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+              !tokens && "rounded-xl border border-border-subtle bg-subtle",
               (downloadedFiles.length === 0 || clearingDownloads || deletingDownloadId !== null) &&
                 "opacity-45",
             )}
@@ -3135,19 +3684,23 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
           >
             {clearingDownloads ? (
-              <AppActivityIndicator size="small" colorClassName="accent-danger-foreground" />
+              <AppActivityIndicator
+                size="small"
+                color={tokens?.bad}
+                colorClassName={tokens ? undefined : "accent-danger-foreground"}
+              />
             ) : (
               <SymbolView
                 name="trash"
                 size={13}
-                tintColor={tokens?.statusErrorColor}
+                tintColor={tokens?.bad}
                 tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
               />
             )}
             <AppText
               textRole="micro"
               className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-              style={tokens ? { color: tokens.statusErrorColor } : undefined}
+              style={tokens ? { color: tokens.bad } : undefined}
             >
               {clearingDownloads ? "清空中…" : "清空全部"}
             </AppText>
@@ -3157,13 +3710,30 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
       {/* Search bar & category filter chips when local files exist */}
       {downloadedFiles.length > 0 ? (
-        <View className="gap-2.5">
+        <View
+          className="gap-2.5"
+          style={
+            tokens
+              ? {
+                  paddingHorizontal: 20,
+                  paddingBottom: 12,
+                  borderBottomWidth: 1,
+                  borderBottomColor: tokens.line,
+                }
+              : undefined
+          }
+        >
           <View className="relative justify-center">
             <View
               pointerEvents="none"
               className="absolute left-2.5 z-10 items-center justify-center"
             >
-              <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
+              <SymbolView
+                name="magnifyingglass"
+                size={14}
+                tintColor={tokens?.t3}
+                tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+              />
             </View>
             <AppTextInput
               accessibilityLabel="搜索已下载文件"
@@ -3198,7 +3768,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 <SymbolView
                   name="xmark.circle.fill"
                   size={15}
-                  tintColorClassName="accent-icon-muted"
+                  tintColor={tokens?.t3}
+                  tintColorClassName={tokens ? undefined : "accent-icon-muted"}
                 />
               </Pressable>
             ) : null}
@@ -3235,7 +3806,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {downloadsFilterActive && filteredDownloadedFiles.length > 0 ? (
         <AppText
           textRole="caption"
-          className="px-1 font-t3-medium tabular-nums text-foreground-muted"
+          className={cn("font-t3-medium tabular-nums", !tokens && "px-1 text-foreground-muted")}
+          style={
+            tokens
+              ? [GLIMMER_TABULAR_NUM_STYLE, { paddingHorizontal: 20, color: tokens.t3 }]
+              : undefined
+          }
         >
           筛选出 {filteredDownloadedFiles.length} / {downloadedFiles.length} 个文件（共{" "}
           {formatFileTransferSize(computeDownloadedFilesTotalBytes(filteredDownloadedFiles))}）
@@ -3246,84 +3822,120 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const downloadsEmptyElement = !downloadsLoaded ? (
     <View className="items-center justify-center py-10">
-      <AppActivityIndicator colorClassName="accent-primary" />
+      <AppActivityIndicator
+        color={tokens?.lampText}
+        colorClassName={tokens ? undefined : "accent-primary"}
+      />
     </View>
   ) : downloadedFiles.length === 0 ? (
     <View
       className={cn(
-        "items-center gap-2 px-5 py-9",
-        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+        "items-center gap-2 px-5 py-10",
+        !tokens && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+      style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
     >
-      <View
-        className={cn(
-          "h-11 w-11 items-center justify-center rounded-2xl",
-          !isRainyWindow && "bg-subtle",
-        )}
-        style={surface.subtleStyle}
+      <SymbolView
+        name="tray.and.arrow.down"
+        size={24}
+        tintColor={tokens?.t3}
+        tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+      />
+      <AppText
+        textRole="footnote"
+        className={cn("font-t3-semibold", !tokens && "text-foreground")}
+        style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
       >
-        <SymbolView name="tray.and.arrow.down" size={20} tintColorClassName="accent-icon-muted" />
-      </View>
-      <AppText textRole="footnote" className="font-t3-semibold text-foreground">
         还没有已下载的文件
       </AppText>
-      <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
+      <AppText
+        textRole="caption"
+        className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
+        style={tokens ? { color: tokens.t3 } : undefined}
+      >
         从「电脑文件」或「中转箱」下载的文件会持久保存在这里，离线也能随时打开、安装或清理。
       </AppText>
     </View>
   ) : (
     <View
       className={cn(
-        "items-center gap-2.5 px-5 py-9",
-        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+        "items-center gap-2.5 px-5 py-10",
+        !tokens && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+      style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
     >
-      <View
-        className={cn(
-          "h-11 w-11 items-center justify-center rounded-2xl",
-          !isRainyWindow && "bg-subtle",
-        )}
-        style={surface.subtleStyle}
+      <SymbolView
+        name="magnifyingglass"
+        size={24}
+        tintColor={tokens?.t3}
+        tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+      />
+      <AppText
+        textRole="footnote"
+        className={cn("font-t3-semibold", !tokens && "text-foreground")}
+        style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
       >
-        <SymbolView name="magnifyingglass" size={20} tintColorClassName="accent-icon-muted" />
-      </View>
-      <AppText textRole="footnote" className="font-t3-semibold text-foreground">
         没有匹配的已下载文件
       </AppText>
       {downloadsFilterActive ? (
-        <Button
-          label="重置筛选"
-          tone="secondary"
-          size="compact"
-          onPress={() => {
-            setDownloadSearchDraft("");
-            setDownloadCategory("all");
-            setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
-          }}
-        />
+        tokens ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setDownloadSearchDraft("");
+              setDownloadCategory("all");
+              setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
+            }}
+            className="rounded-full px-4 py-2 active:opacity-70"
+            style={surface.pillStyle}
+          >
+            <AppText style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
+              重置筛选
+            </AppText>
+          </Pressable>
+        ) : (
+          <Button
+            label="重置筛选"
+            tone="secondary"
+            size="compact"
+            onPress={() => {
+              setDownloadSearchDraft("");
+              setDownloadCategory("all");
+              setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
+            }}
+          />
+        )
       ) : null}
     </View>
   );
 
   const hostFsHeaderElement = (
-    <View className="gap-3 pb-3">
+    <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
 
       {hostRootsLoading ? (
         <View className="items-center justify-center py-8">
-          <AppActivityIndicator colorClassName="accent-primary" />
+          <AppActivityIndicator
+            color={tokens?.lampText}
+            colorClassName={tokens ? undefined : "accent-primary"}
+          />
         </View>
       ) : currentHost?.rootsError ? (
-        <Notice message={currentHost.rootsError} tone="danger" icon="exclamationmark.triangle" />
+        <View style={tokens ? { paddingHorizontal: 16 } : undefined}>
+          <Notice message={currentHost.rootsError} tone="danger" icon="exclamationmark.triangle" />
+        </View>
       ) : (
         <>
           {hostRoots.length > 0 ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="flex-row items-center gap-2 py-0.5"
+              contentContainerStyle={
+                tokens
+                  ? { paddingHorizontal: 20, flexDirection: "row", alignItems: "center", gap: 8 }
+                  : undefined
+              }
+              contentContainerClassName={tokens ? undefined : "flex-row items-center gap-2 py-0.5"}
             >
               {hostRoots.map((root) => (
                 <Chip
@@ -3343,11 +3955,19 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           {/* Breadcrumb, parent folder & upload to current dir */}
           <View
             className={cn(
-              "gap-2.5 p-3",
-              !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+              "gap-2.5",
+              !tokens && "rounded-2xl border border-border-subtle bg-card p-3",
             )}
             style={
-              isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
+              tokens
+                ? {
+                    paddingHorizontal: 20,
+                    paddingTop: 4,
+                    paddingBottom: 14,
+                    borderBottomWidth: 1,
+                    borderBottomColor: tokens.line,
+                  }
+                : { borderWidth: StyleSheet.hairlineWidth }
             }
           >
             {hostBreadcrumbs.length > 0 ? (
@@ -3364,7 +3984,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                         <SymbolView
                           name="chevron.right"
                           size={11}
-                          tintColorClassName="accent-icon-muted"
+                          tintColor={tokens?.t4}
+                          tintColorClassName={tokens ? undefined : "accent-icon-muted"}
                         />
                       ) : null}
                       <Pressable
@@ -3377,8 +3998,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                         <AppText
                           textRole="caption"
                           className={cn(
-                            isLast ? "font-t3-semibold text-foreground" : "text-foreground-muted",
+                            !tokens &&
+                              (isLast
+                                ? "font-t3-semibold text-foreground"
+                                : "text-foreground-muted"),
                           )}
+                          style={
+                            tokens
+                              ? {
+                                  fontSize: 13,
+                                  fontWeight: isLast ? "600" : "400",
+                                  color: isLast ? tokens.t1 : tokens.t3,
+                                }
+                              : undefined
+                          }
                         >
                           {crumb.name}
                         </AppText>
@@ -3401,19 +4034,22 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 }}
                 className={cn(
                   "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-                  !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+                  !tokens && "rounded-xl border border-border-subtle bg-subtle",
                   (hostParentPath === null || hostListLoading) && "opacity-45",
                 )}
-                style={
-                  isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }
-                }
+                style={tokens ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
               >
                 <SymbolView
                   name="arrow.turn.left.up"
                   size={13}
-                  tintColorClassName="accent-icon-muted"
+                  tintColor={tokens?.t2}
+                  tintColorClassName={tokens ? undefined : "accent-icon-muted"}
                 />
-                <AppText textRole="micro" className="font-t3-medium text-foreground">
+                <AppText
+                  textRole="micro"
+                  className={cn("font-t3-medium", !tokens && "text-foreground")}
+                  style={tokens ? { color: tokens.t1 } : undefined}
+                >
                   返回上级
                 </AppText>
               </Pressable>
@@ -3425,17 +4061,23 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   disabled={transferBusy || !hostCurrentPath}
                   onPress={() => void handleHostUploadDocuments()}
                   className={cn(
-                    "flex-row items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 active:opacity-75",
-                    !isRainyWindow && "rounded-xl",
+                    "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-75",
+                    !tokens && "rounded-xl bg-primary",
                     (transferBusy || !hostCurrentPath) && "opacity-50",
                   )}
+                  style={tokens ? surface.invertedButtonStyle : undefined}
                 >
                   <SymbolView
                     name="tray.and.arrow.up"
                     size={13}
-                    tintColorClassName="accent-primary-foreground"
+                    tintColor={tokens?.invInk}
+                    tintColorClassName={tokens ? undefined : "accent-primary-foreground"}
                   />
-                  <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
+                  <AppText
+                    textRole="micro"
+                    className={cn("font-t3-semibold", !tokens && "text-primary-foreground")}
+                    style={tokens ? { color: tokens.invInk } : undefined}
+                  >
                     上传文件
                   </AppText>
                 </Pressable>
@@ -3447,25 +4089,21 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   onPress={() => void handleHostUploadMedia()}
                   className={cn(
                     "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-                    !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle px-2.5",
+                    !tokens && "rounded-xl border border-border-subtle bg-subtle px-2.5",
                     (transferBusy || !hostCurrentPath) && "opacity-50",
                   )}
-                  style={
-                    tokens
-                      ? { backgroundColor: tokens.statusAccentBg }
-                      : { borderWidth: StyleSheet.hairlineWidth }
-                  }
+                  style={tokens ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
                 >
                   <SymbolView
                     name="photo"
                     size={13}
-                    tintColor={tokens?.statusAccentColor}
+                    tintColor={tokens?.t2}
                     tintColorClassName={tokens ? undefined : "accent-primary"}
                   />
                   <AppText
                     textRole="micro"
                     className={cn("font-t3-medium", !tokens && "text-primary-text")}
-                    style={tokens ? { color: tokens.statusAccentColor } : undefined}
+                    style={tokens ? { color: tokens.t1 } : undefined}
                   >
                     传相册
                   </AppText>
@@ -3483,7 +4121,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   <SymbolView
                     name="magnifyingglass"
                     size={14}
-                    tintColorClassName="accent-icon-muted"
+                    tintColor={tokens?.t3}
+                    tintColorClassName={tokens ? undefined : "accent-icon-muted"}
                   />
                 </View>
                 <AppTextInput
@@ -3520,7 +4159,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                     <SymbolView
                       name="xmark.circle.fill"
                       size={15}
-                      tintColorClassName="accent-icon-muted"
+                      tintColor={tokens?.t3}
+                      tintColorClassName={tokens ? undefined : "accent-icon-muted"}
                     />
                   </Pressable>
                 ) : null}
@@ -3528,25 +4168,55 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
               <View
                 className={cn(
-                  "flex-row rounded-xl p-0.5",
-                  !isRainyWindow && "border border-border-subtle bg-subtle",
+                  "flex-row",
+                  !tokens && "rounded-xl border border-border-subtle bg-subtle p-0.5",
                 )}
                 style={
-                  isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }
+                  tokens
+                    ? {
+                        padding: 2,
+                        borderRadius: 14,
+                        backgroundColor: tokens.seg,
+                      }
+                    : { borderWidth: StyleSheet.hairlineWidth }
                 }
               >
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: hostSort === "mtime" }}
                   onPress={() => handleHostSortChange("mtime")}
-                  className={cn("rounded-lg px-2.5 py-1.5", hostSort === "mtime" && "bg-primary")}
+                  className={cn(
+                    !tokens && "rounded-lg px-2.5 py-1.5",
+                    !tokens && hostSort === "mtime" && "bg-primary",
+                  )}
+                  style={
+                    tokens
+                      ? {
+                          borderRadius: 12,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          backgroundColor: hostSort === "mtime" ? tokens.segOn : "transparent",
+                        }
+                      : undefined
+                  }
                 >
                   <AppText
                     textRole="micro"
                     className={cn(
                       "font-t3-medium",
-                      hostSort === "mtime" ? "text-primary-foreground" : "text-foreground-muted",
+                      !tokens &&
+                        (hostSort === "mtime"
+                          ? "text-primary-foreground"
+                          : "text-foreground-muted"),
                     )}
+                    style={
+                      tokens
+                        ? {
+                            fontWeight: hostSort === "mtime" ? "600" : "500",
+                            color: hostSort === "mtime" ? tokens.t1 : tokens.t2,
+                          }
+                        : undefined
+                    }
                   >
                     最新优先
                   </AppText>
@@ -3555,14 +4225,36 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   accessibilityRole="button"
                   accessibilityState={{ selected: hostSort === "name" }}
                   onPress={() => handleHostSortChange("name")}
-                  className={cn("rounded-lg px-2.5 py-1.5", hostSort === "name" && "bg-primary")}
+                  className={cn(
+                    !tokens && "rounded-lg px-2.5 py-1.5",
+                    !tokens && hostSort === "name" && "bg-primary",
+                  )}
+                  style={
+                    tokens
+                      ? {
+                          borderRadius: 12,
+                          paddingHorizontal: 10,
+                          paddingVertical: 6,
+                          backgroundColor: hostSort === "name" ? tokens.segOn : "transparent",
+                        }
+                      : undefined
+                  }
                 >
                   <AppText
                     textRole="micro"
                     className={cn(
                       "font-t3-medium",
-                      hostSort === "name" ? "text-primary-foreground" : "text-foreground-muted",
+                      !tokens &&
+                        (hostSort === "name" ? "text-primary-foreground" : "text-foreground-muted"),
                     )}
+                    style={
+                      tokens
+                        ? {
+                            fontWeight: hostSort === "name" ? "600" : "500",
+                            color: hostSort === "name" ? tokens.t1 : tokens.t2,
+                          }
+                        : undefined
+                    }
                   >
                     按名称
                   </AppText>
@@ -3572,14 +4264,32 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           </View>
 
           {currentHost?.listError ? (
-            <Notice message={currentHost.listError} tone="danger" icon="exclamationmark.triangle" />
+            <View style={tokens ? { paddingHorizontal: 16 } : undefined}>
+              <Notice
+                message={currentHost.listError}
+                tone="danger"
+                icon="exclamationmark.triangle"
+              />
+            </View>
           ) : null}
 
           {hostCurrentPath && !currentHost?.listError ? (
-            <View className="flex-row items-center justify-between px-1">
+            <View
+              className="flex-row items-center justify-between"
+              style={
+                tokens
+                  ? { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 4 }
+                  : { paddingHorizontal: 4 }
+              }
+            >
               <AppText
                 textRole="caption"
-                className="tabular-nums font-t3-medium text-foreground-muted"
+                className={cn("tabular-nums font-t3-medium", !tokens && "text-foreground-muted")}
+                style={
+                  tokens
+                    ? [GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]
+                    : undefined
+                }
               >
                 共 {hostTotalCount} 项
                 {hostTotalCount > visibleHostEntries.length
@@ -3588,7 +4298,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 {hostSkippedCount > 0 ? `（跳过 ${hostSkippedCount} 个无权限项）` : ""}
               </AppText>
               {hostListLoading ? (
-                <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                <AppActivityIndicator
+                  size="small"
+                  color={tokens?.lampText}
+                  colorClassName={tokens ? undefined : "accent-primary"}
+                />
               ) : null}
             </View>
           ) : null}
@@ -3602,67 +4316,109 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     currentHost?.rootsError ||
     currentHost?.listError ? null : hostListLoading ? (
       <View className="items-center justify-center py-10">
-        <AppActivityIndicator colorClassName="accent-primary" />
+        <AppActivityIndicator
+          color={tokens?.lampText}
+          colorClassName={tokens ? undefined : "accent-primary"}
+        />
       </View>
     ) : hostCurrentPath.length > 0 ? (
       <View
         className={cn(
-          "items-center gap-2 px-5 py-9",
-          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+          "items-center gap-2 px-5 py-10",
+          !tokens && "rounded-2xl border border-border-subtle bg-card",
         )}
-        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+        style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
       >
-        <SymbolView name="folder" size={24} tintColorClassName="accent-icon-muted" />
-        <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+        <SymbolView
+          name="folder"
+          size={24}
+          tintColor={tokens?.t3}
+          tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+        />
+        <AppText
+          textRole="footnote"
+          className={cn("font-t3-semibold", !tokens && "text-foreground")}
+          style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
+        >
           {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
         </AppText>
       </View>
     ) : null;
 
   const dropboxHeaderElement = (
-    <View className="gap-3 pb-3">
+    <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
 
       {/* Existing v1 Dropbox ("中转箱") */}
       <View
-        className={cn(
-          "gap-3.5 p-4",
-          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
-        )}
-        style={isRainyWindow ? surface.activeCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+        className={cn("gap-3.5", !tokens && "rounded-2xl border border-border-subtle bg-card p-4")}
+        style={
+          tokens
+            ? {
+                paddingHorizontal: 20,
+                paddingTop: 12,
+                paddingBottom: 16,
+                borderBottomWidth: 1,
+                borderBottomColor: tokens.line,
+              }
+            : { borderWidth: StyleSheet.hairlineWidth }
+        }
       >
         <View className="flex-row items-center justify-between gap-2">
-          <View className="flex-row items-center gap-1.5">
-            <SymbolView name="tray.and.arrow.up" size={14} tintColorClassName="accent-primary" />
-            <AppText textRole="caption" className="font-t3-semibold text-foreground">
-              发送到电脑 / 其他设备
-            </AppText>
-          </View>
-          <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+          <AppText
+            textRole="caption"
+            className={cn("font-t3-semibold", !tokens && "text-foreground")}
+            style={
+              tokens
+                ? { fontSize: 13, lineHeight: 18, fontWeight: "600", color: tokens.t2 }
+                : undefined
+            }
+          >
+            发送到电脑 / 其他设备
+          </AppText>
+          <AppText
+            textRole="micro"
+            className={cn("tabular-nums", !tokens && "text-foreground-tertiary")}
+            style={
+              tokens ? [GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }] : undefined
+            }
+          >
             上限 {formatFileTransferSize(maxFileBytes)} · 保留 {retentionDays} 天
           </AppText>
         </View>
 
-        <View className="flex-row gap-2">
+        <View className="flex-row gap-2.5">
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="直接拍照上传"
             disabled={transferBusy}
             onPress={() => void handleTakePhoto()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+              "flex-1 items-center gap-1.5 px-2 py-2.5 active:opacity-70",
+              !tokens && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
+            style={tokens ? surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
-            <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-              <SymbolView name="camera" size={16} tintColorClassName="accent-primary-foreground" />
+            <View
+              className={cn(
+                "h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                !tokens && "rounded-xl bg-primary",
+              )}
+              style={tokens ? surface.invertedButtonStyle : undefined}
+            >
+              <SymbolView
+                name="camera"
+                size={15}
+                tintColor={tokens?.invInk}
+                tintColorClassName={tokens ? undefined : "accent-primary-foreground"}
+              />
             </View>
             <AppText
               textRole="footnote"
               numberOfLines={1}
-              className="font-t3-semibold text-foreground"
+              className={cn("font-t3-semibold", !tokens && "text-foreground")}
+              style={tokens ? { fontSize: 13, fontWeight: "500", color: tokens.t1 } : undefined}
             >
               直接拍照
             </AppText>
@@ -3674,19 +4430,31 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             disabled={transferBusy}
             onPress={() => void handlePickMedia()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+              "flex-1 items-center gap-1.5 px-2 py-2.5 active:opacity-70",
+              !tokens && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
+            style={tokens ? surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
-            <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-              <SymbolView name="photo" size={16} tintColorClassName="accent-primary-foreground" />
+            <View
+              className={cn(
+                "h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                !tokens && "rounded-xl bg-primary",
+              )}
+              style={tokens ? surface.invertedButtonStyle : undefined}
+            >
+              <SymbolView
+                name="photo"
+                size={15}
+                tintColor={tokens?.invInk}
+                tintColorClassName={tokens ? undefined : "accent-primary-foreground"}
+              />
             </View>
             <AppText
               textRole="footnote"
               numberOfLines={1}
-              className="font-t3-semibold text-foreground"
+              className={cn("font-t3-semibold", !tokens && "text-foreground")}
+              style={tokens ? { fontSize: 13, fontWeight: "500", color: tokens.t1 } : undefined}
             >
               选相册
             </AppText>
@@ -3698,19 +4466,31 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             disabled={transferBusy}
             onPress={() => void handlePickDocuments()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
+              "flex-1 items-center gap-1.5 px-2 py-2.5 active:opacity-70",
+              !tokens && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
+            style={tokens ? surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
-            <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
-              <SymbolView name="folder" size={16} tintColorClassName="accent-primary-foreground" />
+            <View
+              className={cn(
+                "h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                !tokens && "rounded-xl bg-primary",
+              )}
+              style={tokens ? surface.invertedButtonStyle : undefined}
+            >
+              <SymbolView
+                name="folder"
+                size={15}
+                tintColor={tokens?.invInk}
+                tintColorClassName={tokens ? undefined : "accent-primary-foreground"}
+              />
             </View>
             <AppText
               textRole="footnote"
               numberOfLines={1}
-              className="font-t3-semibold text-foreground"
+              className={cn("font-t3-semibold", !tokens && "text-foreground")}
+              style={tokens ? { fontSize: 13, fontWeight: "500", color: tokens.t1 } : undefined}
             >
               选文件
             </AppText>
@@ -3722,14 +4502,18 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           style={
             tokens
               ? {
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderTopColor: tokens.insetDividerColor,
+                  borderTopWidth: 1,
+                  borderTopColor: tokens.line,
                 }
               : undefined
           }
         >
           <View className="flex-row items-center justify-between gap-2">
-            <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
+            <AppText
+              textRole="caption"
+              className={cn("font-t3-medium", !tokens && "text-foreground-muted")}
+              style={tokens ? { fontSize: 13, color: tokens.t2 } : undefined}
+            >
               发文字 / 链接
             </AppText>
             <View className="flex-row items-center gap-2">
@@ -3742,7 +4526,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   hitSlop={8}
                   className="rounded-lg px-2 py-1 active:opacity-65"
                 >
-                  <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                  <AppText
+                    textRole="micro"
+                    className={cn("font-t3-medium", !tokens && "text-foreground-muted")}
+                    style={tokens ? { color: tokens.t3 } : undefined}
+                  >
                     清空
                   </AppText>
                 </Pressable>
@@ -3757,18 +4545,18 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   "flex-row items-center gap-1 rounded-full px-2.5 py-1 active:opacity-70",
                   !tokens && "rounded-lg bg-subtle",
                 )}
-                style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
+                style={tokens ? surface.pillStyle : undefined}
               >
                 <SymbolView
                   name="doc.on.doc"
                   size={12}
-                  tintColor={tokens?.statusAccentColor}
+                  tintColor={tokens?.t2}
                   tintColorClassName={tokens ? undefined : "accent-primary"}
                 />
                 <AppText
                   textRole="micro"
                   className={cn("font-t3-medium", !tokens && "text-primary-text")}
-                  style={tokens ? { color: tokens.statusAccentColor } : undefined}
+                  style={tokens ? { color: tokens.t1 } : undefined}
                 >
                   粘贴
                 </AppText>
@@ -3788,30 +4576,85 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           />
 
           <View className="flex-row items-center justify-end">
-            <Button
-              label="发送文字"
-              icon="arrow.up.circle"
-              tone="primary"
-              size="compact"
-              loading={sendingText}
-              disabled={sendingText || textDraft.trim().length === 0}
-              onPress={() => void handleSendText()}
-            />
+            {tokens ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="发送文字"
+                disabled={sendingText || textDraft.trim().length === 0}
+                onPress={() => void handleSendText()}
+                className={cn(
+                  "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75",
+                  (sendingText || textDraft.trim().length === 0) && "opacity-45",
+                )}
+                style={surface.invertedButtonStyle}
+              >
+                {sendingText ? (
+                  <AppActivityIndicator size="small" color={tokens.invInk} />
+                ) : (
+                  <SymbolView name="arrow.up.circle" size={14} tintColor={tokens.invInk} />
+                )}
+                <AppText
+                  style={{
+                    fontSize: 13,
+                    lineHeight: 18,
+                    fontWeight: "600",
+                    color: tokens.invInk,
+                  }}
+                >
+                  发送文字
+                </AppText>
+              </Pressable>
+            ) : (
+              <Button
+                label="发送文字"
+                icon="arrow.up.circle"
+                tone="primary"
+                size="compact"
+                loading={sendingText}
+                disabled={sendingText || textDraft.trim().length === 0}
+                onPress={() => void handleSendText()}
+              />
+            )}
           </View>
         </View>
       </View>
 
       {currentSync?.error ? (
-        <Notice message={currentSync.error} tone="danger" icon="exclamationmark.triangle" />
+        <View style={tokens ? { paddingHorizontal: 16 } : undefined}>
+          <Notice message={currentSync.error} tone="danger" icon="exclamationmark.triangle" />
+        </View>
       ) : null}
 
-      <View className="flex-row items-center justify-between px-1">
-        <AppText textRole="caption" className="font-t3-semibold text-foreground-muted">
+      <View
+        className="flex-row items-center justify-between"
+        style={
+          tokens
+            ? { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 4 }
+            : { paddingHorizontal: 4 }
+        }
+      >
+        <AppText
+          textRole="caption"
+          className={cn("font-t3-semibold", !tokens && "text-foreground-muted")}
+          style={
+            tokens
+              ? [GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, fontWeight: "600", color: tokens.t2 }]
+              : undefined
+          }
+        >
           最近互传（{items.length}）
         </AppText>
-        <View className="flex-row items-center gap-1.5">
-          <View className="h-1.5 w-1.5 rounded-full bg-primary" />
-          <AppText textRole="micro" className="text-foreground-tertiary">
+        <View className="flex-row items-center gap-2">
+          {tokens ? (
+            <GlimmerLampDot appearance={props.appearance} size="sm" />
+          ) : (
+            <View className="h-1.5 w-1.5 rounded-full bg-primary" />
+          )}
+          <AppText
+            textRole="micro"
+            className={cn(!tokens && "text-foreground-tertiary")}
+            style={tokens ? { fontSize: 12, color: tokens.lampText } : undefined}
+          >
             实时同步中
           </AppText>
         </View>
@@ -3821,33 +4664,37 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const dropboxEmptyElement = initialLoading ? (
     <View className="items-center justify-center py-10">
-      <AppActivityIndicator colorClassName="accent-primary" />
+      <AppActivityIndicator
+        color={tokens?.lampText}
+        colorClassName={tokens ? undefined : "accent-primary"}
+      />
     </View>
   ) : (
     <View
       className={cn(
-        "items-center gap-2 px-5 py-9",
-        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+        "items-center gap-2 px-5 py-10",
+        !tokens && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
+      style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
     >
-      <View
-        className={cn(
-          "h-11 w-11 items-center justify-center rounded-2xl",
-          !isRainyWindow && "bg-subtle",
-        )}
-        style={surface.subtleStyle}
+      <SymbolView
+        name="arrow.left.arrow.right"
+        size={24}
+        tintColor={tokens?.t3}
+        tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+      />
+      <AppText
+        textRole="footnote"
+        className={cn("font-t3-semibold", !tokens && "text-foreground")}
+        style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
       >
-        <SymbolView
-          name="arrow.left.arrow.right"
-          size={20}
-          tintColorClassName="accent-icon-muted"
-        />
-      </View>
-      <AppText textRole="footnote" className="font-t3-semibold text-foreground">
         还没有互传记录
       </AppText>
-      <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
+      <AppText
+        textRole="caption"
+        className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
+        style={tokens ? { color: tokens.t3 } : undefined}
+      >
         在上方选择文件、照片或发送文字，电脑和手机两端会实时同步显示。
       </AppText>
     </View>
@@ -3872,6 +4719,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     nowMs,
     isRainyWindow,
     appearance: props.appearance,
+    count: visibleDropboxItems.length,
   };
 
   const downloadsListExtraData = {
@@ -3881,6 +4729,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     nowMs,
     isRainyWindow,
     appearance: props.appearance,
+    count: visibleDownloadedFiles.length,
   };
 
   return (
@@ -3891,8 +4740,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {isRainyWindow ? <RainyWindowBackground appearance={props.appearance} /> : null}
 
       <AppBar
-        title="文件互传"
-        subtitle={props.environmentLabel ?? undefined}
+        title={isRainyWindow ? "" : "文件互传"}
+        subtitle={isRainyWindow ? undefined : (props.environmentLabel ?? undefined)}
         onBack={props.onBack}
         hideBottomBorder
         refresh={
@@ -3970,10 +4819,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           }
           onEndReached={loadMoreDownloadedFiles}
           onEndReachedThreshold={0.4}
-          renderItem={({ item: file }) => (
-            <View className="mb-2.5">
+          renderItem={({ item: file, index }) => (
+            <View className={cn(!isRainyWindow && "mb-2.5")}>
               <DownloadedFileCard
                 file={file}
+                isLast={index === visibleDownloadedFiles.length - 1}
                 opening={openingDownloadId === file.id}
                 deleting={deletingDownloadId === file.id}
                 busy={downloadsActionBusy}
@@ -3999,8 +4849,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
           refreshControl={listRefreshControl}
           contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingTop: 10,
+            paddingHorizontal: isRainyWindow ? 0 : 16,
+            paddingTop: isRainyWindow ? 2 : 10,
             paddingBottom: Math.max(insets.bottom + 28, 36),
             gap: 12,
           }}
@@ -4008,44 +4858,68 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           {sharedTopHeader}
           <View
             className={cn(
-              "items-center gap-3 px-5 py-8",
-              !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
+              "items-center gap-3 px-5 py-10",
+              !tokens && "rounded-2xl border border-border-subtle bg-card",
             )}
-            style={
-              isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
-            }
+            style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
           >
-            <View
-              className={cn(
-                "h-12 w-12 items-center justify-center rounded-2xl",
-                !isRainyWindow && "bg-subtle",
-              )}
-              style={surface.subtleStyle}
+            <SymbolView
+              name="wifi.slash"
+              size={26}
+              tintColor={tokens?.t3}
+              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
+            />
+            <AppText
+              textRole="body"
+              className={cn("font-t3-semibold text-base", !tokens && "text-foreground")}
+              style={tokens ? { color: tokens.t1 } : undefined}
             >
-              <SymbolView name="wifi.slash" size={24} tintColorClassName="accent-icon-muted" />
-            </View>
-            <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
               未连接到微光主机
             </AppText>
-            <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
+            <AppText
+              textRole="caption"
+              className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
+              style={tokens ? { color: tokens.t3 } : undefined}
+            >
               请先连接电脑端微光服务，连接后即可浏览下载电脑文件或使用中转箱；本地已下载的文件仍可在「已下载」中离线查看。
             </AppText>
-            <Button
-              label={
-                downloadedFiles.length > 0
-                  ? `查看已下载文件（${downloadedFiles.length}）`
-                  : "前往「已下载」"
-              }
-              icon="tray.and.arrow.down"
-              tone="secondary"
-              size="compact"
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setActiveTab("downloads");
-                setFeedback(null);
-                void refreshDownloadedFilesNow();
-              }}
-            />
+            {tokens ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setActiveTab("downloads");
+                  setFeedback(null);
+                  void refreshDownloadedFilesNow();
+                }}
+                className="flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75"
+                style={surface.invertedButtonStyle}
+              >
+                <SymbolView name="tray.and.arrow.down" size={14} tintColor={tokens.invInk} />
+                <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.invInk }}>
+                  {downloadedFiles.length > 0
+                    ? `查看已下载文件（${downloadedFiles.length}）`
+                    : "前往「已下载」"}
+                </AppText>
+              </Pressable>
+            ) : (
+              <Button
+                label={
+                  downloadedFiles.length > 0
+                    ? `查看已下载文件（${downloadedFiles.length}）`
+                    : "前往「已下载」"
+                }
+                icon="tray.and.arrow.down"
+                tone="secondary"
+                size="compact"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setActiveTab("downloads");
+                  setFeedback(null);
+                  void refreshDownloadedFilesNow();
+                }}
+              />
+            )}
           </View>
         </ScreenScrollView>
       ) : activeTab === "host-fs" ? (
@@ -4131,10 +5005,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           }
           onEndReached={loadMoreDropboxItems}
           onEndReachedThreshold={0.4}
-          renderItem={({ item }) => (
-            <View className="mb-2.5">
+          renderItem={({ item, index }) => (
+            <View className={cn(!isRainyWindow && "mb-2.5")}>
               <TransferItemCard
                 item={item}
+                isLast={index === visibleDropboxItems.length - 1}
                 connection={connection}
                 connectionKey={connectionKey}
                 copied={copiedId === item.id}
@@ -4165,6 +5040,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       <TextContentPreviewModal
         item={previewTextItem}
         copied={previewTextItem !== null && copiedId === previewTextItem.id}
+        surface={surface}
         onClose={() => setPreviewTextItem(null)}
         onCopy={(payload) => void handleCopyPreviewText(payload)}
       />

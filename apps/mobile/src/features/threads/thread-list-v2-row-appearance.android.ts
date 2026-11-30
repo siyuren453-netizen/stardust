@@ -2,7 +2,7 @@ import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type {
   MobileThemeAppearance,
   MobileThemeId,
@@ -38,6 +38,19 @@ const SLIM_ROW_CONTAINER_STYLE = {
   marginVertical: 3.5,
 } satisfies ViewStyle;
 
+const GLIMMER_FLAT_ROW_CONTAINER_STYLE = {
+  borderRadius: 0,
+  overflow: "hidden",
+  marginHorizontal: 0,
+  marginVertical: 0,
+} satisfies ViewStyle;
+
+const GLIMMER_FLAT_ROW_SURFACE_STYLE = {
+  backgroundColor: "transparent",
+  borderWidth: 0,
+  borderRadius: 0,
+} satisfies ViewStyle;
+
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
   mutedForegroundClassName: "text-thread-selected-foreground-muted",
@@ -64,7 +77,6 @@ export function getThreadListV2RowAppearance(
 ) {
   const isRainyWindow = !sidebarPane && options?.themeId === "rainy-window";
   const appearance: MobileThemeAppearance = options?.themeAppearance ?? "light";
-  const isDark = appearance === "dark";
   const isWorking = options?.isWorking === true;
   const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
@@ -104,6 +116,31 @@ export function getThreadListV2RowAppearance(
     };
   }
 
+  if (isRainyWindow) {
+    const flatSurface: ViewStyle = selected
+      ? {
+          backgroundColor: selectedBackgroundColor,
+          borderWidth: 0,
+          borderRadius: 0,
+        }
+      : GLIMMER_FLAT_ROW_SURFACE_STYLE;
+    return {
+      className: undefined,
+      interactionClassName: "bg-row-hover",
+      interactionOpacity: selected ? 0 : 1,
+      foregroundClassName: "text-foreground",
+      mutedForegroundClassName: "text-foreground-muted",
+      tertiaryForegroundClassName: "text-foreground-tertiary",
+      mutedIconTintClassName: "accent-foreground-muted",
+      tertiaryIconTintClassName: "accent-foreground-tertiary",
+      style: flatSurface,
+      cardStyle: flatSurface,
+      swipeContainerStyle: GLIMMER_FLAT_ROW_CONTAINER_STYLE,
+      swipeBackgroundColor: "transparent",
+      providerIconSurfaceColor: selected ? selectedBackgroundColor : glimmerTokens.bg,
+    };
+  }
+
   const borderRadius = isSlim ? 15 : 18;
   const surfaceStyle: ViewStyle = selected
     ? {
@@ -112,20 +149,18 @@ export function getThreadListV2RowAppearance(
         borderWidth: 1,
         borderRadius,
       }
-    : isRainyWindow
-      ? getGlimmerDepthCardStyle(appearance, isWorking ? "active" : "group", borderRadius)
-      : {
-          backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
-          borderColor: isWorking
-            ? glimmerTokens.activeCardSubtleBorder
-            : glimmerTokens.groupCardSubtleBorder,
-          borderTopColor: isWorking
-            ? glimmerTokens.activeCardTopHighlight
-            : glimmerTokens.groupCardTopHighlight,
-          borderWidth: 1,
-          borderRadius,
-          ...(isWorking ? glimmerTokens.cardShadow : {}),
-        };
+    : {
+        backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
+        borderColor: isWorking
+          ? glimmerTokens.activeCardSubtleBorder
+          : glimmerTokens.groupCardSubtleBorder,
+        borderTopColor: isWorking
+          ? glimmerTokens.activeCardTopHighlight
+          : glimmerTokens.groupCardTopHighlight,
+        borderWidth: 1,
+        borderRadius,
+        ...(isWorking ? glimmerTokens.cardShadow : {}),
+      };
 
   return {
     className: undefined,
@@ -140,16 +175,6 @@ export function getThreadListV2RowAppearance(
     cardStyle: surfaceStyle,
     swipeContainerStyle: isSlim ? SLIM_ROW_CONTAINER_STYLE : CARD_ROW_CONTAINER_STYLE,
     swipeBackgroundColor: "transparent",
-    providerIconSurfaceColor: selected
-      ? selectedBackgroundColor
-      : isRainyWindow
-        ? isDark
-          ? isWorking
-            ? "#202334"
-            : "#181B2B"
-          : isWorking
-            ? "#FDFCFA"
-            : "#F9F7F2"
-        : theme["--color-card"],
+    providerIconSurfaceColor: selected ? selectedBackgroundColor : theme["--color-card"],
   };
 }

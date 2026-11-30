@@ -1,77 +1,96 @@
-import { memo, useId } from "react";
-import { StyleSheet, View } from "react-native";
-import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
+import { memo, useEffect, useId, useState } from "react";
+import { Animated, Easing, StyleSheet, View } from "react-native";
+import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import { useGlimmerSkyIntensity } from "../../state/glimmerSkyIntensity";
 
 export interface RainyWindowBackgroundProps {
   readonly appearance: MobileThemeAppearance;
+  /** Optional explicit glow opacity (0..1); defaults to live running/online state. */
+  readonly intensity?: number;
 }
 
 const CONTAINER_STYLE = StyleSheet.absoluteFill;
+const GLOW_TRANSITION_MS = 600;
+
+function RainyWindowGlowSvg(props: {
+  readonly appearance: MobileThemeAppearance;
+  readonly opacity: number;
+}) {
+  const idPrefix = useId().replaceAll(":", "");
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const isDark = tokens.isDark;
+  const [animatedOpacity] = useState(() => new Animated.Value(props.opacity));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a single one-shot 600ms opacity transition when task/online state changes
+  useEffect(() => {
+    const animation = Animated.timing(animatedOpacity, {
+      toValue: props.opacity,
+      duration: GLOW_TRANSITION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [animatedOpacity, props.opacity]);
+
+  const skyGradientId = `${idPrefix}-glimmer-sky`;
+  const [stop0, stop1, stop2, stop3] = tokens.skyStops;
+
+  return (
+    <Animated.View pointerEvents="none" style={[CONTAINER_STYLE, { opacity: animatedOpacity }]}>
+      <Svg
+        pointerEvents="none"
+        width="100%"
+        height="100%"
+        viewBox="0 0 390 844"
+        preserveAspectRatio="xMidYMin slice"
+      >
+        <Defs>
+          <RadialGradient
+            id={skyGradientId}
+            cx="18%"
+            cy="0%"
+            rx={isDark ? "138%" : "144%"}
+            ry={isDark ? "51%" : "53%"}
+            fx="18%"
+            fy="0%"
+          >
+            <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
+            <Stop offset={isDark ? "34%" : "36%"} stopColor={stop1} stopOpacity={1} />
+            <Stop offset={isDark ? "66%" : "68%"} stopColor={stop2} stopOpacity={1} />
+            <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
+          </RadialGradient>
+        </Defs>
+
+        <Rect x="0" y="0" width="390" height="844" fill={`url(#${skyGradientId})`} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+function LiveGlimmerGlowLayer(props: { readonly appearance: MobileThemeAppearance }) {
+  const liveIntensity = useGlimmerSkyIntensity();
+  return <RainyWindowGlowSvg appearance={props.appearance} opacity={liveIntensity} />;
+}
 
 function RainyWindowBackgroundImpl(props: RainyWindowBackgroundProps) {
-  const idPrefix = useId().replaceAll(":", "");
-  const isDark = props.appearance === "dark";
-
-  const baseGradientId = `${idPrefix}-base`;
-  const indigoGlowId = `${idPrefix}-indigo-glow`;
-  const skyGlowId = `${idPrefix}-sky-glow`;
-  const topVignetteId = `${idPrefix}-top-vignette`;
+  const tokens = getGlimmerDepthTokens(props.appearance);
 
   return (
     <View
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={CONTAINER_STYLE}
+      style={[CONTAINER_STYLE, { backgroundColor: tokens.bg }]}
     >
-      <Svg
-        pointerEvents="none"
-        width="100%"
-        height="100%"
-        viewBox="0 0 390 844"
-        preserveAspectRatio="xMidYMid slice"
-      >
-        <Defs>
-          <LinearGradient id={baseGradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={isDark ? "#121528" : "#F6F3EC"} />
-            <Stop offset="55%" stopColor={isDark ? "#0D1020" : "#F1ECE3"} />
-            <Stop offset="100%" stopColor={isDark ? "#0A0C18" : "#EBE5D9"} />
-          </LinearGradient>
-
-          <RadialGradient id={indigoGlowId} cx="16%" cy="8%" r="54%">
-            <Stop offset="0%" stopColor="#6366F1" stopOpacity={isDark ? 0.24 : 0.08} />
-            <Stop offset="48%" stopColor="#6366F1" stopOpacity={isDark ? 0.08 : 0.025} />
-            <Stop offset="100%" stopColor="#6366F1" stopOpacity={0} />
-          </RadialGradient>
-
-          <RadialGradient id={skyGlowId} cx="88%" cy="12%" r="48%">
-            <Stop offset="0%" stopColor="#38BDF8" stopOpacity={isDark ? 0.11 : 0.08} />
-            <Stop offset="50%" stopColor="#38BDF8" stopOpacity={isDark ? 0.035 : 0.02} />
-            <Stop offset="100%" stopColor="#38BDF8" stopOpacity={0} />
-          </RadialGradient>
-
-          <LinearGradient id={topVignetteId} x1="0" y1="0" x2="0" y2="1">
-            <Stop
-              offset="0%"
-              stopColor={isDark ? "#090B16" : "#FAF7F1"}
-              stopOpacity={isDark ? 0.56 : 0.62}
-            />
-            <Stop
-              offset="12%"
-              stopColor={isDark ? "#090B16" : "#FAF7F1"}
-              stopOpacity={isDark ? 0.22 : 0.24}
-            />
-            <Stop offset="24%" stopColor={isDark ? "#090B16" : "#FAF7F1"} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-
-        <Rect x="0" y="0" width="390" height="844" fill={`url(#${baseGradientId})`} />
-        <Rect x="0" y="0" width="390" height="844" fill={`url(#${indigoGlowId})`} />
-        <Rect x="0" y="0" width="390" height="844" fill={`url(#${skyGlowId})`} />
-        <Rect x="0" y="0" width="390" height="844" fill={`url(#${topVignetteId})`} />
-      </Svg>
+      {props.intensity !== undefined ? (
+        <RainyWindowGlowSvg appearance={props.appearance} opacity={props.intensity} />
+      ) : (
+        <LiveGlimmerGlowLayer appearance={props.appearance} />
+      )}
     </View>
   );
 }

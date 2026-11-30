@@ -3,10 +3,11 @@ import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useMemo, useState } from "react";
-import { Animated, Easing, Pressable, useAnimatedValue, View } from "react-native";
+import { Pressable, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import {
   createMobileSystemMetricsPoller,
   parseMobileSystemMetricsPayload,
@@ -14,14 +15,27 @@ import {
   type SystemMetricsPayload,
   type SystemMetricsSnapshot,
 } from "../../custom/systemMetrics";
-import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  GLIMMER_TABULAR_NUM_STYLE,
+  getGlimmerDepthTokens,
+  getGlimmerLargeTitleStyle,
+} from "../../lib/glimmerDepthSurface";
 import { useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 export const HOME_GLIMMER_STATUS_POLL_INTERVAL_MS = 10_000;
+
+const METRIC_LABEL_CPU = "CPU";
+const METRIC_LABEL_GPU = "GPU";
+
+export interface HomeGlimmerMetricsReadout {
+  readonly cpuValue: string;
+  readonly secondaryKind: "gpu" | "memory";
+  readonly secondaryValue: string;
+}
 
 export function shouldPollHomeGlimmerStatusBar(input: {
   readonly visible: boolean;
@@ -32,101 +46,38 @@ export function shouldPollHomeGlimmerStatusBar(input: {
   return input.visible && input.appActive && input.hasConnection && input.sidebar !== true;
 }
 
-export function formatHomeGlimmerMetricsSummary(snapshot: SystemMetricsSnapshot): string {
+export function extractHomeGlimmerMetricsReadout(
+  snapshot: SystemMetricsSnapshot,
+): HomeGlimmerMetricsReadout {
   const cpuPercent = Math.round(Math.max(0, Math.min(100, snapshot.cpu.usagePercent)));
   if (snapshot.gpu !== null && snapshot.gpu.temperatureC !== null) {
     const gpuTemp = Math.round(snapshot.gpu.temperatureC);
-    return `CPU ${cpuPercent}% · GPU ${gpuTemp}°C`;
+    return {
+      cpuValue: `${cpuPercent}%`,
+      secondaryKind: "gpu",
+      secondaryValue: `${gpuTemp}°C`,
+    };
   }
   const memoryPercent = Math.round(Math.max(0, Math.min(100, snapshot.memory.usagePercent)));
-  return `CPU ${cpuPercent}% · 内存 ${memoryPercent}%`;
+  return {
+    cpuValue: `${cpuPercent}%`,
+    secondaryKind: "memory",
+    secondaryValue: `${memoryPercent}%`,
+  };
+}
+
+export function formatHomeGlimmerMetricsSummary(snapshot: SystemMetricsSnapshot): string {
+  const readout = extractHomeGlimmerMetricsReadout(snapshot);
+  if (readout.secondaryKind === "gpu") {
+    return `${METRIC_LABEL_CPU} ${readout.cpuValue} · ${METRIC_LABEL_GPU} ${readout.secondaryValue}`;
+  }
+  return `${METRIC_LABEL_CPU} ${readout.cpuValue} · 内存 ${readout.secondaryValue}`;
 }
 
 export function parseHomeGlimmerMetricsSummary(raw: unknown): string | null {
   const parsed = parseMobileSystemMetricsPayload(raw);
   return parsed ? formatHomeGlimmerMetricsSummary(parsed.snapshot) : null;
 }
-
-const StatusPulseDot = memo(function StatusPulseDot(props: {
-  readonly color: string;
-  readonly active: boolean;
-  readonly reducedMotion: boolean;
-}) {
-  const pulse = useAnimatedValue(0, { useNativeDriver: true });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives native-driver Animated.loop only while Home is visible and foregrounded
-  useEffect(() => {
-    pulse.setValue(0);
-    if (!props.active || props.reducedMotion) return;
-    const loop = Animated.loop(
-      Animated.timing(pulse, {
-        toValue: 1,
-        duration: 1500,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => {
-      loop.stop();
-      pulse.setValue(0);
-    };
-  }, [props.active, props.reducedMotion, pulse]);
-
-  const ringScale = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 2.1],
-  });
-  const ringOpacity = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.58, 0],
-  });
-
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        width: 14,
-        height: 14,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {props.active && !props.reducedMotion ? (
-        <Animated.View
-          style={{
-            position: "absolute",
-            width: 8,
-            height: 8,
-            borderRadius: 999,
-            backgroundColor: props.color,
-            opacity: ringOpacity,
-            transform: [{ scale: ringScale }],
-          }}
-        />
-      ) : (
-        <View
-          style={{
-            position: "absolute",
-            width: 12,
-            height: 12,
-            borderRadius: 999,
-            backgroundColor: props.color,
-            opacity: 0.24,
-          }}
-        />
-      )}
-      <View
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: 999,
-          backgroundColor: props.color,
-        }}
-      />
-    </View>
-  );
-});
 
 export interface HomeGlimmerStatusBarProps {
   readonly visible: boolean;
@@ -135,6 +86,7 @@ export interface HomeGlimmerStatusBarProps {
   readonly sidebar?: boolean;
   readonly embeddedInRow?: boolean;
   readonly onOpenSystemMetrics?: (() => void) | undefined;
+  readonly onOpenEnvironments?: (() => void) | undefined;
 }
 
 export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
@@ -145,7 +97,6 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
   const isRainyWindow = props.sidebar !== true && themeId === "rainy-window";
   const tokens = getGlimmerDepthTokens(themeAppearance);
   const appActive = useAppActive();
-  const reducedMotion = useReduceMotionEnabled();
   const { environments } = useEnvironments();
 
   const activeEnvironment = useMemo(() => {
@@ -198,7 +149,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
     };
   }, [connection, connectionKey, shouldPoll]);
 
-  if (activeEnvironment === null || props.sidebar === true) {
+  if (props.sidebar === true) {
     return null;
   }
 
@@ -206,6 +157,179 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
     metricsState !== null && metricsState.connectionKey === connectionKey
       ? metricsState.payload.snapshot
       : null;
+
+  if (isRainyWindow) {
+    const readout = currentSnapshot ? extractHomeGlimmerMetricsReadout(currentSnapshot) : null;
+    const onlineAccessibilityLabel = currentSnapshot
+      ? `${gt("电脑在线")}，${formatHomeGlimmerMetricsSummary(currentSnapshot)}`
+      : gt("电脑在线");
+
+    return (
+      <View style={{ paddingHorizontal: 20, paddingTop: 2 }}>
+        <RNText accessibilityRole="header" style={getGlimmerLargeTitleStyle(themeAppearance)}>
+          {gt("微光")}
+        </RNText>
+        {activeEnvironment !== null ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={onlineAccessibilityLabel}
+            accessibilityHint={gt("查看电脑实时性能")}
+            disabled={props.onOpenSystemMetrics === undefined}
+            hitSlop={6}
+            onPress={() => {
+              if (!props.onOpenSystemMetrics) return;
+              void Haptics.selectionAsync();
+              props.onOpenSystemMetrics();
+            }}
+            style={({ pressed }) => ({
+              marginTop: 3,
+              minHeight: 28,
+              alignSelf: "flex-start",
+              flexDirection: "row",
+              alignItems: "center",
+              flexWrap: "wrap",
+              columnGap: 12,
+              rowGap: 2,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <GlimmerLampDot appearance={themeAppearance} size="sm" />
+              <RNText
+                style={{
+                  fontSize: 15,
+                  lineHeight: 20,
+                  fontWeight: "400",
+                  color: tokens.t2,
+                  includeFontPadding: false,
+                }}
+                numberOfLines={1}
+              >
+                {gt("电脑在线")}
+              </RNText>
+            </View>
+            {readout !== null ? (
+              <>
+                <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
+                  <RNText
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 20,
+                      fontWeight: "500",
+                      letterSpacing: 0.3,
+                      color: tokens.t3,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {METRIC_LABEL_CPU}
+                  </RNText>
+                  <RNText
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      {
+                        fontSize: 15,
+                        lineHeight: 20,
+                        fontWeight: "600",
+                        color: tokens.t1,
+                      },
+                    ]}
+                  >
+                    {readout.cpuValue}
+                  </RNText>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
+                  <RNText
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 20,
+                      fontWeight: "500",
+                      letterSpacing: 0.3,
+                      color: tokens.t3,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {readout.secondaryKind === "gpu" ? METRIC_LABEL_GPU : gt("内存")}
+                  </RNText>
+                  <RNText
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      {
+                        fontSize: 15,
+                        lineHeight: 20,
+                        fontWeight: "600",
+                        color: tokens.t1,
+                      },
+                    ]}
+                  >
+                    {readout.secondaryValue}
+                  </RNText>
+                </View>
+              </>
+            ) : null}
+            {props.onOpenSystemMetrics ? (
+              <SymbolView
+                name="chevron.right"
+                size={12}
+                tintColor={tokens.t3}
+                type="monochrome"
+                weight="semibold"
+                style={{ marginLeft: -4 }}
+              />
+            ) : null}
+          </Pressable>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("电脑离线")}
+            accessibilityHint={gt("管理电脑连接")}
+            disabled={props.onOpenEnvironments === undefined}
+            hitSlop={6}
+            onPress={() => {
+              if (!props.onOpenEnvironments) return;
+              void Haptics.selectionAsync();
+              props.onOpenEnvironments();
+            }}
+            style={({ pressed }) => ({
+              marginTop: 3,
+              minHeight: 28,
+              alignSelf: "flex-start",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <RNText
+              style={{
+                fontSize: 15,
+                lineHeight: 20,
+                fontWeight: "400",
+                color: tokens.t3,
+                includeFontPadding: false,
+              }}
+              numberOfLines={1}
+            >
+              {gt("电脑离线")}
+            </RNText>
+            {props.onOpenEnvironments ? (
+              <SymbolView
+                name="chevron.right"
+                size={11}
+                tintColor={tokens.t4}
+                type="monochrome"
+                weight="semibold"
+              />
+            ) : null}
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
+  if (activeEnvironment === null) {
+    return null;
+  }
+
   const metricsSummary = currentSnapshot
     ? formatHomeGlimmerMetricsSummary(currentSnapshot)
     : gt("电脑性能");
@@ -218,25 +342,11 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
       ? hostLabel
       : gt("随时待命");
 
-  const surfaceStyle = hasWorking
-    ? {
-        backgroundColor: tokens.pulseBarBg,
-        borderWidth: 1,
-        borderColor: tokens.groupCardSubtleBorder,
-        borderTopColor: tokens.pulseBarBorder,
-      }
-    : isRainyWindow
-      ? {
-          backgroundColor: tokens.groupCardBg,
-          borderWidth: 1,
-          borderColor: tokens.groupCardSubtleBorder,
-          borderTopColor: tokens.groupCardTopHighlight,
-        }
-      : {
-          borderWidth: 1,
-          borderColor: tokens.groupCardSubtleBorder,
-          borderTopColor: tokens.groupCardTopHighlight,
-        };
+  const surfaceStyle = {
+    borderWidth: 1,
+    borderColor: tokens.groupCardSubtleBorder,
+    borderTopColor: tokens.groupCardTopHighlight,
+  };
 
   return (
     <Pressable
@@ -250,9 +360,8 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
         props.onOpenSystemMetrics();
       }}
       className={cn(
-        "flex-row items-center justify-between gap-2.5 rounded-[14px] px-3.5 py-2",
+        "flex-row items-center justify-between gap-2.5 rounded-[14px] bg-card px-3.5 py-2",
         props.embeddedInRow ? "min-w-0 flex-1" : "mx-4 mt-1 mb-2.5",
-        !hasWorking && !isRainyWindow && "bg-card",
       )}
       style={({ pressed }) => ({
         ...surfaceStyle,
@@ -261,11 +370,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
     >
       <View className="min-w-0 flex-1 flex-row items-center gap-2">
         {hasWorking ? (
-          <StatusPulseDot
-            color={tokens.statusLiveColor}
-            active={props.visible && appActive}
-            reducedMotion={reducedMotion}
-          />
+          <GlimmerLampDot appearance={themeAppearance} size="sm" />
         ) : (
           <View
             style={{

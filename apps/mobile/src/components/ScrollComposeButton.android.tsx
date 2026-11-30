@@ -13,6 +13,7 @@ import { I18nManager, Pressable, View, type StyleProp, type ViewStyle } from "re
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { resolveScaledTextRole } from "../lib/appearancePreferences";
+import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 
 /** Keep the animated width and icon positioning entirely inside Compose, not Yoga. */
 export function ScrollComposeButton(props: {
@@ -23,7 +24,15 @@ export function ScrollComposeButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-  const { appearance, themeVariables: colors } = useAppearancePreferences();
+  const {
+    appearance,
+    themeId,
+    themeAppearance,
+    themeVariables: colors,
+  } = useAppearancePreferences();
+  const glimmerTokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
+  const containerColor = glimmerTokens ? glimmerTokens.inv : colors["--color-primary"];
+  const contentColor = glimmerTokens ? glimmerTokens.invInk : colors["--color-primary-foreground"];
   const typography = resolveScaledTextRole("footnote", appearance.baseFontSize);
   const { iconSize, fabSize: scaledFabSize } = useAndroidControlSizing();
   const fabSize = props.size ?? scaledFabSize;
@@ -56,7 +65,7 @@ export function ScrollComposeButton(props: {
           <Box modifiers={[fillMaxWidth()]} contentAlignment="centerEnd">
             <ExtendedFloatingActionButton
               expanded={props.expanded}
-              containerColor={colors["--color-primary"]}
+              containerColor={containerColor}
               modifiers={[
                 defaultMinSize({ minWidth: nativeSize }),
                 height(nativeSize),
@@ -68,13 +77,13 @@ export function ScrollComposeButton(props: {
                   <Icon
                     source={require("../../assets/icons/compose.xml")}
                     size={nativeIconSize}
-                    tint={colors["--color-primary-foreground"]}
+                    tint={contentColor}
                   />
                 </Box>
               </ExtendedFloatingActionButton.Icon>
               <ExtendedFloatingActionButton.Text>
                 <Text
-                  color={colors["--color-primary-foreground"]}
+                  color={contentColor}
                   style={{
                     fontSize: typography.fontSize / scale,
                     lineHeight: typography.lineHeight / scale,

@@ -31,23 +31,11 @@ export function segmentedControlColors(
   const card = variant === "card";
   if (themeId === "rainy-window") {
     const glimmer = getGlimmerDepthTokens(appearance);
-    if (dark) {
-      return {
-        trackColor: card ? "rgba(6, 9, 20, 0.42)" : "rgba(8, 11, 24, 0.48)",
-        selectedColor: "rgba(129, 140, 248, 0.22)",
-        selectedTextColor: "#F5F7FF",
-        mutedColor: "#9BA6C4",
-        selectedBorderColor: glimmer.activeCardSubtleBorder,
-        selectedTopHighlightColor: glimmer.heroCardTopHighlight,
-      };
-    }
     return {
-      trackColor: card ? "rgba(15, 23, 42, 0.055)" : "rgba(15, 23, 42, 0.065)",
-      selectedColor: "rgba(255, 255, 255, 0.96)",
-      selectedTextColor: "#1E2436",
-      mutedColor: "#646B7D",
-      selectedBorderColor: glimmer.groupCardSubtleBorder,
-      selectedTopHighlightColor: glimmer.activeCardTopHighlight,
+      trackColor: glimmer.seg,
+      selectedColor: glimmer.segOn,
+      selectedTextColor: glimmer.t1,
+      mutedColor: glimmer.t2,
     };
   }
   const accent =

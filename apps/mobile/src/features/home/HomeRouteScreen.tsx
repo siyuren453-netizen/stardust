@@ -225,6 +225,7 @@ export function HomeRouteScreen() {
           catalogState={catalogState}
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
           onOpenSystemMetrics={handleOpenSystemMetrics}
           showAssistants={showAssistants}

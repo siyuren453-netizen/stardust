@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   collectHttpQuotaSources,
@@ -16,15 +17,16 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, View, type ViewStyle } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -36,6 +38,7 @@ import {
   filterRedundantCodexNotices,
   formatCodexResetDuration,
   formatUnifiedQuotaWindowLabel,
+  isChineseLocale,
   orderProviderLimitWindows,
   quotaRemainingTone,
   useCodexQuotaPoolText,
@@ -49,85 +52,74 @@ import {
 import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { cn } from "../../lib/cn";
 import {
-  getGlimmerDepthCardStyle,
+  GLIMMER_TABULAR_NUM_STYLE,
   getGlimmerDepthTokens,
   type GlimmerDepthTokens,
 } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
+import { resolveThreadListV2ProviderDrivers } from "../threads/threadListV2";
 import { environmentPresentations } from "../../state/presentation";
+import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 
-interface RainyQuotaSurfaces {
-  readonly tokens: GlimmerDepthTokens;
-  readonly activeCard: ViewStyle;
-  readonly groupCard: ViewStyle;
-  readonly windowsWell: ViewStyle;
-  readonly barTrack: { readonly backgroundColor: string };
-  readonly accountRow: ViewStyle;
-  readonly subtlePill: ViewStyle;
-}
+const RAINY_HOT_USED_THRESHOLD = 85;
 
-function resolveRainyQuotaSurfaces(
-  isRainyWindow: boolean,
-  appearance: MobileThemeAppearance,
-): RainyQuotaSurfaces | null {
-  if (!isRainyWindow) return null;
-  const tokens = getGlimmerDepthTokens(appearance);
-  const dark = appearance === "dark";
-  return {
-    tokens,
-    activeCard: getGlimmerDepthCardStyle(appearance, "active", 20),
-    groupCard: getGlimmerDepthCardStyle(appearance, "group", 18),
-    windowsWell: {
-      backgroundColor: dark ? "rgba(255, 255, 255, 0.042)" : "rgba(15, 23, 42, 0.036)",
-    },
-    barTrack: {
-      backgroundColor: dark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.08)",
-    },
-    accountRow: {
-      backgroundColor: dark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.038)",
-    },
-    subtlePill: {
-      backgroundColor: tokens.subtleChipBg,
-    },
-  };
-}
-
-function resolveRainyBadgeTone(
-  tokens: GlimmerDepthTokens,
-  tone: UnifiedQuotaBadge["tone"],
-): { readonly bg: string; readonly textColor?: string } {
-  switch (tone) {
-    case "primary":
-      return { bg: tokens.statusAccentBg, textColor: tokens.statusAccentColor };
-    case "healthy":
-      return { bg: tokens.statusLiveBg, textColor: tokens.statusLiveColor };
-    case "warning":
-      return { bg: tokens.statusWarnBg, textColor: tokens.statusWarnColor };
-    case "critical":
-      return { bg: tokens.statusErrorBg, textColor: tokens.statusErrorColor };
-    default:
-      return { bg: tokens.subtleChipBg };
+/* oxlint-disable t3code/no-untranslated-copy -- Fable 5.2 Teal Glimmer Chinese quota copy mirrors the mobile design spec */
+function formatRainyQuotaLabel(label: string, driver: string | null, zh: boolean): string {
+  let next = label.trim();
+  if (driver === "antigravity") {
+    next = next.replace(/^Gemini\s*·\s*/i, "");
   }
+  if (zh && next === "每周") {
+    return "本周";
+  }
+  return next;
 }
 
-function resolveRainyHeadlineColor(
-  tokens: GlimmerDepthTokens,
-  tone: QuotaRemainingTone,
-): string | undefined {
-  switch (tone) {
-    case "critical":
-      return tokens.statusErrorColor;
-    case "warning":
-      return tokens.statusWarnColor;
-    case "healthy":
-      return tokens.statusLiveColor;
-    default:
-      return undefined;
+function formatRainyUsingLabel(zh: boolean): string {
+  return zh ? "正在用" : "In use";
+}
+
+function formatRainyMeterResetCopy(input: {
+  readonly usedPercent: number | null;
+  readonly resetsInMs: number | null;
+  readonly description?: string | undefined;
+  readonly isHot: boolean;
+  readonly zh: boolean;
+  readonly t: CodexQuotaPoolTranslator;
+}): string | null {
+  const { usedPercent, resetsInMs, description, isHot, zh, t } = input;
+  let resetCopy: string | null = null;
+  if (resetsInMs !== null) {
+    const base = t("Resets in {duration}", {
+      duration: formatCodexResetDuration(resetsInMs, t),
+    });
+    if (isHot && usedPercent !== null) {
+      if (usedPercent >= 100) {
+        resetCopy = zh ? `已用完，${base}` : `Exhausted · ${base}`;
+      } else {
+        resetCopy = zh ? `快用完了，${base}` : `Almost out · ${base}`;
+      }
+    } else {
+      resetCopy = base;
+    }
+  } else if (usedPercent === 0) {
+    resetCopy = zh ? "还没开始用" : "Not used yet";
+  } else if (isHot && usedPercent !== null) {
+    resetCopy = usedPercent >= 100 ? (zh ? "已用完" : "Exhausted") : zh ? "快用完了" : "Almost out";
   }
+  if (resetCopy && description) {
+    return `${resetCopy} · ${description}`;
+  }
+  return resetCopy ?? description ?? null;
+}
+/* oxlint-enable t3code/no-untranslated-copy */
+
+function computeUsedPercent(remainingPercentValue: number | null): number | null {
+  if (remainingPercentValue === null || !Number.isFinite(remainingPercentValue)) return null;
+  return Math.max(0, Math.min(100, Math.round(100 - remainingPercentValue)));
 }
 
 function formatQuotaRefreshStatus(
@@ -179,12 +171,186 @@ function providerOrderRank(driver: string | null): number {
   return index < 0 ? PROVIDER_DISPLAY_ORDER.length : index;
 }
 
+function RainyQuotaMeterRow(props: {
+  readonly label: string;
+  readonly driver: string | null;
+  readonly remainingPercent: number | null;
+  readonly resetsInMs: number | null;
+  readonly description?: string | undefined;
+  readonly tokens: GlimmerDepthTokens;
+}) {
+  const t = useCodexQuotaPoolText();
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
+  const usedPercent = computeUsedPercent(props.remainingPercent);
+  const isHot = usedPercent !== null && usedPercent >= RAINY_HOT_USED_THRESHOLD;
+  const displayLabel = formatRainyQuotaLabel(props.label, props.driver, zh);
+  const resetCopy = formatRainyMeterResetCopy({
+    usedPercent,
+    resetsInMs: props.resetsInMs,
+    description: props.description,
+    isHot,
+    zh,
+    t,
+  });
+
+  return (
+    <View style={{ marginTop: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            minWidth: 52,
+            maxWidth: 116,
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: "400",
+            color: props.tokens.t2,
+          }}
+        >
+          {displayLabel}
+        </Text>
+        <View
+          style={{
+            flex: 1,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: props.tokens.line,
+            overflow: "hidden",
+          }}
+        >
+          <View
+            style={{
+              width: `${usedPercent ?? 0}%`,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: isHot ? props.tokens.bad : props.tokens.t1,
+              opacity: isHot ? 1 : 0.86,
+            }}
+          />
+        </View>
+        <Text
+          style={[
+            GLIMMER_TABULAR_NUM_STYLE,
+            {
+              width: 46,
+              textAlign: "right",
+              fontSize: 15,
+              lineHeight: 18,
+              fontWeight: "600",
+              color: isHot ? props.tokens.bad : props.tokens.t1,
+            },
+          ]}
+        >
+          {usedPercent === null ? "–" : `${usedPercent}%`}
+        </Text>
+      </View>
+      {resetCopy ? (
+        <Text
+          style={{
+            marginLeft: 62,
+            marginTop: 4,
+            fontSize: 12,
+            lineHeight: 16,
+            fontWeight: "400",
+            color: isHot ? props.tokens.bad : props.tokens.t3,
+          }}
+        >
+          {resetCopy}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function RainyQuotaMiniRow(props: {
+  readonly label: string;
+  readonly driver: string | null;
+  readonly remainingPercent: number;
+  readonly resetsInMs: number | null;
+  readonly tokens: GlimmerDepthTokens;
+}) {
+  const t = useCodexQuotaPoolText();
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
+  const usedPercent = computeUsedPercent(props.remainingPercent) ?? 0;
+  const isHot = usedPercent >= RAINY_HOT_USED_THRESHOLD;
+  const displayLabel = formatRainyQuotaLabel(props.label, props.driver, zh);
+
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <Text
+        numberOfLines={1}
+        style={{
+          minWidth: 52,
+          maxWidth: 104,
+          fontSize: 12,
+          lineHeight: 16,
+          color: props.tokens.t3,
+        }}
+      >
+        {displayLabel}
+      </Text>
+      <View
+        style={{
+          flex: 1,
+          height: 5,
+          borderRadius: 2.5,
+          backgroundColor: props.tokens.line,
+          overflow: "hidden",
+        }}
+      >
+        <View
+          style={{
+            width: `${usedPercent}%`,
+            height: 5,
+            borderRadius: 2.5,
+            backgroundColor: isHot ? props.tokens.bad : props.tokens.t1,
+            opacity: isHot ? 1 : 0.8,
+          }}
+        />
+      </View>
+      <Text
+        style={[
+          GLIMMER_TABULAR_NUM_STYLE,
+          {
+            width: 38,
+            textAlign: "right",
+            fontSize: 13,
+            lineHeight: 16,
+            fontWeight: "600",
+            color: isHot ? props.tokens.bad : props.tokens.t2,
+          },
+        ]}
+      >
+        {usedPercent}%
+      </Text>
+      {props.resetsInMs !== null ? (
+        <Text
+          numberOfLines={1}
+          style={[
+            GLIMMER_TABULAR_NUM_STYLE,
+            {
+              width: 58,
+              textAlign: "right",
+              fontSize: 11,
+              lineHeight: 16,
+              color: isHot ? props.tokens.bad : props.tokens.t3,
+            },
+          ]}
+        >
+          {formatCodexResetDuration(props.resetsInMs, t)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 function QuotaSummaryWindowBar(props: {
   readonly label: string;
   readonly percent: number | null;
   readonly resetsInMs: number | null;
   readonly description?: string | undefined;
-  readonly trackStyle?: { readonly backgroundColor: string } | undefined;
 }) {
   const t = useCodexQuotaPoolText();
   const tone = quotaRemainingTone(props.percent);
@@ -209,13 +375,7 @@ function QuotaSummaryWindowBar(props: {
           {props.percent === null ? "–" : `${props.percent}%`}
         </Text>
       </View>
-      <View
-        className={cn(
-          "h-2 flex-row overflow-hidden rounded-full",
-          !props.trackStyle && "bg-subtle",
-        )}
-        style={props.trackStyle}
-      >
+      <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
         <View
           className={cn("h-full rounded-full", QUOTA_BAR_TONE_CLASS[tone])}
           style={{ flex: clamped }}
@@ -233,7 +393,6 @@ function QuotaMiniWindowBar(props: {
   readonly label: string;
   readonly percent: number;
   readonly resetsInMs: number | null;
-  readonly trackStyle?: { readonly backgroundColor: string } | undefined;
 }) {
   const t = useCodexQuotaPoolText();
   const tone = quotaRemainingTone(props.percent);
@@ -243,13 +402,7 @@ function QuotaMiniWindowBar(props: {
       <Text numberOfLines={1} className="w-16 shrink-0 text-2xs text-foreground-muted">
         {props.label}
       </Text>
-      <View
-        className={cn(
-          "h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full",
-          !props.trackStyle && "bg-subtle",
-        )}
-        style={props.trackStyle}
-      >
+      <View className="h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-subtle">
         <View
           className={cn("h-full rounded-full", QUOTA_BAR_TONE_CLASS[tone])}
           style={{ flex: clamped }}
@@ -273,13 +426,17 @@ function QuotaMiniWindowBar(props: {
 
 function UnifiedQuotaCard(props: {
   readonly card: UnifiedQuotaCardModel;
+  readonly index: number;
+  readonly isDriverWorking: boolean;
   readonly environmentIds: readonly string[] | null;
   readonly wide: boolean;
 }) {
   const t = useCodexQuotaPoolText();
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
   const navigation = useNavigation();
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
+  const isRainyWindow = themeId === "rainy-window";
   const { card } = props;
   const collapsible = card.accounts.length >= 2;
   const [expanded, setExpanded] = useState(false);
@@ -295,6 +452,313 @@ function UnifiedQuotaCard(props: {
   };
 
   const singleTarget = !collapsible ? card.singleAccountDetailTarget : undefined;
+
+  if (isRainyWindow) {
+    const tokens = getGlimmerDepthTokens(themeAppearance);
+    const isActiveUsing =
+      !card.authIssue && (props.isDriverWorking || card.accounts.some((account) => account.active));
+    const badgeSummary = card.badges.map((badge) => badge.text).join(" · ");
+    const hasCriticalBadge = card.badges.some((badge) => badge.tone === "critical");
+    const resetCreditCopy =
+      !collapsible && card.singleAccountResetCredits
+        ? t("Reset ×{count}", { count: card.singleAccountResetCredits })
+        : null;
+    const trailingCaption = [badgeSummary, resetCreditCopy].filter(Boolean).join(" · ");
+
+    const headerRow = (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+        <View
+          style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: 6 }}
+        >
+          <Text
+            numberOfLines={1}
+            style={{
+              flexShrink: 1,
+              fontSize: 17,
+              lineHeight: 22,
+              fontWeight: "600",
+              color: tokens.t1,
+            }}
+          >
+            {card.title}
+          </Text>
+          {card.environmentLabel ? (
+            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, color: tokens.t3 }}>
+              · {card.environmentLabel}
+            </Text>
+          ) : null}
+        </View>
+        {isActiveUsing ? (
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 7,
+              marginLeft: "auto",
+              flexShrink: 0,
+            }}
+          >
+            <GlimmerLampDot appearance={themeAppearance} size="sm" />
+            <Text
+              style={{
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: "500",
+                color: tokens.lampText,
+              }}
+            >
+              {formatRainyUsingLabel(zh)}
+            </Text>
+          </View>
+        ) : trailingCaption ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              marginLeft: "auto",
+              flexShrink: 1,
+              maxWidth: "56%",
+              textAlign: "right",
+              fontSize: 13,
+              lineHeight: 18,
+              color: card.authIssue || hasCriticalBadge ? tokens.bad : tokens.t3,
+            }}
+          >
+            {trailingCaption}
+          </Text>
+        ) : null}
+        {singleTarget ? (
+          <SymbolView
+            name="chevron.right"
+            size={11}
+            tintColor={tokens.t4}
+            type="monochrome"
+            weight="semibold"
+          />
+        ) : null}
+      </View>
+    );
+
+    return (
+      <View
+        style={{
+          paddingHorizontal: 20,
+          paddingTop: 16,
+          paddingBottom: 4,
+          ...(props.index > 0
+            ? {
+                borderTopWidth: 1,
+                borderTopColor: tokens.line,
+                marginTop: 14,
+              }
+            : null),
+        }}
+      >
+        {singleTarget ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => openDetail(singleTarget)}
+            className="active:opacity-65"
+          >
+            {headerRow}
+          </Pressable>
+        ) : (
+          headerRow
+        )}
+
+        {isActiveUsing && (collapsible || resetCreditCopy) && trailingCaption ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              marginTop: 4,
+              fontSize: 12,
+              lineHeight: 16,
+              color: hasCriticalBadge ? tokens.bad : tokens.t3,
+            }}
+          >
+            {trailingCaption}
+          </Text>
+        ) : null}
+
+        {card.authIssue ? (
+          <Text
+            style={{
+              marginTop: 10,
+              fontSize: 13,
+              lineHeight: 18,
+              fontWeight: "500",
+              color: tokens.bad,
+            }}
+          >
+            {card.authIssue}
+          </Text>
+        ) : card.windows.length > 0 ? (
+          <View
+            style={
+              props.wide && card.windows.length === 2
+                ? { flexDirection: "row", gap: 20 }
+                : undefined
+            }
+          >
+            {card.windows.map((window) => (
+              <View
+                key={window.key}
+                style={
+                  props.wide && card.windows.length === 2 ? { flex: 1, minWidth: 0 } : undefined
+                }
+              >
+                <RainyQuotaMeterRow
+                  label={window.label}
+                  driver={card.driver}
+                  remainingPercent={window.percent}
+                  resetsInMs={window.resetsInMs}
+                  description={window.description}
+                  tokens={tokens}
+                />
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={{ marginTop: 10, fontSize: 13, lineHeight: 18, color: tokens.t3 }}>
+            {t("No quota data")}
+          </Text>
+        )}
+
+        {collapsible ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setExpanded((value) => !value);
+            }}
+            className="flex-row items-center gap-1.5 self-start active:opacity-65"
+            style={{ marginTop: 12, paddingVertical: 4 }}
+          >
+            <SymbolView
+              name={expanded ? "chevron.down" : "chevron.right"}
+              size={11}
+              tintColor={tokens.t3}
+              type="monochrome"
+              weight="semibold"
+            />
+            <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t2 }}>
+              {expanded
+                ? t("Hide accounts")
+                : t("Inspect accounts ({count})", { count: card.accounts.length })}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {collapsible && expanded ? (
+          <View style={{ marginTop: 6 }}>
+            {card.accounts.map((account) => {
+              const unusable = !account.usable;
+              const canOpenDetail = account.detailTarget !== undefined;
+              const metaParts = [
+                account.plan,
+                account.resetCredits && !unusable
+                  ? t("Reset ×{count}", { count: account.resetCredits })
+                  : null,
+                account.inPool === false ? t("Outside pool") : null,
+              ].filter((part): part is string => Boolean(part));
+              return (
+                <Pressable
+                  key={account.key}
+                  accessibilityRole={canOpenDetail ? "button" : undefined}
+                  disabled={!canOpenDetail}
+                  onPress={() => openDetail(account.detailTarget)}
+                  className={cn(canOpenDetail && "active:opacity-65")}
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: tokens.line,
+                    paddingVertical: 11,
+                    gap: 8,
+                    opacity: unusable ? 0.62 : 1,
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    {account.active ? (
+                      <GlimmerLampDot appearance={themeAppearance} size="sm" />
+                    ) : null}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 14,
+                          lineHeight: 19,
+                          fontWeight: "500",
+                          color: tokens.t1,
+                        }}
+                      >
+                        {account.name}
+                      </Text>
+                      {metaParts.length > 0 ? (
+                        <Text
+                          numberOfLines={1}
+                          style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}
+                        >
+                          {metaParts.join(" · ")}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 12,
+                        lineHeight: 16,
+                        fontWeight: account.active ? "500" : "400",
+                        color: account.isErrorStatus
+                          ? tokens.bad
+                          : account.active
+                            ? tokens.lampText
+                            : tokens.t3,
+                      }}
+                    >
+                      {account.active ? t("Primary account") : account.statusLabel}
+                    </Text>
+                    {canOpenDetail ? (
+                      <SymbolView
+                        name="chevron.right"
+                        size={11}
+                        tintColor={tokens.t4}
+                        type="monochrome"
+                        weight="semibold"
+                      />
+                    ) : null}
+                  </View>
+                  {!unusable && account.windows.length > 0 ? (
+                    <View style={{ gap: 6 }}>
+                      {account.windows.map((window) =>
+                        window.percent !== null ? (
+                          <RainyQuotaMiniRow
+                            key={window.key}
+                            label={window.label}
+                            driver={card.driver}
+                            remainingPercent={window.percent}
+                            resetsInMs={window.resetsInMs}
+                            tokens={tokens}
+                          />
+                        ) : null,
+                      )}
+                    </View>
+                  ) : !unusable && account.needsRefresh ? (
+                    <Text style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>
+                      {t("Refresh due")}
+                    </Text>
+                  ) : !unusable ? (
+                    <Text style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>
+                      {t("No quota data")}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
   const finitePercents = card.windows
     .map((window) => window.percent)
     .filter((value): value is number => value !== null);
@@ -308,9 +772,6 @@ function UnifiedQuotaCard(props: {
         : headlineTone === "healthy"
           ? "text-emerald-500"
           : "text-foreground-muted";
-  const rainyHeadlineColor = rainy
-    ? resolveRainyHeadlineColor(rainy.tokens, headlineTone)
-    : undefined;
   const headerContent = (
     <View className="min-w-0 flex-1 gap-2">
       <View className="flex-row items-center justify-between gap-2">
@@ -336,13 +797,7 @@ function UnifiedQuotaCard(props: {
         </View>
         <View className="shrink-0 flex-row items-center gap-1.5">
           {headlinePercent !== null && !card.authIssue ? (
-            <Text
-              className={cn(
-                "text-lg font-t3-bold tabular-nums",
-                !rainyHeadlineColor && headlineToneClass,
-              )}
-              style={rainyHeadlineColor ? { color: rainyHeadlineColor } : undefined}
-            >
+            <Text className={cn("text-lg font-t3-bold tabular-nums", headlineToneClass)}>
               {headlinePercent}%
             </Text>
           ) : null}
@@ -357,49 +812,33 @@ function UnifiedQuotaCard(props: {
         </View>
       </View>
       <View className="flex-row flex-wrap items-center gap-1.5">
-        {card.badges.map((badge) => {
-          const rainyTone = rainy ? resolveRainyBadgeTone(rainy.tokens, badge.tone) : null;
-          return (
-            <View
-              key={`${badge.icon ?? "plain"}:${badge.text}`}
-              className={cn(
-                "flex-row items-center gap-1 rounded-full px-2.5 py-0.5",
-                !rainyTone && "bg-subtle",
-              )}
-              style={rainyTone ? { backgroundColor: rainyTone.bg } : undefined}
-            >
-              {badge.icon === "pool" ? (
-                <SymbolView
-                  name="arrow.left.arrow.right"
-                  size={10}
-                  tintColor={rainyTone?.textColor}
-                  tintColorClassName={
-                    rainyTone?.textColor
-                      ? undefined
-                      : badge.tone === "primary"
-                        ? "accent-primary"
-                        : "accent-icon-muted"
-                  }
-                  type="monochrome"
-                />
-              ) : null}
-              <Text
-                className={cn(
-                  "text-2xs font-t3-medium tabular-nums",
-                  !rainyTone?.textColor && QUOTA_BADGE_TEXT_CLASS[badge.tone ?? "muted"],
-                )}
-                style={rainyTone?.textColor ? { color: rainyTone.textColor } : undefined}
-              >
-                {badge.text}
-              </Text>
-            </View>
-          );
-        })}
-        {!collapsible && card.singleAccountResetCredits ? (
+        {card.badges.map((badge) => (
           <View
-            className={cn("rounded-full px-2.5 py-0.5", !rainy && "bg-subtle-strong")}
-            style={rainy?.subtlePill}
+            key={`${badge.icon ?? "plain"}:${badge.text}`}
+            className="flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-0.5"
           >
+            {badge.icon === "pool" ? (
+              <SymbolView
+                name="arrow.left.arrow.right"
+                size={10}
+                tintColorClassName={
+                  badge.tone === "primary" ? "accent-primary" : "accent-icon-muted"
+                }
+                type="monochrome"
+              />
+            ) : null}
+            <Text
+              className={cn(
+                "text-2xs font-t3-medium tabular-nums",
+                QUOTA_BADGE_TEXT_CLASS[badge.tone ?? "muted"],
+              )}
+            >
+              {badge.text}
+            </Text>
+          </View>
+        ))}
+        {!collapsible && card.singleAccountResetCredits ? (
+          <View className="rounded-full bg-subtle-strong px-2.5 py-0.5">
             <Text className="text-2xs font-t3-medium tabular-nums text-foreground">
               {t("Reset ×{count}", { count: card.singleAccountResetCredits })}
             </Text>
@@ -410,10 +849,7 @@ function UnifiedQuotaCard(props: {
   );
 
   return (
-    <View
-      className={cn("gap-3.5 rounded-[20px] border-continuous p-4", !rainy && "bg-grouped-card")}
-      style={rainy?.activeCard}
-    >
+    <View className="gap-3.5 rounded-[20px] border-continuous bg-grouped-card p-4">
       {singleTarget ? (
         <Pressable
           accessibilityRole="button"
@@ -427,29 +863,16 @@ function UnifiedQuotaCard(props: {
       )}
 
       {card.authIssue ? (
-        <View
-          className={cn(
-            "px-3.5 py-2.5",
-            rainy ? "rounded-2xl" : "rounded-xl border border-danger-border bg-danger/10",
-          )}
-          style={rainy ? { backgroundColor: rainy.tokens.statusErrorBg } : undefined}
-        >
-          <Text
-            className={cn("text-sm font-t3-medium", !rainy && "text-danger-foreground")}
-            style={rainy ? { color: rainy.tokens.statusErrorColor } : undefined}
-          >
-            {card.authIssue}
-          </Text>
+        <View className="rounded-xl border border-danger-border bg-danger/10 px-3.5 py-2.5">
+          <Text className="text-sm font-t3-medium text-danger-foreground">{card.authIssue}</Text>
         </View>
       ) : card.windows.length > 0 ? (
         <View
           className={cn(
             props.wide && card.windows.length === 2
-              ? "flex-row gap-4 rounded-2xl p-3.5"
-              : "gap-3 rounded-2xl p-3.5",
-            !rainy && "bg-subtle/50",
+              ? "flex-row gap-4 rounded-2xl bg-subtle/50 p-3.5"
+              : "gap-3 rounded-2xl bg-subtle/50 p-3.5",
           )}
-          style={rainy?.windowsWell}
         >
           {card.windows.map((window) => (
             <View
@@ -461,7 +884,6 @@ function UnifiedQuotaCard(props: {
                 percent={window.percent}
                 resetsInMs={window.resetsInMs}
                 description={window.description}
-                trackStyle={rainy?.barTrack}
               />
             </View>
           ))}
@@ -499,20 +921,6 @@ function UnifiedQuotaCard(props: {
           {card.accounts.map((account) => {
             const unusable = !account.usable;
             const canOpenDetail = account.detailTarget !== undefined;
-            const statusBg = rainy
-              ? account.isErrorStatus
-                ? rainy.tokens.statusErrorBg
-                : account.usable
-                  ? rainy.tokens.statusLiveBg
-                  : rainy.tokens.subtleChipBg
-              : undefined;
-            const statusColor = rainy
-              ? account.isErrorStatus
-                ? rainy.tokens.statusErrorColor
-                : account.usable
-                  ? rainy.tokens.statusLiveColor
-                  : undefined
-              : undefined;
             return (
               <Pressable
                 key={account.key}
@@ -520,12 +928,10 @@ function UnifiedQuotaCard(props: {
                 disabled={!canOpenDetail}
                 onPress={() => openDetail(account.detailTarget)}
                 className={cn(
-                  "gap-2 rounded-2xl px-3.5 py-3",
-                  !rainy && "border border-border-subtle bg-subtle/35",
+                  "gap-2 rounded-2xl border border-border-subtle bg-subtle/35 px-3.5 py-3",
                   canOpenDetail && "active:opacity-75",
                   unusable && "opacity-65",
                 )}
-                style={rainy?.accountRow}
               >
                 <View className="flex-row items-center gap-1.5">
                   <View
@@ -541,20 +947,14 @@ function UnifiedQuotaCard(props: {
                     {account.name}
                   </Text>
                   {account.plan ? (
-                    <View
-                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
-                      style={rainy?.subtlePill}
-                    >
+                    <View className="rounded-full bg-subtle px-2 py-0.5">
                       <Text className="text-3xs font-t3-medium text-foreground-muted">
                         {account.plan}
                       </Text>
                     </View>
                   ) : null}
                   {account.resetCredits && !unusable ? (
-                    <View
-                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle-strong")}
-                      style={rainy?.subtlePill}
-                    >
+                    <View className="rounded-full bg-subtle-strong px-2 py-0.5">
                       <Text className="text-3xs font-t3-medium tabular-nums text-foreground">
                         {t("Reset ×{count}", { count: account.resetCredits })}
                       </Text>
@@ -562,41 +962,27 @@ function UnifiedQuotaCard(props: {
                   ) : null}
                   <View className="flex-1" />
                   {account.active ? (
-                    <View
-                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle-strong")}
-                      style={rainy ? { backgroundColor: rainy.tokens.statusAccentBg } : undefined}
-                    >
-                      <Text
-                        className={cn("text-3xs font-t3-semibold", !rainy && "text-foreground")}
-                        style={rainy ? { color: rainy.tokens.statusAccentColor } : undefined}
-                      >
+                    <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+                      <Text className="text-3xs font-t3-semibold text-foreground">
                         {t("Primary account")}
                       </Text>
                     </View>
                   ) : null}
                   {account.inPool === false ? (
-                    <View
-                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
-                      style={rainy?.subtlePill}
-                    >
+                    <View className="rounded-full bg-subtle px-2 py-0.5">
                       <Text className="text-3xs text-foreground-muted">{t("Outside pool")}</Text>
                     </View>
                   ) : null}
-                  <View
-                    className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
-                    style={statusBg ? { backgroundColor: statusBg } : undefined}
-                  >
+                  <View className="rounded-full bg-subtle px-2 py-0.5">
                     <Text
                       className={cn(
                         "text-2xs font-t3-medium",
-                        !statusColor &&
-                          (account.isErrorStatus
-                            ? "text-danger-foreground"
-                            : account.usable
-                              ? "text-emerald-500"
-                              : "text-foreground-muted"),
+                        account.isErrorStatus
+                          ? "text-danger-foreground"
+                          : account.usable
+                            ? "text-emerald-500"
+                            : "text-foreground-muted",
                       )}
-                      style={statusColor ? { color: statusColor } : undefined}
                     >
                       {account.statusLabel}
                     </Text>
@@ -611,7 +997,6 @@ function UnifiedQuotaCard(props: {
                           label={window.label}
                           percent={window.percent}
                           resetsInMs={window.resetsInMs}
-                          trackStyle={rainy?.barTrack}
                         />
                       ) : null,
                     )}
@@ -650,10 +1035,20 @@ export function UsageLimitsSection({
   readonly onRefresh?: (() => void) | undefined;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const threads = useAtomValue(steadyNavigationThreadShellsAtom);
   const selected =
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
+  const activeDrivers = new Set<string>();
+  for (const thread of threads) {
+    if (!isThreadWorking(thread)) continue;
+    const providers = selected.get(thread.environmentId)?.serverConfig?.providers;
+    if (!providers) continue;
+    for (const driver of resolveThreadListV2ProviderDrivers(thread, providers)) {
+      activeDrivers.add(driver);
+    }
+  }
   const limitAccounts = collectLimitAccounts(selected);
   const pools = collectLimitPools(limitAccounts, now);
   const quotaSources = collectHttpQuotaSources(selected);
@@ -663,7 +1058,8 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const gt = useGT();
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
+  const isRainyWindow = themeId === "rainy-window";
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
 
   const codexPoolEntries: Array<{
     readonly environmentId: EnvironmentId;
@@ -745,8 +1141,8 @@ export function UsageLimitsSection({
   );
 
   return (
-    <View className="gap-3.5">
-      {onRefresh ? (
+    <View className={cn(!isRainyWindow && "gap-3.5")}>
+      {!isRainyWindow && onRefresh ? (
         <View className="flex-row items-center justify-between gap-2 px-1">
           <Text
             numberOfLines={1}
@@ -763,40 +1159,86 @@ export function UsageLimitsSection({
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 ? (
-        <Text className="py-12 text-center text-base text-foreground-muted">
+        <Text
+          className="px-5 py-12 text-center text-base text-foreground-muted"
+          style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+        >
           {selected.size === 0
             ? gt("Select an environment to see limits.")
             : gt("No provider on the selected environments reports subscription limits.")}
         </Text>
       ) : null}
-      {orderedCards.map((card) => (
+      {orderedCards.map((card, index) => (
         <UnifiedQuotaCard
           key={card.id}
           card={card}
+          index={index}
+          isDriverWorking={card.driver !== null && activeDrivers.has(card.driver)}
           environmentIds={environmentIdsParam}
           wide={wide}
         />
       ))}
-      {externalLinks.map((link) => (
+      {externalLinks.map((link, index) => (
         <View
           key={link.url}
           className={cn(
-            "gap-2.5 border-continuous p-4",
-            !rainy && "rounded-[20px] bg-grouped-card",
+            !isRainyWindow && "gap-2.5 rounded-[20px] border-continuous bg-grouped-card p-4",
           )}
-          style={rainy?.groupCard}
+          style={
+            rainyTokens
+              ? {
+                  paddingHorizontal: 20,
+                  paddingTop: 16,
+                  paddingBottom: 4,
+                  gap: 6,
+                  ...(orderedCards.length > 0 || index > 0
+                    ? { borderTopWidth: 1, borderTopColor: rainyTokens.line, marginTop: 14 }
+                    : null),
+                }
+              : undefined
+          }
         >
-          <Text className="text-base font-t3-semibold text-foreground">{link.label}</Text>
-          <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
+          <Text
+            className="text-base font-t3-semibold text-foreground"
+            style={
+              rainyTokens
+                ? { fontSize: 17, lineHeight: 22, fontWeight: "600", color: rainyTokens.t1 }
+                : undefined
+            }
+          >
+            {link.label}
+          </Text>
+          <Text
+            className="text-xs text-foreground-muted"
+            style={
+              rainyTokens ? { fontSize: 12, lineHeight: 16, color: rainyTokens.t3 } : undefined
+            }
+          >
+            {link.accounts.join(", ")}
+          </Text>
           {link.message ? (
-            <Text className="text-sm text-foreground-muted">{link.message}</Text>
+            <Text
+              className="text-sm text-foreground-muted"
+              style={
+                rainyTokens ? { fontSize: 13, lineHeight: 18, color: rainyTokens.t2 } : undefined
+              }
+            >
+              {link.message}
+            </Text>
           ) : null}
           <Pressable
             accessibilityRole="link"
-            className="min-h-10 justify-center self-start"
+            className="min-h-10 justify-center self-start active:opacity-65"
             onPress={() => void tryOpenExternalUrl(link.url)}
           >
-            <Text className="text-sm font-t3-medium text-primary">
+            <Text
+              className="text-sm font-t3-medium text-primary"
+              style={
+                rainyTokens
+                  ? { fontSize: 14, lineHeight: 20, fontWeight: "500", color: rainyTokens.lampText }
+                  : undefined
+              }
+            >
               <T>Manage usage</T>
             </Text>
           </Pressable>
@@ -808,31 +1250,45 @@ export function UsageLimitsSection({
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           className={cn(
-            "flex-row items-start gap-2.5 px-3.5 py-3",
-            rainy ? "rounded-[18px]" : "rounded-2xl border border-warning-border bg-warning",
+            "flex-row items-start gap-2.5",
+            !isRainyWindow && "rounded-2xl border border-warning-border bg-warning px-3.5 py-3",
           )}
-          style={rainy ? { backgroundColor: rainy.tokens.statusWarnBg } : undefined}
+          style={
+            rainyTokens
+              ? {
+                  marginTop: 16,
+                  paddingTop: 14,
+                  paddingHorizontal: 20,
+                  borderTopWidth: 1,
+                  borderTopColor: rainyTokens.line,
+                }
+              : undefined
+          }
         >
           <SymbolView
             name="exclamationmark.triangle"
-            size={16}
-            tintColor={rainy?.tokens.statusWarnColor}
-            tintColorClassName={rainy ? undefined : "accent-warning-foreground"}
+            size={15}
+            tintColor={rainyTokens?.bad}
+            tintColorClassName={rainyTokens ? undefined : "accent-warning-foreground"}
           />
-          <View className="min-w-0 flex-1 gap-0.5">
+          <View className="min-w-0 flex-1 gap-1">
             {notices.map((notice) => (
               <Text
                 key={notice}
-                className={cn("text-sm font-t3-medium", !rainy && "text-warning-foreground")}
-                style={rainy ? { color: rainy.tokens.statusWarnColor } : undefined}
+                className={cn("text-sm font-t3-medium", !rainyTokens && "text-warning-foreground")}
+                style={
+                  rainyTokens ? { fontSize: 13, lineHeight: 18, color: rainyTokens.t2 } : undefined
+                }
               >
                 {notice}
               </Text>
             ))}
             {failedLabels.length > 0 ? (
               <Text
-                className={cn("text-sm font-t3-medium", !rainy && "text-warning-foreground")}
-                style={rainy ? { color: rainy.tokens.statusWarnColor } : undefined}
+                className={cn("text-sm font-t3-medium", !rainyTokens && "text-warning-foreground")}
+                style={
+                  rainyTokens ? { fontSize: 13, lineHeight: 18, color: rainyTokens.bad } : undefined
+                }
               >
                 <T>
                   <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
@@ -841,6 +1297,29 @@ export function UsageLimitsSection({
               </Text>
             ) : null}
           </View>
+        </View>
+      ) : null}
+      {rainyTokens && onRefresh ? (
+        <View
+          style={{
+            marginHorizontal: 20,
+            marginTop: 18,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              { flex: 1, fontSize: 12, lineHeight: 17, color: rainyTokens.t3 },
+            ]}
+          >
+            {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t)}
+          </Text>
+          {refreshing ? <AppActivityIndicator size="small" color={rainyTokens.lampText} /> : null}
         </View>
       ) : null}
     </View>
@@ -857,7 +1336,8 @@ type AccountScreenProps = StaticScreenProps<{
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
+  const isRainyWindow = themeId === "rainy-window";
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const t = useCodexQuotaPoolText();
@@ -906,8 +1386,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     <SettingsScreen title={gt("Account", { $context: "screen title" })} actions={headerActions}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-5 px-4 pt-4"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 32 }}
+        contentContainerClassName={isRainyWindow ? undefined : "gap-5 px-4 pt-4"}
+        contentContainerStyle={{
+          ...(isRainyWindow ? { paddingTop: 12 } : null),
+          paddingBottom: Math.max(insets.bottom, 20) + 32,
+        }}
         refreshControl={
           limits.hasConnectedEnvironments ? (
             <RefreshControl
@@ -918,15 +1401,24 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
         }
       >
         {!account || !window ? (
-          <Text className="text-base text-foreground-muted">
+          <Text
+            className="px-5 text-base text-foreground-muted"
+            style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+          >
             <T>This account is no longer reporting limits on the selected environments.</T>
           </Text>
         ) : (
           <>
-            <View className="gap-2">
-              <View className="flex-row items-center gap-2">
-                <ProviderIcon provider={account.driver} size={24} />
-                <Text className="flex-1 text-xl font-t3-bold text-foreground">
+            <View
+              className="gap-1.5"
+              style={rainyTokens ? { paddingHorizontal: 20, paddingBottom: 14 } : undefined}
+            >
+              <View className="flex-row items-center gap-2.5">
+                <ProviderIcon provider={account.driver} size={22} />
+                <Text
+                  className="flex-1 text-xl font-t3-bold text-foreground"
+                  style={rainyTokens ? { color: rainyTokens.t1 } : undefined}
+                >
                   {account.displayName ??
                     providerClients.get(account.driver)?.label ??
                     account.driver}
@@ -939,45 +1431,85 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                     revealed ? gt("Hide account email") : gt("Reveal account email")
                   }
                   onPress={() => setRevealed((value) => !value)}
-                  className="min-h-[44px] justify-center"
+                  className="min-h-[36px] justify-center"
                 >
-                  <Text className="text-sm text-foreground-muted">
+                  <Text
+                    className="text-sm text-foreground-muted"
+                    style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
+                  >
                     {revealed ? account.email : "••••••@••••••"}
                   </Text>
                 </Pressable>
               ) : null}
               {account.plan ? (
-                <Text selectable className="text-sm text-foreground-muted">
+                <Text
+                  selectable
+                  className="text-sm text-foreground-muted"
+                  style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+                >
                   {account.plan}
                 </Text>
               ) : null}
             </View>
             <View
               className={cn(
-                "gap-3 rounded-[20px] border-continuous p-4",
-                !rainy && "bg-grouped-card",
+                !isRainyWindow && "gap-3 rounded-[20px] border-continuous bg-grouped-card p-4",
               )}
-              style={rainy?.activeCard}
+              style={
+                rainyTokens
+                  ? {
+                      borderTopWidth: 1,
+                      borderTopColor: rainyTokens.line,
+                      paddingHorizontal: 20,
+                      paddingTop: 10,
+                      paddingBottom: 16,
+                      gap: 8,
+                    }
+                  : undefined
+              }
             >
               {orderedWindows.length > 0 ? (
-                <View
-                  className={cn("gap-3 rounded-2xl p-3.5", !rainy && "bg-subtle/50")}
-                  style={rainy?.windowsWell}
-                >
-                  {orderedWindows.map((reading) => (
-                    <QuotaSummaryWindowBar
-                      key={`${reading.kind}:${reading.id}`}
-                      label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
-                      percent={reading.remainingPercent}
-                      resetsInMs={reading.resetsInMs}
-                      trackStyle={rainy?.barTrack}
-                    />
-                  ))}
-                </View>
+                rainyTokens ? (
+                  <View>
+                    {orderedWindows.map((reading) => (
+                      <RainyQuotaMeterRow
+                        key={`${reading.kind}:${reading.id}`}
+                        label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
+                        driver={account.driver}
+                        remainingPercent={reading.remainingPercent}
+                        resetsInMs={reading.resetsInMs}
+                        tokens={rainyTokens}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <View className="gap-3 rounded-2xl bg-subtle/50 p-3.5">
+                    {orderedWindows.map((reading) => (
+                      <QuotaSummaryWindowBar
+                        key={`${reading.kind}:${reading.id}`}
+                        label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
+                        percent={reading.remainingPercent}
+                        resetsInMs={reading.resetsInMs}
+                      />
+                    ))}
+                  </View>
+                )
               ) : (
                 <>
-                  <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
-                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
+                  <Text
+                    className="text-sm font-t3-medium text-foreground"
+                    style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
+                  >
+                    {window.label}
+                  </Text>
+                  <Text
+                    className="text-3xl font-t3-bold tabular-nums text-foreground"
+                    style={
+                      rainyTokens
+                        ? [GLIMMER_TABULAR_NUM_STYLE, { color: rainyTokens.t1 }]
+                        : undefined
+                    }
+                  >
                     <T>
                       <Var>{remainingPercent(window)}</Var>% left
                     </T>
@@ -985,7 +1517,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </>
               )}
               {window.resetsAt ? (
-                <Text selectable className="text-sm text-foreground-muted">
+                <Text
+                  selectable
+                  className="text-sm text-foreground-muted"
+                  style={
+                    rainyTokens ? { marginTop: 6, fontSize: 13, color: rainyTokens.t3 } : undefined
+                  }
+                >
                   <T>
                     Resets{" "}
                     <Var>
@@ -998,14 +1536,20 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
               {evenPace !== null ? (
-                <Text className="text-sm text-foreground-muted">
+                <Text
+                  className="text-sm text-foreground-muted"
+                  style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
+                >
                   <T>
                     Even pace: <Var>{evenPace}</Var>% left by now
                   </T>
                 </Text>
               ) : null}
               {reset && reset.restoresPercent > 0 ? (
-                <Text className="text-sm text-foreground-muted">
+                <Text
+                  className="text-sm text-foreground-muted"
+                  style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
+                >
                   <T>
                     Restores <Var>{reset.restoresPercent}</Var>% of the pool
                   </T>
@@ -1014,12 +1558,28 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             </View>
             <View
               className={cn(
-                "gap-2 border-continuous p-4",
-                !rainy && "rounded-[20px] bg-grouped-card",
+                !isRainyWindow && "gap-2 rounded-[20px] border-continuous bg-grouped-card p-4",
               )}
-              style={rainy?.groupCard}
+              style={
+                rainyTokens
+                  ? {
+                      borderTopWidth: 1,
+                      borderTopColor: rainyTokens.line,
+                      paddingHorizontal: 20,
+                      paddingVertical: 16,
+                      gap: 6,
+                    }
+                  : undefined
+              }
             >
-              <Text className="text-sm font-t3-medium text-foreground">
+              <Text
+                className="text-sm font-t3-medium text-foreground"
+                style={
+                  rainyTokens
+                    ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
+                    : undefined
+                }
+              >
                 {account.environments.length
                   ? gt("Signed in", {
                       $context: "heading for environments signed in to the account",
@@ -1028,23 +1588,48 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               </Text>
               {account.environments.length ? (
                 account.environments.map((environment) => (
-                  <Text key={environment.environmentId} className="text-sm text-foreground-muted">
+                  <Text
+                    key={environment.environmentId}
+                    className="text-sm text-foreground-muted"
+                    style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
+                  >
                     {environment.label}
                   </Text>
                 ))
               ) : (
-                <Text className="text-sm text-foreground-muted">{account.sourceLabel}</Text>
+                <Text
+                  className="text-sm text-foreground-muted"
+                  style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
+                >
+                  {account.sourceLabel}
+                </Text>
               )}
             </View>
             {account.redeem && account.limits.resetCredits ? (
               <View
                 className={cn(
-                  "gap-3 border-continuous p-4",
-                  !rainy && "rounded-[20px] bg-grouped-card",
+                  !isRainyWindow && "gap-3 rounded-[20px] border-continuous bg-grouped-card p-4",
                 )}
-                style={rainy?.groupCard}
+                style={
+                  rainyTokens
+                    ? {
+                        borderTopWidth: 1,
+                        borderTopColor: rainyTokens.line,
+                        paddingHorizontal: 20,
+                        paddingVertical: 16,
+                        gap: 10,
+                      }
+                    : undefined
+                }
               >
-                <Text className="text-sm font-t3-medium text-foreground">
+                <Text
+                  className="text-sm font-t3-medium text-foreground"
+                  style={
+                    rainyTokens
+                      ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
+                      : undefined
+                  }
+                >
                   <T>Reset credits</T>
                 </Text>
                 <ResetCredits

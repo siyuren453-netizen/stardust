@@ -368,18 +368,18 @@ const RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION =
   RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING * 2;
 const RAINY_WINDOW_BUBBLE_PALETTE = {
   light: {
-    assistantBackground: "#F6F2EAD4",
-    assistantBorder: "rgba(120, 108, 92, 0.14)",
-    userBackground: "#ECE4D6E0",
-    userBorder: "rgba(120, 108, 92, 0.2)",
-    userFadeColor: "#ECE4D6",
+    assistantBackground: "#FFFFFFEB",
+    assistantBorder: "rgba(14, 26, 32, 0.08)",
+    userBackground: "#E8EFF3EB",
+    userBorder: "rgba(14, 26, 32, 0.12)",
+    userFadeColor: "#E8EFF3",
   },
   dark: {
-    assistantBackground: "#181B33D4",
-    assistantBorder: "rgba(165, 178, 225, 0.16)",
-    userBackground: "#282E54DF",
-    userBorder: "rgba(165, 178, 225, 0.24)",
-    userFadeColor: "#282E54",
+    assistantBackground: "#17191DE6",
+    assistantBorder: "rgba(240, 244, 248, 0.095)",
+    userBackground: "#26292FEB",
+    userBorder: "rgba(240, 244, 248, 0.14)",
+    userFadeColor: "#26292F",
   },
 } as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.

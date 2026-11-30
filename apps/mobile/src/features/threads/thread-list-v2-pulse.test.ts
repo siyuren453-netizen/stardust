@@ -6,13 +6,17 @@ const threadsDir = import.meta.dirname;
 const homeDir = NodePath.resolve(threadsDir, "../home");
 const workspaceLayoutDir = NodePath.resolve(threadsDir, "../layout/workspace");
 
-describe("thread-list-v2 WorkingPulseIndicator & Glimmer Depth guards", () => {
+describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
   const itemsSource = NodeFS.readFileSync(
     NodePath.resolve(threadsDir, "./thread-list-v2-items.tsx"),
     "utf8",
   );
   const statusBarSource = NodeFS.readFileSync(
     NodePath.resolve(homeDir, "./HomeGlimmerStatusBar.tsx"),
+    "utf8",
+  );
+  const heroSectionSource = NodeFS.readFileSync(
+    NodePath.resolve(homeDir, "./HomeGlimmerHeroSection.tsx"),
     "utf8",
   );
   const homeScreenSource = NodeFS.readFileSync(
@@ -28,15 +32,13 @@ describe("thread-list-v2 WorkingPulseIndicator & Glimmer Depth guards", () => {
     "utf8",
   );
 
-  it("removes Reanimated withRepeat and uses native-driver Animated.loop gated on focus, tab activity, and foreground state", () => {
-    expect(itemsSource).not.toContain("react-native-reanimated");
-    expect(itemsSource).not.toContain("withRepeat");
-    expect(itemsSource).toContain("Animated.loop");
-    expect(itemsSource).toContain("useNativeDriver: true");
-    expect(itemsSource).toContain("useAppActive");
-    expect(itemsSource).toContain("useIsFocused");
-    expect(itemsSource).toContain("NativeWorkspaceTabActivityContext");
-    expect(itemsSource).toContain("shouldRunWorkingPulseAnimation");
+  it("bans both Reanimated withRepeat and Animated.loop across home and thread list items, using static GlimmerLampDot", () => {
+    for (const source of [itemsSource, statusBarSource, heroSectionSource]) {
+      expect(source).not.toContain("react-native-reanimated");
+      expect(source).not.toContain("withRepeat");
+      expect(source).not.toContain("Animated.loop");
+      expect(source).toContain("GlimmerLampDot");
+    }
   });
 
   it("removes full-width section rules, avatar hard borders, and stacked provider pills in thread rows", () => {
@@ -46,11 +48,9 @@ describe("thread-list-v2 WorkingPulseIndicator & Glimmer Depth guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("uses native Animated.loop and 10s visibility/foreground-gated metrics polling in HomeGlimmerStatusBar", () => {
-    expect(statusBarSource).not.toContain("react-native-reanimated");
-    expect(statusBarSource).not.toContain("withRepeat");
-    expect(statusBarSource).toContain("Animated.loop");
-    expect(statusBarSource).toContain("useNativeDriver: true");
+  it("uses large title + inline metrics readout and 10s visibility/foreground-gated polling in HomeGlimmerStatusBar", () => {
+    expect(statusBarSource).toContain("getGlimmerLargeTitleStyle");
+    expect(statusBarSource).toContain("GLIMMER_TABULAR_NUM_STYLE");
     expect(statusBarSource).toContain("10_000");
     expect(statusBarSource).toContain("resolveMobileSystemMetricsConnection");
     expect(statusBarSource).toContain("parseMobileSystemMetricsPayload");
@@ -58,9 +58,20 @@ describe("thread-list-v2 WorkingPulseIndicator & Glimmer Depth guards", () => {
     expect(statusBarSource).toContain("shouldPollHomeGlimmerStatusBar");
   });
 
-  it("removes the second-row floating HomeGlassFilterBar and moves system metrics entry to HomeGlimmerStatusBar", () => {
+  it("renders inverted confirmation card and live-clocked running hero gated on visibility and foreground state", () => {
+    expect(heroSectionSource).toContain("getGlimmerHeroTimerStyle");
+    expect(heroSectionSource).toContain("formatGlimmerClockDuration");
+    expect(heroSectionSource).toContain("useVisibleSecondClock");
+    expect(heroSectionSource).toContain("useAppActive");
+    expect(heroSectionSource).toContain("extractHomeGlimmerHeroThreads");
+  });
+
+  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, and inline threads filter header in HomeScreen", () => {
     expect(homeScreenSource).not.toContain("HomeGlassFilterBar");
     expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
+    expect(homeScreenSource).toContain("HomeGlimmerHeroSection");
+    expect(homeScreenSource).toContain("extractHomeGlimmerHeroThreads");
+    expect(homeScreenSource).toContain("HomeGlimmerThreadsSectionHeader");
     expect(androidHeaderSource).not.toContain("onOpenSystemMetrics");
     expect(iosToolbarSource).not.toContain("workspace-system-metrics");
   });

@@ -4,11 +4,12 @@ import { Platform, useWindowDimensions, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText } from "../../../components/ui/AppText";
+import { GlimmerLampDot } from "../../../components/ui/GlimmerLampDot";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";
 import { RowPressable } from "../../../components/ui/RowPressable";
 import { cn } from "../../../lib/cn";
-import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
@@ -20,6 +21,7 @@ export function SettingsRow(props: {
   readonly label: string;
   readonly value?: string;
   readonly valuePosition?: "below" | "trailing";
+  readonly showOnlineDot?: boolean;
   readonly target?: SettingsPageTarget;
   readonly fullScreenTarget?: SettingsLegalDocumentTarget;
   readonly onPress?: () => void;
@@ -28,11 +30,12 @@ export function SettingsRow(props: {
   const sidebar = use(SettingsSidebarContext);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const { fontScale } = useWindowDimensions();
+  const isRainyWindow = !sidebar && themeId === "rainy-window";
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
   const inList = ["Home", "Settings"].includes(useRoute().name);
   const valueBelow =
     props.valuePosition === "below" ||
-    (props.valuePosition === undefined && Platform.OS === "android");
+    (!isRainyWindow && props.valuePosition === undefined && Platform.OS === "android");
   const content = {
     icon: props.icon,
     label: props.label,
@@ -65,7 +68,7 @@ export function SettingsRow(props: {
       </RowPressable>
     );
   }
-  if (themeId === "rainy-window") {
+  if (isRainyWindow) {
     const tokens = getGlimmerDepthTokens(themeAppearance);
     const stackDetail = fontScale >= 1.5;
     return (
@@ -77,60 +80,111 @@ export function SettingsRow(props: {
         accessibilityState={{ disabled: Boolean(content.disabled) }}
         disabled={content.disabled}
         onPress={onPress}
-        android_ripple={{ color: tokens.subtleChipBg }}
+        android_ripple={{ color: tokens.seg }}
         unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-        className="bg-transparent active:opacity-75"
+        className="bg-transparent active:opacity-65"
       >
         <View
-          className={cn(
-            "min-h-14 flex-row items-center gap-3.5 px-4 py-3.5",
-            content.description && "min-h-18",
-            content.disabled && "opacity-45",
-          )}
+          style={{
+            minHeight: content.description ? 64 : 52,
+            paddingLeft: 16,
+            paddingRight: 14,
+            paddingVertical: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 13,
+            opacity: content.disabled ? 0.45 : 1,
+          }}
         >
           {content.icon ? (
             <View
-              className="h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
-              style={{ backgroundColor: tokens.subtleChipBg }}
+              style={{
+                width: 24,
+                height: 24,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
             >
               <SymbolView
                 name={content.icon}
-                size={17}
-                tintColorClassName="accent-icon"
+                size={21}
+                tintColor={tokens.t2}
                 type="monochrome"
                 weight="regular"
               />
             </View>
           ) : null}
-          <View className="min-w-0 flex-1 gap-0.5">
-            <AppText textRole="body" className="text-foreground">
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <AppText
+              style={{
+                fontSize: 17,
+                lineHeight: 22,
+                fontWeight: "400",
+                color: tokens.t1,
+              }}
+            >
               {content.label}
             </AppText>
             {content.description ? (
-              <AppText textRole="footnote" className="text-foreground-muted">
+              <AppText style={{ fontSize: 13, lineHeight: 18, color: tokens.t2 }}>
                 {content.description}
               </AppText>
             ) : null}
             {content.detail && stackDetail ? (
-              <AppText textRole="footnote" className="text-foreground-muted">
-                {content.detail}
-              </AppText>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                {props.showOnlineDot ? (
+                  <GlimmerLampDot appearance={themeAppearance} size="sm" />
+                ) : null}
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    { fontSize: 13, lineHeight: 18, color: tokens.t2 },
+                  ]}
+                >
+                  {content.detail}
+                </AppText>
+              </View>
             ) : null}
           </View>
-          {content.detail && !stackDetail ? (
-            <AppText
-              textRole="footnote"
-              className="max-w-[40%] shrink text-right text-foreground-muted"
-              numberOfLines={1}
-              ellipsizeMode="middle"
+          {!stackDetail && (content.detail || props.showOnlineDot) ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                maxWidth: "46%",
+                flexShrink: 1,
+              }}
             >
-              {content.detail}
-            </AppText>
+              {props.showOnlineDot ? (
+                <GlimmerLampDot appearance={themeAppearance} size="sm" />
+              ) : null}
+              {content.detail ? (
+                <AppText
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      flexShrink: 1,
+                      fontSize: 15,
+                      lineHeight: 20,
+                      fontWeight: "400",
+                      color: tokens.t2,
+                      textAlign: "right",
+                    },
+                  ]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {content.detail}
+                </AppText>
+              ) : null}
+            </View>
           ) : null}
           <SymbolView
             name="chevron.right"
             size={13}
-            tintColorClassName="accent-chevron"
+            tintColor={tokens.t4}
             type="monochrome"
             weight="semibold"
           />

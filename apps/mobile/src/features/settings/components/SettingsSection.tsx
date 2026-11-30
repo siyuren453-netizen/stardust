@@ -1,5 +1,5 @@
 import { Children, createContext, Fragment, isValidElement, use, type ComponentProps } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListSection } from "../../../components/ui/ListSection";
@@ -18,6 +18,8 @@ export function SettingsSection(
   props: ComponentProps<typeof ListSection> & {
     readonly showDividers?: boolean;
     readonly dividerInsetLeft?: number;
+    /** Opt-in for full-bleed scroll lists (like the root Settings tab) so cards sit at 16pt and titles at 32pt. */
+    readonly edgeToEdge?: boolean;
   },
 ) {
   const sidebar = use(SettingsSidebarContext);
@@ -61,26 +63,28 @@ export function SettingsSection(
   }
 
   const tokens = getGlimmerDepthTokens(themeAppearance);
-  const cardStyle = getGlimmerDepthCardStyle(themeAppearance, "group", 18);
+  const cardStyle = getGlimmerDepthCardStyle(themeAppearance, "group", 24);
   const dividedItems = props.showDividers ? Children.toArray(props.children) : null;
-  const insetLeft = props.dividerInsetLeft ?? 16;
+  const insetLeft = props.dividerInsetLeft ?? 53;
+  const edgeToEdge = props.edgeToEdge === true;
 
   return (
-    <View className="gap-2">
+    <View style={edgeToEdge ? undefined : { gap: 8 }}>
       {props.title ? (
-        <View className="flex-row items-center justify-between gap-3">
-          <View
-            className={
-              Platform.OS === "android"
-                ? "min-w-0 flex-1 flex-row items-center gap-2 px-3.5"
-                : "min-w-0 flex-1 flex-row items-center gap-2 px-2.5"
-            }
-          >
+        <View
+          className="flex-row items-center justify-between gap-3"
+          style={edgeToEdge ? { marginHorizontal: 32, marginTop: 22 } : { paddingHorizontal: 16 }}
+        >
+          <View className="min-w-0 flex-1 flex-row items-center gap-2">
             {props.titleIcon}
             <Text
-              textRole="footnote"
-              className="shrink font-t3-medium"
-              style={{ color: tokens.sectionTitleColor }}
+              style={{
+                flexShrink: 1,
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: "400",
+                color: tokens.t2,
+              }}
             >
               {props.title}
             </Text>
@@ -88,7 +92,18 @@ export function SettingsSection(
           {props.trailing}
         </View>
       ) : null}
-      <View className="overflow-hidden border-continuous" style={cardStyle}>
+      <View
+        className="overflow-hidden border-continuous"
+        style={[
+          cardStyle,
+          edgeToEdge
+            ? {
+                marginHorizontal: 16,
+                marginTop: props.title ? 8 : 14,
+              }
+            : null,
+        ]}
+      >
         {dividedItems
           ? dividedItems.map((child, index) => {
               const key = isValidElement(child) && child.key !== null ? child.key : index;
@@ -97,10 +112,9 @@ export function SettingsSection(
                   {index > 0 ? (
                     <View
                       style={{
-                        height: StyleSheet.hairlineWidth,
-                        backgroundColor: tokens.insetDividerColor,
+                        height: 1,
+                        backgroundColor: tokens.line,
                         marginLeft: insetLeft,
-                        marginRight: 16,
                       }}
                     />
                   ) : null}
@@ -111,7 +125,14 @@ export function SettingsSection(
           : props.children}
       </View>
       {props.footer ? (
-        <Text textRole="footnote" className="px-3.5" style={{ color: tokens.sectionTitleColor }}>
+        <Text
+          style={{
+            fontSize: 12,
+            lineHeight: 17,
+            color: tokens.t3,
+            ...(edgeToEdge ? { marginHorizontal: 32, marginTop: 8 } : { paddingHorizontal: 16 }),
+          }}
+        >
           {props.footer}
         </Text>
       ) : null}

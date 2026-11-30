@@ -49,15 +49,19 @@ import {
   useSystemWorkspaceTabBar,
 } from "./useSystemWorkspaceTabBar";
 import { openSettings } from "../../settings/settings-navigation";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
+const RAINY_WINDOW_LARGE_TITLE_TABS = new Set(["threads", "assistants", "board", "usage"]);
 
 function WorkspaceRootTitle(props: {
   readonly columnWidth: number;
   readonly onOpenEnvironments: () => void;
+  readonly sidebar?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const { themeId } = useAppearancePreferences();
   const { state, settingsOpen } = useWorkspaceTabs()!;
   const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
   const enabled = useEnabledNavigationTabs();
@@ -66,12 +70,16 @@ function WorkspaceRootTitle(props: {
     : enabled.length
       ? m(TAB_TITLES[state.selectedTab])
       : gt("Navigation", { $context: "screen title when every navigation tab is hidden" });
+  const isSharedSlot = !settingsOpen && isSharedSlotTab(state.selectedTab);
+  const useMinimalRainyBrand = themeId === "rainy-window" && !props.sidebar && !isSharedSlot;
   return (
     <View style={{ width: maxWidth, minHeight: 32, justifyContent: "center" }}>
       <WorkspaceConnectionTitle
         brand={
-          !settingsOpen && isSharedSlotTab(state.selectedTab) ? (
+          isSharedSlot ? (
             <SharedSlotTitle tab={state.selectedTab} />
+          ) : useMinimalRainyBrand ? (
+            <View style={{ width: 1, height: 1 }} />
           ) : (
             <CompactBrandTitle
               accessibilityLabel={gt("{product}, {title}", { product: "微光", title: tabTitle })}
@@ -90,6 +98,7 @@ function WorkspaceRootContent() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const { themeId } = useAppearancePreferences();
   const { width: windowWidth } = useWindowDimensions();
   const { layout, startNewTask } = useAdaptiveWorkspaceLayout();
   const primaryColumn = use(NativePrimaryColumnContext);
@@ -119,9 +128,14 @@ function WorkspaceRootContent() {
   const renderHeaderTitle = () => (
     <WorkspaceRootTitle
       columnWidth={width}
+      sidebar={sidebarNavigation}
       onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
     />
   );
+  const rainyWindowLargeTitlePage =
+    themeId === "rainy-window" &&
+    !sidebarNavigation &&
+    (settingsOpen || (enabled.length > 0 && RAINY_WINDOW_LARGE_TITLE_TABS.has(state.selectedTab)));
   const tab = state.tabs[settingsOpen ? "settings" : state.selectedTab];
   const bottomClearance =
     layout.variant === "medium" && !workspaceUsesColumns(state.selectedTab)
@@ -149,6 +163,7 @@ function WorkspaceRootContent() {
             width,
             sidebarNavigation,
             enabled.length,
+            themeId,
           ]}
           options={{
             title: settingsOpen
@@ -171,7 +186,9 @@ function WorkspaceRootContent() {
             // Beside a detail column the tab bar names the tab and the detail header the page,
             // so the sidebar keeps the brand.
             headerTitle:
-              sidebarNavigation || (!settingsOpen && workspaceUsesColumns(state.selectedTab))
+              sidebarNavigation ||
+              (!settingsOpen && workspaceUsesColumns(state.selectedTab)) ||
+              rainyWindowLargeTitlePage
                 ? renderHeaderTitle
                 : undefined,
           }}

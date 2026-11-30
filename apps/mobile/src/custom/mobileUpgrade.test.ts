@@ -392,10 +392,10 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
       "utf8",
     );
-    expect(feedSource).toContain('assistantBackground: "#F6F2EAD4"');
-    expect(feedSource).toContain('assistantBorder: "rgba(120, 108, 92, 0.14)"');
-    expect(feedSource).toContain('assistantBackground: "#181B33D4"');
-    expect(feedSource).toContain('assistantBorder: "rgba(165, 178, 225, 0.16)"');
+    expect(feedSource).toContain('assistantBackground: "#FFFFFFEB"');
+    expect(feedSource).toContain('assistantBorder: "rgba(14, 26, 32, 0.08)"');
+    expect(feedSource).toContain('assistantBackground: "#17191DE6"');
+    expect(feedSource).toContain('assistantBorder: "rgba(240, 244, 248, 0.095)"');
     expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING = 14");
     expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION");
     expect(feedSource).toContain(
