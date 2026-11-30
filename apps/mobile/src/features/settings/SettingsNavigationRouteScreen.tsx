@@ -5,6 +5,7 @@ import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  DEFAULT_HIDDEN_NAVIGATION_TABS,
   moveNavigationTab,
   navigationCustomizationAvailable,
   toggleNavigationTabVisibility,
@@ -133,7 +134,10 @@ export function SettingsNavigationRouteScreen() {
           tone="text"
           disabled={!ready}
           onPress={() => {
-            void save({ navigationTabOrder: [], hiddenNavigationTabs: [] });
+            void save({
+              navigationTabOrder: [],
+              hiddenNavigationTabs: [...DEFAULT_HIDDEN_NAVIGATION_TABS],
+            });
           }}
         />
       </ScreenScrollView>

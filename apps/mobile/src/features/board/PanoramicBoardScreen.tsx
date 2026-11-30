@@ -5,26 +5,20 @@ import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Animated as NativeAnimated,
+  Easing as NativeEasing,
   Keyboard,
   Modal,
   Platform,
   Pressable,
   ScrollView,
+  useAnimatedValue,
   View,
   type ViewStyle,
 } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  FadeIn,
-  ReduceMotion,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -63,6 +57,7 @@ import {
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -102,8 +97,9 @@ export function shouldRunPulseAnimation(input: {
   readonly isFocused: boolean;
   readonly appActive: boolean;
   readonly reduceMotion: boolean;
+  readonly tabActive?: boolean | undefined;
 }): boolean {
-  return input.isFocused && input.appActive && !input.reduceMotion;
+  return input.isFocused && input.appActive && !input.reduceMotion && input.tabActive !== false;
 }
 
 export interface VisibleStatusBucketItem {
@@ -540,47 +536,51 @@ function PulseStatusDot(props: {
 }) {
   const size = props.size ?? 7;
   const shouldPulse = props.pulsing && props.active;
-  const progress = useSharedValue(0);
+  // Native-driver Animated.loop avoids Reanimated per-frame shadow-tree commits while commit pausing is disabled.
+  const progress = useAnimatedValue(0, { useNativeDriver: true });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a Reanimated shared value pulse for active running indicators without React state updates
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a native-driver Animated.loop pulse for active running indicators and stops immediately when inactive
   useEffect(() => {
-    if (!shouldPulse) {
-      cancelAnimation(progress);
-      progress.value = 0;
-      return;
-    }
-    progress.value = 0;
-    progress.value = withRepeat(
-      withTiming(1, { duration: 1500, easing: Easing.out(Easing.ease) }),
-      -1,
-      false,
+    progress.setValue(0);
+    if (!shouldPulse) return;
+    const loop = NativeAnimated.loop(
+      NativeAnimated.timing(progress, {
+        toValue: 1,
+        duration: 1500,
+        easing: NativeEasing.out(NativeEasing.ease),
+        useNativeDriver: true,
+      }),
     );
+    loop.start();
     return () => {
-      cancelAnimation(progress);
-      progress.value = 0;
+      loop.stop();
+      progress.setValue(0);
     };
   }, [progress, shouldPulse]);
 
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: shouldPulse ? (1 - progress.value) * 0.5 : 0,
-    transform: [{ scale: shouldPulse ? 1 + progress.value * 1.45 : 1 }],
-  }));
+  const haloOpacity = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.5, 0],
+  });
+  const haloScale = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 2.45],
+  });
 
   return (
     <View style={{ width: size + 5, height: size + 5 }} className="items-center justify-center">
       {shouldPulse ? (
-        <Animated.View
+        <NativeAnimated.View
           pointerEvents="none"
-          style={[
-            {
-              position: "absolute",
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: props.color,
-            },
-            haloStyle,
-          ]}
+          style={{
+            position: "absolute",
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: props.color,
+            opacity: haloOpacity,
+            transform: [{ scale: haloScale }],
+          }}
         />
       ) : null}
       <View
@@ -1638,9 +1638,10 @@ function createScreenSwarmController(
 
 export function PanoramicBoardScreen() {
   const isFocused = useIsFocused();
+  const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
   const appActive = useAppActive();
   const reduceMotion = useReduceMotionEnabled();
-  const pulseActive = shouldRunPulseAnimation({ isFocused, appActive, reduceMotion });
+  const pulseActive = shouldRunPulseAnimation({ isFocused, tabActive, appActive, reduceMotion });
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const contentBottomInset = useContentBottomInset();
@@ -1707,7 +1708,7 @@ export function PanoramicBoardScreen() {
   }, []);
 
   const shouldPollSwarm =
-    segment === "collaboration" && isFocused && appActive && customConnection !== null;
+    segment === "collaboration" && isFocused && tabActive && appActive && customConnection !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls /api/custom/swarm-boards while the Collaboration view is visible and active, aborting on blur, env switch, or unmount
   useEffect(() => {

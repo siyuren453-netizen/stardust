@@ -1,6 +1,7 @@
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { CodexAutoSwitchCapsule } from "../custom/CodexAutoSwitchControls";
 import { HeavyLoadQueueBanner } from "../custom/HeavyLoadQueueBanner";
+import { isHeavyLoadQueueActiveThreadStatus } from "../custom/heavyLoadQueueClient";
 import {
   buildModelFallbackBannerStackItem,
   extractLatestModelFallbackNotice,
@@ -4493,6 +4494,21 @@ export default function ChatView(props: ChatViewProps) {
                       <HeavyLoadQueueBanner
                         environmentId={activeThreadRef.environmentId}
                         threadId={activeThreadRef.threadId}
+                        threadStatus={
+                          isHeavyLoadQueueActiveThreadStatus(activeRuntime?.status)
+                            ? (activeRuntime?.status ?? null)
+                            : isHeavyLoadQueueActiveThreadStatus(activeLatestRun?.status)
+                              ? (activeLatestRun?.status ?? null)
+                              : (activeRuntime?.status ?? activeLatestRun?.status ?? null)
+                        }
+                        hasActiveTask={
+                          isSendBusy ||
+                          isHeavyLoadQueueActiveThreadStatus(activeRuntime?.status) ||
+                          isHeavyLoadQueueActiveThreadStatus(activeLatestRun?.status) ||
+                          serverProjection?.runs.some((run) =>
+                            isHeavyLoadQueueActiveThreadStatus(run.status),
+                          ) === true
+                        }
                       />
                     ) : null}
 

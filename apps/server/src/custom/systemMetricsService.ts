@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Host CPU, memory, statfs disk inspection, and bounded OS metric probes require Node built-in modules.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 
@@ -17,6 +16,8 @@ import * as Semaphore from "effect/Semaphore";
 export const SYSTEM_METRICS_SAMPLE_INTERVAL_MS = 2_000;
 export const SYSTEM_METRICS_POLL_LEASE_MS = 12_000;
 export const SYSTEM_METRICS_HISTORY_LIMIT = 30;
+const SYSTEM_METRICS_DISK_STAT_TIMEOUT_MS = 1_500;
+export const SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS = 25_000;
 const SYSTEM_METRICS_DISK_CACHE_TTL_MS = 10_000;
 const SYSTEM_METRICS_TOP_PROCESS_LIMIT = 8;
 
@@ -25,6 +26,8 @@ const DEFAULT_OS_PROBE_TIMEOUT_MS = 4_500;
 const WINDOWS_TEMP_REDISCOVER_INTERVAL_MS = 60_000;
 const WINDOWS_WORKER_GRACEFUL_EXIT_MS = 500;
 const WINDOWS_WORKER_MAX_BUFFER_CHARS = 2 * 1024 * 1024;
+const NVIDIA_WORKER_GRACEFUL_EXIT_MS = 500;
+const NVIDIA_WORKER_MAX_BUFFER_CHARS = 256 * 1024;
 export const WINDOWS_PROBE_LINE_PREFIX = "__GLIMMER_METRICS__:";
 const DEFAULT_GPU_MISSING_COOLDOWN_MS = 5 * 60_000;
 const DEFAULT_GPU_ERROR_BASE_COOLDOWN_MS = 30_000;
@@ -239,12 +242,47 @@ export interface WindowsProbeChildProcessLike {
   off(event: "error", listener: (error: Error) => void): unknown;
 }
 
+export interface NvidiaGpuChildProcessLike {
+  readonly stdout: {
+    setEncoding?(encoding: BufferEncoding): unknown;
+    on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+    on(event: "end", listener: () => void): unknown;
+    on(event: "error", listener: (error: Error) => void): unknown;
+    off(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+    off(event: "end", listener: () => void): unknown;
+    off(event: "error", listener: (error: Error) => void): unknown;
+  } | null;
+  readonly killed: boolean;
+  readonly exitCode: number | null;
+  kill(signal?: NodeJS.Signals | number): boolean;
+  once(
+    event: "exit",
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
+  once(event: "error", listener: (error: Error) => void): unknown;
+  off(
+    event: "exit",
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+  ): unknown;
+  off(event: "error", listener: (error: Error) => void): unknown;
+}
+
+export interface StatfsLikeResult {
+  readonly bsize: number | bigint;
+  readonly blocks: number | bigint;
+  readonly bavail: number | bigint;
+}
+
+export type StatfsFn = (mountPath: string) => Promise<StatfsLikeResult>;
+
 export interface SystemMetricsRuntimeOptions {
   readonly sampleIntervalMs?: number | undefined;
   readonly pollLeaseMs?: number | undefined;
   readonly historyLimit?: number | undefined;
   readonly diskCacheTtlMs?: number | undefined;
+  readonly diskStatTimeoutMs?: number | undefined;
   readonly gpuTimeoutMs?: number | undefined;
+  readonly gpuIdleShutdownMs?: number | undefined;
   readonly osProbeTimeoutMs?: number | undefined;
   readonly gpuMissingCooldownMs?: number | undefined;
   readonly gpuErrorBaseCooldownMs?: number | undefined;
@@ -255,9 +293,14 @@ export interface SystemMetricsRuntimeOptions {
   readonly spawnWindowsProbeChild?:
     | ((encodedScript: string) => WindowsProbeChildProcessLike)
     | undefined;
+  readonly spawnNvidiaGpuChild?:
+    | ((args: readonly string[]) => NvidiaGpuChildProcessLike)
+    | undefined;
   readonly probeGpuMetrics?: (() => Promise<GpuProbeResult>) | undefined;
   readonly readDisks?:
-    | ((driveLabels: Readonly<Record<string, string>>) => ReadonlyArray<SystemDiskMetrics>)
+    | ((
+        driveLabels: Readonly<Record<string, string>>,
+      ) => ReadonlyArray<SystemDiskMetrics> | Promise<ReadonlyArray<SystemDiskMetrics>>)
     | undefined;
 }
 
@@ -1253,77 +1296,388 @@ async function probePosixOsMetrics(
   };
 }
 
-async function probeNvidiaGpu(timeoutMs: number): Promise<GpuProbeResult> {
-  const exec = await execFileBounded(
-    "nvidia-smi",
-    [
-      "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
-      "--format=csv,noheader,nounits",
-    ],
-    timeoutMs,
-  );
-  if (exec.missing) {
-    return { status: "missing", gpu: null };
-  }
-  if (!exec.ok) {
-    return { status: "error", gpu: null };
-  }
-  const gpu = parseNvidiaSmiOutput(exec.stdout);
-  if (!gpu) {
-    return { status: "error", gpu: null };
-  }
-  return { status: "ok", gpu };
+export function buildNvidiaSmiStreamArgs(intervalSeconds: number): readonly string[] {
+  const safeIntervalSec = Math.max(1, Math.round(intervalSeconds));
+  return [
+    "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+    "--format=csv,noheader,nounits",
+    "-l",
+    String(safeIntervalSec),
+  ];
 }
 
-function readDiskMetricViaStatfs(
+function defaultSpawnNvidiaGpuChild(args: readonly string[]): NvidiaGpuChildProcessLike {
+  return NodeChildProcess.spawn("nvidia-smi", [...args], {
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+  });
+}
+
+interface PendingNvidiaFirstSample {
+  readonly promise: Promise<GpuProbeResult>;
+  readonly timer: ReturnType<typeof setTimeout>;
+  readonly resolve: (result: GpuProbeResult) => void;
+}
+
+export interface NvidiaGpuStreamWorker {
+  readonly probe: () => Promise<GpuProbeResult>;
+  readonly stopForIdle: () => void;
+  readonly dispose: () => void;
+  readonly isRunning: () => boolean;
+  readonly getLatestCached: () => SystemGpuMetrics | null;
+}
+
+export function createNvidiaGpuStreamWorker(options?: {
+  readonly intervalSeconds?: number | undefined;
+  readonly firstSampleTimeoutMs?: number | undefined;
+  readonly idleShutdownMs?: number | null | undefined;
+  readonly gracefulExitMs?: number | undefined;
+  readonly spawnChild?: ((args: readonly string[]) => NvidiaGpuChildProcessLike) | undefined;
+}): NvidiaGpuStreamWorker {
+  const intervalSeconds = Math.max(1, Math.round(options?.intervalSeconds ?? 2));
+  const firstSampleTimeoutMs = Math.max(
+    50,
+    Math.trunc(options?.firstSampleTimeoutMs ?? DEFAULT_GPU_TIMEOUT_MS),
+  );
+  const idleShutdownMs =
+    options?.idleShutdownMs === null
+      ? null
+      : Math.max(0, Math.trunc(options?.idleShutdownMs ?? SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS));
+  const gracefulExitMs = Math.max(
+    10,
+    Math.trunc(options?.gracefulExitMs ?? NVIDIA_WORKER_GRACEFUL_EXIT_MS),
+  );
+  const spawnChild = options?.spawnChild ?? defaultSpawnNvidiaGpuChild;
+
+  let activeChild: NvidiaGpuChildProcessLike | null = null;
+  let detachListeners: (() => void) | null = null;
+  let stdoutBuffer = "";
+  let latestGpu: SystemGpuMetrics | null = null;
+  let pendingFailure: "missing" | "error" | null = null;
+  let firstSampleWaiter: PendingNvidiaFirstSample | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const settleFirstSample = (result: GpuProbeResult): boolean => {
+    const pending = firstSampleWaiter;
+    if (pending === null) return false;
+    firstSampleWaiter = null;
+    clearTimeout(pending.timer);
+    pending.resolve(result);
+    return true;
+  };
+
+  const terminateChildProcess = (child: NvidiaGpuChildProcessLike) => {
+    if (child.killed || child.exitCode !== null) {
+      return;
+    }
+    let exited = false;
+    const onExit = () => {
+      exited = true;
+      clearTimeout(forceKillTimer);
+    };
+    child.once("exit", onExit);
+    // @effect-diagnostics-next-line globalTimers:off -- Fallback SIGKILL timer guarantees a wedged nvidia-smi stream worker cannot outlive shutdown.
+    const forceKillTimer = setTimeout(() => {
+      child.off("exit", onExit);
+      if (exited || child.killed || child.exitCode !== null) {
+        return;
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore already-exited child errors.
+      }
+    }, gracefulExitMs);
+    forceKillTimer.unref?.();
+
+    try {
+      child.kill();
+    } catch {
+      clearTimeout(forceKillTimer);
+      child.off("exit", onExit);
+    }
+  };
+
+  const tearDownChild = (reason: "idle" | "dispose" | "error" | "missing") => {
+    const child = activeChild;
+    const detach = detachListeners;
+    activeChild = null;
+    detachListeners = null;
+    stdoutBuffer = "";
+    latestGpu = null;
+    clearIdleTimer();
+    detach?.();
+
+    const failureStatus: "missing" | "error" = reason === "missing" ? "missing" : "error";
+    const settledWaiter = settleFirstSample({ status: failureStatus, gpu: null });
+    if (reason === "idle" || reason === "dispose") {
+      pendingFailure = null;
+    } else if (!settledWaiter) {
+      pendingFailure = failureStatus;
+    }
+
+    if (child !== null) {
+      terminateChildProcess(child);
+    }
+  };
+
+  const scheduleInternalIdleShutdown = () => {
+    clearIdleTimer();
+    if (idleShutdownMs === null || idleShutdownMs <= 0 || activeChild === null) {
+      return;
+    }
+    // @effect-diagnostics-next-line globalTimers:off -- Idle shutdown timer stops nvidia-smi when unused so laptop dGPUs can sleep.
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      tearDownChild("idle");
+    }, idleShutdownMs);
+    idleTimer.unref?.();
+  };
+
+  const startChild = ():
+    | { readonly ok: true; readonly child: NvidiaGpuChildProcessLike }
+    | { readonly ok: false; readonly status: "missing" | "error" } => {
+    const args = buildNvidiaSmiStreamArgs(intervalSeconds);
+    let child: NvidiaGpuChildProcessLike;
+    try {
+      child = spawnChild(args);
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null && "code" in error
+          ? (error as NodeJS.ErrnoException).code
+          : undefined;
+      return { ok: false, status: code === "ENOENT" ? "missing" : "error" };
+    }
+
+    if (!child.stdout) {
+      terminateChildProcess(child);
+      return { ok: false, status: "error" };
+    }
+
+    activeChild = child;
+    stdoutBuffer = "";
+    latestGpu = null;
+    pendingFailure = null;
+
+    const handleStdoutChunk = (chunk: string | Buffer) => {
+      if (activeChild !== child) return;
+      stdoutBuffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (stdoutBuffer.length > NVIDIA_WORKER_MAX_BUFFER_CHARS) {
+        tearDownChild("error");
+        return;
+      }
+      for (;;) {
+        const newlineIndex = stdoutBuffer.indexOf("\n");
+        if (newlineIndex === -1) break;
+        const line = stdoutBuffer.slice(0, newlineIndex);
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        const parsed = parseNvidiaSmiOutput(line);
+        if (parsed !== null) {
+          latestGpu = parsed;
+          settleFirstSample({ status: "ok", gpu: parsed });
+        }
+      }
+    };
+
+    const handleProcessError = (error: Error) => {
+      if (activeChild !== child) return;
+      const code = (error as NodeJS.ErrnoException).code;
+      tearDownChild(code === "ENOENT" ? "missing" : "error");
+    };
+
+    const handleUnexpectedTermination = () => {
+      if (activeChild !== child) return;
+      tearDownChild("error");
+    };
+
+    child.stdout.setEncoding?.("utf8");
+    child.stdout.on("data", handleStdoutChunk);
+    child.stdout.on("end", handleUnexpectedTermination);
+    child.stdout.on("error", handleUnexpectedTermination);
+    child.once("exit", handleUnexpectedTermination);
+    child.once("error", handleProcessError);
+
+    detachListeners = () => {
+      child.stdout?.off("data", handleStdoutChunk);
+      child.stdout?.off("end", handleUnexpectedTermination);
+      child.stdout?.off("error", handleUnexpectedTermination);
+      child.off("exit", handleUnexpectedTermination);
+      child.off("error", handleProcessError);
+    };
+
+    return { ok: true, child };
+  };
+
+  return {
+    probe: () => {
+      if (pendingFailure !== null) {
+        const failure = pendingFailure;
+        pendingFailure = null;
+        return Promise.resolve({ status: failure, gpu: null });
+      }
+
+      if (activeChild !== null && !activeChild.killed && activeChild.exitCode === null) {
+        scheduleInternalIdleShutdown();
+        if (latestGpu !== null) {
+          return Promise.resolve({ status: "ok", gpu: latestGpu });
+        }
+        if (firstSampleWaiter !== null) {
+          return firstSampleWaiter.promise;
+        }
+      } else if (activeChild !== null) {
+        tearDownChild("error");
+        pendingFailure = null;
+      }
+
+      const started = startChild();
+      if (!started.ok) {
+        return Promise.resolve({ status: started.status, gpu: null });
+      }
+      if (latestGpu !== null) {
+        scheduleInternalIdleShutdown();
+        return Promise.resolve({ status: "ok", gpu: latestGpu });
+      }
+      if (activeChild === null) {
+        const failure = pendingFailure ?? "error";
+        pendingFailure = null;
+        return Promise.resolve({ status: failure, gpu: null });
+      }
+      scheduleInternalIdleShutdown();
+
+      let resolveWaiter!: (result: GpuProbeResult) => void;
+      const promise = new Promise<GpuProbeResult>((resolve) => {
+        resolveWaiter = resolve;
+      });
+      // @effect-diagnostics-next-line globalTimers:off -- Bounded startup timeout tears down a hung nvidia-smi worker so sampling degrades cleanly.
+      const timer = setTimeout(() => {
+        if (firstSampleWaiter?.promise !== promise) return;
+        tearDownChild("error");
+      }, firstSampleTimeoutMs);
+      timer.unref?.();
+
+      firstSampleWaiter = { promise, timer, resolve: resolveWaiter };
+      return promise;
+    },
+    stopForIdle: () => {
+      tearDownChild("idle");
+    },
+    dispose: () => {
+      tearDownChild("dispose");
+    },
+    isRunning: () => activeChild !== null && !activeChild.killed && activeChild.exitCode === null,
+    getLatestCached: () => latestGpu,
+  };
+}
+
+function runPromiseWithTimeout<T>(
+  work: () => Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<T> {
+  if (timeoutMs <= 0) {
+    try {
+      return Promise.resolve(work()).catch(() => fallback);
+    } catch {
+      return Promise.resolve(fallback);
+    }
+  }
+  return new Promise<T>((resolve) => {
+    let settled = false;
+    const finish = (value: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    // @effect-diagnostics-next-line globalTimers:off -- Per-drive statfs timeout isolation runs inside async disk probing outside Effect runtime.
+    const timer = setTimeout(() => {
+      finish(fallback);
+    }, timeoutMs);
+    timer.unref?.();
+    try {
+      Promise.resolve(work())
+        .then((value) => finish(value))
+        .catch(() => finish(fallback));
+    } catch {
+      finish(fallback);
+    }
+  });
+}
+
+async function readDiskMetricViaStatfs(
   mountPath: string,
   displayMount: string,
   label: string,
-): SystemDiskMetrics | null {
-  try {
-    const stat = NodeFS.statfsSync(mountPath);
-    const blockSize = Number(stat.bsize) || 4096;
-    const totalBytes = nonNegativeInt(Number(stat.blocks) * blockSize);
-    if (totalBytes <= 0) return null;
-    const freeBytes = Math.min(totalBytes, nonNegativeInt(Number(stat.bavail) * blockSize));
-    const usedBytes = Math.max(0, totalBytes - freeBytes);
-    return {
-      mount: displayMount,
-      label,
-      totalBytes,
-      usedBytes,
-      freeBytes,
-      usagePercent: clampPercent((usedBytes / totalBytes) * 100),
-    };
-  } catch {
-    return null;
-  }
+  options?: {
+    readonly timeoutMs?: number | undefined;
+    readonly statfs?: StatfsFn | undefined;
+  },
+): Promise<SystemDiskMetrics | null> {
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+      ? Math.max(0, Math.trunc(options.timeoutMs))
+      : SYSTEM_METRICS_DISK_STAT_TIMEOUT_MS;
+  const statfsImpl = options?.statfs ?? ((target: string) => NodeFSP.statfs(target));
+  const stat = await runPromiseWithTimeout<StatfsLikeResult | null>(
+    () => statfsImpl(mountPath),
+    timeoutMs,
+    null,
+  );
+  if (stat === null) return null;
+  const blockSize = Number(stat.bsize) || 4096;
+  const totalBytes = nonNegativeInt(Number(stat.blocks) * blockSize);
+  if (totalBytes <= 0) return null;
+  const freeBytes = Math.min(totalBytes, nonNegativeInt(Number(stat.bavail) * blockSize));
+  const usedBytes = Math.max(0, totalBytes - freeBytes);
+  return {
+    mount: displayMount,
+    label,
+    totalBytes,
+    usedBytes,
+    freeBytes,
+    usagePercent: clampPercent((usedBytes / totalBytes) * 100),
+  };
 }
 
-function defaultReadDisks(
-  platform: string,
-  driveLabels: Readonly<Record<string, string>>,
-): ReadonlyArray<SystemDiskMetrics> {
-  if (platform === "win32") {
-    const knownDrives = Object.keys(driveLabels);
+export async function readDisksViaStatfs(input: {
+  readonly platform: string;
+  readonly driveLabels: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number | undefined;
+  readonly statfs?: StatfsFn | undefined;
+}): Promise<ReadonlyArray<SystemDiskMetrics>> {
+  const statOptions = {
+    timeoutMs: input.timeoutMs,
+    statfs: input.statfs,
+  };
+  if (input.platform === "win32") {
+    const knownDrives = Object.keys(input.driveLabels);
     const candidates = knownDrives.length > 0 ? knownDrives : WINDOWS_FALLBACK_DRIVES;
-    const disks: SystemDiskMetrics[] = [];
-    for (const drive of candidates) {
-      const normalized = drive.toUpperCase().replace(/[\\/]+$/u, "");
-      const metric = readDiskMetricViaStatfs(
-        `${normalized}\\`,
-        normalized,
-        driveLabels[normalized] ?? "",
-      );
-      if (metric) {
-        disks.push(metric);
-      }
-    }
+    const normalizedCandidates = Array.from(
+      new Set(candidates.map((drive) => drive.toUpperCase().replace(/[\\/]+$/u, ""))),
+    ).filter((drive) => drive.length > 0);
+    const results = await Promise.all(
+      normalizedCandidates.map((normalized) =>
+        readDiskMetricViaStatfs(
+          `${normalized}\\`,
+          normalized,
+          input.driveLabels[normalized] ?? "",
+          statOptions,
+        ),
+      ),
+    );
+    const disks = results.filter((metric): metric is SystemDiskMetrics => metric !== null);
     disks.sort((left, right) => left.mount.localeCompare(right.mount));
     return disks;
   }
 
-  const rootDisk = readDiskMetricViaStatfs("/", "/", "");
+  const rootDisk = await readDiskMetricViaStatfs("/", "/", "", statOptions);
   return rootDisk ? [rootDisk] : [];
 }
 
@@ -1395,7 +1749,15 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     0,
     Math.trunc(options.diskCacheTtlMs ?? SYSTEM_METRICS_DISK_CACHE_TTL_MS),
   );
+  const diskStatTimeoutMs = Math.max(
+    0,
+    Math.trunc(options.diskStatTimeoutMs ?? SYSTEM_METRICS_DISK_STAT_TIMEOUT_MS),
+  );
   const gpuTimeoutMs = Math.max(200, Math.trunc(options.gpuTimeoutMs ?? DEFAULT_GPU_TIMEOUT_MS));
+  const gpuIdleShutdownMs = Math.max(
+    0,
+    Math.trunc(options.gpuIdleShutdownMs ?? SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS),
+  );
   const osProbeTimeoutMs = Math.max(
     200,
     Math.trunc(options.osProbeTimeoutMs ?? DEFAULT_OS_PROBE_TIMEOUT_MS),
@@ -1412,7 +1774,17 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   const hostPlatform = yield* HostProcess.Platform;
   const readHostBasicInfo =
     options.readHostBasicInfo ?? (() => defaultReadHostBasicInfo(hostPlatform));
-  const probeGpuMetrics = options.probeGpuMetrics ?? (() => probeNvidiaGpu(gpuTimeoutMs));
+  const nvidiaGpuWorker =
+    options.probeGpuMetrics === undefined
+      ? createNvidiaGpuStreamWorker({
+          intervalSeconds: Math.max(1, Math.round(sampleIntervalMs / 1000)),
+          firstSampleTimeoutMs: gpuTimeoutMs,
+          // Service manages idle shutdown on Effect Clock so TestClock and real runtime stay consistent.
+          idleShutdownMs: null,
+          spawnChild: options.spawnNvidiaGpuChild,
+        })
+      : null;
+  const probeGpuMetrics = options.probeGpuMetrics ?? (() => nvidiaGpuWorker!.probe());
 
   const sampleLock = yield* Semaphore.make(1);
   const subscribers = new Set<(payload: SystemMetricsPayload) => void>();
@@ -1425,6 +1797,8 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   let activeFiber: Fiber.Fiber<void, never> | null = null;
   let samplerGeneration = 0;
   let pollLeaseExpiresAtMs: number | null = null;
+  let gpuIdleShutdownFiber: Fiber.Fiber<void, never> | null = null;
+  let gpuIdleShutdownGeneration = 0;
 
   let sampleCount = 0;
   let lastSampledAtMs: number | null = null;
@@ -1458,7 +1832,46 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   const hasActiveDemandAt = (nowMs: number): boolean =>
     subscribers.size > 0 || isPollLeaseActiveAt(nowMs);
 
-  const stopSamplerNow = Effect.gen(function* () {
+  const cancelGpuIdleShutdown = Effect.gen(function* () {
+    gpuIdleShutdownGeneration += 1;
+    const fiber = gpuIdleShutdownFiber;
+    gpuIdleShutdownFiber = null;
+    if (fiber !== null) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
+
+  const scheduleGpuIdleShutdown = Effect.gen(function* () {
+    if (nvidiaGpuWorker === null || !nvidiaGpuWorker.isRunning()) {
+      return;
+    }
+    if (gpuIdleShutdownMs <= 0) {
+      nvidiaGpuWorker.stopForIdle();
+      return;
+    }
+    yield* cancelGpuIdleShutdown;
+    const generation = gpuIdleShutdownGeneration;
+    const fiber = yield* Effect.sleep(Duration.millis(gpuIdleShutdownMs)).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (generation !== gpuIdleShutdownGeneration) {
+            return;
+          }
+          const nowMs = yield* Clock.currentTimeMillis;
+          if (!hasActiveDemandAt(nowMs)) {
+            nvidiaGpuWorker.stopForIdle();
+          }
+          if (generation === gpuIdleShutdownGeneration) {
+            gpuIdleShutdownFiber = null;
+          }
+        }),
+      ),
+      Effect.forkIn(serviceScope),
+    );
+    gpuIdleShutdownFiber = fiber;
+  });
+
+  const stopSamplerForIdle = Effect.gen(function* () {
     samplingActive = false;
     pollLeaseExpiresAtMs = null;
     samplerGeneration += 1;
@@ -1468,9 +1881,24 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     if (fiber !== null) {
       yield* Fiber.interrupt(fiber);
     }
+    yield* scheduleGpuIdleShutdown;
   });
 
-  yield* Effect.addFinalizer(() => stopSamplerNow);
+  const shutdownServiceNow = Effect.gen(function* () {
+    samplingActive = false;
+    pollLeaseExpiresAtMs = null;
+    samplerGeneration += 1;
+    const fiber = activeFiber;
+    activeFiber = null;
+    windowsProbeWorker.dispose();
+    yield* cancelGpuIdleShutdown;
+    nvidiaGpuWorker?.dispose();
+    if (fiber !== null) {
+      yield* Fiber.interrupt(fiber);
+    }
+  });
+
+  yield* Effect.addFinalizer(() => shutdownServiceNow);
 
   const resolveOsProbe = (
     basicInfo: HostBasicInfoSample,
@@ -1498,11 +1926,15 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   const resolveDisks = (
     platform: string,
     driveLabels: Readonly<Record<string, string>>,
-  ): ReadonlyArray<SystemDiskMetrics> => {
+  ): Promise<ReadonlyArray<SystemDiskMetrics>> => {
     if (options.readDisks !== undefined) {
-      return options.readDisks(driveLabels);
+      return Promise.resolve(options.readDisks(driveLabels));
     }
-    return defaultReadDisks(platform, driveLabels);
+    return readDisksViaStatfs({
+      platform,
+      driveLabels,
+      timeoutMs: diskStatTimeoutMs,
+    });
   };
 
   const collectAndPublish = sampleLock.withPermits(1)(
@@ -1581,7 +2013,9 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
         osProbe !== null && osProbe.glimmerProcessCount > 0 ? osProbe.glimmerProcessCount : 1;
 
       if (cachedDisksAtMs === null || endNowMs - cachedDisksAtMs >= diskCacheTtlMs) {
-        cachedDisks = resolveDisks(endInfo.platform, cachedDriveLabels);
+        cachedDisks = yield* Effect.promise(() =>
+          resolveDisks(endInfo.platform, cachedDriveLabels).catch(() => cachedDisks),
+        );
         cachedDisksAtMs = endNowMs;
       }
 
@@ -1731,6 +2165,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
             pollLeaseExpiresAtMs = null;
           }
           windowsProbeWorker.dispose();
+          yield* scheduleGpuIdleShutdown;
         }
         return;
       }
@@ -1758,6 +2193,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
               pollLeaseExpiresAtMs = null;
             }
             windowsProbeWorker.dispose();
+            yield* scheduleGpuIdleShutdown;
           }
           return;
         }
@@ -1786,7 +2222,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     if (hasActiveDemandAt(nowMs)) {
       return;
     }
-    yield* stopSamplerNow;
+    yield* stopSamplerForIdle;
   });
 
   const getMetrics: SystemMetricsService["Service"]["getMetrics"] = Effect.fn(
@@ -1794,6 +2230,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   )(function* (getOptions) {
     const nowMs = yield* Clock.currentTimeMillis;
     pollLeaseExpiresAtMs = Math.max(pollLeaseExpiresAtMs ?? 0, nowMs + pollLeaseMs);
+    yield* cancelGpuIdleShutdown;
 
     const payload =
       latestPayload === null ||
@@ -1811,6 +2248,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
   )(function* (listener) {
     const nowMs = yield* Clock.currentTimeMillis;
     subscribers.add(listener);
+    yield* cancelGpuIdleShutdown;
 
     const hasFreshPayload =
       latestPayload !== null &&

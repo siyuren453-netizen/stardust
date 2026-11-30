@@ -120,6 +120,8 @@ import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
 import * as FileTransferService from "./custom/fileTransferService.ts";
 import * as HeavyLoadQueueRoute from "./custom/heavyLoadQueueRoute.ts";
 import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
+import * as PersonalSyncRoute from "./custom/personalSyncRoute.ts";
+import * as PersonalSyncService from "./custom/personalSyncService.ts";
 import * as SystemMetricsRoute from "./custom/systemMetricsRoute.ts";
 import * as SystemMetricsService from "./custom/systemMetricsService.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
@@ -885,6 +887,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(BarkPushService.layer),
   Layer.provideMerge(FileTransferService.layer),
   Layer.provideMerge(HeavyLoadQueueService.layer),
+  Layer.provideMerge(PersonalSyncService.layer),
   Layer.provideMerge(SystemMetricsService.layer),
   Layer.provideMerge(
     Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
@@ -960,6 +963,7 @@ const layerMakeRoutes = Layer.mergeAll(
     BarkPushRoute.layerBarkPushRoute,
     FileTransferRoute.layerFileTransferRoute,
     HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
+    PersonalSyncRoute.layerPersonalSyncRoute,
     SystemMetricsRoute.layerSystemMetricsRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

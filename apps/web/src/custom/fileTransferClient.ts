@@ -1,12 +1,18 @@
-import { DpopProof } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 
-import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { readUiLocale, type UiLocale } from "../i18n";
+import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId } from "../state/environments";
-import { readPreparedConnection } from "../state/session";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
+import {
+  buildWebCustomApiUrl,
+  buildWebCustomAuthHeaders,
+  fetchWebCustomApi,
+  resolveWebCustomApiTarget,
+} from "./customHttpClient";
 import { fileTransferText } from "./i18n/fileTransferText";
 
 export type FileTransferItemKind = "file" | "text";
@@ -240,13 +246,24 @@ const VALID_SOURCE_CLIENTS = new Set<FileTransferSourceClient>([
   "unknown",
 ]);
 
-let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
+interface ActiveFileTransferSubscriptionRecovery {
+  readonly environmentId: EnvironmentId | null;
+  readonly recoverIfAuthBlocked: () => void;
+}
 
-function readFallbackOrigin(): string {
-  if (typeof window !== "undefined" && window.location?.href) {
-    return window.location.href;
+const activeFileTransferSubscriptions = new Set<ActiveFileTransferSubscriptionRecovery>();
+
+function isAuthFailureStatus(status: number | undefined): boolean {
+  return status === 401 || status === 403;
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
   }
-  return "http://127.0.0.1";
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
 }
 
 function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
@@ -350,14 +367,9 @@ export function detectFileTransferSourceClient(input?: {
 export function buildFileTransferUrl(
   pathname: string,
   httpBaseUrl?: string | null,
-  fallbackOrigin: string = readFallbackOrigin(),
+  fallbackOrigin?: string,
 ): string {
-  if (!httpBaseUrl) return pathname;
-  try {
-    return new URL(pathname, new URL(httpBaseUrl, fallbackOrigin)).toString();
-  } catch {
-    return pathname;
-  }
+  return buildWebCustomApiUrl(pathname, httpBaseUrl, fallbackOrigin);
 }
 
 export function buildFileTransferUploadUrl(input: {
@@ -674,86 +686,257 @@ export function extractClipboardTransferPayload(
   };
 }
 
-interface ResolvedFileTransferRequestConfig {
-  readonly url: string;
-  readonly httpBaseUrl: string | null;
-  readonly headers: Record<string, string>;
-  readonly credentials: RequestCredentials;
-  readonly hasExplicitAuthHeader: boolean;
-}
-
-async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
-  if (!cachedDpopKeyPromise) {
-    cachedDpopKeyPromise = Effect.runPromise(
-      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
-    ).catch(() => {
-      cachedDpopKeyPromise = null;
-      return null;
-    });
+function resolveEnvironmentMatchKeys(environmentId: EnvironmentId | null): ReadonlySet<string> {
+  const keys = new Set<string>();
+  const primaryEnvId = readPrimaryEnvironmentId();
+  if (environmentId === null) {
+    keys.add("__primary__");
+    if (primaryEnvId !== null) {
+      keys.add(String(primaryEnvId));
+    }
+  } else {
+    keys.add(String(environmentId));
+    if (primaryEnvId !== null && environmentId === primaryEnvId) {
+      keys.add("__primary__");
+    }
   }
-  return cachedDpopKeyPromise;
+  return keys;
 }
 
-async function createRemoteDpopProofHeader(
-  method: string,
-  absoluteUrl: string,
-  accessToken: string,
-): Promise<string | null> {
-  const key = await loadBrowserDpopKey();
-  if (!key) return null;
-  return Effect.runPromise(
-    DpopProof.createProof({
-      method,
-      url: absoluteUrl,
-      accessToken,
-      key,
-    }).pipe(Effect.provide(dpopLayer)),
-  ).catch(() => null);
+function notifyAuthRecoveredSubscriptions(environmentId: EnvironmentId | null): void {
+  if (activeFileTransferSubscriptions.size === 0) return;
+  const targetKeys = resolveEnvironmentMatchKeys(environmentId);
+  for (const subscription of Array.from(activeFileTransferSubscriptions)) {
+    const subKeys = resolveEnvironmentMatchKeys(subscription.environmentId);
+    for (const key of subKeys) {
+      if (targetKeys.has(key)) {
+        subscription.recoverIfAuthBlocked();
+        break;
+      }
+    }
+  }
 }
 
-async function resolveFileTransferRequestConfig(input: {
-  readonly method: string;
-  readonly pathname: string;
-  readonly environmentId?: EnvironmentId | null | undefined;
-  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
-}): Promise<ResolvedFileTransferRequestConfig> {
-  const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-  const httpBaseUrl = connection?.httpBaseUrl ?? null;
-  const url = buildFileTransferUrl(input.pathname, httpBaseUrl);
-  const headers: Record<string, string> = {
-    ...input.extraHeaders,
+function readPreparedConnectionFingerprint(prepared: PreparedConnection | null): string {
+  if (!prepared) return "none";
+  const auth = prepared.httpAuthorization;
+  if (auth?._tag === "Bearer") {
+    return `${prepared.httpBaseUrl}|bearer:${auth.token}`;
+  }
+  if (auth?._tag === "Dpop") {
+    return `${prepared.httpBaseUrl}|dpop:${auth.accessToken}`;
+  }
+  return `${prepared.httpBaseUrl}|target:${prepared.target._tag}`;
+}
+
+function subscribeEnvironmentAuthRecovery(
+  environmentId: EnvironmentId | null,
+  onAuthReady: () => void,
+): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  let currentEnvId: EnvironmentId | null = environmentId ?? readPrimaryEnvironmentId();
+  let lastFingerprint = readPreparedConnectionFingerprint(
+    currentEnvId ? readPreparedConnection(currentEnvId) : null,
+  );
+  let unsubscribeEnvAtoms: (() => void) | null = null;
+
+  const detachEnvAtoms = () => {
+    unsubscribeEnvAtoms?.();
+    unsubscribeEnvAtoms = null;
   };
 
-  if (connection?.httpAuthorization?._tag === "Bearer") {
-    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
-    return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
-  }
+  const attachEnvAtoms = (targetEnvId: EnvironmentId | null) => {
+    detachEnvAtoms();
+    if (!targetEnvId) return;
 
-  if (connection?.httpAuthorization?._tag === "Dpop") {
-    const accessToken = connection.httpAuthorization.accessToken;
-    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
-    const proof = await createRemoteDpopProofHeader(input.method, absoluteUrl, accessToken);
-    headers.Authorization = `DPoP ${accessToken}`;
-    if (proof) {
-      headers.DPoP = proof;
+    const unsubPrepared = subscribeAtomChanges(
+      environmentSession.preparedConnectionValueAtom(targetEnvId),
+      (preparedOption) => {
+        if (Option.isNone(preparedOption)) {
+          lastFingerprint = "none";
+          return;
+        }
+        const nextFingerprint = readPreparedConnectionFingerprint(preparedOption.value);
+        const changed = nextFingerprint !== lastFingerprint;
+        lastFingerprint = nextFingerprint;
+        if (changed) {
+          onAuthReady();
+        }
+      },
+    );
+
+    const unsubSession = subscribeAtomChanges(
+      environmentSession.sessionStateAtom(targetEnvId),
+      (result) => {
+        if (sessionHasScope(result, AuthOrchestrationReadScope)) {
+          onAuthReady();
+        }
+      },
+    );
+
+    unsubscribeEnvAtoms = () => {
+      unsubPrepared();
+      unsubSession();
+    };
+  };
+
+  attachEnvAtoms(currentEnvId);
+
+  const unsubPrimary =
+    environmentId === null
+      ? subscribeAtomChanges(primaryEnvironmentIdAtom, (nextPrimaryEnvId) => {
+          if (nextPrimaryEnvId === currentEnvId) return;
+          currentEnvId = nextPrimaryEnvId;
+          lastFingerprint = readPreparedConnectionFingerprint(
+            currentEnvId ? readPreparedConnection(currentEnvId) : null,
+          );
+          attachEnvAtoms(currentEnvId);
+          if (currentEnvId !== null) {
+            onAuthReady();
+          }
+        })
+      : () => {};
+
+  return () => {
+    unsubPrimary();
+    detachEnvAtoms();
+  };
+}
+
+async function resolveDirectCookieUrl(
+  pathname: string,
+  environmentId?: EnvironmentId | null,
+): Promise<string | null> {
+  const target = resolveWebCustomApiTarget(environmentId);
+  if (target.httpAuthorization?._tag === "Bearer" || target.httpAuthorization?._tag === "Dpop") {
+    return null;
+  }
+  const url = buildWebCustomApiUrl(pathname, target.httpBaseUrl);
+  const auth = await buildWebCustomAuthHeaders(target, "GET", url);
+  return auth.authKind === "cookie" ? url : null;
+}
+
+function resolveResponseHttpBaseUrl(
+  response: Response,
+  environmentId?: EnvironmentId | null,
+): string | null {
+  if (response.url) {
+    try {
+      return new URL(response.url).origin;
+    } catch {
+      // Fall back to prepared connection base URL below.
     }
-    return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
   }
+  return resolveWebCustomApiTarget(environmentId).httpBaseUrl;
+}
 
-  if (
-    typeof window !== "undefined" &&
-    window.desktopBridge &&
-    (!connection || connection.target._tag === "PrimaryConnectionTarget")
-  ) {
-    const token = await readDesktopPrimaryBearerToken().catch(() => null);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-      return { url, httpBaseUrl, headers, credentials: "omit", hasExplicitAuthHeader: true };
+function createXhrUploadFetchImpl(
+  file: File,
+  onProgress?: (progress: FileTransferUploadProgress) => void,
+): typeof fetch {
+  return (input, init) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const signal = init?.signal ?? undefined;
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError());
     }
-  }
 
-  return { url, httpBaseUrl, headers, credentials: "include", hasExplicitAuthHeader: false };
+    return new Promise<Response>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      let settled = false;
+
+      const cleanup = () => {
+        signal?.removeEventListener("abort", handleAbort);
+      };
+
+      const finishResolve = (response: Response) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(response);
+      };
+
+      const finishReject = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const handleAbort = () => {
+        xhr.abort();
+        finishReject(createAbortError());
+      };
+
+      signal?.addEventListener("abort", handleAbort, { once: true });
+
+      xhr.open(init?.method ?? "POST", url, true);
+      xhr.withCredentials = init?.credentials === "include";
+
+      if (init?.headers) {
+        if (init.headers instanceof Headers) {
+          init.headers.forEach((value, key) => {
+            xhr.setRequestHeader(key, value);
+          });
+        } else if (Array.isArray(init.headers)) {
+          for (const [key, value] of init.headers) {
+            xhr.setRequestHeader(key, value);
+          }
+        } else {
+          for (const [key, value] of Object.entries(init.headers)) {
+            if (value !== undefined) {
+              xhr.setRequestHeader(key, value);
+            }
+          }
+        }
+      }
+
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+        const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
+        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+        onProgress?.({ loaded, total, percent });
+      };
+
+      xhr.onabort = () => {
+        finishReject(createAbortError());
+      };
+
+      xhr.onerror = () => {
+        finishReject(new TypeError("Network request failed"));
+      };
+
+      xhr.onload = () => {
+        if (xhr.status < 200 || xhr.status > 599) {
+          finishReject(new TypeError(`Unexpected HTTP status ${xhr.status}`));
+          return;
+        }
+        const contentType =
+          typeof xhr.getResponseHeader === "function"
+            ? xhr.getResponseHeader("content-type")
+            : null;
+        const nullBodyStatus = xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+        finishResolve(
+          new Response(nullBodyStatus ? null : xhr.responseText, {
+            status: xhr.status,
+            ...(contentType ? { headers: { "content-type": contentType } } : {}),
+          }),
+        );
+      };
+
+      if (signal?.aborted) {
+        handleAbort();
+        return;
+      }
+
+      // Send File directly so Chromium streams from disk without copying into JS memory.
+      xhr.send(file);
+    });
+  };
 }
 
 export async function listFileTransferItems(options?: {
@@ -761,16 +944,10 @@ export async function listFileTransferItems(options?: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<FileTransferListResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/items`, {
       method: "GET",
-      pathname: `${FILE_TRANSFER_API_BASE}/items`,
       environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -785,6 +962,7 @@ export async function listFileTransferItems(options?: {
       const parsed = parseFileTransferItem(rawItem);
       if (parsed) items.push(parsed);
     }
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       data: {
@@ -832,134 +1010,76 @@ export function uploadFileTransferFile(
     };
   }
 
-  let canceled = false;
-  let activeXhr: XMLHttpRequest | null = null;
-
+  const controller = new AbortController();
   const cancel = () => {
-    canceled = true;
-    if (activeXhr) {
-      activeXhr.abort();
-      activeXhr = null;
-    }
+    controller.abort();
   };
 
   const promise = (async (): Promise<FileTransferUploadResult> => {
-    const sourceClient = options?.sourceClient ?? detectFileTransferSourceClient();
-    const pathname = buildFileTransferUploadUrl({
-      fileName: file.name || "file",
-      mimeType: file.type || "application/octet-stream",
-      sourceClient,
-    });
-    const config = await resolveFileTransferRequestConfig({
-      method: "POST",
-      pathname,
-      environmentId: options?.environmentId,
-      extraHeaders: {
-        "Content-Type": "application/octet-stream",
-        Accept: "application/json",
-      },
-    });
-    if (canceled) {
-      return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
-    }
+    try {
+      const sourceClient = options?.sourceClient ?? detectFileTransferSourceClient();
+      const pathname = buildFileTransferUploadUrl({
+        fileName: file.name || "file",
+        mimeType: file.type || "application/octet-stream",
+        sourceClient,
+      });
+      const response = await fetchWebCustomApi(pathname, {
+        method: "POST",
+        environmentId: options?.environmentId,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          Accept: "application/json",
+        },
+        body: file,
+        signal: controller.signal,
+        fetchImpl: createXhrUploadFetchImpl(file, options?.onProgress),
+      });
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
 
-    return new Promise<FileTransferUploadResult>((resolve) => {
-      const xhr = new XMLHttpRequest();
-      activeXhr = xhr;
-      let settled = false;
-      const finish = (result: FileTransferUploadResult) => {
-        if (settled) return;
-        settled = true;
-        if (activeXhr === xhr) {
-          activeXhr = null;
-        }
-        resolve(result);
-      };
-
-      xhr.open("POST", config.url, true);
-      xhr.withCredentials = config.credentials === "include";
-      for (const [headerName, headerValue] of Object.entries(config.headers)) {
-        xhr.setRequestHeader(headerName, headerValue);
-      }
-
-      xhr.upload.onprogress = (event) => {
-        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
-        const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
-        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
-        options?.onProgress?.({ loaded, total, percent });
-      };
-
-      xhr.onabort = () => {
-        finish({ ok: false, aborted: true, error: fileTransferText("Upload canceled") });
-      };
-
-      xhr.onerror = () => {
-        finish({ ok: false, error: fileTransferText("Upload network error") });
-      };
-
-      xhr.onload = () => {
-        let payload: Record<string, unknown> | null = null;
-        if (xhr.responseText) {
-          try {
-            const parsed = JSON.parse(xhr.responseText) as unknown;
-            if (parsed && typeof parsed === "object") {
-              payload = parsed as Record<string, unknown>;
-            }
-          } catch {
-            payload = null;
-          }
-        }
-
-        if (xhr.status === 413) {
-          finish({
-            ok: false,
-            status: 413,
-            error: readServerErrorMessage(
-              payload,
-              fileTransferText("File too large", {
-                name: file.name,
-                limit: formatFileTransferBytes(maxFileBytes),
-              }),
-            ),
-          });
-          return;
-        }
-
-        if (xhr.status === 401 || xhr.status === 403) {
-          finish({
-            ok: false,
-            status: xhr.status,
-            error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
-          });
-          return;
-        }
-
-        const item = payload ? parseFileTransferItem(payload.item) : null;
-        if (xhr.status >= 200 && xhr.status < 300 && payload?.ok === true && item) {
-          options?.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
-          finish({
-            ok: true,
-            version: typeof payload.version === "number" ? payload.version : 0,
-            item,
-          });
-          return;
-        }
-
-        finish({
+      if (response.status === 413) {
+        return {
           ok: false,
-          status: xhr.status,
-          error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
-        });
-      };
-
-      if (canceled) {
-        xhr.abort();
-        return;
+          status: 413,
+          error: readServerErrorMessage(
+            payload,
+            fileTransferText("File too large", {
+              name: file.name,
+              limit: formatFileTransferBytes(maxFileBytes),
+            }),
+          ),
+        };
       }
 
-      // Send File directly so Chromium streams from disk without copying into JS memory.
-      xhr.send(file);
-    });
+      if (isAuthFailureStatus(response.status)) {
+        return {
+          ok: false,
+          status: response.status,
+          error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
+        };
+      }
+
+      const item = payload ? parseFileTransferItem(payload.item) : null;
+      if (response.ok && payload?.ok === true && item) {
+        options?.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+        notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
+        return {
+          ok: true,
+          version: typeof payload.version === "number" ? payload.version : 0,
+          item,
+        };
+      }
+
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
+      };
+    } catch (error) {
+      if (isAbortLikeError(error, controller.signal)) {
+        return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
+      }
+      return { ok: false, error: fileTransferText("Upload network error") };
+    }
   })();
 
   return { promise, cancel };
@@ -972,19 +1092,13 @@ export async function sendFileTransferText(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
 }): Promise<FileTransferSendTextResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/text`, {
       method: "POST",
-      pathname: `${FILE_TRANSFER_API_BASE}/text`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-    });
-    const response = await fetch(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify({
         text: input.text,
         ...(input.title ? { title: input.title } : {}),
@@ -999,6 +1113,7 @@ export async function sendFileTransferText(input: {
         error: readServerErrorMessage(payload, fileTransferText("Text send error")),
       };
     }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
       version: typeof payload.version === "number" ? payload.version : 0,
@@ -1014,17 +1129,14 @@ export async function deleteFileTransferItem(
   options?: { readonly environmentId?: EnvironmentId | null | undefined },
 ): Promise<FileTransferDeleteResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
-      method: "POST",
-      pathname: `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/delete`,
-      environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
-    });
+    const response = await fetchWebCustomApi(
+      `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/delete`,
+      {
+        method: "POST",
+        environmentId: options?.environmentId,
+        headers: { Accept: "application/json" },
+      },
+    );
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !payload || payload.ok !== true) {
       return {
@@ -1032,6 +1144,7 @@ export async function deleteFileTransferItem(
         error: readServerErrorMessage(payload, fileTransferText("Delete error")),
       };
     }
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       version: typeof payload.version === "number" ? payload.version : 0,
@@ -1047,19 +1160,13 @@ export async function clearFileTransferItems(
   options?: { readonly environmentId?: EnvironmentId | null | undefined },
 ): Promise<FileTransferClearResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/clear`, {
       method: "POST",
-      pathname: `${FILE_TRANSFER_API_BASE}/clear`,
       environmentId: options?.environmentId,
-      extraHeaders: {
+      headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-    });
-    const response = await fetch(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify({ scope }),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1069,6 +1176,7 @@ export async function clearFileTransferItems(
         error: readServerErrorMessage(payload, fileTransferText("Clear error")),
       };
     }
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       version: typeof payload.version === "number" ? payload.version : 0,
@@ -1085,17 +1193,14 @@ export async function revealFileTransferItem(
   options?: { readonly environmentId?: EnvironmentId | null | undefined },
 ): Promise<FileTransferRevealResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
-      method: "POST",
-      pathname: `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/reveal`,
-      environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
-    });
+    const response = await fetchWebCustomApi(
+      `${FILE_TRANSFER_API_BASE}/items/${encodeURIComponent(id)}/reveal`,
+      {
+        method: "POST",
+        environmentId: options?.environmentId,
+        headers: { Accept: "application/json" },
+      },
+    );
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !payload || payload.ok !== true) {
       return {
@@ -1103,6 +1208,7 @@ export async function revealFileTransferItem(
         error: readServerErrorMessage(payload, fileTransferText("Reveal failed")),
       };
     }
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       localPath: typeof payload.localPath === "string" ? payload.localPath : "",
@@ -1120,16 +1226,10 @@ export async function fetchFileTransferItemText(
   },
 ): Promise<FileTransferTextContentResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(buildFileTransferTextUrl(id), {
       method: "GET",
-      pathname: buildFileTransferTextUrl(id),
       environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1148,6 +1248,7 @@ export async function fetchFileTransferItemText(
       typeof payload.textSizeBytes === "number" && Number.isFinite(payload.textSizeBytes)
         ? Math.max(0, Math.trunc(payload.textSizeBytes))
         : payload.textContent.length;
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       id: typeof payload.id === "string" ? payload.id : id,
@@ -1176,19 +1277,13 @@ async function requestFileTransferDownloadTicket(
   },
 ): Promise<DownloadTicketRequestResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/download-ticket`, {
       method: "POST",
-      pathname: `${FILE_TRANSFER_API_BASE}/download-ticket`,
       environmentId: options?.environmentId,
-      extraHeaders: {
+      headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-    });
-    const response = await fetch(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify(target),
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
@@ -1200,18 +1295,20 @@ async function requestFileTransferDownloadTicket(
         error: readServerErrorMessage(payload, fileTransferText("Download failed")),
       };
     }
+    const httpBaseUrl = resolveResponseHttpBaseUrl(response, options?.environmentId);
     const serverDownloadUrl =
       typeof payload.downloadUrl === "string" && payload.downloadUrl.trim().length > 0
-        ? buildFileTransferUrl(payload.downloadUrl.trim(), config.httpBaseUrl)
+        ? buildFileTransferUrl(payload.downloadUrl.trim(), httpBaseUrl)
         : target.kind === "dropbox"
           ? buildFileTransferDownloadUrl(target.itemId, {
               ticket,
-              httpBaseUrl: config.httpBaseUrl,
+              httpBaseUrl,
             })
           : buildHostFsDownloadUrl(target.path, {
               ticket,
-              httpBaseUrl: config.httpBaseUrl,
+              httpBaseUrl,
             });
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return { ok: true, ticket, url: serverDownloadUrl };
   } catch (error) {
     if (isAbortLikeError(error, options?.signal)) {
@@ -1242,15 +1339,11 @@ export async function downloadFileTransferItem(
 ): Promise<FileTransferDownloadResult> {
   try {
     const pathname = buildFileTransferDownloadUrl(item.id);
-    const config = await resolveFileTransferRequestConfig({
-      method: "GET",
-      pathname,
-      environmentId: options?.environmentId,
-    });
+    const directCookieUrl = await resolveDirectCookieUrl(pathname, options?.environmentId);
 
-    if (!config.hasExplicitAuthHeader) {
+    if (directCookieUrl !== null) {
       // Cookie-authenticated web clients download directly via anchor so large files stream to disk.
-      triggerAnchorDownload(config.url, item.name);
+      triggerAnchorDownload(directCookieUrl, item.name);
       return { ok: true };
     }
 
@@ -1281,24 +1374,19 @@ export async function resolveFileTransferImageSrc(
 ): Promise<FileTransferImageSrcResult> {
   try {
     const pathname = buildFileTransferDownloadUrl(id, { inline: true });
-    const config = await resolveFileTransferRequestConfig({
-      method: "GET",
-      pathname,
-      environmentId: options?.environmentId,
-    });
+    const directCookieUrl = await resolveDirectCookieUrl(pathname, options?.environmentId);
 
     if (options?.signal?.aborted) {
       return { ok: false, aborted: true };
     }
 
-    if (!config.hasExplicitAuthHeader) {
-      return { ok: true, src: config.url, revoke: null };
+    if (directCookieUrl !== null) {
+      return { ok: true, src: directCookieUrl, revoke: null };
     }
 
-    const response = await fetch(config.url, {
+    const response = await fetchWebCustomApi(pathname, {
       method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      environmentId: options?.environmentId,
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
     if (!response.ok) {
@@ -1341,8 +1429,9 @@ export function subscribeFileTransferEvents(input: {
   readonly onError?: ((message: string) => void) | undefined;
 }): () => void {
   let disposed = false;
+  let authBlocked = false;
   let activeController: AbortController | null = null;
-  let retryTimer: number | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelayMs = SSE_INITIAL_RETRY_MS;
   let lastFocusRefreshAt = 0;
   let currentState: FileTransferConnectionState = "connecting";
@@ -1354,8 +1443,8 @@ export function subscribeFileTransferEvents(input: {
   };
 
   const clearRetryTimer = () => {
-    if (retryTimer !== null && typeof window !== "undefined") {
-      window.clearTimeout(retryTimer);
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
       retryTimer = null;
     }
   };
@@ -1370,23 +1459,33 @@ export function subscribeFileTransferEvents(input: {
   const isDocumentHidden = () =>
     typeof document !== "undefined" && document.visibilityState === "hidden";
 
+  const stopForAuthFailure = (message: string) => {
+    authBlocked = true;
+    clearRetryTimer();
+    abortActiveStream();
+    emitState("paused");
+    input.onError?.(message);
+  };
+
   const scheduleReconnect = () => {
-    if (disposed || isDocumentHidden()) return;
+    if (disposed || authBlocked || isDocumentHidden()) return;
     clearRetryTimer();
     emitState("reconnecting");
     const delay = retryDelayMs;
     retryDelayMs = Math.min(SSE_MAX_RETRY_MS, retryDelayMs * 2);
-    if (typeof window !== "undefined") {
-      retryTimer = window.setTimeout(() => {
-        retryTimer = null;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!disposed && !authBlocked && !isDocumentHidden()) {
         void connect();
-      }, delay);
-    }
+      }
+    }, delay);
   };
 
   const connect = async () => {
     if (disposed || input.signal?.aborted) return;
     if (isDocumentHidden()) {
+      clearRetryTimer();
+      abortActiveStream();
       emitState("paused");
       return;
     }
@@ -1399,21 +1498,13 @@ export function subscribeFileTransferEvents(input: {
       emitState("connecting");
     }
 
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${FILE_TRANSFER_API_BASE}/events`, {
       method: "GET",
-      pathname: `${FILE_TRANSFER_API_BASE}/events`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         Accept: "text/event-stream",
         "Cache-Control": "no-cache",
       },
-    });
-    if (disposed || controller.signal.aborted) return;
-
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
       signal: controller.signal,
     }).catch((error: unknown) => {
       if (!disposed && !controller.signal.aborted) {
@@ -1424,8 +1515,23 @@ export function subscribeFileTransferEvents(input: {
       return null;
     });
 
-    if (disposed || controller.signal.aborted) return;
+    if (disposed || controller.signal.aborted) {
+      if (activeController === controller) {
+        activeController = null;
+      }
+      void response?.body?.cancel().catch(() => undefined);
+      return;
+    }
     if (!response || !response.ok || !response.body) {
+      if (activeController === controller) {
+        activeController = null;
+      }
+      void response?.body?.cancel().catch(() => undefined);
+      // Pause SSE reconnection on 401/403 after fetchWebCustomApi has exhausted DPoP retry.
+      if (response && isAuthFailureStatus(response.status)) {
+        stopForAuthFailure(fileTransferText("Upload auth error"));
+        return;
+      }
       if (response && !response.ok) {
         input.onError?.(`HTTP ${response.status}`);
       }
@@ -1433,6 +1539,7 @@ export function subscribeFileTransferEvents(input: {
       return;
     }
 
+    authBlocked = false;
     retryDelayMs = SSE_INITIAL_RETRY_MS;
     emitState("connected");
 
@@ -1467,11 +1574,34 @@ export function subscribeFileTransferEvents(input: {
     };
 
     const endedUnexpectedly = await readLoop();
+    if (activeController === controller) {
+      activeController = null;
+    }
     void reader.cancel().catch(() => {});
-    if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+    if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
       scheduleReconnect();
     }
   };
+
+  const recoverIfAuthBlocked = () => {
+    if (disposed || !authBlocked || isDocumentHidden() || activeController !== null) {
+      return;
+    }
+    authBlocked = false;
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    void connect();
+  };
+
+  const recoveryHandle: ActiveFileTransferSubscriptionRecovery = {
+    environmentId: input.environmentId ?? null,
+    recoverIfAuthBlocked,
+  };
+  activeFileTransferSubscriptions.add(recoveryHandle);
+
+  const unsubscribeEnvRecovery = subscribeEnvironmentAuthRecovery(
+    input.environmentId ?? null,
+    recoverIfAuthBlocked,
+  );
 
   const triggerResumeRefresh = () => {
     const now = Date.now();
@@ -1488,15 +1618,18 @@ export function subscribeFileTransferEvents(input: {
       emitState("paused");
       return;
     }
+    if (activeController !== null && currentState === "connected") {
+      triggerResumeRefresh();
+      return;
+    }
+    authBlocked = false;
     retryDelayMs = SSE_INITIAL_RETRY_MS;
     triggerResumeRefresh();
-    if (currentState !== "connected" || activeController === null) {
-      void connect();
-    }
+    void connect();
   };
 
   const handleWindowFocus = () => {
-    if (disposed || isDocumentHidden()) return;
+    if (disposed || authBlocked || isDocumentHidden()) return;
     triggerResumeRefresh();
     if (currentState !== "connected" || activeController === null) {
       retryDelayMs = SSE_INITIAL_RETRY_MS;
@@ -1511,6 +1644,8 @@ export function subscribeFileTransferEvents(input: {
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    activeFileTransferSubscriptions.delete(recoveryHandle);
+    unsubscribeEnvRecovery();
     clearRetryTimer();
     abortActiveStream();
     if (typeof document !== "undefined") {
@@ -1690,16 +1825,10 @@ export async function fetchHostFsRoots(options?: {
   readonly signal?: AbortSignal | undefined;
 }): Promise<HostFsRootsResult> {
   try {
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(`${HOST_FS_API_BASE}/roots`, {
       method: "GET",
-      pathname: `${HOST_FS_API_BASE}/roots`,
       environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1718,6 +1847,7 @@ export async function fetchHostFsRoots(options?: {
       typeof payload.defaultPath === "string" && payload.defaultPath.length > 0
         ? payload.defaultPath
         : (roots[0]?.path ?? "");
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return {
       ok: true,
       data: {
@@ -1746,16 +1876,10 @@ export async function listHostFsDirectory(input: {
       q: input.q,
       sort: input.sort,
     });
-    const config = await resolveFileTransferRequestConfig({
+    const response = await fetchWebCustomApi(pathname, {
       method: "GET",
-      pathname,
       environmentId: input.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const response = await fetch(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1778,6 +1902,7 @@ export async function listHostFsDirectory(input: {
       const parsed = parseHostFsEntry(rawEntry);
       if (parsed) entries.push(parsed);
     }
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
       data: {
@@ -1827,136 +1952,78 @@ export function uploadHostFsFile(
     };
   }
 
-  let canceled = false;
-  let activeXhr: XMLHttpRequest | null = null;
-
+  const controller = new AbortController();
   const cancel = () => {
-    canceled = true;
-    if (activeXhr) {
-      activeXhr.abort();
-      activeXhr = null;
-    }
+    controller.abort();
   };
 
   const promise = (async (): Promise<HostFsUploadResult> => {
-    const pathname = buildHostFsUploadUrl({
-      dir: options.dir,
-      fileName: file.name || "file",
-    });
-    const config = await resolveFileTransferRequestConfig({
-      method: "POST",
-      pathname,
-      environmentId: options.environmentId,
-      extraHeaders: {
-        "Content-Type": "application/octet-stream",
-        Accept: "application/json",
-      },
-    });
-    if (canceled) {
-      return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
-    }
+    try {
+      const pathname = buildHostFsUploadUrl({
+        dir: options.dir,
+        fileName: file.name || "file",
+      });
+      const response = await fetchWebCustomApi(pathname, {
+        method: "POST",
+        environmentId: options.environmentId,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          Accept: "application/json",
+        },
+        body: file,
+        signal: controller.signal,
+        fetchImpl: createXhrUploadFetchImpl(file, options.onProgress),
+      });
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
 
-    return new Promise<HostFsUploadResult>((resolve) => {
-      const xhr = new XMLHttpRequest();
-      activeXhr = xhr;
-      let settled = false;
-      const finish = (result: HostFsUploadResult) => {
-        if (settled) return;
-        settled = true;
-        if (activeXhr === xhr) {
-          activeXhr = null;
-        }
-        resolve(result);
-      };
-
-      xhr.open("POST", config.url, true);
-      xhr.withCredentials = config.credentials === "include";
-      for (const [headerName, headerValue] of Object.entries(config.headers)) {
-        xhr.setRequestHeader(headerName, headerValue);
-      }
-
-      xhr.upload.onprogress = (event) => {
-        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
-        const loaded = Math.min(event.loaded, total > 0 ? total : event.loaded);
-        const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
-        options.onProgress?.({ loaded, total, percent });
-      };
-
-      xhr.onabort = () => {
-        finish({ ok: false, aborted: true, error: fileTransferText("Upload canceled") });
-      };
-
-      xhr.onerror = () => {
-        finish({ ok: false, error: fileTransferText("Upload network error") });
-      };
-
-      xhr.onload = () => {
-        let payload: Record<string, unknown> | null = null;
-        if (xhr.responseText) {
-          try {
-            const parsed = JSON.parse(xhr.responseText) as unknown;
-            if (parsed && typeof parsed === "object") {
-              payload = parsed as Record<string, unknown>;
-            }
-          } catch {
-            payload = null;
-          }
-        }
-
-        if (xhr.status === 413) {
-          finish({
-            ok: false,
-            status: 413,
-            error: readServerErrorMessage(
-              payload,
-              fileTransferText("File too large", {
-                name: file.name,
-                limit: formatFileTransferBytes(maxFileBytes),
-              }),
-            ),
-          });
-          return;
-        }
-
-        if (xhr.status === 401 || xhr.status === 403) {
-          finish({
-            ok: false,
-            status: xhr.status,
-            error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
-          });
-          return;
-        }
-
-        const entry = payload ? parseHostFsEntry(payload.entry) : null;
-        if (xhr.status >= 200 && xhr.status < 300 && payload?.ok === true && entry) {
-          options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
-          const renamedFrom =
-            typeof payload.renamedFrom === "string" && payload.renamedFrom.length > 0
-              ? payload.renamedFrom
-              : undefined;
-          finish({
-            ok: true,
-            entry,
-            ...(renamedFrom !== undefined ? { renamedFrom } : {}),
-          });
-          return;
-        }
-
-        finish({
+      if (response.status === 413) {
+        return {
           ok: false,
-          status: xhr.status,
-          error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
-        });
-      };
-
-      if (canceled) {
-        xhr.abort();
-        return;
+          status: 413,
+          error: readServerErrorMessage(
+            payload,
+            fileTransferText("File too large", {
+              name: file.name,
+              limit: formatFileTransferBytes(maxFileBytes),
+            }),
+          ),
+        };
       }
 
-      // Send File directly so Chromium streams from disk without copying into JS memory.
-      xhr.send(file);
-    });
+      if (isAuthFailureStatus(response.status)) {
+        return {
+          ok: false,
+          status: response.status,
+          error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
+        };
+      }
+
+      const entry = payload ? parseHostFsEntry(payload.entry) : null;
+      if (response.ok && payload?.ok === true && entry) {
+        options.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
+        notifyAuthRecoveredSubscriptions(options.environmentId ?? null);
+        const renamedFrom =
+          typeof payload.renamedFrom === "string" && payload.renamedFrom.length > 0
+            ? payload.renamedFrom
+            : undefined;
+        return {
+          ok: true,
+          entry,
+          ...(renamedFrom !== undefined ? { renamedFrom } : {}),
+        };
+      }
+
+      return {
+        ok: false,
+        status: response.status,
+        error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
+      };
+    } catch (error) {
+      if (isAbortLikeError(error, controller.signal)) {
+        return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
+      }
+      return { ok: false, error: fileTransferText("Upload network error") };
+    }
   })();
 
   return { promise, cancel };
@@ -1978,19 +2045,15 @@ export function downloadHostFsFile(
     let writableStream: SaveFilePickerWritable | null = null;
     try {
       const pathname = buildHostFsDownloadUrl(entry.path);
-      const config = await resolveFileTransferRequestConfig({
-        method: "GET",
-        pathname,
-        environmentId: options?.environmentId,
-      });
+      const directCookieUrl = await resolveDirectCookieUrl(pathname, options?.environmentId);
 
       if (controller.signal.aborted) {
         return { ok: false, aborted: true, error: fileTransferText("Download canceled") };
       }
 
-      if (!config.hasExplicitAuthHeader) {
+      if (directCookieUrl !== null) {
         // Cookie-authenticated web sessions stream straight through the browser's native download pipeline.
-        triggerAnchorDownload(config.url, entry.name);
+        triggerAnchorDownload(directCookieUrl, entry.name);
         return { ok: true };
       }
 
@@ -2024,10 +2087,9 @@ export function downloadHostFsFile(
         return { ok: true };
       }
 
-      const response = await fetch(config.url, {
+      const response = await fetchWebCustomApi(pathname, {
         method: "GET",
-        headers: config.headers,
-        credentials: config.credentials,
+        environmentId: options?.environmentId,
         signal: controller.signal,
       });
 
@@ -2054,6 +2116,7 @@ export function downloadHostFsFile(
         await writableStream.close();
         writableStream = null;
         options?.onProgress?.({ loaded: total, total, percent: 100 });
+        notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
         return { ok: true };
       }
 
@@ -2072,6 +2135,7 @@ export function downloadHostFsFile(
 
       await writableStream.close();
       writableStream = null;
+      notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
       return { ok: true };
     } catch (error) {
       if (writableStream) {

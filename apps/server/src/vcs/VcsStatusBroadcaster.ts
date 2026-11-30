@@ -39,6 +39,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
@@ -818,7 +819,11 @@ export const make = Effect.gen(function* () {
     }
     const refsBeforeLocalRead = yield* workflow.readStatusRefreshRefs(cwd);
     yield* refreshLocalStatusCore(cwd);
-    const { status, refs } = yield* refreshRemoteAndLocalTotals(cwd, rawCwd, refsBeforeLocalRead);
+    const { status, refs } = yield* refreshRemoteAndLocalTotals(
+      cwd,
+      rawCwd,
+      refsBeforeLocalRead,
+    ).pipe(Effect.provideService(VcsProcess.BypassAuthNegativeCache, true));
     return withRefsDigest(
       status,
       refs === null ? null : yield* workflow.readRefSnapshot(cwd, refs),
@@ -900,7 +905,7 @@ export const make = Effect.gen(function* () {
         refreshUpstream: !Duration.isZero(configuredInterval),
         policyCwds: [...demandCwds.keys()],
         inputsAtLocalRead: inputsAtLocalReadRef,
-      }).pipe(Effect.exit);
+      }).pipe(Effect.provideService(VcsProcess.Background, true), Effect.exit);
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
         yield* Ref.set(consecutiveFailuresRef, 0);

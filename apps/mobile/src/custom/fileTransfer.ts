@@ -1,11 +1,13 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 
 import {
+  attachCustomDpopRefresher,
   buildCustomApiUrl,
   buildCustomRequestHeadersAsync,
   fetchCustomApi,
+  refreshCustomDpopConnection,
+  resolveCustomDpopRequestTarget,
   resolveCustomServerConnectionFromPrepared,
-  type CustomDpopAuthorizationContext,
   type CustomServerConnection,
 } from "./customHttp";
 import {
@@ -69,6 +71,8 @@ export type MobileHostFsRootsResult =
     }
   | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
 
+export const MOBILE_HOST_FS_DEFAULT_PAGE_SIZE = 150;
+
 export type MobileHostFsListResult =
   | {
       readonly ok: true;
@@ -78,6 +82,10 @@ export type MobileHostFsListResult =
       readonly entries: ReadonlyArray<HostFsEntry>;
       readonly totalCount: number;
       readonly skippedCount: number;
+      readonly truncated?: boolean | undefined;
+      readonly limit?: number | undefined;
+      readonly offset?: number | undefined;
+      readonly hasMore?: boolean | undefined;
     }
   | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
 
@@ -514,11 +522,17 @@ export async function buildFileTransferImageSourceAsync(
   readonly cacheKey: string;
 } | null> {
   if (!connection) return null;
-  const url = buildFileTransferDownloadUrl(connection, id, { inline: true });
+  const resolvedTarget = await resolveCustomDpopRequestTarget(connection);
+  const url = buildFileTransferDownloadUrl({ httpBaseUrl: resolvedTarget.httpBaseUrl }, id, {
+    inline: true,
+  });
   if (!url) return null;
   const headers = await buildCustomRequestHeadersAsync(connection, {
     method: "GET",
     url,
+    ...(resolvedTarget.accessToken !== null
+      ? { accessTokenOverride: resolvedTarget.accessToken }
+      : {}),
   });
   headers.Accept = "image/*,*/*;q=0.8";
   return {
@@ -528,97 +542,10 @@ export async function buildFileTransferImageSourceAsync(
   };
 }
 
-// Lazy runtime imports keep Node unit tests free of Expo / Effect mobile runtime side effects.
-async function refreshMobileRuntimeDpopToken(input: {
-  readonly dpop: CustomDpopAuthorizationContext;
-  readonly rejectedAccessToken: string;
-  readonly fallbackHttpBaseUrl: string;
-}): Promise<{ readonly accessToken: string; readonly httpBaseUrl?: string | undefined } | null> {
-  try {
-    if (input.dpop.environmentId !== undefined) {
-      const [{ appAtomRegistry }, { environmentSession }, Option] = await Promise.all([
-        import("../state/atom-registry"),
-        import("../state/session"),
-        import("effect/Option"),
-      ]);
-      const latestPrepared = Option.getOrNull(
-        appAtomRegistry.get(
-          environmentSession.preparedConnectionValueAtom(input.dpop.environmentId),
-        ),
-      );
-      if (
-        latestPrepared?.httpAuthorization?._tag === "Dpop" &&
-        latestPrepared.httpAuthorization.accessToken.trim().length > 0 &&
-        latestPrepared.httpAuthorization.accessToken !== input.rejectedAccessToken
-      ) {
-        return {
-          accessToken: latestPrepared.httpAuthorization.accessToken,
-          httpBaseUrl: latestPrepared.httpBaseUrl,
-        };
-      }
-    }
-
-    const tokenBaseUrl = input.dpop.directConnection?.httpBaseUrl ?? input.fallbackHttpBaseUrl;
-    const tokenEndpointUrl = buildCustomApiUrl(tokenBaseUrl, "/oauth/token");
-    if (!tokenEndpointUrl) return null;
-
-    const [
-      { exchangeRemoteDpopAccessToken },
-      { ManagedRelay },
-      { AuthAccessTokenType },
-      { runtime },
-      Effect,
-    ] = await Promise.all([
-      import("@t3tools/client-runtime/authorization"),
-      import("@t3tools/client-runtime/relay"),
-      import("@t3tools/contracts"),
-      import("../lib/runtime"),
-      import("effect/Effect"),
-    ]);
-
-    const access = await runtime.runPromise(
-      Effect.gen(function* () {
-        const signer = yield* ManagedRelay.ManagedRelayDpopSigner;
-        const dpopProof = yield* signer.createProof({
-          method: "POST",
-          url: tokenEndpointUrl,
-        });
-        return yield* exchangeRemoteDpopAccessToken({
-          httpBaseUrl: tokenBaseUrl,
-          credential: input.rejectedAccessToken,
-          credentialType: AuthAccessTokenType,
-          dpopProof,
-        });
-      }),
-    );
-
-    if (typeof access.access_token === "string" && access.access_token.trim().length > 0) {
-      return {
-        accessToken: access.access_token.trim(),
-        httpBaseUrl: tokenBaseUrl,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export function attachMobileDpopRefresher(
   connection: CustomServerConnection | null,
 ): CustomServerConnection | null {
-  if (!connection) return null;
-  if (!connection.dpop || connection.refreshDpopToken) {
-    return connection;
-  }
-  return {
-    ...connection,
-    refreshDpopToken: (refreshInput) =>
-      refreshMobileRuntimeDpopToken({
-        ...refreshInput,
-        fallbackHttpBaseUrl: connection.httpBaseUrl,
-      }),
-  };
+  return attachCustomDpopRefresher(connection);
 }
 
 export function resolveMobileFileTransferConnection(
@@ -628,7 +555,7 @@ export function resolveMobileFileTransferConnection(
     | null
     | undefined,
 ): CustomServerConnection | null {
-  return attachMobileDpopRefresher(resolveCustomServerConnectionFromPrepared(prepared));
+  return attachCustomDpopRefresher(resolveCustomServerConnectionFromPrepared(prepared));
 }
 
 export async function listMobileFileTransferItems(input: {
@@ -1266,36 +1193,39 @@ export async function uploadMobileFileTransferItem(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
+    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+      signal: input.signal,
+    });
+    const resolvedInitialUrl =
+      buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
     const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
       method: "POST",
-      url: initialUrl,
+      url: resolvedInitialUrl,
+      ...(resolvedTarget.accessToken !== null
+        ? { accessTokenOverride: resolvedTarget.accessToken }
+        : {}),
     });
     initialHeaders["Content-Type"] = "application/octet-stream";
 
     let result = await runTransport({
-      url: initialUrl,
+      url: resolvedInitialUrl,
       fileUri: input.fileUri,
       headers: initialHeaders,
       signal: input.signal,
       onProgress: input.onProgress,
     });
 
-    if (
-      result.status === 401 &&
-      input.connection.dpop &&
-      input.connection.refreshDpopToken &&
-      !input.signal?.aborted
-    ) {
-      const renewed = await input.connection.refreshDpopToken({
-        dpop: input.connection.dpop,
-        rejectedAccessToken: input.connection.dpop.accessToken,
+    if (result.status === 401 && input.connection.dpop && !input.signal?.aborted) {
+      const renewed = await refreshCustomDpopConnection(input.connection, {
+        rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
+        reason: "unauthorized",
       });
-      if (renewed && renewed.accessToken.trim().length > 0) {
+      if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
         const retryBaseUrl =
           renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
             ? renewed.httpBaseUrl
-            : input.connection.httpBaseUrl;
-        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+            : resolvedTarget.httpBaseUrl;
+        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
         const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
           method: "POST",
           url: retryUrl,
@@ -1398,8 +1328,16 @@ export async function downloadMobileFileTransferItem(input: {
     });
   };
 
+  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+    signal: input.signal,
+  });
+  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
+
   try {
-    const downloaded = await executeAttempt(initialUrl);
+    const downloaded = await executeAttempt(
+      resolvedInitialUrl,
+      resolvedTarget.accessToken ?? undefined,
+    );
     return {
       ok: true,
       localUri: downloaded.localUri,
@@ -1407,23 +1345,18 @@ export async function downloadMobileFileTransferItem(input: {
     };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
-    if (
-      statusCode === 401 &&
-      input.connection.dpop &&
-      input.connection.refreshDpopToken &&
-      !input.signal?.aborted
-    ) {
+    if (statusCode === 401 && input.connection.dpop && !input.signal?.aborted) {
       try {
-        const renewed = await input.connection.refreshDpopToken({
-          dpop: input.connection.dpop,
-          rejectedAccessToken: input.connection.dpop.accessToken,
+        const renewed = await refreshCustomDpopConnection(input.connection, {
+          rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
+          reason: "unauthorized",
         });
-        if (renewed && renewed.accessToken.trim().length > 0) {
+        if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
           const retryBaseUrl =
             renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
               ? renewed.httpBaseUrl
-              : input.connection.httpBaseUrl;
-          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+              : resolvedTarget.httpBaseUrl;
+          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
           const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
           return {
             ok: true,
@@ -1503,6 +1436,8 @@ export function buildHostFsListPath(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
 }): string {
   const params = new URLSearchParams();
   params.set("path", input.path);
@@ -1512,6 +1447,12 @@ export function buildHostFsListPath(input: {
   }
   if (input.sort) {
     params.set("sort", input.sort);
+  }
+  if (typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0) {
+    params.set("limit", String(Math.trunc(input.limit)));
+  }
+  if (typeof input.offset === "number" && Number.isFinite(input.offset) && input.offset >= 0) {
+    params.set("offset", String(Math.trunc(input.offset)));
   }
   return `${MOBILE_HOST_FS_LIST_PATH}?${params.toString()}`;
 }
@@ -1602,6 +1543,8 @@ export async function listMobileHostFsDirectory(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly limit?: number | undefined;
+  readonly offset?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<MobileHostFsListResult> {
@@ -1609,6 +1552,8 @@ export async function listMobileHostFsDirectory(input: {
     path: input.path,
     q: input.q,
     sort: input.sort,
+    limit: input.limit,
+    offset: input.offset,
   });
   if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "当前未连接到微光服务端。" };
@@ -1638,14 +1583,42 @@ export async function listMobileHostFsDirectory(input: {
     const entries = payload.entries
       .map(parseHostFsEntry)
       .filter((entry): entry is HostFsEntry => entry !== null);
+    const totalCount = Math.max(
+      0,
+      Math.floor(readFiniteNumber(payload.totalCount, entries.length)),
+    );
+    const skippedCount = Math.max(0, Math.floor(readFiniteNumber(payload.skippedCount, 0)));
+    const offset =
+      typeof payload.offset === "number" && Number.isFinite(payload.offset) && payload.offset >= 0
+        ? Math.trunc(payload.offset)
+        : input.offset !== undefined && Number.isFinite(input.offset) && input.offset >= 0
+          ? Math.trunc(input.offset)
+          : undefined;
+    const limit =
+      typeof payload.limit === "number" && Number.isFinite(payload.limit) && payload.limit > 0
+        ? Math.trunc(payload.limit)
+        : input.limit !== undefined && Number.isFinite(input.limit) && input.limit > 0
+          ? Math.trunc(input.limit)
+          : undefined;
+    const hasMore =
+      typeof payload.hasMore === "boolean"
+        ? payload.hasMore
+        : offset !== undefined
+          ? offset + entries.length < totalCount
+          : entries.length < totalCount;
+    const truncated = typeof payload.truncated === "boolean" ? payload.truncated : undefined;
     return {
       ok: true,
       path: readString(payload.path, input.path),
       parentPath: typeof payload.parentPath === "string" ? payload.parentPath : null,
       breadcrumbs,
       entries,
-      totalCount: Math.max(0, Math.floor(readFiniteNumber(payload.totalCount, entries.length))),
-      skippedCount: Math.max(0, Math.floor(readFiniteNumber(payload.skippedCount, 0))),
+      totalCount,
+      skippedCount,
+      ...(truncated !== undefined ? { truncated } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(offset !== undefined ? { offset } : {}),
+      hasMore,
     };
   } catch (error) {
     return {
@@ -1704,8 +1677,16 @@ export async function downloadMobileHostFsFile(input: {
     });
   };
 
+  const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+    signal: input.signal,
+  });
+  const resolvedInitialUrl = buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
+
   try {
-    const downloaded = await executeAttempt(initialUrl);
+    const downloaded = await executeAttempt(
+      resolvedInitialUrl,
+      resolvedTarget.accessToken ?? undefined,
+    );
     return {
       ok: true,
       localUri: downloaded.localUri,
@@ -1713,23 +1694,18 @@ export async function downloadMobileHostFsFile(input: {
     };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
-    if (
-      statusCode === 401 &&
-      input.connection.dpop &&
-      input.connection.refreshDpopToken &&
-      !input.signal?.aborted
-    ) {
+    if (statusCode === 401 && input.connection.dpop && !input.signal?.aborted) {
       try {
-        const renewed = await input.connection.refreshDpopToken({
-          dpop: input.connection.dpop,
-          rejectedAccessToken: input.connection.dpop.accessToken,
+        const renewed = await refreshCustomDpopConnection(input.connection, {
+          rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
+          reason: "unauthorized",
         });
-        if (renewed && renewed.accessToken.trim().length > 0) {
+        if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
           const retryBaseUrl =
             renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
               ? renewed.httpBaseUrl
-              : input.connection.httpBaseUrl;
-          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+              : resolvedTarget.httpBaseUrl;
+          const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
           const downloaded = await executeAttempt(retryUrl, renewed.accessToken);
           return {
             ok: true,
@@ -1811,36 +1787,39 @@ export async function uploadMobileHostFsFile(input: {
   const runTransport = input.transport ?? runNativeFileUpload;
 
   try {
+    const resolvedTarget = await resolveCustomDpopRequestTarget(input.connection, {
+      signal: input.signal,
+    });
+    const resolvedInitialUrl =
+      buildCustomApiUrl(resolvedTarget.httpBaseUrl, pathname) ?? initialUrl;
     const initialHeaders = await buildCustomRequestHeadersAsync(input.connection, {
       method: "POST",
-      url: initialUrl,
+      url: resolvedInitialUrl,
+      ...(resolvedTarget.accessToken !== null
+        ? { accessTokenOverride: resolvedTarget.accessToken }
+        : {}),
     });
     initialHeaders["Content-Type"] = "application/octet-stream";
 
     let result = await runTransport({
-      url: initialUrl,
+      url: resolvedInitialUrl,
       fileUri: input.fileUri,
       headers: initialHeaders,
       signal: input.signal,
       onProgress: input.onProgress,
     });
 
-    if (
-      result.status === 401 &&
-      input.connection.dpop &&
-      input.connection.refreshDpopToken &&
-      !input.signal?.aborted
-    ) {
-      const renewed = await input.connection.refreshDpopToken({
-        dpop: input.connection.dpop,
-        rejectedAccessToken: input.connection.dpop.accessToken,
+    if (result.status === 401 && input.connection.dpop && !input.signal?.aborted) {
+      const renewed = await refreshCustomDpopConnection(input.connection, {
+        rejectedAccessToken: resolvedTarget.accessToken ?? input.connection.dpop.accessToken,
+        reason: "unauthorized",
       });
-      if (renewed && renewed.accessToken.trim().length > 0) {
+      if (renewed && renewed.accessToken.trim().length > 0 && !input.signal?.aborted) {
         const retryBaseUrl =
           renewed.httpBaseUrl && renewed.httpBaseUrl.trim().length > 0
             ? renewed.httpBaseUrl
-            : input.connection.httpBaseUrl;
-        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? initialUrl;
+            : resolvedTarget.httpBaseUrl;
+        const retryUrl = buildCustomApiUrl(retryBaseUrl, pathname) ?? resolvedInitialUrl;
         const retryHeaders = await buildCustomRequestHeadersAsync(input.connection, {
           method: "POST",
           url: retryUrl,

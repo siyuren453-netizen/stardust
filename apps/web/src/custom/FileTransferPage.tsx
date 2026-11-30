@@ -27,7 +27,15 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
@@ -65,7 +73,6 @@ import {
   clearFileTransferItems,
   deleteFileTransferItem,
   downloadFileTransferItem,
-  downloadHostFsFile,
   extractClipboardTransferPayload,
   fetchFileTransferItemText,
   fetchHostFsRoots,
@@ -80,59 +87,64 @@ import {
   revealFileTransferItem,
   sendFileTransferText,
   subscribeFileTransferEvents,
-  uploadFileTransferFile,
-  uploadHostFsFile,
   type FileTransferConnectionState,
   type FileTransferItem,
-  type FileTransferUploadHandle,
   type HostFsBreadcrumb,
-  type HostFsDownloadHandle,
-  type HostFsDownloadProgress,
   type HostFsEntry,
   type HostFsRoot,
   type HostFsSort,
-  type HostFsUploadHandle,
 } from "./fileTransferClient";
 import { useFileTransferText } from "./i18n/fileTransferText";
+import {
+  cancelOrDismissWebDropboxUpload,
+  cancelOrDismissWebHostUpload,
+  cancelWebHostDownload,
+  dismissWebHostDownloadError,
+  enqueueWebDropboxUploads,
+  enqueueWebHostUploads,
+  setWebFileTransferNotifier,
+  startWebHostDownload,
+  subscribeWebFileTransferCompletion,
+  useActiveHostDownloadPath,
+  useWebFileTransferSnapshot,
+} from "./webFileTransferManager";
 
-const MAX_CONCURRENT_UPLOADS = 2;
 const LONG_TEXT_EXPAND_THRESHOLD = 180;
 const COPIED_BADGE_DURATION_MS = 1_800;
 const HOST_SEARCH_DEBOUNCE_MS = 200;
+const HOST_ENTRIES_INITIAL_LIMIT = 80;
+const HOST_ENTRIES_LOAD_STEP = 80;
+const DROPBOX_ITEMS_INITIAL_LIMIT = 60;
+const DROPBOX_ITEMS_LOAD_STEP = 60;
 
 type ActiveTab = "host-fs" | "dropbox";
-
-interface UploadQueueTask {
-  readonly id: string;
-  readonly fileName: string;
-  readonly sizeBytes: number;
-  readonly loadedBytes: number;
-  readonly percent: number;
-  readonly status: "queued" | "uploading" | "error";
-  readonly error?: string | undefined;
-}
-
-interface PendingUploadEntry {
-  readonly id: string;
-  readonly file: File;
-}
-
-interface PendingHostUploadEntry {
-  readonly id: string;
-  readonly file: File;
-  readonly targetDir: string;
-}
-
-interface ActiveHostDownloadState {
-  readonly path: string;
-  readonly name: string;
-  readonly progress: HostFsDownloadProgress;
-}
 
 interface ImagePreviewState {
   readonly item: FileTransferItem;
   readonly initialSrc: string | null;
 }
+
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps segmented list pagination and background download error copy self-contained without touching shared i18n catalogs */
+function formatSegmentedProgressCopy(locale: "zh-CN" | "en", shown: number, total: number): string {
+  return locale === "zh-CN"
+    ? `已显示 ${shown} / ${total} 项`
+    : `Showing ${shown} of ${total} items`;
+}
+
+function formatLoadMoreCopy(locale: "zh-CN" | "en", nextBatch: number, remaining: number): string {
+  return locale === "zh-CN"
+    ? `加载更多 ${nextBatch} 项（剩余 ${remaining} 项）`
+    : `Load ${nextBatch} more (${remaining} remaining)`;
+}
+
+function formatShowAllCopy(locale: "zh-CN" | "en"): string {
+  return locale === "zh-CN" ? "显示全部" : "Show all";
+}
+
+function formatDownloadErrorTitle(locale: "zh-CN" | "en", fileName: string): string {
+  return locale === "zh-CN" ? `下载失败 · ${fileName}` : `Download failed · ${fileName}`;
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
 
 function readNowMs(): number {
   return Date.now();
@@ -440,6 +452,367 @@ function FileTransferImagePreviewDialog({
   );
 }
 
+function HostTransferActivitySection() {
+  const { locale, t } = useFileTransferText();
+  const { hostUploads, activeHostDownload, hostDownloadError } = useWebFileTransferSnapshot();
+  const showDownloadProgress = activeHostDownload !== null && activeHostDownload.hasStreamProgress;
+
+  if (hostUploads.length === 0 && !showDownloadProgress && hostDownloadError === null) {
+    return null;
+  }
+
+  return (
+    <>
+      {hostUploads.length > 0 ? (
+        <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3">
+          <h2 className="text-xs font-medium text-foreground">
+            {t("Host upload queue heading", { count: hostUploads.length })}
+          </h2>
+          <div className="space-y-2">
+            {hostUploads.map((task) => {
+              const isError = task.status === "error";
+              return (
+                <div
+                  key={task.id}
+                  className="rounded-lg border border-border/60 bg-background/70 p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-foreground">
+                        {task.fileName}
+                      </p>
+                      <p
+                        className={cn(
+                          "mt-0.5 text-2xs tabular-nums",
+                          isError ? "text-destructive" : "text-muted-foreground",
+                        )}
+                      >
+                        {isError
+                          ? (task.error ?? t("Upload failed"))
+                          : task.status === "queued"
+                            ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
+                            : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
+                      </p>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => cancelOrDismissWebHostUpload(task.id)}
+                    >
+                      {isError ? t("Dismiss upload") : t("Cancel upload")}
+                    </Button>
+                  </div>
+                  {!isError ? (
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-[width] duration-150"
+                        style={{ width: `${task.percent}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {showDownloadProgress ? (
+        <section className="rounded-xl border border-primary/40 bg-card/70 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-foreground">
+                {t("Host downloading")} · {activeHostDownload.name}
+              </p>
+              <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
+                {formatFileTransferBytes(activeHostDownload.progress.loaded)}
+                {activeHostDownload.progress.total > 0
+                  ? ` / ${formatFileTransferBytes(activeHostDownload.progress.total)}`
+                  : ""}
+                {activeHostDownload.progress.percent !== null
+                  ? ` · ${activeHostDownload.progress.percent}%`
+                  : ""}
+              </p>
+            </div>
+            <Button size="xs" variant="ghost-muted" onClick={cancelWebHostDownload}>
+              {t("Cancel download")}
+            </Button>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-150"
+              style={{ width: `${activeHostDownload.progress.percent ?? 25}%` }}
+            />
+          </div>
+        </section>
+      ) : null}
+
+      {hostDownloadError !== null ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium">
+              {formatDownloadErrorTitle(locale, hostDownloadError.name)}
+            </p>
+            <p className="mt-0.5 break-words text-2xs opacity-90">{hostDownloadError.error}</p>
+          </div>
+          <Button size="xs" variant="ghost-muted" onClick={dismissWebHostDownloadError}>
+            {t("Dismiss upload")}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function DropboxUploadQueueSection() {
+  const { t } = useFileTransferText();
+  const { dropboxUploads } = useWebFileTransferSnapshot();
+
+  if (dropboxUploads.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3 sm:p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-medium text-foreground">
+          {t("Upload queue heading", { count: dropboxUploads.length })}
+        </h2>
+      </div>
+      <div className="space-y-2">
+        {dropboxUploads.map((task) => {
+          const isError = task.status === "error";
+          return (
+            <div
+              key={task.id}
+              className="rounded-lg border border-border/60 bg-background/70 p-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-foreground">{task.fileName}</p>
+                  <p
+                    className={cn(
+                      "mt-0.5 text-2xs tabular-nums",
+                      isError ? "text-destructive" : "text-muted-foreground",
+                    )}
+                  >
+                    {isError
+                      ? (task.error ?? t("Upload failed"))
+                      : task.status === "queued"
+                        ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
+                        : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
+                  </p>
+                </div>
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => cancelOrDismissWebDropboxUpload(task.id)}
+                >
+                  {isError ? t("Dismiss upload") : t("Cancel upload")}
+                </Button>
+              </div>
+              {!isError ? (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-150"
+                    style={{ width: `${task.percent}%` }}
+                  />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const HostFsEntryRow = memo(function HostFsEntryRow({
+  entry,
+  nowMs,
+  locale,
+  folderLabel,
+  downloadLabel,
+  isDownloading,
+  onOpenDirectory,
+  onDownloadFile,
+}: {
+  readonly entry: HostFsEntry;
+  readonly nowMs: number;
+  readonly locale: "zh-CN" | "en";
+  readonly folderLabel: string;
+  readonly downloadLabel: string;
+  readonly isDownloading: boolean;
+  readonly onOpenDirectory: (nextPath: string) => void;
+  readonly onDownloadFile: (target: HostFsEntry) => void;
+}) {
+  const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, nowMs, locale);
+  if (entry.kind === "directory") {
+    return (
+      <button
+        type="button"
+        onClick={() => onOpenDirectory(entry.path)}
+        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
+        className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3.5"
+      >
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
+          {renderHostFsEntryIcon(entry)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-foreground">{entry.name}</p>
+          <div className="mt-0.5 flex items-center gap-2 text-2xs text-muted-foreground">
+            <span>{folderLabel}</span>
+            {modifiedLabel ? <span className="tabular-nums">{modifiedLabel}</span> : null}
+          </div>
+        </div>
+        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/70" />
+      </button>
+    );
+  }
+
+  return (
+    <div
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
+      className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-accent/30 sm:px-3.5"
+    >
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
+        {renderHostFsEntryIcon(entry)}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="break-all text-sm font-medium leading-snug text-foreground sm:truncate">
+          {entry.name}
+        </p>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground tabular-nums">
+          <span>{formatFileTransferBytes(entry.size)}</span>
+          {modifiedLabel ? <span>{modifiedLabel}</span> : null}
+        </div>
+      </div>
+      <div className="shrink-0">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={isDownloading}
+          onClick={() => onDownloadFile(entry)}
+        >
+          {isDownloading ? <Spinner size="xs" /> : <DownloadIcon aria-hidden />}
+          <span>{downloadLabel}</span>
+        </Button>
+      </div>
+    </div>
+  );
+});
+
+function IncrementalLoadFooter({
+  locale,
+  shownCount,
+  totalCount,
+  stepSize,
+  enabled,
+  scrollRootRef,
+  onLoadMore,
+  onShowAll,
+}: {
+  readonly locale: "zh-CN" | "en";
+  readonly shownCount: number;
+  readonly totalCount: number;
+  readonly stepSize: number;
+  readonly enabled: boolean;
+  readonly scrollRootRef: { readonly current: HTMLDivElement | null };
+  readonly onLoadMore: () => void;
+  readonly onShowAll: () => void;
+}) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const stableLoadMore = useStableCallback(onLoadMore);
+  const remaining = Math.max(0, totalCount - shownCount);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observes scroll sentinel intersection to append the next page of directory items incrementally.
+  useEffect(() => {
+    if (!enabled || remaining <= 0 || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const target = sentinelRef.current;
+    if (!target) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((item) => item.isIntersecting)) {
+          stableLoadMore();
+        }
+      },
+      {
+        root: scrollRootRef.current,
+        rootMargin: "320px 0px",
+      },
+    );
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+    };
+  }, [enabled, remaining, scrollRootRef, stableLoadMore]);
+
+  if (remaining <= 0) {
+    return null;
+  }
+
+  const nextBatch = Math.min(stepSize, remaining);
+  return (
+    <div
+      ref={sentinelRef}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/45 px-3.5 py-2.5 text-xs text-muted-foreground"
+    >
+      <span className="tabular-nums">
+        {formatSegmentedProgressCopy(locale, shownCount, totalCount)}
+      </span>
+      <div className="flex items-center gap-1.5">
+        <Button size="xs" variant="outline" onClick={onLoadMore}>
+          {formatLoadMoreCopy(locale, nextBatch, remaining)}
+        </Button>
+        {remaining > stepSize ? (
+          <Button size="xs" variant="ghost-muted" onClick={onShowAll}>
+            {formatShowAllCopy(locale)}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function HostFsEntriesList({
+  entries,
+  nowMs,
+  locale,
+  folderLabel,
+  downloadLabel,
+  onOpenDirectory,
+  onDownloadFile,
+}: {
+  readonly entries: readonly HostFsEntry[];
+  readonly nowMs: number;
+  readonly locale: "zh-CN" | "en";
+  readonly folderLabel: string;
+  readonly downloadLabel: string;
+  readonly onOpenDirectory: (nextPath: string) => void;
+  readonly onDownloadFile: (target: HostFsEntry) => void;
+}) {
+  const activeDownloadPath = useActiveHostDownloadPath();
+  return (
+    <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-card/60">
+      {entries.map((entry) => (
+        <HostFsEntryRow
+          key={entry.path}
+          entry={entry}
+          nowMs={nowMs}
+          locale={locale}
+          folderLabel={folderLabel}
+          downloadLabel={downloadLabel}
+          isDownloading={entry.kind === "file" && activeDownloadPath === entry.path}
+          onOpenDirectory={onOpenDirectory}
+          onDownloadFile={onDownloadFile}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function FileTransferPage() {
   const { locale, t } = useFileTransferText();
   const navigateToMainApp = useNavigateToMainApp();
@@ -448,6 +821,7 @@ export function FileTransferPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hostUploadInputRef = useRef<HTMLInputElement | null>(null);
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
   const [nowMs, setNowMs] = useState(readNowMs);
@@ -460,11 +834,11 @@ export function FileTransferPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<FileTransferConnectionState>("connecting");
+  const [dropboxVisibleLimit, setDropboxVisibleLimit] = useState(DROPBOX_ITEMS_INITIAL_LIMIT);
 
   const [textDraft, setTextDraft] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
-  const [uploads, setUploads] = useState<readonly UploadQueueTask[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -491,21 +865,15 @@ export function FileTransferPage() {
   const [hostSort, setHostSort] = useState<HostFsSort>("mtime");
   const [hostSearchDraft, setHostSearchDraft] = useState("");
   const [hostSearchQuery, setHostSearchQuery] = useState("");
-  const [hostUploads, setHostUploads] = useState<readonly UploadQueueTask[]>([]);
-  const [activeHostDownload, setActiveHostDownload] = useState<ActiveHostDownloadState | null>(
-    null,
-  );
+  const [hostRenderWindow, setHostRenderWindow] = useState<{
+    readonly key: string;
+    readonly count: number;
+  }>({ key: "", count: HOST_ENTRIES_INITIAL_LIMIT });
 
   const listAbortRef = useRef<AbortController | null>(null);
   const hostRootsAbortRef = useRef<AbortController | null>(null);
   const hostListAbortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
-  const uploadIdCounterRef = useRef(0);
-  const pendingUploadQueueRef = useRef<PendingUploadEntry[]>([]);
-  const activeUploadHandlesRef = useRef<Map<string, FileTransferUploadHandle>>(new Map());
-  const pendingHostUploadQueueRef = useRef<PendingHostUploadEntry[]>([]);
-  const activeHostUploadHandlesRef = useRef<Map<string, HostFsUploadHandle>>(new Map());
-  const activeHostDownloadHandlesRef = useRef<Set<HostFsDownloadHandle>>(new Set());
   const loadedTextByIdRef = useRef<Readonly<Record<string, string>>>({});
   const textFetchInFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const textFetchAbortRef = useRef<AbortController | null>(null);
@@ -698,7 +1066,7 @@ export function FileTransferPage() {
     }
   });
 
-  const navigateHostDirectory = (nextPath: string) => {
+  const navigateHostDirectory = useStableCallback((nextPath: string) => {
     if (!nextPath) return;
     setHostSearchDraft("");
     setHostSearchQuery("");
@@ -706,7 +1074,7 @@ export function FileTransferPage() {
     hostPathRef.current = nextPath;
     setHostPath(nextPath);
     void loadHostDirectory(nextPath, "", hostSortRef.current);
-  };
+  });
 
   const handleHostSortChange = (nextSort: HostFsSort) => {
     if (nextSort === hostSort) return;
@@ -733,263 +1101,25 @@ export function FileTransferPage() {
     void fetchItems("manual");
   };
 
-  const pumpUploadQueue = useStableCallback(function drainUploadQueue() {
-    while (
-      activeUploadHandlesRef.current.size < MAX_CONCURRENT_UPLOADS &&
-      pendingUploadQueueRef.current.length > 0
-    ) {
-      const nextEntry = pendingUploadQueueRef.current.shift();
-      if (!nextEntry) break;
-
-      setUploads((current) =>
-        current.map((task) => (task.id === nextEntry.id ? { ...task, status: "uploading" } : task)),
-      );
-
-      const handle = uploadFileTransferFile(nextEntry.file, {
-        maxFileBytes: maxFileBytesRef.current,
-        onProgress: (progress) => {
-          setUploads((current) =>
-            current.map((task) =>
-              task.id === nextEntry.id
-                ? {
-                    ...task,
-                    loadedBytes: progress.loaded,
-                    sizeBytes: progress.total,
-                    percent: progress.percent,
-                  }
-                : task,
-            ),
-          );
-        },
-      });
-      activeUploadHandlesRef.current.set(nextEntry.id, handle);
-
-      void handle.promise.then((result) => {
-        activeUploadHandlesRef.current.delete(nextEntry.id);
-        if (result.ok) {
-          setNowMs(readNowMs());
-          lastSyncedVersionRef.current = result.version;
-          setItems((current) => mergeTransferItem(current, result.item));
-          setUploads((current) => current.filter((task) => task.id !== nextEntry.id));
-          toastManager.add({
-            type: "success",
-            title: t("Upload succeeded", { name: result.item.name }),
-          });
-        } else if (result.aborted) {
-          setUploads((current) => current.filter((task) => task.id !== nextEntry.id));
-        } else {
-          setUploads((current) =>
-            current.map((task) =>
-              task.id === nextEntry.id ? { ...task, status: "error", error: result.error } : task,
-            ),
-          );
-          toastManager.add({ type: "error", title: result.error });
-        }
-        drainUploadQueue();
-      });
-    }
-  });
-
   const enqueueFiles = useStableCallback((incomingFiles: readonly File[]) => {
-    if (incomingFiles.length === 0) return;
-    const limit = maxFileBytesRef.current;
-    const nextTasks: UploadQueueTask[] = [];
-
-    for (const file of incomingFiles) {
-      if (file.size > limit) {
-        toastManager.add({
-          type: "error",
-          title: t("File too large", {
-            name: file.name,
-            limit: formatFileTransferBytes(limit),
-          }),
-        });
-        continue;
-      }
-      uploadIdCounterRef.current += 1;
-      const id = `upload-${uploadIdCounterRef.current}`;
-      pendingUploadQueueRef.current.push({ id, file });
-      nextTasks.push({
-        id,
-        fileName: file.name || "file",
-        sizeBytes: file.size,
-        loadedBytes: 0,
-        percent: 0,
-        status: "queued",
-      });
-    }
-
-    if (nextTasks.length > 0) {
-      setUploads((current) => [...nextTasks, ...current]);
-      pumpUploadQueue();
-    }
-  });
-
-  const handleCancelOrDismissUpload = (taskId: string) => {
-    pendingUploadQueueRef.current = pendingUploadQueueRef.current.filter(
-      (entry) => entry.id !== taskId,
-    );
-    const activeHandle = activeUploadHandlesRef.current.get(taskId);
-    if (activeHandle) {
-      activeUploadHandlesRef.current.delete(taskId);
-      activeHandle.cancel();
-    }
-    setUploads((current) => current.filter((task) => task.id !== taskId));
-    pumpUploadQueue();
-  };
-
-  const pumpHostUploadQueue = useStableCallback(function drainHostUploadQueue() {
-    while (
-      activeHostUploadHandlesRef.current.size < MAX_CONCURRENT_UPLOADS &&
-      pendingHostUploadQueueRef.current.length > 0
-    ) {
-      const nextEntry = pendingHostUploadQueueRef.current.shift();
-      if (!nextEntry) break;
-
-      setHostUploads((current) =>
-        current.map((task) => (task.id === nextEntry.id ? { ...task, status: "uploading" } : task)),
-      );
-
-      const handle = uploadHostFsFile(nextEntry.file, {
-        dir: nextEntry.targetDir,
-        maxFileBytes: DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
-        onProgress: (progress) => {
-          setHostUploads((current) =>
-            current.map((task) =>
-              task.id === nextEntry.id
-                ? {
-                    ...task,
-                    loadedBytes: progress.loaded,
-                    sizeBytes: progress.total,
-                    percent: progress.percent,
-                  }
-                : task,
-            ),
-          );
-        },
-      });
-      activeHostUploadHandlesRef.current.set(nextEntry.id, handle);
-
-      void handle.promise.then((result) => {
-        activeHostUploadHandlesRef.current.delete(nextEntry.id);
-        if (result.ok) {
-          setHostUploads((current) => current.filter((task) => task.id !== nextEntry.id));
-          toastManager.add({
-            type: "success",
-            title: result.renamedFrom
-              ? t("Host upload saved as", { name: result.entry.name })
-              : t("Upload succeeded", { name: result.entry.name }),
-          });
-          if (
-            hostPathRef.current &&
-            normalizePathForCompare(hostPathRef.current) ===
-              normalizePathForCompare(nextEntry.targetDir)
-          ) {
-            void loadHostDirectory(
-              hostPathRef.current,
-              hostSearchQueryRef.current,
-              hostSortRef.current,
-            );
-          }
-        } else if (result.aborted) {
-          setHostUploads((current) => current.filter((task) => task.id !== nextEntry.id));
-        } else {
-          setHostUploads((current) =>
-            current.map((task) =>
-              task.id === nextEntry.id ? { ...task, status: "error", error: result.error } : task,
-            ),
-          );
-          toastManager.add({ type: "error", title: result.error });
-        }
-        drainHostUploadQueue();
-      });
-    }
+    enqueueWebDropboxUploads(incomingFiles, {
+      maxFileBytes: maxFileBytesRef.current,
+    });
   });
 
   const enqueueHostFiles = useStableCallback((incomingFiles: readonly File[]) => {
     const targetDir = hostPathRef.current;
     if (incomingFiles.length === 0 || !targetDir) return;
-    const nextTasks: UploadQueueTask[] = [];
-
-    for (const file of incomingFiles) {
-      if (file.size > DEFAULT_HOST_FS_MAX_UPLOAD_BYTES) {
-        toastManager.add({
-          type: "error",
-          title: t("File too large", {
-            name: file.name,
-            limit: formatFileTransferBytes(DEFAULT_HOST_FS_MAX_UPLOAD_BYTES),
-          }),
-        });
-        continue;
-      }
-      uploadIdCounterRef.current += 1;
-      const id = `host-upload-${uploadIdCounterRef.current}`;
-      pendingHostUploadQueueRef.current.push({ id, file, targetDir });
-      nextTasks.push({
-        id,
-        fileName: file.name || "file",
-        sizeBytes: file.size,
-        loadedBytes: 0,
-        percent: 0,
-        status: "queued",
-      });
-    }
-
-    if (nextTasks.length > 0) {
-      setHostUploads((current) => [...nextTasks, ...current]);
-      pumpHostUploadQueue();
-    }
+    enqueueWebHostUploads(incomingFiles, {
+      targetDir,
+      maxFileBytes: DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
+    });
   });
 
-  const handleCancelOrDismissHostUpload = (taskId: string) => {
-    pendingHostUploadQueueRef.current = pendingHostUploadQueueRef.current.filter(
-      (entry) => entry.id !== taskId,
-    );
-    const activeHandle = activeHostUploadHandlesRef.current.get(taskId);
-    if (activeHandle) {
-      activeHostUploadHandlesRef.current.delete(taskId);
-      activeHandle.cancel();
-    }
-    setHostUploads((current) => current.filter((task) => task.id !== taskId));
-    pumpHostUploadQueue();
-  };
-
-  const cancelActiveHostDownloads = useStableCallback(() => {
-    for (const existing of activeHostDownloadHandlesRef.current) {
-      existing.cancel();
-    }
-    activeHostDownloadHandlesRef.current.clear();
-  });
-
-  const handleDownloadHostEntry = (entry: HostFsEntry) => {
+  const handleDownloadHostEntry = useStableCallback((entry: HostFsEntry) => {
     if (entry.kind !== "file") return;
-    cancelActiveHostDownloads();
-
-    const handle = downloadHostFsFile(entry, {
-      onProgress: (progress) => {
-        setActiveHostDownload({
-          path: entry.path,
-          name: entry.name,
-          progress,
-        });
-      },
-    });
-    activeHostDownloadHandlesRef.current.add(handle);
-
-    void handle.promise.then((result) => {
-      if (activeHostDownloadHandlesRef.current.delete(handle)) {
-        setActiveHostDownload(null);
-      }
-      if (!result.ok && !result.aborted) {
-        toastManager.add({ type: "error", title: result.error });
-      }
-    });
-  };
-
-  const handleCancelHostDownload = () => {
-    cancelActiveHostDownloads();
-    setActiveHostDownload(null);
-  };
+    startWebHostDownload(entry);
+  });
 
   const handleSendText = async () => {
     const trimmed = textDraft.trim();
@@ -1060,8 +1190,12 @@ export function FileTransferPage() {
     toastManager.add({ type: "info", title: t("Pasted into text box") });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, and SSE live updates on mount and tears down active requests on unmount.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads host filesystem roots, initial dropbox list, SSE live updates, and background transfer completion sync; leaving the page only disconnects page SSE/directory fetches and keeps active background uploads/downloads running.
   useEffect(() => {
+    setWebFileTransferNotifier((notice) => {
+      toastManager.add({ type: notice.type, title: notice.title });
+    });
+
     const abortController = new AbortController();
     textFetchAbortRef.current = abortController;
     void loadHostRoots(true);
@@ -1094,31 +1228,42 @@ export function FileTransferPage() {
       },
     });
 
-    const activeHandles = activeUploadHandlesRef.current;
-    const activeHostHandles = activeHostUploadHandlesRef.current;
+    const unsubscribeTransferCompletion = subscribeWebFileTransferCompletion((event) => {
+      if (event.kind === "dropbox-upload" && event.status === "completed" && event.item) {
+        setNowMs(readNowMs());
+        if (event.version !== undefined) {
+          lastSyncedVersionRef.current = event.version;
+        }
+        setItems((current) => mergeTransferItem(current, event.item!));
+        return;
+      }
+      if (
+        event.kind === "host-upload" &&
+        event.status === "completed" &&
+        hostPathRef.current &&
+        normalizePathForCompare(hostPathRef.current) === normalizePathForCompare(event.targetDir)
+      ) {
+        void loadHostDirectory(
+          hostPathRef.current,
+          hostSearchQueryRef.current,
+          hostSortRef.current,
+        );
+      }
+    });
+
     return () => {
       abortController.abort();
       unsubscribe();
+      unsubscribeTransferCompletion();
       listAbortRef.current?.abort();
       hostRootsAbortRef.current?.abort();
       hostListAbortRef.current?.abort();
-      pendingUploadQueueRef.current = [];
-      for (const handle of activeHandles.values()) {
-        handle.cancel();
-      }
-      activeHandles.clear();
-      pendingHostUploadQueueRef.current = [];
-      for (const handle of activeHostHandles.values()) {
-        handle.cancel();
-      }
-      activeHostHandles.clear();
-      cancelActiveHostDownloads();
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
         copiedTimerRef.current = null;
       }
     };
-  }, [cancelActiveHostDownloads, fetchItems, loadHostRoots]);
+  }, [fetchItems, loadHostDirectory, loadHostRoots]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounces host directory search queries before issuing server requests.
   useEffect(() => {
@@ -1325,6 +1470,40 @@ export function FileTransferPage() {
     activeTab === "host-fs" ? hostListLoading || hostRootsLoading : refreshing;
   const normalizedHostPath = hostPath ? normalizePathForCompare(hostPath) : "";
   const activeFolderDisplayName = currentFolderLabel(hostPath, hostBreadcrumbs);
+  const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
+  const effectiveVisibleHostLimit =
+    hostRenderWindow.key === hostListKey ? hostRenderWindow.count : HOST_ENTRIES_INITIAL_LIMIT;
+  const visibleHostEntries =
+    hostEntries.length > effectiveVisibleHostLimit
+      ? hostEntries.slice(0, effectiveVisibleHostLimit)
+      : hostEntries;
+  const visibleDropboxItems =
+    items.length > dropboxVisibleLimit ? items.slice(0, dropboxVisibleLimit) : items;
+
+  const handleLoadMoreHostEntries = () => {
+    setHostRenderWindow((current) => {
+      const baseCount = current.key === hostListKey ? current.count : HOST_ENTRIES_INITIAL_LIMIT;
+      return {
+        key: hostListKey,
+        count: Math.min(hostEntries.length, baseCount + HOST_ENTRIES_LOAD_STEP),
+      };
+    });
+  };
+
+  const handleShowAllHostEntries = () => {
+    setHostRenderWindow({
+      key: hostListKey,
+      count: hostEntries.length,
+    });
+  };
+
+  const handleLoadMoreDropboxItems = () => {
+    setDropboxVisibleLimit((current) => Math.min(items.length, current + DROPBOX_ITEMS_LOAD_STEP));
+  };
+
+  const handleShowAllDropboxItems = () => {
+    setDropboxVisibleLimit(items.length);
+  };
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -1428,7 +1607,10 @@ export function FileTransferPage() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+        <div
+          ref={scrollContainerRef}
+          className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both"
+        >
           {/* Tab 1: Host PC Filesystem ("电脑文件") */}
           <div
             className={cn(
@@ -1643,91 +1825,8 @@ export function FileTransferPage() {
               </div>
             </section>
 
-            {/* Active host-fs upload progress */}
-            {hostUploads.length > 0 ? (
-              <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3">
-                <h2 className="text-xs font-medium text-foreground">
-                  {t("Host upload queue heading", { count: hostUploads.length })}
-                </h2>
-                <div className="space-y-2">
-                  {hostUploads.map((task) => {
-                    const isError = task.status === "error";
-                    return (
-                      <div
-                        key={task.id}
-                        className="rounded-lg border border-border/60 bg-background/70 p-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium text-foreground">
-                              {task.fileName}
-                            </p>
-                            <p
-                              className={cn(
-                                "mt-0.5 text-2xs tabular-nums",
-                                isError ? "text-destructive" : "text-muted-foreground",
-                              )}
-                            >
-                              {isError
-                                ? (task.error ?? t("Upload failed"))
-                                : task.status === "queued"
-                                  ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
-                                  : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
-                            </p>
-                          </div>
-                          <Button
-                            size="xs"
-                            variant="ghost-muted"
-                            onClick={() => handleCancelOrDismissHostUpload(task.id)}
-                          >
-                            {isError ? t("Dismiss upload") : t("Cancel upload")}
-                          </Button>
-                        </div>
-                        {!isError ? (
-                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                            <div
-                              className="h-full rounded-full bg-primary transition-[width] duration-150"
-                              style={{ width: `${task.percent}%` }}
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
-
-            {/* Active explicit-auth host download progress */}
-            {activeHostDownload ? (
-              <section className="rounded-xl border border-primary/40 bg-card/70 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-foreground">
-                      {t("Host downloading")} · {activeHostDownload.name}
-                    </p>
-                    <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
-                      {formatFileTransferBytes(activeHostDownload.progress.loaded)}
-                      {activeHostDownload.progress.total > 0
-                        ? ` / ${formatFileTransferBytes(activeHostDownload.progress.total)}`
-                        : ""}
-                      {activeHostDownload.progress.percent !== null
-                        ? ` · ${activeHostDownload.progress.percent}%`
-                        : ""}
-                    </p>
-                  </div>
-                  <Button size="xs" variant="ghost-muted" onClick={handleCancelHostDownload}>
-                    {t("Cancel download")}
-                  </Button>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-150"
-                    style={{ width: `${activeHostDownload.progress.percent ?? 25}%` }}
-                  />
-                </div>
-              </section>
-            ) : null}
+            {/* Active host-fs uploads & downloads (isolated subscription so progress ticks do not re-render directory rows) */}
+            <HostTransferActivitySection />
 
             {/* Host list error */}
             {hostListError ? (
@@ -1773,75 +1872,26 @@ export function FileTransferPage() {
                   </p>
                 </div>
               ) : hostEntries.length > 0 ? (
-                <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-card/60">
-                  {hostEntries.map((entry) => {
-                    const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, nowMs, locale);
-                    if (entry.kind === "directory") {
-                      return (
-                        <button
-                          key={entry.path}
-                          type="button"
-                          onClick={() => navigateHostDirectory(entry.path)}
-                          className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3.5"
-                        >
-                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
-                            {renderHostFsEntryIcon(entry)}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-foreground">
-                              {entry.name}
-                            </p>
-                            <div className="mt-0.5 flex items-center gap-2 text-2xs text-muted-foreground">
-                              <span>{t("Folder label")}</span>
-                              {modifiedLabel ? (
-                                <span className="tabular-nums">{modifiedLabel}</span>
-                              ) : null}
-                            </div>
-                          </div>
-                          <ChevronRightIcon
-                            aria-hidden
-                            className="size-4 shrink-0 text-muted-foreground/70"
-                          />
-                        </button>
-                      );
-                    }
-
-                    const isDownloadingThis = activeHostDownload?.path === entry.path;
-                    return (
-                      <div
-                        key={entry.path}
-                        className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-accent/30 sm:px-3.5"
-                      >
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
-                          {renderHostFsEntryIcon(entry)}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="break-all text-sm font-medium leading-snug text-foreground sm:truncate">
-                            {entry.name}
-                          </p>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground tabular-nums">
-                            <span>{formatFileTransferBytes(entry.size)}</span>
-                            {modifiedLabel ? <span>{modifiedLabel}</span> : null}
-                          </div>
-                        </div>
-                        <div className="shrink-0">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={isDownloadingThis}
-                            onClick={() => handleDownloadHostEntry(entry)}
-                          >
-                            {isDownloadingThis ? (
-                              <Spinner size="xs" />
-                            ) : (
-                              <DownloadIcon aria-hidden />
-                            )}
-                            <span>{t("Download")}</span>
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="space-y-2">
+                  <HostFsEntriesList
+                    entries={visibleHostEntries}
+                    nowMs={nowMs}
+                    locale={locale}
+                    folderLabel={t("Folder label")}
+                    downloadLabel={t("Download")}
+                    onOpenDirectory={navigateHostDirectory}
+                    onDownloadFile={handleDownloadHostEntry}
+                  />
+                  <IncrementalLoadFooter
+                    locale={locale}
+                    shownCount={visibleHostEntries.length}
+                    totalCount={hostEntries.length}
+                    stepSize={HOST_ENTRIES_LOAD_STEP}
+                    enabled={activeTab === "host-fs"}
+                    scrollRootRef={scrollContainerRef}
+                    onLoadMore={handleLoadMoreHostEntries}
+                    onShowAll={handleShowAllHostEntries}
+                  />
                 </div>
               ) : null}
             </section>
@@ -1921,62 +1971,8 @@ export function FileTransferPage() {
               </div>
             </section>
 
-            {/* Active upload queue */}
-            {uploads.length > 0 ? (
-              <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3 sm:p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-medium text-foreground">
-                    {t("Upload queue heading", { count: uploads.length })}
-                  </h2>
-                </div>
-                <div className="space-y-2">
-                  {uploads.map((task) => {
-                    const isError = task.status === "error";
-                    return (
-                      <div
-                        key={task.id}
-                        className="rounded-lg border border-border/60 bg-background/70 p-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium text-foreground">
-                              {task.fileName}
-                            </p>
-                            <p
-                              className={cn(
-                                "mt-0.5 text-2xs tabular-nums",
-                                isError ? "text-destructive" : "text-muted-foreground",
-                              )}
-                            >
-                              {isError
-                                ? (task.error ?? t("Upload failed"))
-                                : task.status === "queued"
-                                  ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
-                                  : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
-                            </p>
-                          </div>
-                          <Button
-                            size="xs"
-                            variant="ghost-muted"
-                            onClick={() => handleCancelOrDismissUpload(task.id)}
-                          >
-                            {isError ? t("Dismiss upload") : t("Cancel upload")}
-                          </Button>
-                        </div>
-                        {!isError ? (
-                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                            <div
-                              className="h-full rounded-full bg-primary transition-[width] duration-150"
-                              style={{ width: `${task.percent}%` }}
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
+            {/* Active upload queue (isolated subscription) */}
+            <DropboxUploadQueueSection />
 
             {/* Load error alert */}
             {loadError ? (
@@ -2033,7 +2029,7 @@ export function FileTransferPage() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
-                  {items.map((item) => {
+                  {visibleDropboxItems.map((item) => {
                     const isText = item.kind === "text";
                     const resolvedFullText = isText
                       ? (item.textContent ?? loadedTextById[item.id])
@@ -2210,6 +2206,16 @@ export function FileTransferPage() {
                       </article>
                     );
                   })}
+                  <IncrementalLoadFooter
+                    locale={locale}
+                    shownCount={visibleDropboxItems.length}
+                    totalCount={items.length}
+                    stepSize={DROPBOX_ITEMS_LOAD_STEP}
+                    enabled={activeTab === "dropbox"}
+                    scrollRootRef={scrollContainerRef}
+                    onLoadMore={handleLoadMoreDropboxItems}
+                    onShowAll={handleShowAllDropboxItems}
+                  />
                 </div>
               )}
             </section>

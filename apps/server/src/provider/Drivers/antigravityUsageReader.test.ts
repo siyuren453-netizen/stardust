@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
 import {
+  MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   setBoundedAntigravityUsageCacheEntry,
@@ -759,4 +760,122 @@ describe("readAntigravityUsage", () => {
     setBoundedAntigravityUsageCacheEntry(cache, "c.db", empty, 2);
     assert.deepStrictEqual([...cache.keys()], ["a.db", "c.db"]);
   });
+
+  it.effect("retains and reuses more than 128 cached databases across repeated scans", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const template = path.join(dir, "session-000.db");
+      yield* seedDatabase(template, (db) =>
+        Effect.gen(function* () {
+          yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(9, [...protoNumber(1, 246), ...protoNumber(2, 10), ...protoNumber(3, 5)]),
+            ),
+          ]);
+        }),
+      );
+      const count = 140;
+      for (let index = 1; index < count; index++) {
+        yield* fileSystem.copyFile(
+          template,
+          path.join(dir, `session-${String(index).padStart(3, "0")}.db`),
+        );
+      }
+
+      assert.isAtLeast(MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES, 2048);
+      const cache = makeAntigravityUsageCache();
+      const first = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(first.errors, []);
+      assert.strictEqual(records(first).length, count);
+      assert.strictEqual(cache.size, count);
+
+      const snapshotBeforeSecondScan = new Map(cache);
+      let freshlyStored = 0;
+      const originalSet = cache.set.bind(cache);
+      cache.set = (key, value) => {
+        if (snapshotBeforeSecondScan.get(key) !== value) freshlyStored += 1;
+        return originalSet(key, value);
+      };
+
+      const second = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(second.errors, []);
+      assert.strictEqual(records(second).length, count);
+      assert.strictEqual(cache.size, count);
+      assert.strictEqual(freshlyStored, 0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "skips opening databases older than the date window while respecting fresh WAL mtimes and later full scans",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const sinceSeconds = 1_780_000_000;
+        const sinceMs = sinceSeconds * 1000;
+        const oldSeconds = sinceSeconds - 600;
+        const freshSeconds = sinceSeconds + 60;
+
+        // A corrupt file older than sinceMs proves the reader never opens skipped databases.
+        const corruptOld = path.join(dir, "corrupt-old.db");
+        yield* fileSystem.writeFileString(corruptOld, "not a sqlite database");
+        yield* fileSystem.utimes(corruptOld, oldSeconds, oldSeconds);
+
+        const validOld = path.join(dir, "valid-old.db");
+        yield* seedDatabase(validOld, (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, [...protoNumber(1, 246), ...protoNumber(2, 25)]),
+                ...protoBytes(8, protoNumber(1, oldSeconds)),
+              ]),
+            ]);
+          }),
+        );
+        yield* fileSystem.utimes(validOld, oldSeconds, oldSeconds);
+
+        const walFresh = path.join(dir, "wal-fresh.db");
+        const db = yield* openDatabase(walFresh);
+        yield* db.exec("PRAGMA journal_mode = WAL");
+        yield* db.exec("PRAGMA wal_autocheckpoint = 0");
+        yield* db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+        yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+          0,
+          new Uint8Array([
+            ...protoBytes(9, [...protoNumber(1, 246), ...protoNumber(2, 40)]),
+            ...protoBytes(8, protoNumber(1, freshSeconds)),
+          ]),
+        ]);
+        yield* fileSystem.utimes(walFresh, oldSeconds, oldSeconds);
+        yield* fileSystem.utimes(`${walFresh}-wal`, freshSeconds, freshSeconds);
+
+        const cache = makeAntigravityUsageCache();
+        const windowed = yield* readAntigravityUsage(dir, sinceMs, cache);
+        assert.deepStrictEqual(windowed.errors, []);
+        assert.deepStrictEqual(
+          records(windowed).map((record) => [record.sessionId, record.totals.uncachedInputTokens]),
+          [["wal-fresh", 40]],
+        );
+        assert.strictEqual(cache.size, 1);
+
+        yield* fileSystem.remove(corruptOld);
+        const full = yield* readAntigravityUsage(dir, 0, cache);
+        assert.deepStrictEqual(full.errors, []);
+        assert.deepStrictEqual(
+          records(full).map((record) => [record.sessionId, record.totals.uncachedInputTokens]),
+          [
+            ["valid-old", 25],
+            ["wal-fresh", 40],
+          ],
+        );
+        assert.strictEqual(cache.size, 2);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

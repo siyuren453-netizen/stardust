@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -11,12 +12,15 @@ import { useEffect, useState } from "react";
 import { Button } from "../components/ui/button";
 import { isChineseLocale } from "../i18n/customLocale";
 import { cn } from "../lib/utils";
+import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import {
   EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT,
   cancelHeavyLoadQueueEntry,
   findQueuedEntryForThread,
   formatQueueElapsedSeconds,
+  isHeavyLoadQueueActiveThreadStatus,
+  isHeavyLoadQueueTerminalThreadStatus,
   prioritizeHeavyLoadQueueEntry,
   subscribeSharedHeavyLoadQueue,
   type HeavyLoadQueueSnapshot,
@@ -44,22 +48,59 @@ function interpolate(template: string, values: Readonly<Record<string, string | 
   );
 }
 
+export function shouldSubscribeHeavyLoadQueueBanner(input: {
+  readonly canRead: boolean;
+  readonly environmentId: EnvironmentId | null;
+  readonly threadId: ThreadId | null;
+  readonly threadStatus?: string | null | undefined;
+  readonly hasActiveTask?: boolean | undefined;
+  readonly hasQueuedEntry?: boolean | undefined;
+}): boolean {
+  if (!input.canRead || input.environmentId === null || input.threadId === null) {
+    return false;
+  }
+  if (input.hasActiveTask === true || isHeavyLoadQueueActiveThreadStatus(input.threadStatus)) {
+    return true;
+  }
+  if (input.hasQueuedEntry === true && !isHeavyLoadQueueTerminalThreadStatus(input.threadStatus)) {
+    return true;
+  }
+  return false;
+}
+
 export interface HeavyLoadQueueBannerProps {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
+  readonly threadStatus?: string | null | undefined;
+  readonly hasActiveTask?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
 export function HeavyLoadQueueBanner({
   environmentId,
   threadId,
+  threadStatus,
+  hasActiveTask,
   className,
 }: HeavyLoadQueueBannerProps) {
   const locale = useLocale();
   const copy = isChineseLocale(locale) ? COPY_ZH : COPY_EN;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const subscriptionKey =
+  const fallbackThreadRef =
+    threadStatus === undefined &&
+    hasActiveTask === undefined &&
+    environmentId !== null &&
+    threadId !== null
+      ? scopeThreadRef(environmentId, threadId)
+      : null;
+  const fallbackThreadShell = useQuietThreadShell(fallbackThreadRef);
+  const resolvedThreadStatus =
+    threadStatus !== undefined
+      ? threadStatus
+      : (fallbackThreadShell?.runtime?.status ?? fallbackThreadShell?.latestRun?.status ?? null);
+
+  const envKey =
     canRead && environmentId !== null && threadId !== null ? String(environmentId) : null;
   const [snapshotState, setSnapshotState] = useState<{
     readonly key: string | null;
@@ -68,7 +109,24 @@ export function HeavyLoadQueueBanner({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [pendingAction, setPendingAction] = useState<"prioritize" | "cancel" | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to server SSE heavy-load queue snapshots for this environment
+  const cachedSnapshot =
+    envKey !== null && snapshotState.key === envKey
+      ? snapshotState.snapshot
+      : EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT;
+  const cachedQueuedEntry = cachedSnapshot.enabled
+    ? findQueuedEntryForThread(cachedSnapshot, threadId)
+    : null;
+  const shouldSubscribe = shouldSubscribeHeavyLoadQueueBanner({
+    canRead,
+    environmentId,
+    threadId,
+    threadStatus: resolvedThreadStatus,
+    hasActiveTask,
+    hasQueuedEntry: cachedQueuedEntry !== null,
+  });
+  const subscriptionKey = shouldSubscribe ? envKey : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to server SSE heavy-load queue snapshots only while the thread has an active or queued task
   useEffect(() => {
     if (subscriptionKey === null || environmentId === null) {
       return;

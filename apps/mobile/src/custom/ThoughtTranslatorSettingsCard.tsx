@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translator settings card renders concise Chinese UI copy */
-import { useState } from "react";
+import * as Option from "effect/Option";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -9,6 +10,15 @@ import { ListSection } from "../components/ui/ListSection";
 import { ListToggleRow } from "../components/ui/ListToggleRow";
 import { Notice } from "../components/ui/Notice";
 import { cn } from "../lib/cn";
+import { appAtomRegistry } from "../state/atom-registry";
+import { useEnvironments } from "../state/environments";
+import { environmentSession, usePreparedConnection } from "../state/session";
+import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
+import {
+  pushMobileThoughtTranslatorToServer,
+  syncMobileThoughtTranslatorWithServer,
+  type PersonalSyncThoughtTranslatorPatch,
+} from "./personalSyncClient";
 import {
   clearThoughtTranslationCache,
   setThoughtTranslatorApiKey,
@@ -16,6 +26,7 @@ import {
   useThoughtTranslationCacheSize,
   useThoughtTranslatorApiKey,
   useThoughtTranslatorConfig,
+  useThoughtTranslatorServerHasApiKey,
   type ThoughtTranslatorMode,
   type ThoughtTranslatorView,
 } from "./thoughtTranslator";
@@ -76,9 +87,85 @@ export interface ThoughtTranslatorSettingsCardProps {
 export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCardProps) {
   const config = useThoughtTranslatorConfig();
   const apiKey = useThoughtTranslatorApiKey();
+  const serverHasApiKey = useThoughtTranslatorServerHasApiKey();
   const cacheSize = useThoughtTranslationCacheSize();
+  const { environments } = useEnvironments();
+  const syncEnvironment =
+    environments.find((entry) => entry.connection.phase === "connected") ?? environments[0] ?? null;
+  const syncEnvironmentId = syncEnvironment?.environmentId ?? null;
+  const preparedOption = usePreparedConnection(syncEnvironmentId);
+  const syncConnectionKey = Option.match(preparedOption, {
+    onNone: () => null,
+    onSome: (prepared) =>
+      `${prepared.httpBaseUrl}\0${
+        prepared.httpAuthorization?._tag === "Dpop"
+          ? prepared.httpAuthorization.accessToken
+          : prepared.httpAuthorization?._tag === "Bearer"
+            ? prepared.httpAuthorization.token
+            : ""
+      }`,
+  });
+
   const [lastActiveMode, setLastActiveMode] = useState<"machine" | "llm">("machine");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [savingApiKey, setSavingApiKey] = useState(false);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls cross-device thought translator preferences from /api/custom/personal-sync when connected
+  useEffect(() => {
+    if (!syncEnvironmentId || !syncConnectionKey) return;
+    const prepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(syncEnvironmentId)),
+    );
+    const connection = resolveCustomServerConnectionFromPrepared(prepared);
+    if (!connection) return;
+    const controller = new AbortController();
+    void syncMobileThoughtTranslatorWithServer({
+      connection,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [syncConnectionKey, syncEnvironmentId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears debounced personal-sync timer on unmount
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current !== null) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const resolveSyncConnection = () => {
+    if (!syncEnvironmentId) return null;
+    const prepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(syncEnvironmentId)),
+    );
+    return resolveCustomServerConnectionFromPrepared(prepared);
+  };
+
+  const pushTranslatorPatch = (patch: PersonalSyncThoughtTranslatorPatch, debounceMs = 0) => {
+    if (syncTimerRef.current !== null) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const run = () => {
+      const connection = resolveSyncConnection();
+      if (!connection) return;
+      void pushMobileThoughtTranslatorToServer({ connection, patch });
+    };
+    if (debounceMs > 0) {
+      syncTimerRef.current = setTimeout(() => {
+        syncTimerRef.current = null;
+        run();
+      }, debounceMs);
+      return;
+    }
+    run();
+  };
 
   const isEnabled = config.mode !== "off";
   const statusLabel = formatModeStatusLabel(config.mode, config.view);
@@ -89,13 +176,15 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
   const handleToggleEnabled = (nextEnabled: boolean) => {
     setFeedback(null);
     if (nextEnabled) {
-      updateThoughtTranslatorConfig({ mode: lastActiveMode });
+      const next = updateThoughtTranslatorConfig({ mode: lastActiveMode });
+      pushTranslatorPatch({ mode: next.mode });
       return;
     }
     if (config.mode === "machine" || config.mode === "llm") {
       setLastActiveMode(config.mode);
     }
     updateThoughtTranslatorConfig({ mode: "off" });
+    pushTranslatorPatch({ mode: "off" });
   };
 
   const handleSelectMode = (mode: ThoughtTranslatorMode) => {
@@ -104,11 +193,60 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
       setLastActiveMode(mode);
     }
     updateThoughtTranslatorConfig({ mode });
+    pushTranslatorPatch({ mode });
   };
 
   const handleSelectView = (view: ThoughtTranslatorView) => {
     setFeedback(null);
     updateThoughtTranslatorConfig({ view });
+    pushTranslatorPatch({ view });
+  };
+
+  const handleChangeBaseUrl = (value: string) => {
+    const next = updateThoughtTranslatorConfig({ baseUrl: value });
+    pushTranslatorPatch({ baseUrl: next.baseUrl }, 400);
+  };
+
+  const handleChangeModel = (value: string) => {
+    const next = updateThoughtTranslatorConfig({ model: value });
+    pushTranslatorPatch({ model: next.model }, 400);
+  };
+
+  const handleSaveApiKeyToServer = async () => {
+    const trimmed = apiKey.trim();
+    if (trimmed.length === 0 || savingApiKey) return;
+    const connection = resolveSyncConnection();
+    if (!connection) {
+      setFeedback("当前未连接到电脑端，密钥仅暂存在本机内存中。");
+      return;
+    }
+    setSavingApiKey(true);
+    const result = await pushMobileThoughtTranslatorToServer({
+      connection,
+      patch: { apiKey: trimmed },
+    });
+    setSavingApiKey(false);
+    if (result.ok) {
+      setThoughtTranslatorApiKey("");
+      setFeedback("已加密同步到电脑端，本机不保留明文密钥。");
+    } else {
+      setFeedback("同步密钥失败，当前仍可在本次会话中使用内存密钥。");
+    }
+  };
+
+  const handleClearServerApiKey = async () => {
+    if (savingApiKey) return;
+    const connection = resolveSyncConnection();
+    if (!connection) return;
+    setSavingApiKey(true);
+    const result = await pushMobileThoughtTranslatorToServer({
+      connection,
+      patch: { clearApiKey: true },
+    });
+    setSavingApiKey(false);
+    if (result.ok) {
+      setFeedback("已清除电脑端保存的翻译 API 密钥。");
+    }
   };
 
   const handleClearCache = () => {
@@ -194,7 +332,7 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
               <AppTextInput
                 accessibilityLabel="服务端自定义模型接口地址"
                 value={config.baseUrl}
-                onChangeText={(value) => updateThoughtTranslatorConfig({ baseUrl: value })}
+                onChangeText={handleChangeBaseUrl}
                 placeholder="http://127.0.0.1:11434/v1"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -210,7 +348,7 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
               <AppTextInput
                 accessibilityLabel="服务端自定义模型名称"
                 value={config.model}
-                onChangeText={(value) => updateThoughtTranslatorConfig({ model: value })}
+                onChangeText={handleChangeModel}
                 placeholder="例如 qwen2.5:7b 或 gpt-4o-mini"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -220,18 +358,43 @@ export function ThoughtTranslatorSettingsCard(props: ThoughtTranslatorSettingsCa
 
             <View className="gap-1.5">
               <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-                API 密钥（可选，仅存内存）
+                API 密钥（可选，加密托管在电脑端）
               </AppText>
               <AppTextInput
                 accessibilityLabel="服务端自定义模型 API 密钥"
                 value={apiKey}
                 onChangeText={(value) => setThoughtTranslatorApiKey(value)}
-                placeholder="本地 Ollama 可留空"
+                placeholder={
+                  serverHasApiKey ? "电脑端已加密保存，留空即可使用" : "本地 Ollama 可留空"
+                }
                 autoCapitalize="none"
                 autoCorrect={false}
                 autoComplete="off"
                 secureTextEntry
               />
+              {syncConnectionKey && (apiKey.trim().length > 0 || serverHasApiKey) ? (
+                <View className="flex-row items-center justify-end gap-2 pt-0.5">
+                  {serverHasApiKey ? (
+                    <Button
+                      label="清除电脑端密钥"
+                      tone="secondary"
+                      size="compact"
+                      disabled={savingApiKey}
+                      onPress={() => void handleClearServerApiKey()}
+                    />
+                  ) : null}
+                  {apiKey.trim().length > 0 ? (
+                    <Button
+                      label="加密同步到电脑端"
+                      tone="primary"
+                      size="compact"
+                      loading={savingApiKey}
+                      disabled={savingApiKey}
+                      onPress={() => void handleSaveApiKeyToServer()}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
             </View>
           </View>
         ) : null}

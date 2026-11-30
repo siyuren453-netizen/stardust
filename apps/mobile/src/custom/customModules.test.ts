@@ -169,7 +169,7 @@ describe("customHttp helpers", () => {
       httpAuthorization: {
         _tag: "Dpop",
         accessToken: "dpop-access-token-1",
-        expiresAtEpochMs: fixedEpochMs + 60_000,
+        expiresAtEpochMs: Date.parse("2099-01-01T00:00:00.000Z"),
       },
     })!;
     const dpopConnection: CustomServerConnection = {

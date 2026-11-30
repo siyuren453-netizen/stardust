@@ -96,6 +96,12 @@ vi.mock("../../state/environments", () => ({
 vi.mock("../../state/projects", () => ({
   projectEnvironment: { openScratch: {} },
 }));
+vi.mock("../../state/session", () => ({
+  environmentSession: {
+    preparedConnectionValueAtom: vi.fn(),
+  },
+  usePreparedConnection: () => ({ _tag: "None" }),
+}));
 vi.mock("../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
   threadEnvironment: { create: {}, interruptTurn: {}, startTurn: {} },

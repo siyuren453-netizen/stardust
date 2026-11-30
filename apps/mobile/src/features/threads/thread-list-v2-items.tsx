@@ -37,21 +37,28 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { memo, useCallback, useEffect, useMemo, useState, type ComponentProps } from "react";
-import { Platform, Pressable, Text as RNText, useWindowDimensions, View } from "react-native";
-import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, {
-  cancelAnimation,
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+} from "react";
+import {
+  Animated,
   Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+  Platform,
+  Pressable,
+  Text as RNText,
+  useAnimatedValue,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -65,12 +72,18 @@ import {
   providerInstanceNameLabel,
 } from "../../components/ProviderIcon";
 import { AssistantAvatarSvg, resolveAssistantVisual } from "../../custom";
+import { usePaneRole } from "../../components/ui/Pane";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import {
+  NativePrimaryColumnContext,
+  NativeWorkspaceTabActivityContext,
+} from "../../native/v5-workspace-context";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -183,38 +196,62 @@ function hexWithAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+export function shouldRunWorkingPulseAnimation(input: {
+  readonly isFocused: boolean;
+  readonly appActive: boolean;
+  readonly reducedMotion: boolean;
+  readonly tabActive?: boolean | undefined;
+}): boolean {
+  return input.isFocused && input.appActive && !input.reducedMotion && input.tabActive !== false;
+}
+
 const WorkingPulseIndicator = memo(function WorkingPulseIndicator(props: {
   readonly isDark: boolean;
   readonly ringBorderColor: string;
 }) {
-  const reducedMotion = useReducedMotion();
-  const pulse = useSharedValue(0);
+  const focused = useIsFocused();
+  const inSidebar = usePaneRole() === "sidebar";
+  const primaryColumn = useContext(NativePrimaryColumnContext);
+  const tabActive = useContext(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const appActive = useAppActive();
+  const reducedMotion = useReduceMotionEnabled();
+  const isFocused = primaryColumn ? primaryColumn.presented : focused || inSidebar;
+  const shouldAnimate = shouldRunWorkingPulseAnimation({
+    isFocused,
+    appActive,
+    reducedMotion,
+    tabActive,
+  });
+  // Native-driver Animated.loop avoids Reanimated per-frame shadow-tree commits while commit pausing is disabled.
+  const pulse = useAnimatedValue(0, { useNativeDriver: true });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the Reanimated pulsing ring while the thread is working
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the native-driver Animated.loop pulse while visible and active, stopping immediately on blur or background
   useEffect(() => {
-    if (reducedMotion) {
-      cancelAnimation(pulse);
-      pulse.set(0);
-      return;
-    }
-    pulse.set(
-      withRepeat(
-        withTiming(1, {
-          duration: 1500,
-          easing: Easing.out(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
-        -1,
-        false,
-      ),
+    pulse.setValue(0);
+    if (!shouldAnimate) return;
+    const loop = Animated.loop(
+      Animated.timing(pulse, {
+        toValue: 1,
+        duration: 1500,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
     );
-    return () => cancelAnimation(pulse);
-  }, [pulse, reducedMotion]);
+    loop.start();
+    return () => {
+      loop.stop();
+      pulse.setValue(0);
+    };
+  }, [pulse, shouldAnimate]);
 
-  const pulseRingStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: reducedMotion ? 1.35 : 1 + pulse.value * 0.95 }],
-    opacity: reducedMotion ? 0.32 : (1 - pulse.value) * 0.62,
-  }));
+  const ringScale = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.95],
+  });
+  const ringOpacity = pulse.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.62, 0],
+  });
 
   const dotColor = props.isDark ? "#34D399" : "#10B981";
 
@@ -231,18 +268,31 @@ const WorkingPulseIndicator = memo(function WorkingPulseIndicator(props: {
         justifyContent: "center",
       }}
     >
-      <Animated.View
-        style={[
-          {
+      {shouldAnimate ? (
+        <Animated.View
+          style={{
             position: "absolute",
             width: 10,
             height: 10,
             borderRadius: 999,
             backgroundColor: dotColor,
-          },
-          pulseRingStyle,
-        ]}
-      />
+            opacity: ringOpacity,
+            transform: [{ scale: ringScale }],
+          }}
+        />
+      ) : reducedMotion ? (
+        <View
+          style={{
+            position: "absolute",
+            width: 10,
+            height: 10,
+            borderRadius: 999,
+            backgroundColor: dotColor,
+            opacity: 0.32,
+            transform: [{ scale: 1.35 }],
+          }}
+        />
+      ) : null}
       <View
         style={{
           width: 10,

@@ -5,9 +5,10 @@ import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
   navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
+  resolveStoredHiddenNavigationTabs,
   enabledNavigationTabs,
   sharedSlotAbsentee,
+  usesJsOnlyNativeDockTab,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
@@ -34,6 +35,8 @@ export const NAVIGATION_TAB_ICONS = {
   issues: "git.issue",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",
+  fileTransfer: "arrow.left.arrow.right",
+  systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
 export function useNavigationTabOrder() {
@@ -50,7 +53,7 @@ export function useHiddenNavigationTabs() {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   return [
     ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
     sharedSlotAbsentee(selected, saved?.sharedSlotTab),
   ];
@@ -60,4 +63,9 @@ export function useEnabledNavigationTabs() {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   return enabledNavigationTabs(order, hidden);
+}
+
+export function useHasJsOnlyPrimaryNavigationTab() {
+  const enabled = useEnabledNavigationTabs();
+  return usesJsOnlyNativeDockTab(enabled.slice(0, 4));
 }

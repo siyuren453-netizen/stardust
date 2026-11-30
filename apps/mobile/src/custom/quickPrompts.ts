@@ -374,6 +374,45 @@ export function resetMobileQuickPrompts(): ReadonlyArray<MobileQuickPrompt> {
   return cachedPrompts;
 }
 
+export function hasLocalMobileQuickPromptsMutation(): boolean {
+  return hasLocalMutation;
+}
+
+export function applySyncedMobileQuickPrompts(
+  remotePrompts: ReadonlyArray<MobileQuickPrompt>,
+): ReadonlyArray<MobileQuickPrompt> {
+  const seen = new Set<string>();
+  const normalized: MobileQuickPrompt[] = [];
+  for (const [index, entry] of remotePrompts.entries()) {
+    const prompt = sanitizePrompt(entry, index);
+    if (!prompt || seen.has(prompt.id)) continue;
+    seen.add(prompt.id);
+    normalized.push(prompt);
+    if (normalized.length >= MAX_CUSTOM_PROMPTS) break;
+  }
+  const next = Object.freeze(normalized);
+  const unchanged =
+    next.length === cachedPrompts.length &&
+    next.every((item, index) => {
+      const existing = cachedPrompts[index];
+      return (
+        existing !== undefined &&
+        existing.id === item.id &&
+        existing.title === item.title &&
+        existing.tag === item.tag &&
+        existing.content === item.content &&
+        Boolean(existing.builtin) === Boolean(item.builtin)
+      );
+    });
+  if (unchanged) {
+    return cachedPrompts;
+  }
+  cachedPrompts = next;
+  persistPrompts(cachedPrompts);
+  emitChange();
+  return cachedPrompts;
+}
+
 export function appendQuickPromptToDraft(currentDraft: string, promptContent: string): string {
   const normalizedPrompt = promptContent.trim();
   if (normalizedPrompt.length === 0) return currentDraft;

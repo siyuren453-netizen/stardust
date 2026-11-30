@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile quick prompts sheet intentionally renders concise Chinese UI copy */
+import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -8,8 +9,17 @@ import { AppText, AppTextInput } from "../components/ui/AppText";
 import * as Dialog from "../components/ui/Dialog";
 import { Sheet } from "../components/ui/Sheet";
 import { cn } from "../lib/cn";
+import { appAtomRegistry } from "../state/atom-registry";
+import { useEnvironments } from "../state/environments";
+import { environmentSession, usePreparedConnection } from "../state/session";
+import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
+import {
+  pushMobileQuickPromptsToServer,
+  syncMobileQuickPromptsWithServer,
+} from "./personalSyncClient";
 import {
   addMobileQuickPrompt,
+  getMobileQuickPromptsSnapshot,
   removeMobileQuickPrompt,
   resetMobileQuickPrompts,
   updateMobileQuickPrompt,
@@ -24,12 +34,60 @@ export interface QuickPromptsSheetProps {
 
 export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
   const prompts = useMobileQuickPrompts();
+  const { environments } = useEnvironments();
+  const syncEnvironment =
+    environments.find((entry) => entry.connection.phase === "connected") ?? environments[0] ?? null;
+  const syncEnvironmentId = syncEnvironment?.environmentId ?? null;
+  const preparedOption = usePreparedConnection(syncEnvironmentId);
+  const syncConnectionKey = Option.match(preparedOption, {
+    onNone: () => null,
+    onSome: (prepared) =>
+      `${prepared.httpBaseUrl}\0${
+        prepared.httpAuthorization?._tag === "Dpop"
+          ? prepared.httpAuthorization.accessToken
+          : prepared.httpAuthorization?._tag === "Bearer"
+            ? prepared.httpAuthorization.token
+            : ""
+      }`,
+  });
+
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [tag, setTag] = useState("");
   const [content, setContent] = useState("");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls cross-device quick prompts from /api/custom/personal-sync when the sheet opens while connected
+  useEffect(() => {
+    if (!syncEnvironmentId || !syncConnectionKey) return;
+    const prepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(syncEnvironmentId)),
+    );
+    const connection = resolveCustomServerConnectionFromPrepared(prepared);
+    if (!connection) return;
+    const controller = new AbortController();
+    void syncMobileQuickPromptsWithServer({
+      connection,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [syncConnectionKey, syncEnvironmentId]);
+
+  const pushLatestPrompts = () => {
+    if (!syncEnvironmentId) return;
+    const prepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(syncEnvironmentId)),
+    );
+    const connection = resolveCustomServerConnectionFromPrepared(prepared);
+    if (!connection) return;
+    void pushMobileQuickPromptsToServer({
+      connection,
+      prompts: getMobileQuickPromptsSnapshot(),
+    });
+  };
 
   const isEditing = editingId !== null;
   const canSave = title.trim().length > 0 && content.trim().length > 0;
@@ -78,6 +136,7 @@ export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
         : addMobileQuickPrompt({ title, tag, content });
     if (!saved) return;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    pushLatestPrompts();
     closeEditor();
   };
 
@@ -99,6 +158,7 @@ export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
           onPress: () => {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
             removeMobileQuickPrompt(item.id);
+            pushLatestPrompts();
             if (editingId === item.id) {
               closeEditor();
             }
@@ -122,6 +182,7 @@ export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
           onPress: () => {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             resetMobileQuickPrompts();
+            pushLatestPrompts();
             closeEditor();
           },
         },

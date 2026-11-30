@@ -231,7 +231,9 @@ describe("personalPreferences", () => {
     expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual([]);
 
     const undoReset = preferences.resetQuickPrompts();
-    expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual(DEFAULT_QUICK_PROMPTS);
+    expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual(
+      DEFAULT_QUICK_PROMPTS,
+    );
 
     expect(undoReset()).toBe(true);
     expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual([]);
@@ -291,5 +293,126 @@ describe("personalPreferences", () => {
     expect(customText("Running {count}", { count: 3 }, "zh-CN")).toBe("运行中 3");
     expect(customText("Confirm reset?", undefined, "zh-CN")).toBe("确认恢复？");
     expect(customText("Undo", undefined, "zh-CN")).toBe("撤销");
+  });
+
+  it("hydrates quickPrompts from /api/custom/personal-sync and pushes mutations while tolerating errors silently", async () => {
+    const requests: Array<{
+      readonly method: string;
+      readonly url: string;
+      readonly body?: unknown;
+    }> = [];
+    const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      requests.push({
+        method,
+        url,
+        ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}),
+      });
+      if (method === "GET") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: 4,
+            updatedAt: "2026-11-30T00:00:00.000Z",
+            quickPrompts: [
+              { id: "synced-1", title: "云端提示词", tag: "同步", content: "来自服务端的提示词" },
+            ],
+            assistantReadWatermarks: {},
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          version: 5,
+          updatedAt: "2026-11-30T00:01:00.000Z",
+          assistantReadWatermarks: {},
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const synced = await preferences.syncPersonalPreferencesFromServer({ fetchImpl: mockFetch });
+    expect(synced).toBe(true);
+    expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual([
+      { id: "synced-1", title: "云端提示词", tag: "同步", content: "来自服务端的提示词" },
+    ]);
+    // Hydrating from server must not echo back a redundant PUT.
+    expect(requests).toEqual([{ method: "GET", url: "/api/custom/personal-sync" }]);
+
+    // Browser runtime mutations push quickPrompts via PUT, whereas layout toggles stay device-local.
+    vi.stubGlobal("window", {
+      location: { href: "http://127.0.0.1:3773/" },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    vi.stubGlobal("fetch", mockFetch);
+
+    preferences.setCompactSidebar(false);
+    await Promise.resolve();
+    expect(requests).toHaveLength(1);
+
+    const added = preferences.addQuickPrompt({
+      title: "本地新增",
+      tag: "效率",
+      content: "测试推送到个人同步",
+    });
+    expect(added).not.toBeNull();
+    for (let i = 0; i < 10; i += 1) {
+      await Promise.resolve();
+    }
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.method).toBe("PUT");
+    expect(requests[1]?.url).toBe("/api/custom/personal-sync");
+    expect(requests[1]?.body).toEqual({
+      quickPrompts: [
+        added,
+        { id: "synced-1", title: "云端提示词", tag: "同步", content: "来自服务端的提示词" },
+      ],
+    });
+
+    // Server failures degrade silently without throwing or breaking local state.
+    const failingFetch = vi.fn<typeof fetch>(async () => {
+      throw new Error("offline");
+    });
+    expect(await preferences.syncPersonalPreferencesFromServer({ fetchImpl: failingFetch })).toBe(
+      false,
+    );
+  });
+
+  it("seeds server when remote quickPrompts is absent and local quickPrompts was customized", async () => {
+    preferences.addQuickPrompt({
+      title: "本地定制",
+      tag: "本地",
+      content: "首次同步应上传到服务端",
+    });
+    const requests: Array<{ readonly method: string; readonly body?: unknown }> = [];
+    const mockFetch = vi.fn<typeof fetch>(async (_input, init) => {
+      const method = init?.method ?? "GET";
+      requests.push({
+        method,
+        ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) } : {}),
+      });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          version: 1,
+          updatedAt: "2026-11-30T00:00:00.000Z",
+          assistantReadWatermarks: {},
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    expect(await preferences.syncPersonalPreferencesFromServer({ fetchImpl: mockFetch })).toBe(
+      true,
+    );
+    expect(requests.map((entry) => entry.method)).toEqual(["GET", "PUT"]);
+    expect(
+      (requests[1]?.body as { readonly quickPrompts?: Array<{ readonly title: string }> })
+        ?.quickPrompts?.[0]?.title,
+    ).toBe("本地定制");
   });
 });

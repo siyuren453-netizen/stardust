@@ -7,10 +7,28 @@ export const NAVIGATION_TAB_ORDER = [
   "usage",
   "pullRequests",
   "issues",
+  "fileTransfer",
+  "systemMetrics",
 ] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
+
+/** Optional utility sections kept hidden by default so the 5-tab bar stays clean until enabled. */
+export const DEFAULT_HIDDEN_NAVIGATION_TABS = [
+  "fileTransfer",
+  "systemMetrics",
+] as const satisfies readonly NavigationTab[];
+
+const JS_ONLY_NATIVE_DOCK_TABS = new Set<NavigationTab>(["fileTransfer", "systemMetrics"]);
+
+/**
+ * True when any tab in the visible primary bar is absent from the prebuilt iOS `SidebarTabBar`
+ * dictionary and therefore needs the JS-driven native `Tabs.Host` / toolbar icons instead.
+ */
+export function usesJsOnlyNativeDockTab(tabs: readonly NavigationTab[]): boolean {
+  return tabs.some((tab) => JS_ONLY_NATIVE_DOCK_TABS.has(tab));
+}
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
@@ -42,6 +60,8 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
   usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
+  fileTransfer: msg("文件互传"),
+  systemMetrics: msg("电脑性能"),
 };
 
 function isNavigationTab(value: unknown): value is NavigationTab {
@@ -71,11 +91,19 @@ export function resolveHiddenNavigationTabs(saved?: readonly unknown[]): readonl
   return [...new Set(saved?.filter(isNavigationTab) ?? [])];
 }
 
+export function resolveStoredHiddenNavigationTabs(
+  saved?: readonly unknown[],
+): readonly NavigationTab[] {
+  return saved === undefined
+    ? [...DEFAULT_HIDDEN_NAVIGATION_TABS]
+    : resolveHiddenNavigationTabs(saved);
+}
+
 export function toggleNavigationTabVisibility(
   saved: readonly unknown[] | undefined,
   tab: NavigationTab,
 ) {
-  const hidden = resolveHiddenNavigationTabs(saved);
+  const hidden = resolveStoredHiddenNavigationTabs(saved);
   return hidden.includes(tab) ? hidden.filter((candidate) => candidate !== tab) : [...hidden, tab];
 }
 

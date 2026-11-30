@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { memo, useId } from "react";
 import { StyleSheet, View } from "react-native";
 import Svg, {
   Circle,
@@ -142,7 +142,73 @@ const LIGHT_RAIN_DROPLETS: ReadonlyArray<{
   { cx: 344, cy: 584, r: 1.35, opacity: 0.2 },
 ];
 
-export function RainyWindowBackground(props: RainyWindowBackgroundProps) {
+const CONTAINER_STYLE = StyleSheet.absoluteFill;
+
+const DARK_AMBIENT_LAYER = (
+  <G>
+    {DARK_RAIN_STREAKS.map((streak) => (
+      <Line
+        key={`rain-${streak.x}-${streak.y1}`}
+        x1={streak.x}
+        y1={streak.y1}
+        x2={streak.x - 2}
+        y2={streak.y2}
+        stroke="#9AA6E8"
+        strokeWidth={streak.width}
+        strokeLinecap="round"
+        strokeDasharray="0 5.5"
+        strokeOpacity={streak.opacity}
+      />
+    ))}
+
+    {STAR_POINTS.map((star) => (
+      <Circle
+        key={`star-${star.cx}-${star.cy}`}
+        cx={star.cx}
+        cy={star.cy}
+        r={star.r}
+        fill={star.fill}
+        fillOpacity={star.opacity}
+      />
+    ))}
+
+    {AMBIENT_EDGE_GLOWS.map((glow) => (
+      <G key={`glow-${glow.cx}-${glow.cy}`}>
+        <Circle
+          cx={glow.cx}
+          cy={glow.cy}
+          r={glow.haloR}
+          fill={glow.color}
+          fillOpacity={glow.haloOpacity}
+        />
+        <Circle
+          cx={glow.cx}
+          cy={glow.cy}
+          r={glow.coreR}
+          fill={glow.color}
+          fillOpacity={glow.coreOpacity}
+        />
+      </G>
+    ))}
+  </G>
+);
+
+const LIGHT_AMBIENT_LAYER = (
+  <G>
+    {LIGHT_RAIN_DROPLETS.map((drop) => (
+      <Circle
+        key={`drop-${drop.cx}-${drop.cy}`}
+        cx={drop.cx}
+        cy={drop.cy}
+        r={drop.r}
+        fill="#5E6BAE"
+        fillOpacity={drop.opacity}
+      />
+    ))}
+  </G>
+);
+
+function RainyWindowBackgroundImpl(props: RainyWindowBackgroundProps) {
   const idPrefix = useId().replaceAll(":", "");
   const isDark = props.appearance === "dark";
 
@@ -159,7 +225,7 @@ export function RainyWindowBackground(props: RainyWindowBackgroundProps) {
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={StyleSheet.absoluteFill}
+      style={CONTAINER_STYLE}
     >
       <Svg
         pointerEvents="none"
@@ -255,70 +321,13 @@ export function RainyWindowBackground(props: RainyWindowBackgroundProps) {
         <Rect x="0" y="0" width="390" height="844" fill={`url(#${dotMatrixId})`} />
         <Rect x="0" y="0" width="390" height="844" fill={`url(#${rainPatternId})`} />
 
-        {isDark ? (
-          <G>
-            {DARK_RAIN_STREAKS.map((streak) => (
-              <Line
-                key={`rain-${streak.x}-${streak.y1}`}
-                x1={streak.x}
-                y1={streak.y1}
-                x2={streak.x - 2}
-                y2={streak.y2}
-                stroke="#9AA6E8"
-                strokeWidth={streak.width}
-                strokeLinecap="round"
-                strokeDasharray="0 5.5"
-                strokeOpacity={streak.opacity}
-              />
-            ))}
-
-            {STAR_POINTS.map((star) => (
-              <Circle
-                key={`star-${star.cx}-${star.cy}`}
-                cx={star.cx}
-                cy={star.cy}
-                r={star.r}
-                fill={star.fill}
-                fillOpacity={star.opacity}
-              />
-            ))}
-
-            {AMBIENT_EDGE_GLOWS.map((glow) => (
-              <G key={`glow-${glow.cx}-${glow.cy}`}>
-                <Circle
-                  cx={glow.cx}
-                  cy={glow.cy}
-                  r={glow.haloR}
-                  fill={glow.color}
-                  fillOpacity={glow.haloOpacity}
-                />
-                <Circle
-                  cx={glow.cx}
-                  cy={glow.cy}
-                  r={glow.coreR}
-                  fill={glow.color}
-                  fillOpacity={glow.coreOpacity}
-                />
-              </G>
-            ))}
-          </G>
-        ) : (
-          <G>
-            {LIGHT_RAIN_DROPLETS.map((drop) => (
-              <Circle
-                key={`drop-${drop.cx}-${drop.cy}`}
-                cx={drop.cx}
-                cy={drop.cy}
-                r={drop.r}
-                fill="#5E6BAE"
-                fillOpacity={drop.opacity}
-              />
-            ))}
-          </G>
-        )}
+        {isDark ? DARK_AMBIENT_LAYER : LIGHT_AMBIENT_LAYER}
 
         <Rect x="0" y="0" width="390" height="844" fill={`url(#${topVignetteId})`} />
       </Svg>
     </View>
   );
 }
+
+export const RainyWindowBackground = memo(RainyWindowBackgroundImpl);
+export default RainyWindowBackground;

@@ -237,7 +237,7 @@ describe("PanoramicOverviewPage", () => {
     await expect.element(screen.getByText("Audit orthogonal SVG curve")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Research Assistant");
 
-    // SVG orthogonal connectors are measured and rendered, with running edges animated.
+    // SVG orthogonal connectors are measured and rendered with static highlighted running edges (no SMIL/CSS infinite animation).
     await vi.waitFor(() => {
       const primaryPaths = screen.container.querySelectorAll(
         '[data-slot="panoramic-flow-edges"] path[data-edge-id]',
@@ -251,11 +251,15 @@ describe("PanoramicOverviewPage", () => {
         '[data-slot="panoramic-flow-edges"] path[data-edge-flow="true"]',
       );
       expect(flowOverlays.length).toBe(1);
-      const pulseDots = screen.container.querySelectorAll(
-        '[data-slot="panoramic-flow-edges"] circle[data-edge-pulse="true"]',
-      );
-      expect(pulseDots.length).toBe(1);
-      expect(pulseDots[0]?.querySelector("animateMotion")).not.toBeNull();
+      expect(window.getComputedStyle(flowOverlays[0]!).animationName).toBe("none");
+      expect(
+        screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] animateMotion'),
+      ).toHaveLength(0);
+      expect(
+        screen.container.querySelectorAll(
+          '[data-slot="panoramic-flow-edges"] circle[data-edge-pulse="true"]',
+        ),
+      ).toHaveLength(0);
     });
 
     // Running session card carries the breathing glow and ping dot, while idle sessionB does not.
@@ -394,7 +398,7 @@ describe("PanoramicOverviewPage", () => {
     });
   });
 
-  it("animates parent-to-running-subagent Swarm edges and pauses SVG pulse dots in quiet or blurred modes", async () => {
+  it("highlights parent-to-running-subagent Swarm edges statically without SMIL animations or subtree text mutation reflows", async () => {
     const parentSession = makeThread({
       id: ThreadId.make("sess-parent"),
       title: "Coordinator session",
@@ -487,12 +491,6 @@ describe("PanoramicOverviewPage", () => {
       }),
     );
 
-    const root = document.documentElement;
-    const prevPerf = root.dataset.stardustPerf;
-    const prevBlurred = root.dataset.windowBlurred;
-    delete root.dataset.stardustPerf;
-    delete root.dataset.windowBlurred;
-
     try {
       await using screen = await render(
         <div className="h-[720px] w-[1180px]">
@@ -520,38 +518,35 @@ describe("PanoramicOverviewPage", () => {
             .querySelector(`[data-edge-id="${waitingEdgeId}"]`)
             ?.getAttribute("data-edge-running"),
         ).toBe("false");
+        const flowPath = screen.container.querySelector<SVGPathElement>(
+          `path[data-edge-flow-for="${runningEdgeId}"]`,
+        );
+        expect(flowPath).not.toBeNull();
+        expect(window.getComputedStyle(flowPath!).animationName).toBe("none");
         expect(
-          screen.container.querySelector(`path[data-edge-flow-for="${runningEdgeId}"]`),
-        ).not.toBeNull();
-        expect(
-          screen.container.querySelector(`circle[data-edge-pulse-for="${runningEdgeId}"]`),
-        ).not.toBeNull();
-        expect(
-          screen.container.querySelector(`circle[data-edge-pulse-for="${waitingEdgeId}"]`),
-        ).toBeNull();
+          screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] animateMotion'),
+        ).toHaveLength(0);
       });
 
-      // Quiet perf preset pauses and unmounts SVG SMIL motion dots immediately.
-      root.dataset.stardustPerf = "quiet";
-      await vi.waitFor(() => {
-        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(0);
-      });
+      // Mutating inner text/nodes inside a card without changing card size must NOT schedule edge measurement or getBoundingClientRect() reflows.
+      const cardNode = screen.container.querySelector<HTMLElement>(
+        `[data-flow-node-id="session:${ENV_ID}:${parentSession.id}"]`,
+      )!;
+      const getRectSpy = vi.spyOn(cardNode, "getBoundingClientRect");
+      const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+      const transientSpan = document.createElement("span");
+      transientSpan.textContent = "99";
+      transientSpan.style.position = "absolute";
+      transientSpan.style.visibility = "hidden";
+      cardNode.append(transientSpan);
+      transientSpan.textContent = "100";
+      transientSpan.remove();
 
-      // Restoring normal mode re-enables pulse dots; window blur pauses them again.
-      delete root.dataset.stardustPerf;
-      await vi.waitFor(() => {
-        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(2);
-      });
-
-      root.dataset.windowBlurred = "true";
-      await vi.waitFor(() => {
-        expect(screen.container.querySelectorAll('circle[data-edge-pulse="true"]')).toHaveLength(0);
-      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(getRectSpy).not.toHaveBeenCalled();
     } finally {
-      if (prevPerf === undefined) delete root.dataset.stardustPerf;
-      else root.dataset.stardustPerf = prevPerf;
-      if (prevBlurred === undefined) delete root.dataset.windowBlurred;
-      else root.dataset.windowBlurred = prevBlurred;
       vi.unstubAllGlobals();
       mockState.threads = [];
       mockState.projects = [];

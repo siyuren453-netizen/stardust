@@ -14,20 +14,23 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
-import { describe } from "vite-plus/test";
+import { describe, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { makeSystemMetricsRoutes } from "./systemMetricsRoute.ts";
 import {
+  SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS,
   SYSTEM_METRICS_HISTORY_LIMIT,
   SYSTEM_METRICS_POLL_LEASE_MS,
   SYSTEM_METRICS_SAMPLE_INTERVAL_MS,
   SystemMetricsService,
   WINDOWS_PROBE_LINE_PREFIX,
+  buildNvidiaSmiStreamArgs,
   buildWindowsPersistentProbeScript,
   classifyLinuxHwmonChip,
   computeCpuUsagePercent,
   computeNetworkSpeed,
+  createNvidiaGpuStreamWorker,
   createWindowsProbeWorker,
   isGlimmerProcess,
   makeSystemMetricsService,
@@ -37,10 +40,13 @@ import {
   parsePosixPsOutput,
   parseWindowsProbeOutput,
   parseWindowsWorkerOutputLine,
+  readDisksViaStatfs,
   type CpuTimesSample,
   type GpuProbeResult,
   type HostBasicInfoSample,
+  type NvidiaGpuChildProcessLike,
   type OsProbeSampleResult,
+  type StatfsLikeResult,
   type SystemDiskMetrics,
   type SystemMetricsPayload,
   type WindowsProbeChildProcessLike,
@@ -945,6 +951,336 @@ describe("Windows persistent PowerShell probe worker", () => {
         expect((yield* service.getRuntimeState).samplingActive).toBe(false);
         expect(spawned[1]?.writtenCommands.at(-1)).toBe("EXIT\n");
         expect(spawned[1]?.stdinEnded()).toBe(true);
+      }),
+  );
+});
+
+interface FakeNvidiaGpuChild extends NvidiaGpuChildProcessLike {
+  readonly args: readonly string[];
+  readonly killCount: () => number;
+  readonly waitForKill: () => Promise<void>;
+  readonly emitStdout: (text: string) => void;
+  readonly emitExit: (code?: number | null) => void;
+  readonly emitError: (error: NodeJS.ErrnoException) => void;
+}
+
+function makeFakeNvidiaGpuChild(args: readonly string[]): FakeNvidiaGpuChild {
+  const procEmitter = new NodeEvents.EventEmitter();
+  const stdoutEmitter = new NodeEvents.EventEmitter();
+  let killed = false;
+  let exitCode: number | null = null;
+  let killCalls = 0;
+  let resolveKilled!: () => void;
+  const killedPromise = new Promise<void>((resolve) => {
+    resolveKilled = resolve;
+  });
+
+  const emitExit = (code: number | null = 0) => {
+    if (exitCode !== null) return;
+    exitCode = code;
+    stdoutEmitter.emit("end");
+    procEmitter.emit("exit", code, null);
+  };
+
+  return {
+    args,
+    killCount: () => killCalls,
+    waitForKill: () => killedPromise,
+    emitStdout: (text: string) => {
+      stdoutEmitter.emit("data", text);
+    },
+    emitExit,
+    emitError: (error: NodeJS.ErrnoException) => {
+      procEmitter.emit("error", error);
+    },
+    get killed() {
+      return killed;
+    },
+    get exitCode() {
+      return exitCode;
+    },
+    stdout: {
+      setEncoding() {},
+      on(event, listener) {
+        stdoutEmitter.on(event, listener);
+      },
+      off(event, listener) {
+        stdoutEmitter.off(event, listener);
+      },
+    },
+    kill() {
+      killCalls += 1;
+      killed = true;
+      resolveKilled();
+      emitExit(0);
+      return true;
+    },
+    once(event, listener) {
+      procEmitter.once(event, listener);
+    },
+    off(event, listener) {
+      procEmitter.off(event, listener);
+    },
+  };
+}
+
+describe("Async disk statfs probing with per-drive timeout isolation", () => {
+  it("reads healthy drives concurrently while isolating stalled and failing mounts without blocking", async () => {
+    vi.useFakeTimers();
+    const probedMounts: string[] = [];
+    let resolved = false;
+    try {
+      const disksPromise = readDisksViaStatfs({
+        platform: "win32",
+        driveLabels: {
+          "D:": "Data",
+          "Z:": "OfflineNas",
+          "C:": "System",
+          "E:": "Unreadable",
+        },
+        timeoutMs: 1_500,
+        statfs: (mountPath): Promise<StatfsLikeResult> => {
+          probedMounts.push(mountPath);
+          if (mountPath === "C:\\") {
+            return Promise.resolve({
+              bsize: 4096,
+              blocks: 100_000,
+              bavail: 40_000,
+            });
+          }
+          if (mountPath === "D:\\") {
+            return Promise.resolve().then(() => ({
+              bsize: 4096,
+              blocks: 200_000,
+              bavail: 150_000,
+            }));
+          }
+          if (mountPath === "E:\\") {
+            return Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+          }
+          // Z:\ simulates a sleeping / offline mapped drive that never responds.
+          return new Promise<StatfsLikeResult>(() => {});
+        },
+      }).then((result) => {
+        resolved = true;
+        return result;
+      });
+
+      // All mounts are kicked off concurrently without blocking on the stalled drive.
+      expect(probedMounts.toSorted()).toEqual(["C:\\", "D:\\", "E:\\", "Z:\\"]);
+      await vi.advanceTimersByTimeAsync(1_499);
+      expect(resolved).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const disks = await disksPromise;
+      expect(resolved).toBe(true);
+      expect(disks).toEqual([
+        {
+          mount: "C:",
+          label: "System",
+          totalBytes: 409_600_000,
+          usedBytes: 245_760_000,
+          freeBytes: 163_840_000,
+          usagePercent: 60,
+        },
+        {
+          mount: "D:",
+          label: "Data",
+          totalBytes: 819_200_000,
+          usedBytes: 204_800_000,
+          freeBytes: 614_400_000,
+          usagePercent: 25,
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Streaming nvidia-smi GPU worker & idle reclamation", () => {
+  it("streams CSV lines across chunks on a single child process, handles crashes/ENOENT, and auto-reclaims on idle", async () => {
+    const children: FakeNvidiaGpuChild[] = [];
+    const worker = createNvidiaGpuStreamWorker({
+      intervalSeconds: 2,
+      firstSampleTimeoutMs: 120,
+      idleShutdownMs: 60,
+      spawnChild: (args) => {
+        const child = makeFakeNvidiaGpuChild(args);
+        children.push(child);
+        if (children.length === 1) {
+          queueMicrotask(() => {
+            child.emitStdout("NVIDIA GeForce RTX 4060 Laptop GPU, 22, ");
+            child.emitStdout("1024, 8192, 46\r\n");
+          });
+        } else if (children.length === 2) {
+          queueMicrotask(() => {
+            child.emitStdout("NVIDIA GeForce RTX 4060 Laptop GPU, 68, 4096, 8192, 61\n");
+          });
+        } else if (children.length === 3) {
+          queueMicrotask(() => {
+            child.emitError(
+              Object.assign(new Error("spawn nvidia-smi ENOENT"), { code: "ENOENT" }),
+            );
+          });
+        }
+        return child;
+      },
+    });
+
+    expect(buildNvidiaSmiStreamArgs(2)).toEqual([
+      "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+      "--format=csv,noheader,nounits",
+      "-l",
+      "2",
+    ]);
+
+    // 1. First probe spawns 1 streaming child and resolves chunked CSV frame.
+    const first = await worker.probe();
+    expect(children).toHaveLength(1);
+    expect(children[0]?.args).toContain("-l");
+    expect(children[0]?.args).toContain("2");
+    expect(first.status).toBe("ok");
+    expect(first.gpu?.utilizationPercent).toBe(22);
+    expect(first.gpu?.temperatureC).toBe(46);
+
+    // 2. Subsequent stream updates refresh cached metrics without spawning a new process.
+    children[0]?.emitStdout("NVIDIA GeForce RTX 4060 Laptop GPU, 54, 2048, 8192, 55\n");
+    const second = await worker.probe();
+    expect(children).toHaveLength(1);
+    expect(second.status).toBe("ok");
+    expect(second.gpu?.utilizationPercent).toBe(54);
+    expect(second.gpu?.memoryUsagePercent).toBe(25);
+    expect(second.gpu?.temperatureC).toBe(55);
+
+    // 3. Unexpected mid-stream exit reports error once, then next probe recovers with a fresh child.
+    children[0]?.emitExit(1);
+    expect(worker.isRunning()).toBe(false);
+    const crashed = await worker.probe();
+    expect(crashed).toEqual({ status: "error", gpu: null });
+    expect(children).toHaveLength(1);
+
+    const recovered = await worker.probe();
+    expect(children).toHaveLength(2);
+    expect(recovered.status).toBe("ok");
+    expect(recovered.gpu?.utilizationPercent).toBe(68);
+    expect(worker.isRunning()).toBe(true);
+
+    // 4. Built-in idle timeout shuts down the streaming child automatically when no probes arrive.
+    await children[1]!.waitForKill();
+    expect(worker.isRunning()).toBe(false);
+    expect(children[1]?.killCount()).toBe(1);
+
+    // 5. Missing nvidia-smi binary surfaces status "missing".
+    const missing = await worker.probe();
+    expect(children).toHaveLength(3);
+    expect(missing).toEqual({ status: "missing", gpu: null });
+    expect(worker.isRunning()).toBe(false);
+
+    worker.dispose();
+  });
+
+  it.effect(
+    "reuses streaming nvidia-smi across ticks, shuts down after idle window, backs off on crash, and disposes on scope close",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_START_MS);
+        const spawned: FakeNvidiaGpuChild[] = [];
+
+        const runWithService = Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* makeSystemMetricsService({
+              gpuIdleShutdownMs: SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS,
+              gpuErrorBaseCooldownMs: 30_000,
+              readHostBasicInfo: makeFakeHostReader(),
+              probeOsMetrics: async (): Promise<OsProbeSampleResult> => ({
+                totalRxBytes: 1_000,
+                totalTxBytes: 500,
+                glimmerBytes: 256 * 1024 * 1024,
+                glimmerProcessCount: 2,
+                processes: [],
+              }),
+              spawnNvidiaGpuChild: (args) => {
+                const child = makeFakeNvidiaGpuChild(args);
+                const index = spawned.length;
+                spawned.push(child);
+                queueMicrotask(() => {
+                  child.emitStdout(
+                    `NVIDIA GeForce RTX 4060 Laptop GPU, ${30 + index * 10}, 2048, 8192, ${48 + index}\n`,
+                  );
+                });
+                return child;
+              },
+              readDisks: () => [],
+            });
+
+            // 1. Completely idle: 0 nvidia-smi spawns.
+            yield* TestClock.adjust(Duration.seconds(10));
+            expect(spawned).toHaveLength(0);
+
+            // 2. Active subscription spawns once and consumes streaming updates across multiple ticks.
+            const received: SystemMetricsPayload[] = [];
+            const unsub1 = yield* service.subscribe((payload) => {
+              received.push(payload);
+            });
+            yield* TestClock.adjust(Duration.millis(0));
+            expect(spawned).toHaveLength(1);
+            expect(received.at(-1)?.snapshot.gpu?.utilizationPercent).toBe(30);
+
+            spawned[0]?.emitStdout("NVIDIA GeForce RTX 4060 Laptop GPU, 44, 3072, 8192, 52\n");
+            yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+            expect(spawned).toHaveLength(1);
+            expect(received.at(-1)?.snapshot.gpu?.utilizationPercent).toBe(44);
+            expect(received.at(-1)?.snapshot.gpu?.temperatureC).toBe(52);
+
+            // 3. Unsubscribing keeps worker warm briefly; re-subscribing before idle window reuses it.
+            yield* unsub1;
+            yield* TestClock.adjust(Duration.seconds(10));
+            expect(spawned[0]?.killCount()).toBe(0);
+
+            const unsub2 = yield* service.subscribe((payload) => {
+              received.push(payload);
+            });
+            yield* TestClock.adjust(Duration.millis(0));
+            expect(spawned).toHaveLength(1);
+            expect(spawned[0]?.killCount()).toBe(0);
+
+            // 4. Staying idle past gpuIdleShutdownMs (25s) terminates nvidia-smi to let dGPU sleep.
+            yield* unsub2;
+            yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS));
+            expect(spawned[0]?.killCount()).toBe(1);
+
+            // 5. Re-subscribing spawns a fresh worker; mid-stream crash degrades with backoff and recovers.
+            const unsub3 = yield* service.subscribe((payload) => {
+              received.push(payload);
+            });
+            yield* TestClock.adjust(Duration.millis(0));
+            expect(spawned).toHaveLength(2);
+            expect(received.at(-1)?.snapshot.gpu?.utilizationPercent).toBe(40);
+
+            spawned[1]?.emitExit(1);
+            yield* TestClock.adjust(Duration.millis(SYSTEM_METRICS_SAMPLE_INTERVAL_MS));
+            expect(received.at(-1)?.snapshot.gpu).toBeNull();
+            expect((yield* service.getRuntimeState).gpuAvailable).toBe(false);
+
+            // Inside 30s backoff: no respawn.
+            yield* TestClock.adjust(Duration.seconds(10));
+            expect(spawned).toHaveLength(2);
+
+            // Past 30s backoff: respawns and recovers.
+            yield* TestClock.adjust(Duration.seconds(22));
+            expect(spawned).toHaveLength(3);
+            expect(received.at(-1)?.snapshot.gpu?.utilizationPercent).toBe(50);
+            expect((yield* service.getRuntimeState).gpuAvailable).toBe(true);
+
+            // Keep unsub3 active so scope close must forcibly dispose the running child.
+            void unsub3;
+          }),
+        );
+
+        yield* runWithService;
+        // 6. Server/scope shutdown terminates the running nvidia-smi process immediately.
+        expect(spawned[2]?.killCount()).toBe(1);
       }),
   );
 });

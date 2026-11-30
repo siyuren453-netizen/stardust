@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createPackageWithOptions, extractFile } from "@electron/asar";
+import { createPackageWithOptions, extractFile, listPackage } from "@electron/asar";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -24,6 +24,8 @@ import { fromYaml } from "@t3tools/shared/schemaYaml";
 import {
   buildDesktopBundles,
   copyDesktopBuildArtifacts,
+  copyServerDistWithoutSourcemaps,
+  pruneServerStageBeforePack,
   DesktopBuildManifestRestoreError,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
@@ -2057,4 +2059,75 @@ it.effect("never bakes the upstream project's update feed into a build", () =>
       },
     );
   }),
+);
+
+it.effect("omits sourcemaps when staging server dist and strips patches before packing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-server-stage-slim-" });
+    const serverDist = path.join(root, "server-dist");
+    const stageDir = path.join(root, "stage");
+
+    for (const [relativePath, content] of [
+      ["bin.mjs", "console.log('ok');\n"],
+      ["bin.mjs.map", '{"version":3}'],
+      ["client/index.html", "<!doctype html>"],
+      ["client/assets/app.js", "console.log('ui');"],
+      ["client/assets/app.js.map", '{"version":3}'],
+    ] as const) {
+      const target = path.join(serverDist, relativePath);
+      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+      yield* fs.writeFileString(target, content);
+    }
+
+    yield* copyServerDistWithoutSourcemaps(serverDist, path.join(stageDir, "apps/server/dist"));
+    assert.isTrue(yield* fs.exists(path.join(stageDir, "apps/server/dist/bin.mjs")));
+    assert.isTrue(yield* fs.exists(path.join(stageDir, "apps/server/dist/client/assets/app.js")));
+    assert.isFalse(yield* fs.exists(path.join(stageDir, "apps/server/dist/bin.mjs.map")));
+    assert.isFalse(
+      yield* fs.exists(path.join(stageDir, "apps/server/dist/client/assets/app.js.map")),
+    );
+
+    // Simulate pnpm install outputs (applied patches dir + package sourcemaps + native addon/pdb).
+    for (const [relativePath, content] of [
+      ["patches/@cursor__sdk@1.5.0.patch", "diff --git a/x b/x"],
+      ["node_modules/pkg/index.js", "export const x = 1;"],
+      ["node_modules/pkg/index.js.map", '{"version":3}'],
+      ["node_modules/native/addon.node", "MZ native"],
+      ["node_modules/native/addon.pdb", "debug-symbols"],
+    ] as const) {
+      const target = path.join(stageDir, relativePath);
+      yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+      yield* fs.writeFileString(target, content);
+    }
+
+    yield* pruneServerStageBeforePack(stageDir);
+    assert.isFalse(yield* fs.exists(path.join(stageDir, "patches")));
+    assert.isFalse(yield* fs.exists(path.join(stageDir, "node_modules/pkg/index.js.map")));
+    assert.isTrue(yield* fs.exists(path.join(stageDir, "node_modules/pkg/index.js")));
+
+    // Even if patches or maps remain in sourceDir, packWindowsServerAsar must exclude them and pdbs.
+    yield* fs.makeDirectory(path.join(stageDir, "patches"), { recursive: true });
+    yield* fs.writeFileString(path.join(stageDir, "patches/stray.patch"), "stray");
+    yield* fs.writeFileString(path.join(stageDir, "apps/server/dist/stray.map"), "{}");
+
+    const asarPath = path.join(root, WINDOWS_SERVER_ASAR_RESOURCE);
+    yield* packWindowsServerAsar({ sourceDir: stageDir, asarPath, arch: "x64" });
+    const packedEntries = listPackage(asarPath, { isPack: false }).map((entry) =>
+      entry.replaceAll("\\", "/"),
+    );
+
+    assert.isFalse(packedEntries.some((entry) => entry.endsWith(".map")));
+    assert.isFalse(packedEntries.some((entry) => entry.endsWith(".pdb")));
+    assert.isFalse(
+      packedEntries.some((entry) => entry === "/patches" || entry.startsWith("/patches/")),
+    );
+    assert.include(packedEntries, "/apps/server/dist/bin.mjs");
+    assert.include(packedEntries, "/apps/server/dist/client/assets/app.js");
+    assert.include(packedEntries, "/node_modules/pkg/index.js");
+    assert.isTrue(
+      yield* fs.exists(path.join(`${asarPath}.unpacked`, "node_modules/native/addon.node")),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

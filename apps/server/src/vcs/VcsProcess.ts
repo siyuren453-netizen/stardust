@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,27 @@ const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
 export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
   defaultValue: () => false,
 });
+
+/** Explicit user-initiated refreshes bypass the short-lived `gh` unauthenticated negative cache. */
+export const BypassAuthNegativeCache = Context.Reference<boolean>(
+  "t3/vcs/VcsProcess/BypassAuthNegativeCache",
+  {
+    defaultValue: () => false,
+  },
+);
+
+const GH_UNAUTHENTICATED_CACHE_TTL = Duration.minutes(5);
+const MAX_GH_AUTH_NEGATIVE_CACHE_ENTRIES = 64;
+const GH_AUTH_ENV_KEYS = [
+  "GH_TOKEN",
+  "GITHUB_TOKEN",
+  "GH_ENTERPRISE_TOKEN",
+  "GITHUB_ENTERPRISE_TOKEN",
+  "GH_HOST",
+  "GH_CONFIG_DIR",
+  "XDG_CONFIG_HOME",
+  "APPDATA",
+] as const;
 
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
@@ -179,6 +201,126 @@ export const unsetInheritedRepositoryEnv = (
       .map((name) => [name, undefined]),
   );
 
+const isGhCommand = (command: string): boolean => {
+  const base = command.split(/[\\/]/u).at(-1)?.toLowerCase() ?? "";
+  return base === "gh" || base === "gh.exe";
+};
+
+const readEnvValue = (
+  env: NodeJS.ProcessEnv,
+  name: string,
+  platform: NodeJS.Platform,
+): string | undefined => {
+  if (platform !== "win32") return env[name];
+  const target = name.toUpperCase();
+  let matched: string | undefined;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === target) matched = env[key];
+  }
+  return matched;
+};
+
+const readFlagOption = (args: ReadonlyArray<string>, flag: string): string | undefined => {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!;
+    if (arg === flag) {
+      const next = args[index + 1]?.trim();
+      return next && next.length > 0 ? next : undefined;
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      const value = arg.slice(flag.length + 1).trim();
+      return value.length > 0 ? value : undefined;
+    }
+  }
+  return undefined;
+};
+
+const isGhAuthControlOrMetaCommand = (args: ReadonlyArray<string>): boolean => {
+  const first = args[0]?.toLowerCase();
+  if (
+    first === undefined ||
+    first === "--version" ||
+    first === "version" ||
+    first === "--help" ||
+    first === "help" ||
+    first === "-h"
+  ) {
+    return true;
+  }
+  if (first === "auth") {
+    const subcommand = args[1]?.toLowerCase();
+    return (
+      subcommand === "login" ||
+      subcommand === "logout" ||
+      subcommand === "status" ||
+      subcommand === "refresh" ||
+      subcommand === "setup-git"
+    );
+  }
+  return false;
+};
+
+const isGhMetaOnlyCommand = (args: ReadonlyArray<string>): boolean => {
+  const first = args[0]?.toLowerCase();
+  return (
+    first === undefined ||
+    first === "--version" ||
+    first === "version" ||
+    first === "--help" ||
+    first === "help" ||
+    first === "-h"
+  );
+};
+
+const ghAuthStatusIndicatesSignIn = (stdout: string, stderr: string): boolean => {
+  const combined = `${stdout}\n${stderr}`.toLowerCase();
+  if (combined.includes("not logged in") || combined.includes("no oauth token")) {
+    return false;
+  }
+  const trimmed = stdout.trim();
+  if (trimmed.startsWith("{")) {
+    return trimmed.includes('"state":"success"') || trimmed.includes('"state": "success"');
+  }
+  return true;
+};
+
+interface GhAuthScope {
+  readonly key: string;
+  readonly host: string | undefined;
+  readonly envValues: ReadonlyArray<string | undefined>;
+}
+
+const resolveGhAuthScope = (
+  args: ReadonlyArray<string>,
+  effectiveEnv: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): GhAuthScope => {
+  const explicitHost = readFlagOption(args, "--hostname")?.toLowerCase();
+  const envHost = readEnvValue(effectiveEnv, "GH_HOST", platform)?.trim().toLowerCase();
+  const host = explicitHost || (envHost && envHost.length > 0 ? envHost : undefined);
+  const user = readFlagOption(args, "--user") ?? "";
+  const envValues = GH_AUTH_ENV_KEYS.map((key) => readEnvValue(effectiveEnv, key, platform));
+  return {
+    key: `${host ?? "github.com"}\u0000${user}`,
+    host,
+    envValues,
+  };
+};
+
+const sameEnvValues = (
+  left: ReadonlyArray<string | undefined>,
+  right: ReadonlyArray<string | undefined>,
+): boolean => left.length === right.length && left.every((value, index) => value === right[index]);
+
+interface CachedGhUnauthenticatedEntry {
+  readonly host: string;
+  readonly expiresAtMs: number;
+  readonly envValues: ReadonlyArray<string | undefined>;
+  readonly exitCode: ChildProcessSpawner.ExitCode;
+  readonly stderrLength: VcsProcessExitError["stderrLength"];
+  readonly stderrTruncated: boolean;
+}
+
 const classifyNonZeroExit = (
   stderr: string,
   classifyFailure: VcsProcessInput["classifyFailure"],
@@ -233,6 +375,43 @@ export const make = Effect.gen(function* () {
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
+  const ghAuthNegativeCache = new Map<string, CachedGhUnauthenticatedEntry>();
+  const clearGhAuthNegativeCache = (host: string | undefined) => {
+    if (host === undefined) {
+      ghAuthNegativeCache.clear();
+      return;
+    }
+    for (const [key, entry] of ghAuthNegativeCache) {
+      if (entry.host === host) ghAuthNegativeCache.delete(key);
+    }
+  };
+  const recordGhUnauthenticated = (
+    scope: GhAuthScope,
+    nowMs: number,
+    error: VcsProcessExitError,
+    exitCode: ChildProcessSpawner.ExitCode,
+  ) => {
+    const expiresAtMs = nowMs + Duration.toMillis(GH_UNAUTHENTICATED_CACHE_TTL);
+    ghAuthNegativeCache.delete(scope.key);
+    ghAuthNegativeCache.set(scope.key, {
+      host: scope.host ?? "github.com",
+      expiresAtMs,
+      envValues: scope.envValues,
+      exitCode,
+      stderrLength: error.stderrLength,
+      stderrTruncated: error.stderrTruncated === true,
+    });
+    if (ghAuthNegativeCache.size > MAX_GH_AUTH_NEGATIVE_CACHE_ENTRIES) {
+      for (const [key, entry] of ghAuthNegativeCache) {
+        if (entry.expiresAtMs <= nowMs) ghAuthNegativeCache.delete(key);
+      }
+      while (ghAuthNegativeCache.size > MAX_GH_AUTH_NEGATIVE_CACHE_ENTRIES) {
+        const oldest = ghAuthNegativeCache.keys().next().value;
+        if (oldest === undefined) break;
+        ghAuthNegativeCache.delete(oldest);
+      }
+    }
+  };
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
     if (semaphore === undefined) {
@@ -376,6 +555,19 @@ export const make = Effect.gen(function* () {
         },
       );
       if (
+        failureKind === "authentication" &&
+        isGhCommand(input.command) &&
+        !isGhAuthControlOrMetaCommand(input.args)
+      ) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const scope = resolveGhAuthScope(
+          input.args,
+          { ...process.env, ...input.env },
+          hostPlatform,
+        );
+        recordGhUnauthenticated(scope, nowMs, error, result.code);
+      }
+      if (
         input.command === "git" &&
         /^fatal: unable to create ['"][^\r\n]*[/\\]index\.lock['"]: file exists\.?$/im.test(
           result.stderr,
@@ -387,6 +579,24 @@ export const make = Effect.gen(function* () {
         });
       }
       return yield* error;
+    }
+
+    if (
+      result.code === 0 &&
+      isGhCommand(input.command) &&
+      !isGhMetaOnlyCommand(input.args) &&
+      ghAuthNegativeCache.size > 0
+    ) {
+      const isAuthStatus =
+        input.args[0]?.toLowerCase() === "auth" && input.args[1]?.toLowerCase() === "status";
+      if (!isAuthStatus || ghAuthStatusIndicatesSignIn(result.stdout, result.stderr)) {
+        const scope = resolveGhAuthScope(
+          input.args,
+          { ...process.env, ...input.env },
+          hostPlatform,
+        );
+        clearGhAuthNegativeCache(scope.host);
+      }
     }
 
     return {
@@ -401,6 +611,34 @@ export const make = Effect.gen(function* () {
   });
 
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
+    if (
+      isGhCommand(input.command) &&
+      !input.allowNonZeroExit &&
+      !isGhAuthControlOrMetaCommand(input.args) &&
+      !(yield* BypassAuthNegativeCache)
+    ) {
+      const scope = resolveGhAuthScope(input.args, { ...process.env, ...input.env }, hostPlatform);
+      const cached = ghAuthNegativeCache.get(scope.key);
+      if (cached !== undefined) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (nowMs >= cached.expiresAtMs) {
+          ghAuthNegativeCache.delete(scope.key);
+        } else if (sameEnvValues(cached.envValues, scope.envValues)) {
+          return yield* new VcsProcessExitError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            argumentCount: input.args.length,
+            exitCode: cached.exitCode,
+            detail: "Authentication failed.",
+            failureKind: "authentication",
+            ...(cached.stderrLength === undefined ? {} : { stderrLength: cached.stderrLength }),
+            stderrTruncated: cached.stderrTruncated,
+          });
+        }
+      }
+    }
+
     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
     if (
       input.command === "git" &&

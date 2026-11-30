@@ -96,59 +96,12 @@ function useNarrowCanvasContainer(containerRef: { current: HTMLDivElement | null
   return isNarrow;
 }
 
-function readFlowMotionEnabled(): boolean {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return true;
-  }
-  const root = document.documentElement;
-  if (root.dataset.stardustPerf === "quiet" || root.dataset.windowBlurred === "true") {
-    return false;
-  }
-  if (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function useFlowMotionEnabled(): boolean {
-  const [enabled, setEnabled] = useState(readFlowMotionEnabled);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to root perf/blur attributes and prefers-reduced-motion so SVG SMIL pulse dots stop when quiet, blurred, or reduced-motion is active.
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof document === "undefined") return;
-    const sync = () => {
-      const next = readFlowMotionEnabled();
-      setEnabled((previous) => (previous === next ? previous : next));
-    };
-    const rootObserver =
-      typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
-    rootObserver?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-stardust-perf", "data-window-blurred"],
-    });
-    const media =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
-    media?.addEventListener("change", sync);
-    return () => {
-      rootObserver?.disconnect();
-      media?.removeEventListener("change", sync);
-    };
-  }, []);
-
-  return enabled;
-}
-
 function statusDotClassName(
   column: PanoramicColumnId,
   labelKey?: PanoramicThreadStatus["labelKey"],
 ): string {
   if (column === "running") return "bg-success";
-  if (column === "needs_you") return "bg-warning animate-pulse";
+  if (column === "needs_you") return "bg-warning ring-2 ring-warning/30";
   if (column === "error") return "bg-destructive";
   if (labelKey === "Phase WAITING") return "bg-info";
   return "bg-muted-foreground/55";
@@ -258,19 +211,52 @@ function estimateTurns(thread: EnvironmentThreadShell): number | null {
   return null;
 }
 
+interface FlowEdgeAnchor {
+  readonly id: string;
+  readonly fromNodeId: string;
+  readonly toNodeId: string;
+}
+
+function buildFlowTopologyKey(
+  visibleNodeIds: Iterable<string>,
+  edges: readonly PanoramicFlowEdge[],
+): string {
+  const nodePart = Array.from(visibleNodeIds).join("\u001f");
+  const edgePart = edges
+    .map((edge) => `${edge.id}\u001e${edge.fromNodeId}\u001e${edge.toNodeId}`)
+    .join("\u001f");
+  return `${nodePart}\u001d${edgePart}`;
+}
+
+function parseFlowEdgesFromTopologyKey(topologyKey: string): readonly FlowEdgeAnchor[] {
+  const separatorIndex = topologyKey.indexOf("\u001d");
+  if (separatorIndex === -1) return [];
+  const edgePart = topologyKey.slice(separatorIndex + 1);
+  if (edgePart.length === 0) return [];
+  const result: FlowEdgeAnchor[] = [];
+  for (const entry of edgePart.split("\u001f")) {
+    const [id, fromNodeId, toNodeId] = entry.split("\u001e");
+    if (id && fromNodeId && toNodeId) {
+      result.push({ id, fromNodeId, toNodeId });
+    }
+  }
+  return result;
+}
+
 function useMeasuredFlowEdges(
   stageRef: { current: HTMLDivElement | null },
-  edges: readonly PanoramicFlowEdge[],
+  topologyKey: string,
   enabled: boolean,
 ): MeasuredGraphState {
   const [measured, setMeasured] = useState<MeasuredGraphState>(EMPTY_MEASURED_GRAPH);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure card DOM anchors relative to the flow canvas whenever edges, subagent collapse DOM, or container size change.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure card DOM anchors relative to the flow canvas only when node topology or observed stage/card dimensions change.
   useEffect(() => {
     if (!enabled) return;
     const stage = stageRef.current;
     if (!stage) return;
 
+    const edges = parseFlowEdgesFromTopologyKey(topologyKey);
     let frameId: number | null = null;
     const measure = () => {
       frameId = null;
@@ -321,22 +307,22 @@ function useMeasuredFlowEdges(
       frameId = window.requestAnimationFrame(measure);
     };
 
-    scheduleMeasure();
-    const stopObserving = observeResize(stage, measure);
+    const observedElements: Element[] = [stage];
     const contentEl = stage.querySelector<HTMLElement>("[data-slot='panoramic-flow-content']");
-    const mutationObserver =
-      contentEl && typeof MutationObserver !== "undefined"
-        ? new MutationObserver(scheduleMeasure)
-        : null;
-    if (contentEl && mutationObserver) {
-      mutationObserver.observe(contentEl, { childList: true, subtree: true });
+    if (contentEl && contentEl !== stage) {
+      observedElements.push(contentEl);
     }
+    for (const nodeEl of stage.querySelectorAll<HTMLElement>("[data-flow-node-id]")) {
+      observedElements.push(nodeEl);
+    }
+
+    scheduleMeasure();
+    const stopObserving = observeResize(observedElements, scheduleMeasure);
     return () => {
       stopObserving();
-      mutationObserver?.disconnect();
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
-  }, [edges, enabled, stageRef]);
+  }, [enabled, stageRef, topologyKey]);
 
   return measured;
 }
@@ -346,13 +332,11 @@ function FlowSvgOverlay({
   hasHover,
   activeEdgeIds,
   runningEdgeIds,
-  flowMotionEnabled,
 }: {
   readonly measured: MeasuredGraphState;
   readonly hasHover: boolean;
   readonly activeEdgeIds: ReadonlySet<string>;
   readonly runningEdgeIds: ReadonlySet<string>;
-  readonly flowMotionEnabled: boolean;
 }) {
   if (measured.edges.length === 0 || measured.width <= 0 || measured.height <= 0) {
     return null;
@@ -389,10 +373,10 @@ function FlowSvgOverlay({
         className={cn(
           "transition-[stroke,opacity] duration-150",
           isActive
-            ? "stroke-success/75"
+            ? "stroke-success/65"
             : hasHover
-              ? "stroke-success/25 opacity-45"
-              : "stroke-success/45",
+              ? "stroke-success/20 opacity-45"
+              : "stroke-success/35",
         )}
       />
       <path
@@ -412,20 +396,6 @@ function FlowSvgOverlay({
               : "stroke-success/90",
         )}
       />
-      {flowMotionEnabled ? (
-        <circle
-          key={`${edge.id}:${edge.d}`}
-          r={isActive ? 2.8 : 2.3}
-          data-edge-pulse="true"
-          data-edge-pulse-for={edge.id}
-          className={cn(
-            "panoramic-edge-pulse-dot fill-success",
-            hasHover && !isActive && "opacity-40",
-          )}
-        >
-          <animateMotion dur="2.2s" repeatCount="indefinite" path={edge.d} />
-        </circle>
-      ) : null}
     </Fragment>
   );
 
@@ -775,7 +745,7 @@ function SessionFlowCard({
           ) : null}
           {subagentSummary.needsYou > 0 ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-warning/40 bg-warning/15 px-1.5 py-0.5 font-medium tabular-nums text-warning-foreground">
-              <span aria-hidden className="size-1.5 rounded-full bg-warning animate-pulse" />
+              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
               {t("Subagent summary attention", { count: subagentSummary.needsYou })}
             </span>
           ) : null}
@@ -1104,12 +1074,12 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
       runningEdgeIds.add(edge.id);
     }
   }
-  const flowMotionEnabled = useFlowMotionEnabled();
   const effectiveHoveredId =
     hoveredNodeId !== null && allNodeIds.has(hoveredNodeId) ? hoveredNodeId : null;
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
   const showMobileList = isMobile && mobileViewMode === "list";
-  const measured = useMeasuredFlowEdges(stageRef, props.data.edges, !showMobileList);
+  const topologyKey = buildFlowTopologyKey(allNodeIds, props.data.edges);
+  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);
@@ -1273,7 +1243,6 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                   hasHover={effectiveHoveredId !== null}
                   activeEdgeIds={hoverChain.activeEdgeIds}
                   runningEdgeIds={runningEdgeIds}
-                  flowMotionEnabled={flowMotionEnabled}
                 />
 
                 <div
@@ -1391,12 +1360,12 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
       runningEdgeIds.add(edge.id);
     }
   }
-  const flowMotionEnabled = useFlowMotionEnabled();
   const effectiveHoveredId =
     hoveredNodeId !== null && allNodeIds.has(hoveredNodeId) ? hoveredNodeId : null;
   const hoverChain = resolveHoverChain(effectiveHoveredId, props.data.edges);
   const showMobileList = isMobile && mobileViewMode === "list";
-  const measured = useMeasuredFlowEdges(stageRef, props.data.edges, !showMobileList);
+  const topologyKey = buildFlowTopologyKey(allNodeIds, props.data.edges);
+  const measured = useMeasuredFlowEdges(stageRef, topologyKey, !showMobileList);
 
   const isHighlighted = (nodeId: string) =>
     effectiveHoveredId !== null && hoverChain.activeNodeIds.has(nodeId);
@@ -1606,10 +1575,12 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                   hasHover={effectiveHoveredId !== null}
                   activeEdgeIds={hoverChain.activeEdgeIds}
                   runningEdgeIds={runningEdgeIds}
-                  flowMotionEnabled={flowMotionEnabled}
                 />
 
-                <div className="relative z-10 grid grid-cols-[196px_248px_minmax(360px,560px)] items-start gap-x-12">
+                <div
+                  data-slot="panoramic-flow-content"
+                  className="relative z-10 grid grid-cols-[196px_248px_minmax(360px,560px)] items-start gap-x-12"
+                >
                   <div className="flex min-w-0 flex-col gap-3">
                     {props.data.initiators.map((initiator) => (
                       <InitiatorCard

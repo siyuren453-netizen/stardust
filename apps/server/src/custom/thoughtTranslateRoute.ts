@@ -2,6 +2,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import {
@@ -12,6 +13,7 @@ import {
   type EgressDnsLookup,
 } from "../egress.ts";
 import { authenticateRawRouteWithScope } from "../http.ts";
+import * as PersonalSyncService from "./personalSyncService.ts";
 
 export type ThoughtTranslateMode = "machine" | "llm";
 export type ThoughtTranslateKind = "thought" | "title";
@@ -707,6 +709,44 @@ function jsonNoStore(body: unknown, status = 200) {
   });
 }
 
+const resolveLlmConfigWithPersonalSync = Effect.fnUntraced(function* (input: {
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly apiKey: string;
+}) {
+  const trimmedBaseUrl = input.baseUrl.trim();
+  const trimmedModel = input.model.trim();
+  const trimmedApiKey = input.apiKey.trim();
+  const needsApiKeyFallback =
+    trimmedApiKey.length === 0 || PersonalSyncService.isRedactedSecretPlaceholder(trimmedApiKey);
+  const needsBaseUrlFallback = trimmedBaseUrl.length === 0;
+  const needsModelFallback = trimmedModel.length === 0;
+
+  if (!needsApiKeyFallback && !needsBaseUrlFallback && !needsModelFallback) {
+    return {
+      baseUrl: trimmedBaseUrl,
+      model: trimmedModel,
+      apiKey: trimmedApiKey,
+    };
+  }
+
+  const personalSyncOption = yield* Effect.serviceOption(PersonalSyncService.PersonalSyncService);
+  if (Option.isNone(personalSyncOption)) {
+    return {
+      baseUrl: trimmedBaseUrl,
+      model: trimmedModel,
+      apiKey: needsApiKeyFallback ? "" : trimmedApiKey,
+    };
+  }
+
+  const stored = yield* personalSyncOption.value.getThoughtTranslatorCredentials;
+  return {
+    baseUrl: needsBaseUrlFallback ? stored.baseUrl : trimmedBaseUrl,
+    model: needsModelFallback ? stored.model : trimmedModel,
+    apiKey: needsApiKeyFallback ? stored.apiKey : trimmedApiKey,
+  };
+});
+
 export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const dnsLookup = options.dnsLookup ?? lookupEgressAddresses;
@@ -756,9 +796,17 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
 
       const targetLang = readTargetLang(body.targetLang);
       const kind = readKind(body.kind);
-      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
-      const model = typeof body.model === "string" ? body.model : "";
-      const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+      const rawBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
+      const rawModel = typeof body.model === "string" ? body.model : "";
+      const rawApiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+      const resolvedLlm =
+        mode === "llm"
+          ? yield* resolveLlmConfigWithPersonalSync({
+              baseUrl: rawBaseUrl,
+              model: rawModel,
+              apiKey: rawApiKey,
+            })
+          : { baseUrl: rawBaseUrl, model: rawModel, apiKey: rawApiKey };
 
       const startedAt = yield* Clock.currentTimeMillis;
       const gated = yield* Effect.promise((signal) =>
@@ -770,9 +818,9 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
                   text,
                   targetLang,
                   kind,
-                  baseUrl,
-                  model,
-                  apiKey,
+                  baseUrl: resolvedLlm.baseUrl,
+                  model: resolvedLlm.model,
+                  apiKey: resolvedLlm.apiKey,
                   fetchImpl,
                   dnsLookup,
                   timeoutMs,
@@ -893,9 +941,17 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
       }
 
       const targetLang = readTargetLang(body.targetLang);
-      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
-      const model = typeof body.model === "string" ? body.model : "";
-      const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+      const rawBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
+      const rawModel = typeof body.model === "string" ? body.model : "";
+      const rawApiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+      const resolvedLlm =
+        mode === "llm"
+          ? yield* resolveLlmConfigWithPersonalSync({
+              baseUrl: rawBaseUrl,
+              model: rawModel,
+              apiKey: rawApiKey,
+            })
+          : { baseUrl: rawBaseUrl, model: rawModel, apiKey: rawApiKey };
       const sampleInput = "Inspecting src/app.ts:12 before applying the fix.";
 
       const startedAt = yield* Clock.currentTimeMillis;
@@ -914,9 +970,9 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
                   text: sampleInput,
                   targetLang,
                   kind: "thought",
-                  baseUrl,
-                  model,
-                  apiKey,
+                  baseUrl: resolvedLlm.baseUrl,
+                  model: resolvedLlm.model,
+                  apiKey: resolvedLlm.apiKey,
                   fetchImpl,
                   dnsLookup,
                   timeoutMs: diagnoseTimeoutMs,

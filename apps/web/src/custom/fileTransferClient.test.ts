@@ -1,4 +1,38 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { RelayConnectionTarget, type PreparedConnection } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { readCustomLocale, syncCustomLocale } from "../i18n/customLocale";
+import type { FetchWebCustomApiOptions, WebCustomApiTarget } from "./customHttpClient";
+
+const customApiHarness = vi.hoisted(() => ({
+  overrides: null as Partial<FetchWebCustomApiOptions> | null,
+  calls: [] as Array<{
+    readonly path: string;
+    readonly options: FetchWebCustomApiOptions | undefined;
+  }>,
+}));
+
+vi.mock("./customHttpClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./customHttpClient")>();
+  return {
+    ...actual,
+    fetchWebCustomApi: vi.fn((path: string, options?: FetchWebCustomApiOptions) => {
+      customApiHarness.calls.push({ path, options });
+      const mergedOptions: FetchWebCustomApiOptions | undefined = customApiHarness.overrides
+        ? {
+            ...customApiHarness.overrides,
+            ...options,
+            ...(customApiHarness.overrides.fetchImpl !== undefined &&
+            options?.fetchImpl === undefined
+              ? { fetchImpl: customApiHarness.overrides.fetchImpl }
+              : {}),
+          }
+        : options;
+      return actual.fetchWebCustomApi(path, mergedOptions);
+    }),
+  };
+});
 
 import {
   DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
@@ -23,8 +57,11 @@ import {
   formatHostFsModifiedTime,
   listFileTransferItems,
   parseSseFrames,
+  subscribeFileTransferEvents,
   uploadFileTransferFile,
   uploadHostFsFile,
+  type FileTransferConnectionState,
+  type FileTransferSseEvent,
 } from "./fileTransferClient";
 
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
@@ -624,6 +661,343 @@ describe("fileTransferClient pure logic", () => {
         textContent: "完整长正文内容",
         textSizeBytes: 21,
       });
+    });
+  });
+
+  describe("DPoP auth unification via fetchWebCustomApi & SSE 401/403 pause/recovery", () => {
+    const ENV_PRIMARY = EnvironmentId.make("env-ft-primary");
+    const ENV_RELAY = EnvironmentId.make("env-ft-relay");
+    const unsubscribers: Array<() => void> = [];
+    const openStreams: Array<{ close: () => void }> = [];
+    let initialLocale = "en";
+
+    function makeRelayConnection(accessToken = "dpop-ft-token-1"): PreparedConnection {
+      return {
+        environmentId: ENV_RELAY,
+        label: "Remote FileTransfer Host",
+        httpBaseUrl: "https://env-ft-relay.connect.t3.codes",
+        socketUrl: "wss://env-ft-relay.connect.t3.codes/ws",
+        httpAuthorization: {
+          _tag: "Dpop",
+          accessToken,
+          expiresAtEpochMs: Date.parse("2026-12-31T00:00:00.000Z"),
+        },
+        target: new RelayConnectionTarget({
+          environmentId: ENV_RELAY,
+          label: "Remote FileTransfer Host",
+        }),
+      };
+    }
+
+    function installMockVisibilityDocument(initialState: DocumentVisibilityState = "visible") {
+      let visibilityState: DocumentVisibilityState = initialState;
+      const listeners = new Set<() => void>();
+      vi.stubGlobal("document", {
+        get visibilityState() {
+          return visibilityState;
+        },
+        addEventListener(type: string, listener: () => void) {
+          if (type === "visibilitychange") listeners.add(listener);
+        },
+        removeEventListener(type: string, listener: () => void) {
+          if (type === "visibilitychange") listeners.delete(listener);
+        },
+      });
+      return {
+        setVisibilityState(next: DocumentVisibilityState) {
+          visibilityState = next;
+        },
+        dispatchVisibilityChange() {
+          for (const listener of Array.from(listeners)) {
+            listener();
+          }
+        },
+      };
+    }
+
+    function createSseResponse(frames: readonly string[]) {
+      const encoder = new TextEncoder();
+      let streamController!: ReadableStreamDefaultController<Uint8Array>;
+      let closed = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+          for (const frame of frames) {
+            controller.enqueue(encoder.encode(frame));
+          }
+        },
+        cancel() {
+          closed = true;
+        },
+      });
+      return {
+        response: new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+        close() {
+          if (!closed) {
+            closed = true;
+            streamController.close();
+          }
+        },
+      };
+    }
+
+    async function flushMicrotasks(rounds = 40): Promise<void> {
+      for (let index = 0; index < rounds; index += 1) {
+        await Promise.resolve();
+      }
+    }
+
+    beforeEach(() => {
+      initialLocale = readCustomLocale();
+      syncCustomLocale("zh-CN");
+      customApiHarness.overrides = null;
+      customApiHarness.calls = [];
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-30T00:00:00.000Z"));
+    });
+
+    afterEach(() => {
+      for (const unsubscribe of unsubscribers.splice(0)) {
+        unsubscribe();
+      }
+      for (const stream of openStreams.splice(0)) {
+        stream.close();
+      }
+      syncCustomLocale(initialLocale);
+      customApiHarness.overrides = null;
+      customApiHarness.calls = [];
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("retries listFileTransferItems once after refreshing an expired DPoP token via fetchWebCustomApi", async () => {
+      const seenAuth: Array<string | undefined> = [];
+      const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        seenAuth.push(headers.Authorization);
+        if (seenAuth.length === 1) {
+          return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: 3,
+            retentionDays: 7,
+            maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+            items: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+      const refreshSpy = vi.fn(
+        async (target: WebCustomApiTarget, rejected?: string): Promise<WebCustomApiTarget> => {
+          expect(rejected).toBe("dpop-ft-token-1");
+          return {
+            ...target,
+            httpAuthorization: {
+              _tag: "Dpop",
+              accessToken: "dpop-ft-token-2",
+              expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+            },
+          };
+        },
+      );
+
+      customApiHarness.overrides = {
+        fetchImpl: fetchSpy,
+        nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+        readPrimaryEnvId: () => ENV_PRIMARY,
+        readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+        createDpopProof: async ({ method, url, accessToken }) => `${method}:${url}:${accessToken}`,
+        refreshDpopTarget: refreshSpy,
+      };
+
+      const result = await listFileTransferItems({ environmentId: ENV_RELAY });
+      expect(result.ok).toBe(true);
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(seenAuth).toEqual(["DPoP dpop-ft-token-1", "DPoP dpop-ft-token-2"]);
+    });
+
+    it("routes XHR file uploads through fetchWebCustomApi and retries once on DPoP 401", async () => {
+      const xhrRequests: Array<{
+        readonly auth: string | undefined;
+        readonly dpop: string | undefined;
+      }> = [];
+
+      class MockXMLHttpRequest {
+        status = 0;
+        responseText = "";
+        withCredentials = false;
+        upload: { onprogress: ((event: ProgressEvent) => void) | null } = { onprogress: null };
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        private headers: Record<string, string> = {};
+
+        open() {}
+        setRequestHeader(name: string, value: string) {
+          this.headers[name] = value;
+        }
+        getResponseHeader(name: string) {
+          return name.toLowerCase() === "content-type" ? "application/json" : null;
+        }
+        abort() {
+          this.onabort?.();
+        }
+        send() {
+          xhrRequests.push({ auth: this.headers.Authorization, dpop: this.headers.DPoP });
+          if (xhrRequests.length === 1) {
+            this.status = 401;
+            this.responseText = JSON.stringify({ error: "Unauthorized" });
+            this.onload?.();
+            return;
+          }
+          this.upload.onprogress?.({
+            lengthComputable: true,
+            loaded: 4,
+            total: 4,
+          } as ProgressEvent);
+          this.status = 200;
+          this.responseText = JSON.stringify({
+            ok: true,
+            version: 9,
+            item: {
+              id: "item-uploaded-1",
+              kind: "file",
+              name: "note.txt",
+              mimeType: "text/plain",
+              sizeBytes: 4,
+              isImage: false,
+              sourceClient: "web",
+              sourceLabel: "网页端",
+              createdAt: "2026-11-30T00:00:00.000Z",
+              expiresAt: "2026-12-07T00:00:00.000Z",
+            },
+          });
+          this.onload?.();
+        }
+      }
+
+      vi.stubGlobal("XMLHttpRequest", MockXMLHttpRequest);
+
+      const refreshSpy = vi.fn(async (target: WebCustomApiTarget) => ({
+        ...target,
+        httpAuthorization: {
+          _tag: "Dpop" as const,
+          accessToken: "dpop-ft-token-2",
+          expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+        },
+      }));
+
+      customApiHarness.overrides = {
+        nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+        readPrimaryEnvId: () => ENV_PRIMARY,
+        readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+        createDpopProof: async ({ accessToken }) => `proof:${accessToken}`,
+        refreshDpopTarget: refreshSpy,
+      };
+
+      const seenPercents: number[] = [];
+      const handle = uploadFileTransferFile(
+        new File(["test"], "note.txt", { type: "text/plain" }),
+        {
+          environmentId: ENV_RELAY,
+          sourceClient: "web",
+          onProgress: (p) => seenPercents.push(p.percent),
+        },
+      );
+
+      const result = await handle.promise;
+      expect(result.ok).toBe(true);
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(xhrRequests).toEqual([
+        { auth: "DPoP dpop-ft-token-1", dpop: "proof:dpop-ft-token-1" },
+        { auth: "DPoP dpop-ft-token-2", dpop: "proof:dpop-ft-token-2" },
+      ]);
+      expect(seenPercents).toContain(100);
+    });
+
+    it("pauses file-transfer SSE on 401/403 without reconnect storms and resumes after auth recovery", async () => {
+      installMockVisibilityDocument("visible");
+      let authorized = false;
+
+      const fetchSpy = vi.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("/events")) {
+          if (!authorized) {
+            return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+          }
+          const stream = createSseResponse(['event: ready\ndata: {"version":11}\n\n']);
+          openStreams.push(stream);
+          return stream.response;
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            version: 11,
+            retentionDays: 7,
+            maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+            items: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+
+      const refreshSpy = vi.fn(async (target: WebCustomApiTarget) => ({
+        ...target,
+        httpAuthorization: {
+          _tag: "Dpop" as const,
+          accessToken: "dpop-ft-token-2",
+          expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+        },
+      }));
+
+      customApiHarness.overrides = {
+        fetchImpl: fetchSpy,
+        nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+        readPrimaryEnvId: () => ENV_PRIMARY,
+        readConnection: (id) => (id === ENV_RELAY ? makeRelayConnection() : null),
+        createDpopProof: async ({ accessToken }) => `proof:${accessToken}`,
+        refreshDpopTarget: refreshSpy,
+      };
+
+      const states: FileTransferConnectionState[] = [];
+      const errors: string[] = [];
+      const events: FileTransferSseEvent[] = [];
+
+      unsubscribers.push(
+        subscribeFileTransferEvents({
+          environmentId: ENV_RELAY,
+          onStateChange: (state) => states.push(state),
+          onError: (msg) => errors.push(msg),
+          onChange: (event) => events.push(event),
+        }),
+      );
+
+      await flushMicrotasks();
+
+      // 1 initial SSE + 1 DPoP refresh retry = 2 fetches, then immediately paused (no reconnect loop).
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(states).toEqual(["paused"]);
+      expect(errors).toEqual(["当前连接鉴权已失效，请重新连接后再试。"]);
+
+      // Advancing 60s must NOT trigger any reconnect attempts.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      // Once auth recovers and a manual list fetch succeeds, the paused SSE subscription resumes automatically.
+      authorized = true;
+      const listRes = await listFileTransferItems({ environmentId: ENV_RELAY });
+      expect(listRes.ok).toBe(true);
+      await flushMicrotasks();
+
+      expect(states.at(-1)).toBe("connected");
+      expect(events).toHaveLength(1);
+      expect(events[0]?.version).toBe(11);
     });
   });
 });

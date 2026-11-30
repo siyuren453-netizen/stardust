@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import type * as Electron from "electron";
 import * as NodeEvents from "node:events";
@@ -123,6 +124,68 @@ describe("DesktopTelemetryPublisher", () => {
         yield* Effect.yieldNow;
 
         assert.isDefined(closeFiber.pollUnsafe());
+      }),
+  );
+
+  it.effect(
+    "suppresses tracing spans from periodic telemetry sampling while still publishing snapshots",
+    () =>
+      Effect.gen(function* () {
+        const recordedSpans: Array<string> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            recordedSpans.push(options.name);
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const layerPower = Layer.succeed(
+          ElectronPowerMonitor.ElectronPowerMonitor,
+          ElectronPowerMonitor.ElectronPowerMonitor.of({
+            isOnBatteryPower: Effect.succeed(true),
+            getSystemIdleTime: Effect.succeed(0),
+            getSystemIdleState: Effect.fn("ElectronPowerMonitor.getSystemIdleState")(() =>
+              Effect.succeed("active" as const),
+            ),
+            getCurrentThermalState: Effect.succeed("nominal"),
+            onSimpleEvent: () => Effect.void,
+            onThermalStateChange: () => Effect.void,
+            onSpeedLimitChange: () => Effect.void,
+          }),
+        );
+        const layer = DesktopTelemetryPublisher.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerElectronApp([]),
+              layerPower,
+              layerHistory,
+              Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
+                installIntoProcess: Effect.succeed(true),
+                awaitDiscovery: Effect.succeed(true),
+                awaitUserShellDiscovery: Effect.succeed(true),
+                discoveryFinished: Effect.succeed(true),
+                updates: Stream.empty,
+              }),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
+          yield* publisher.handleControlForSource("source-1", {
+            version: 1,
+            type: "setDiagnosticsDemand",
+            enabled: true,
+          });
+          yield* TestClock.adjust(Duration.seconds(5));
+          yield* TestClock.adjust(Duration.seconds(5));
+          const latest = yield* publisher.latest;
+          assert.isTrue(Option.isSome(latest));
+          if (Option.isSome(latest)) {
+            assert.isAtLeast(latest.value.sequence, 3);
+          }
+        }).pipe(Effect.provide(layer), Effect.provideService(Tracer.Tracer, tracer));
+
+        assert.notInclude(recordedSpans, "ElectronPowerMonitor.getSystemIdleState");
       }),
   );
 });

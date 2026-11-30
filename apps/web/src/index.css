@@ -618,15 +618,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes panoramic-edge-flow {
-  from {
-    stroke-dashoffset: 0;
-  }
-  to {
-    stroke-dashoffset: -18;
-  }
-}
-
 @keyframes panoramic-dot-ping {
   0% {
     opacity: 0.65;
@@ -654,8 +645,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 .panoramic-edge-flow {
-  stroke-dasharray: 8 10;
-  animation: panoramic-edge-flow 1.1s linear infinite;
+  stroke-dasharray: 6 5;
 }
 
 .panoramic-dot-ping {
@@ -670,12 +660,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .panoramic-edge-flow,
   .panoramic-dot-ping,
   .panoramic-card-running {
     animation: none !important;
   }
-  .panoramic-edge-pulse-dot,
   .panoramic-dot-ping {
     display: none !important;
   }
@@ -3709,7 +3697,6 @@ html[data-window-blurred="true"]
     .skin-activity-glint,
     .live-activity-focus,
     .live-activity-focus-counter,
-    .panoramic-edge-flow,
     .panoramic-dot-ping,
     .panoramic-card-running,
     .assistant-bot-eyes-lid,
@@ -3719,17 +3706,8 @@ html[data-window-blurred="true"]
   ) {
   animation-play-state: paused !important;
 }
-html[data-window-blurred="true"] .panoramic-edge-pulse-dot {
-  display: none !important;
-}
 html[data-stardust-perf="quiet"]
-  :is(
-    [data-stardust-particles],
-    .stardust-nebula,
-    .stardust-star,
-    .panoramic-edge-pulse-dot,
-    .panoramic-dot-ping
-  ) {
+  :is([data-stardust-particles], .stardust-nebula, .stardust-star, .panoramic-dot-ping) {
   display: none !important;
 }
 html[data-stardust-perf="quiet"] *,
@@ -3749,7 +3727,6 @@ html[data-stardust-perf="quiet"]
     .skin-activity-glint,
     .panoramic-enter,
     .panoramic-switch,
-    .panoramic-edge-flow,
     .panoramic-dot-ping,
     .panoramic-card-running,
     .assistant-bot-eyes-lid,

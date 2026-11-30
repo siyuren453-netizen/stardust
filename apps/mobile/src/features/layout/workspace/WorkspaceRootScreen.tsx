@@ -100,7 +100,9 @@ function WorkspaceRootContent() {
   const compactTabs = useCompactWorkspaceTabs();
   const enabled = useEnabledNavigationTabs();
   const sidebarTabs = useSidebarWorkspaceTabs();
-  const sidebarPicker = sidebarTabs === "picker" || (deviceType === "pad" && layout.usesSplitView);
+  const sidebarPicker =
+    sidebarTabs === "picker" ||
+    (deviceType === "pad" && layout.usesSplitView && sidebarTabs !== "toolbar");
   const sidebarNavigation =
     primaryColumn !== null &&
     (layout.usesSplitView ||

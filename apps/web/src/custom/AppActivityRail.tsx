@@ -31,6 +31,7 @@ import { useCustomText } from "./i18n/customText";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
+import { useWebFileTransferBadge } from "./webFileTransferManager";
 
 export const APP_ACTIVITY_RAIL_WIDTH = 44;
 
@@ -95,6 +96,7 @@ export function AppActivityRail({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { isMobile, open, setOpen, toggleSidebar } = useSidebar();
   const { environmentId, hubStatus } = useAssistantSidebarEntryState(!isMobile);
+  const transferBadge = useWebFileTransferBadge();
 
   const isBots = pathname === "/bots";
   const isOverview = pathname === "/overview";
@@ -147,6 +149,23 @@ export function AppActivityRail({
   const quickPromptsLabel = customT("Quick prompts");
   const usageLabel = gt("Usage");
   const settingsLabel = gt("Settings");
+  const transferActiveCount = Math.max(0, Math.trunc(transferBadge.activeCount));
+  const transferProgressPercent =
+    transferBadge.progressPercent !== null && Number.isFinite(transferBadge.progressPercent)
+      ? Math.max(0, Math.min(100, Math.round(transferBadge.progressPercent)))
+      : null;
+  const transferCountLabel = transferActiveCount > 99 ? "99+" : String(transferActiveCount);
+  const transferStatusText =
+    transferActiveCount > 0
+      ? transferProgressPercent !== null
+        ? `${transferCountLabel} · ${transferProgressPercent}%`
+        : assistantT("{count} running", { count: transferCountLabel })
+      : transferBadge.hasError
+        ? assistantT("Error")
+        : null;
+  const transferTooltip = transferStatusText
+    ? `${fileTransferT("File transfer")} · ${transferStatusText}`
+    : fileTransferT("File transfer");
 
   const handleConversationClick = () => {
     if (!isConversation) {
@@ -295,16 +314,45 @@ export function AppActivityRail({
         <RailItemFrame active={isTransfer}>
           <SharedTooltipTrigger
             side="right"
-            label={fileTransferT("File transfer")}
+            label={transferTooltip}
             render={
               <Link
                 to="/transfer"
-                aria-label={fileTransferT("File transfer")}
+                aria-label={transferTooltip}
                 aria-current={isTransfer ? "page" : undefined}
                 data-rail-item="transfer"
                 className={railItemButtonClass(isTransfer)}
               >
                 <ArrowUpDownIcon className="size-4" aria-hidden="true" />
+                {transferActiveCount > 0 ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      data-rail-transfer-badge="active"
+                      className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-4xs font-semibold leading-none tabular-nums text-primary-foreground ring-2 ring-sidebar"
+                    >
+                      {transferCountLabel}
+                    </span>
+                    {transferProgressPercent !== null ? (
+                      <span
+                        aria-hidden="true"
+                        data-rail-transfer-progress={String(transferProgressPercent)}
+                        className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-primary/20"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-primary transition-[width] duration-150"
+                          style={{ width: `${transferProgressPercent}%` }}
+                        />
+                      </span>
+                    ) : null}
+                  </>
+                ) : transferBadge.hasError ? (
+                  <span
+                    aria-hidden="true"
+                    data-rail-transfer-badge="error"
+                    className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-destructive ring-2 ring-sidebar"
+                  />
+                ) : null}
               </Link>
             }
           />

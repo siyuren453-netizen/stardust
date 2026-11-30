@@ -1,11 +1,13 @@
 import * as NodeCrypto from "node:crypto";
 
-import { describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
 import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
 
 import {
+  __resetCustomHttpAuthCacheForTests,
+  __setDefaultDpopTokenRefresherForTests,
   resolveCustomServerConnectionFromPrepared,
   type CustomDpopProofGenerator,
   type CustomServerConnection,
@@ -61,6 +63,11 @@ import {
 } from "./fileTransfer";
 
 const ENV_ID = EnvironmentId.make("env-file-transfer-test");
+
+afterEach(() => {
+  __setDefaultDpopTokenRefresherForTests(null);
+  __resetCustomHttpAuthCacheForTests();
+});
 
 function makeJsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -249,7 +256,7 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
       httpAuthorization: {
         _tag: "Dpop",
         accessToken: "expired-dpop-token",
-        expiresAtEpochMs: fixedEpochMs + 60_000,
+        expiresAtEpochMs: Date.parse("2099-01-01T00:00:00.000Z"),
       },
     })!;
 
@@ -411,13 +418,26 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
       "https://desktop.tail.ts.net/api/custom/file-transfer/items/img-1/download?inline=1",
     );
     expect(imageSource?.headers.Accept).toBe("image/*,*/*;q=0.8");
+    // Image thumbnail automatically reuses the cached renewed token after the earlier 401 refresh.
     const imageProofCheck = signer.verify({
       proof: imageSource!.headers.DPoP!,
       method: "GET",
       url: imageSource!.uri,
-      accessToken: "expired-dpop-token",
+      accessToken: "fresh-dpop-token",
     });
     expect(imageProofCheck.ok).toBe(true);
+
+    // Host-fs list path encodes pagination limit & offset parameters.
+    expect(
+      buildHostFsListPath({
+        path: "D:\\Downloads",
+        sort: "mtime",
+        limit: 150,
+        offset: 300,
+      }),
+    ).toBe(
+      "/api/custom/file-transfer/host-fs/list?path=D%3A%5CDownloads&sort=mtime&limit=150&offset=300",
+    );
   });
 
   it("enforces 500 MB upload cap and supports streaming upload with progress and 401 DPoP refresh", async () => {

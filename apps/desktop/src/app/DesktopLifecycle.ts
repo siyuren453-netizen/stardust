@@ -21,6 +21,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { sharedWindowsTrayKeepAlive } from "../window/WindowsDesktopPolish.ts";
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
   "DesktopLifecycleRelaunchError",
   {
@@ -157,6 +158,7 @@ function handleBeforeQuit(
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       if (!(yield* desktopWindow.prepareForShutdown)) {
         yield* Ref.set(state.quitting, false);
+        sharedWindowsTrayKeepAlive.clearQuitRequested();
         yield* logLifecycleInfo("quit cancelled because drafts are not saved");
         return false;
       }
@@ -186,6 +188,7 @@ function handleBeforeQuit(
     })
     .catch(() => {
       quit.phase = "running";
+      sharedWindowsTrayKeepAlive.clearQuitRequested();
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
@@ -277,8 +280,12 @@ export const make = DesktopLifecycle.of({
       // and windows could still be open when the process exits (visible on
       // macOS). Destroy them inline.
       Effect.runSyncWith(context)(
-        electronWindow.destroyAll.pipe(
-          Effect.andThen(logLifecycleInfo("allowing updater-controlled quit")),
+        Effect.gen(function* () {
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.quitting, true);
+          yield* electronWindow.destroyAll;
+          yield* logLifecycleInfo("allowing updater-controlled quit");
+        }).pipe(
           Effect.catchCause((cause) =>
             logLifecycleError("failed to destroy windows before updater quit", { cause }),
           ),
@@ -303,7 +310,15 @@ export const make = DesktopLifecycle.of({
         Effect.gen(function* () {
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;
-          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
+          const isQuitting = yield* Ref.get(state.quitting);
+          if (
+            environment.platform !== "darwin" &&
+            !isQuitting &&
+            !sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
+              platform: environment.platform,
+              isQuitting,
+            })
+          ) {
             yield* app.quit;
           }
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),

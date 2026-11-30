@@ -978,7 +978,7 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("loads PowerShell profile environment on Windows", () =>
+  it.effect("loads PowerShell profile environment on Windows in a single shell spawn", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = {
         PATH: "C:\\Windows\\System32",
@@ -997,19 +997,22 @@ describe("DesktopShellEnvironment", () => {
           const loadProfile = !command.args.includes("-NoProfile");
           return loadProfile
             ? envOutput({
-                PATH: "C:\\Profile\\Node;C:\\Windows\\System32",
+                PATH: 'C:\\Profile\\Node;C:\\Custom\\Bin;C:";C:\\Windows\\System32',
                 FNM_DIR: "C:\\Users\\testuser\\AppData\\Roaming\\fnm",
                 FNM_MULTISHELL_PATH: "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
               })
-            : envOutput({ PATH: 'C:\\Custom\\Bin;C:";C:\\Windows\\System32' });
+            : envOutput({ PATH: "C:\\Unused\\NoProfile" });
         },
       });
 
       assert.isTrue(prepared);
+      assert.equal(scripts.length, 1);
       assert.equal(
         env.PATH,
         [
           "C:\\Profile\\Node",
+          "C:\\Custom\\Bin",
+          "C:",
           "C:\\Windows\\System32",
           "C:\\Users\\testuser\\AppData\\Roaming\\npm",
           "C:\\Users\\testuser\\AppData\\Local\\Programs\\nodejs",
@@ -1018,8 +1021,6 @@ describe("DesktopShellEnvironment", () => {
           "C:\\Users\\testuser\\.local\\bin",
           "C:\\Users\\testuser\\.bun\\bin",
           "C:\\Users\\testuser\\scoop\\shims",
-          "C:\\Custom\\Bin",
-          "C:",
         ].join(";"),
       );
       assert.equal(env.FNM_DIR, "C:\\Users\\testuser\\AppData\\Roaming\\fnm");
@@ -1027,7 +1028,6 @@ describe("DesktopShellEnvironment", () => {
         env.FNM_MULTISHELL_PATH,
         "C:\\Users\\testuser\\AppData\\Local\\fnm_multishells\\123",
       );
-      assert.isNotEmpty(scripts);
       for (const script of scripts) {
         assert.include(
           script,
@@ -1037,9 +1037,9 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect.each([false, true])(
-    "leaves Windows preparation incomplete when loadProfile=%s fails",
-    (loadProfile) =>
+  it.effect(
+    "falls back to -NoProfile and leaves Windows preparation incomplete when profile loading fails",
+    () =>
       Effect.gen(function* () {
         const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
         let calls = 0;
@@ -1049,7 +1049,7 @@ describe("DesktopShellEnvironment", () => {
           handler: (command) => {
             calls++;
             if (command._tag !== "StandardCommand") return "";
-            return !command.args.includes("-NoProfile") === loadProfile
+            return !command.args.includes("-NoProfile")
               ? { output: "", exitCode: 1 }
               : envOutput({ PATH: "C:\\Working" });
           },
@@ -1061,11 +1061,78 @@ describe("DesktopShellEnvironment", () => {
       }),
   );
 
+  it.effect("remembers missing pwsh.exe across Windows fallback and background retries", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
+      const commands: Array<{ readonly command: string; readonly noProfile: boolean }> = [];
+      let profileReady = false;
+      const missingPwsh = PlatformError.systemError({
+        _tag: "NotFound",
+        module: "ChildProcess",
+        method: "spawn",
+        pathOrDescriptor: "pwsh.exe",
+      });
+
+      yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        handler: () => "",
+        processSpawner: ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
+          const noProfile = command.args.includes("-NoProfile");
+          commands.push({ command: command.command, noProfile });
+          if (command.command === "pwsh.exe") {
+            return Effect.fail(missingPwsh);
+          }
+          if (!noProfile) {
+            return Effect.succeed(
+              profileReady
+                ? makeProcess(envOutput({ PATH: "C:\\Profile\\Recovered;C:\\Windows\\System32" }))
+                : makeProcess("", 1),
+            );
+          }
+          return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\NoProfile\\Bin" })));
+        }),
+        use: (service) =>
+          Effect.gen(function* () {
+            assert.isFalse(yield* service.awaitDiscovery);
+            assert.include(env.PATH, "C:\\NoProfile\\Bin");
+            // pwsh.exe was tried once, failed with NotFound, and was skipped on the -NoProfile fallback.
+            assert.deepEqual(commands, [
+              { command: "pwsh.exe", noProfile: false },
+              { command: "powershell.exe", noProfile: false },
+              { command: "powershell.exe", noProfile: true },
+            ]);
+
+            const recovered = yield* service.updates.pipe(
+              Stream.filter((snapshot) =>
+                Boolean(snapshot.environment.PATH?.includes("C:\\Profile\\Recovered")),
+              ),
+              Stream.runHead,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            profileReady = true;
+            yield* TestClock.adjust("30 seconds");
+            assert.isTrue(Option.isSome(yield* Fiber.join(recovered)));
+            assert.include(env.PATH, "C:\\Profile\\Recovered");
+            // The background retry also skips pwsh.exe and finishes in a single powershell.exe spawn.
+            assert.deepEqual(commands, [
+              { command: "pwsh.exe", noProfile: false },
+              { command: "powershell.exe", noProfile: false },
+              { command: "powershell.exe", noProfile: true },
+              { command: "powershell.exe", noProfile: false },
+            ]);
+            return true;
+          }),
+      }).pipe(Effect.provide(Logger.layer([])));
+    }),
+  );
+
   it.effect("gives up on a Windows shell that survives the kill", () =>
     Effect.gen(function* () {
       const commands: Array<string> = [];
-      // Both PowerShell probes spawn pwsh, time out, then spawn powershell. Each probe's timeout
-      // is armed before its spawn runs, so waiting for the spawns keeps the clock in step.
+      // The profile probe tries pwsh then powershell; after both time out, the -NoProfile fallback
+      // does the same. Waiting for each spawn keeps the test clock aligned with each timeout.
       const spawned = yield* Effect.forEach([0, 1, 2, 3], () => Deferred.make<void>());
       const fiber = yield* runShellEnvironment({
         env: { PATH: "C:\\Windows", APPDATA: "C:\\Roaming" },
@@ -1082,10 +1149,10 @@ describe("DesktopShellEnvironment", () => {
         }),
       }).pipe(Effect.forkChild({ startImmediately: true }));
 
-      yield* Effect.forEach(spawned.slice(0, 2), Deferred.await);
-      yield* TestClock.adjust("5 seconds");
-      yield* Effect.forEach(spawned.slice(2), Deferred.await);
-      yield* TestClock.adjust("5 seconds");
+      for (const gate of spawned) {
+        yield* Deferred.await(gate);
+        yield* TestClock.adjust("5 seconds");
+      }
       yield* Fiber.join(fiber);
       assert.deepEqual([...new Set(commands)], ["pwsh.exe", "powershell.exe"]);
     }),

@@ -293,6 +293,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         yield* Ref.set(latest, Option.some(snapshot));
         yield* PubSub.publish(changes, snapshot);
       },
+      Effect.withTracerEnabled(false),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterrupts(cause),
         (cause) =>
@@ -317,7 +318,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       );
       yield* sampleOnce(allowSuspendRecovery);
     }
-  }).pipe(Effect.forkScoped);
+  }).pipe(Effect.withTracerEnabled(false), Effect.forkScoped);
 
   const handleControlForSource: DesktopTelemetryPublisher["Service"]["handleControlForSource"] = (
     sourceId,

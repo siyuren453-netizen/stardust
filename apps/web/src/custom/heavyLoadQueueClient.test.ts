@@ -1,10 +1,39 @@
+import { RelayConnectionTarget, type PreparedConnection } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import type { FetchWebCustomApiOptions, WebCustomApiTarget } from "./customHttpClient";
+
+const customApiHarness = vi.hoisted(() => ({
+  overrides: null as Partial<FetchWebCustomApiOptions> | null,
+  calls: [] as Array<{
+    readonly path: string;
+    readonly options: FetchWebCustomApiOptions | undefined;
+  }>,
+}));
+
+vi.mock("./customHttpClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./customHttpClient")>();
+  return {
+    ...actual,
+    fetchWebCustomApi: vi.fn((path: string, options?: FetchWebCustomApiOptions) => {
+      customApiHarness.calls.push({ path, options });
+      return actual.fetchWebCustomApi(path, {
+        ...options,
+        ...customApiHarness.overrides,
+      });
+    }),
+  };
+});
+
 import {
   cancelHeavyLoadQueueEntry,
+  fetchHeavyLoadQueueStatus,
+  isHeavyLoadQueueActiveThreadStatus,
+  isHeavyLoadQueueTerminalThreadStatus,
   prioritizeHeavyLoadQueueEntry,
   subscribeSharedHeavyLoadQueue,
+  updateHeavyLoadQueueConfig,
   type HeavyLoadQueueSnapshot,
 } from "./heavyLoadQueueClient";
 
@@ -115,6 +144,8 @@ describe("heavyLoadQueueClient SSE recovery and action broadcast", () => {
   const unsubscribers: Array<() => void> = [];
 
   beforeEach(() => {
+    customApiHarness.overrides = null;
+    customApiHarness.calls = [];
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-30T00:00:00.000Z"));
   });
@@ -123,6 +154,8 @@ describe("heavyLoadQueueClient SSE recovery and action broadcast", () => {
     for (const unsubscribe of unsubscribers.splice(0)) {
       unsubscribe();
     }
+    customApiHarness.overrides = null;
+    customApiHarness.calls = [];
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -453,5 +486,148 @@ describe("heavyLoadQueueClient SSE recovery and action broadcast", () => {
     expect(failedCancel).toMatchObject({ ok: false, status: 500 });
     expect(paneASnapshots.at(-1)).toMatchObject({ version: 22 });
     expect(paneBSnapshots.at(-1)).toMatchObject({ version: 22 });
+  });
+
+  it("routes HTTP actions and SSE through fetchWebCustomApi with DPoP pre-expiry refresh, 401 retry, and HTTP-triggered SSE auth recovery", async () => {
+    installMockDocument("visible");
+    const envRelay = EnvironmentId.make("env-queue-relay");
+    const relayConnection: PreparedConnection = {
+      environmentId: envRelay,
+      label: "Relay Queue Host",
+      httpBaseUrl: "https://env-queue-relay.connect.t3.codes",
+      socketUrl: "wss://env-queue-relay.connect.t3.codes/ws",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "dpop-queue-token-1",
+        expiresAtEpochMs: Date.parse("2026-12-31T00:00:00.000Z"),
+      },
+      target: new RelayConnectionTarget({
+        environmentId: envRelay,
+        label: "Relay Queue Host",
+      }),
+    };
+
+    const seenAuthHeaders: Array<{ readonly url: string; readonly auth: string | undefined }> = [];
+    let allowAuthorized = false;
+    const openStreams: Array<ReturnType<typeof createSseResponse>> = [];
+
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const url = String(input);
+      seenAuthHeaders.push({ url, auth: headers.Authorization });
+      if (!allowAuthorized) {
+        return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
+      }
+      if (url.endsWith("/events")) {
+        const stream = createSseResponse(
+          [`event: snapshot\ndata: ${JSON.stringify(makeSnapshotPayload({ version: 42 }))}\n\n`],
+          { keepOpen: true },
+        );
+        openStreams.push(stream);
+        return stream.response;
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          ...makeSnapshotPayload({ version: 41, maxConcurrent: 5 }),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const refreshSpy = vi.fn(
+      async (target: WebCustomApiTarget, rejected?: string): Promise<WebCustomApiTarget | null> => {
+        expect(rejected).toBe("dpop-queue-token-1");
+        return {
+          ...target,
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "dpop-queue-token-2",
+            expiresAtEpochMs: Date.parse("2026-12-31T01:00:00.000Z"),
+          },
+        };
+      },
+    );
+
+    customApiHarness.overrides = {
+      fetchImpl: fetchSpy,
+      nowMs: () => Date.parse("2026-11-30T00:00:00.000Z"),
+      readPrimaryEnvId: () => envRelay,
+      readConnection: (id) => (id === envRelay ? relayConnection : null),
+      createDpopProof: async ({ method, url, accessToken }) => `${method}:${url}:${accessToken}`,
+      refreshDpopTarget: refreshSpy,
+    };
+
+    const readyEmitterRef: {
+      current:
+        | ((signal?: { readonly targetChanged?: boolean; readonly authChanged?: boolean }) => void)
+        | null;
+    } = { current: null };
+    const snapshots: HeavyLoadQueueSnapshot[] = [];
+
+    unsubscribers.push(
+      subscribeSharedHeavyLoadQueue(
+        envRelay,
+        (snapshot) => {
+          snapshots.push(snapshot);
+        },
+        {
+          subscribeEnvironmentReady: (onReady) => {
+            readyEmitterRef.current = onReady;
+            return () => {
+              readyEmitterRef.current = null;
+            };
+          },
+        },
+      ),
+    );
+
+    await flushMicrotasks(20);
+    // 1 initial SSE call + 1 DPoP refresh retry inside fetchWebCustomApi -> 2 fetches, then paused.
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(seenAuthHeaders[0]?.auth).toBe("DPoP dpop-queue-token-1");
+    expect(seenAuthHeaders[1]?.auth).toBe("DPoP dpop-queue-token-2");
+
+    // Non-auth readiness events (e.g. generic `online`) must NOT break auth pause.
+    readyEmitterRef.current?.({});
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Once auth recovers and a status/config HTTP call succeeds via fetchWebCustomApi, SSE auto-recovers.
+    allowAuthorized = true;
+    const statusResult = await fetchHeavyLoadQueueStatus({ environmentId: envRelay });
+    expect(statusResult.ok).toBe(true);
+    const configResult = await updateHeavyLoadQueueConfig({
+      environmentId: envRelay,
+      maxConcurrent: 5,
+    });
+    expect(configResult.ok).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(250);
+    await flushMicrotasks(20);
+    expect(snapshots.at(-1)).toMatchObject({ version: 42 });
+
+    for (const stream of openStreams) {
+      stream.close();
+    }
+  });
+
+  it("classifies active and idle/terminal heavy-load queue thread statuses accurately", () => {
+    expect(isHeavyLoadQueueActiveThreadStatus("preparing")).toBe(true);
+    expect(isHeavyLoadQueueActiveThreadStatus("starting")).toBe(true);
+    expect(isHeavyLoadQueueActiveThreadStatus("queued")).toBe(true);
+    expect(isHeavyLoadQueueActiveThreadStatus("pending")).toBe(true);
+    expect(isHeavyLoadQueueActiveThreadStatus("running")).toBe(true);
+    expect(isHeavyLoadQueueActiveThreadStatus("completed")).toBe(false);
+    expect(isHeavyLoadQueueActiveThreadStatus("idle")).toBe(false);
+    expect(isHeavyLoadQueueActiveThreadStatus(null)).toBe(false);
+
+    expect(isHeavyLoadQueueTerminalThreadStatus("idle")).toBe(true);
+    expect(isHeavyLoadQueueTerminalThreadStatus("completed")).toBe(true);
+    expect(isHeavyLoadQueueTerminalThreadStatus("failed")).toBe(true);
+    expect(isHeavyLoadQueueTerminalThreadStatus("cancelled")).toBe(true);
+    expect(isHeavyLoadQueueTerminalThreadStatus("starting")).toBe(false);
+    expect(isHeavyLoadQueueTerminalThreadStatus(null)).toBe(false);
   });
 });

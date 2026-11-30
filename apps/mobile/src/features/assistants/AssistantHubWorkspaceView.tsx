@@ -64,10 +64,16 @@ import {
   buildMobileAssistantCards,
   collectMobileAssistantFamilyRoots,
   createAssistantPresetDraft,
-  recordMobileLocalVisit,
   type AssistantMood,
 } from "../../custom/assistantProfiles";
+import { resolveCustomServerConnectionFromPrepared } from "../../custom/customHttp";
 import { classifyBoardStatus } from "../../custom/panoramicBoard";
+import {
+  pushMobileAssistantReadWatermarks,
+  recordMobileAssistantVisits,
+  syncMobileAssistantReadWatermarks,
+  useMobileAssistantVisits,
+} from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import {
@@ -81,6 +87,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
+import { environmentSession, usePreparedConnection } from "../../state/session";
 import {
   startOpeningEnvironmentThread,
   threadEnvironment,
@@ -95,27 +102,6 @@ import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
-
-const mobileAssistantVisitStore = new Map<string, string>();
-
-function snapshotMobileAssistantVisits(): Record<string, string> {
-  return Object.fromEntries(mobileAssistantVisitStore);
-}
-
-function recordMobileAssistantVisits(
-  environmentId: EnvironmentId,
-  threadIds: ReadonlyArray<string>,
-  visitedAt: string,
-): Record<string, string> {
-  let next = snapshotMobileAssistantVisits();
-  for (const id of threadIds) {
-    next = recordMobileLocalVisit(next, `${environmentId}:${id}`, visitedAt);
-  }
-  for (const [key, value] of Object.entries(next)) {
-    mobileAssistantVisitStore.set(key, value);
-  }
-  return next;
-}
 
 interface ActiveMobileAssistantChat {
   readonly environmentId: EnvironmentId;
@@ -1144,9 +1130,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [searchQuery, setSearchQuery] = useState("");
   const [presetPickerOpen, setPresetPickerOpen] = useState(false);
   const [activeChat, setActiveChat] = useState<ActiveMobileAssistantChat | null>(null);
-  const [localVisitsByKey, setLocalVisitsByKey] = useState<Record<string, string>>(
-    snapshotMobileAssistantVisits,
-  );
+  const localVisitsByKey = useMobileAssistantVisits();
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const prevResumeActiveRef = useRef(isFocused && AppState.currentState === "active");
 
@@ -1194,6 +1178,18 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     environments[0] ??
     null;
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
+  const activePreparedOption = usePreparedConnection(activeEnvironmentId);
+  const activeCustomConnectionKey = Option.match(activePreparedOption, {
+    onNone: () => null,
+    onSome: (prepared) =>
+      `${prepared.httpBaseUrl}\0${
+        prepared.httpAuthorization?._tag === "Dpop"
+          ? prepared.httpAuthorization.accessToken
+          : prepared.httpAuthorization?._tag === "Bearer"
+            ? prepared.httpAuthorization.token
+            : ""
+      }`,
+  });
 
   const hubSnapshot = buildMobileAssistantCards({
     threads,
@@ -1214,6 +1210,27 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       subscription.remove();
     };
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted assistant read watermarks bidirectionally with /api/custom/personal-sync when focused and connected
+  useEffect(() => {
+    if (!isFocused || !appActive || !activeEnvironmentId || !activeCustomConnectionKey) {
+      return;
+    }
+    const prepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(activeEnvironmentId)),
+    );
+    const connection = resolveCustomServerConnectionFromPrepared(prepared);
+    if (!connection) return;
+    const controller = new AbortController();
+    void syncMobileAssistantReadWatermarks({
+      connection,
+      environmentId: activeEnvironmentId,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [activeCustomConnectionKey, activeEnvironmentId, appActive, isFocused]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts assistant and conversation thread families so delegated child tasks stay hydrated on mobile
   useEffect(() => {
@@ -1240,8 +1257,24 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   }, [appActive, familyRootsKey, isFocused]);
 
   const markVisited = (environmentId: EnvironmentId, threadIds: ReadonlyArray<string>) => {
-    const next = recordMobileAssistantVisits(environmentId, threadIds, new Date().toISOString());
-    setLocalVisitsByKey(next);
+    const { changedWatermarks } = recordMobileAssistantVisits(
+      environmentId,
+      threadIds,
+      new Date().toISOString(),
+    );
+    if (Object.keys(changedWatermarks).length === 0) {
+      return;
+    }
+    const targetPrepared = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+    );
+    const targetConnection = resolveCustomServerConnectionFromPrepared(targetPrepared);
+    if (targetConnection) {
+      void pushMobileAssistantReadWatermarks({
+        connection: targetConnection,
+        watermarks: changedWatermarks,
+      });
+    }
   };
 
   const openFullThread = (environmentId: EnvironmentId, threadId: string) => {

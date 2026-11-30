@@ -52,6 +52,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { sharedWindowsTrayKeepAlive } from "./WindowsDesktopPolish.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -78,6 +79,7 @@ function makeFakeBrowserWindow() {
   const webContents = {
     id: 1,
     session: {
+      clearCache: vi.fn(() => Promise.resolve()),
       setPermissionRequestHandler: vi.fn(),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
@@ -119,6 +121,7 @@ function makeFakeBrowserWindow() {
     focus: vi.fn(),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -146,12 +149,15 @@ function makeFakeBrowserWindow() {
 
   return {
     window: window as unknown as Electron.BrowserWindow,
+    clearCache: webContents.session.clearCache,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
     isMinimized: window.isMinimized,
+    isVisible: window.isVisible,
     loadURL: window.loadURL,
     maximize: window.maximize,
     openDevTools: webContents.openDevTools,
@@ -1852,5 +1858,185 @@ describe("DesktopWindow", () => {
         assert.equal(onReveal.mock.calls.length, 0);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "minimizes the Windows main window to tray on close, flushes bounds, trims cache after 30s, and reveals on tray click",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        fakeWindow.getBounds.mockReturnValue({ x: 120, y: 90, width: 1300, height: 860 });
+        fakeWindow.hide.mockImplementation(() => {
+          fakeWindow.isVisible.mockReturnValue(false);
+        });
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
+        const revealed: Electron.BrowserWindow[] = [];
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          mainWindowBoundsUpdates,
+          platform: "win32",
+          onReveal: (window) => {
+            fakeWindow.isVisible.mockReturnValue(true);
+            revealed.push(window);
+          },
+        });
+
+        sharedWindowsTrayKeepAlive.reset();
+        const detach = sharedWindowsTrayKeepAlive.attachTray(() => true);
+        sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(true);
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          fakeWindow.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => Promise.resolve());
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("window close listener was not registered");
+
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          yield* Effect.promise(() => Promise.resolve());
+
+          assert.equal(preventDefault.mock.calls.length, 1);
+          assert.equal(fakeWindow.hide.mock.calls.length, 1);
+          assert.deepEqual(mainWindowBoundsUpdates, [{ x: 120, y: 90, width: 1300, height: 860 }]);
+          assert.isTrue(fakeWindow.setBackgroundThrottling.mock.lastCall?.[0]);
+
+          yield* TestClock.adjust(29_999);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
+          yield* TestClock.adjust(1);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 1);
+
+          // Restoring from tray reveals the existing hidden window without recreating it.
+          const shown = yield* desktopWindow.revealOrCreateMain;
+          assert.strictEqual(shown, fakeWindow.window);
+          assert.equal(yield* Ref.get(createCount), 1);
+          assert.isAtLeast(revealed.length, 1);
+
+          // Closing again and restoring before 30s cancels the pending cache trim.
+          fakeWindow.clearCache.mockClear();
+          close({ preventDefault });
+          yield* TestClock.adjust(10_000);
+          fakeWindow.windowListeners.get("show")?.();
+          fakeWindow.isVisible.mockReturnValue(true);
+          yield* TestClock.adjust(25_000);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 0);
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              detach();
+              sharedWindowsTrayKeepAlive.reset();
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "allows the Windows main window to close normally when closeToTray is off, tray is absent, quitting, or tray quit was clicked",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+        });
+
+        sharedWindowsTrayKeepAlive.reset();
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("window close listener was not registered");
+
+          // 1. No tray created -> normal close.
+          const preventNoTray = vi.fn();
+          close({ preventDefault: preventNoTray });
+          assert.equal(preventNoTray.mock.calls.length, 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, 0);
+
+          // 2. Tray created, closeToTray disabled -> normal close.
+          const detach = sharedWindowsTrayKeepAlive.attachTray(() => true);
+          sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(false);
+          const preventDisabled = vi.fn();
+          close({ preventDefault: preventDisabled });
+          assert.equal(preventDisabled.mock.calls.length, 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, 0);
+
+          // 3. Tray created & enabled, but tray Quit clicked -> normal close.
+          sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(true);
+          sharedWindowsTrayKeepAlive.markQuitRequested();
+          const preventTrayQuit = vi.fn();
+          close({ preventDefault: preventTrayQuit });
+          assert.equal(preventTrayQuit.mock.calls.length, 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, 0);
+
+          // 4. Tray created & enabled, but app state.quitting is true -> normal close.
+          sharedWindowsTrayKeepAlive.clearQuitRequested();
+          yield* Ref.set(state.quitting, true);
+          const preventQuitting = vi.fn();
+          close({ preventDefault: preventQuitting });
+          assert.equal(preventQuitting.mock.calls.length, 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, 0);
+          detach();
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(Effect.sync(() => sharedWindowsTrayKeepAlive.reset())),
+        );
+      }),
+  );
+
+  it.effect.each(["darwin", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
+    "does not intercept main window close on %s even when tray keepalive is enabled",
+    (platform) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform,
+        });
+
+        sharedWindowsTrayKeepAlive.reset();
+        const detach = sharedWindowsTrayKeepAlive.attachTray(() => true);
+        sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(true);
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("window close listener was not registered");
+
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          assert.equal(preventDefault.mock.calls.length, 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, 0);
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              detach();
+              sharedWindowsTrayKeepAlive.reset();
+            }),
+          ),
+        );
+      }),
   );
 });

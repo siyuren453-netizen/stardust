@@ -60,8 +60,12 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("board")).toBe(false);
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
+    expect(workspaceUsesColumns("fileTransfer")).toBe(false);
+    expect(workspaceUsesColumns("systemMetrics")).toBe(false);
     expect(workspaceUsesColumns("board", true)).toBe(true);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
+    expect(workspaceUsesColumns("fileTransfer", true)).toBe(true);
+    expect(workspaceUsesColumns("systemMetrics", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
   });
@@ -74,6 +78,8 @@ describe("workspace root navigation", () => {
       "usage",
       "pullRequests",
       "issues",
+      "fileTransfer",
+      "systemMetrics",
     ]);
     expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
       "usage",
@@ -82,6 +88,8 @@ describe("workspace root navigation", () => {
       "assistants",
       "board",
       "pullRequests",
+      "fileTransfer",
+      "systemMetrics",
     ]);
   });
 
@@ -195,7 +203,7 @@ describe("workspace root navigation", () => {
       query: "retained",
       tab: "threads",
     });
-    for (const tab of ["assistants", "board", "usage"] as const) {
+    for (const tab of ["assistants", "board", "usage", "fileTransfer", "systemMetrics"] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);

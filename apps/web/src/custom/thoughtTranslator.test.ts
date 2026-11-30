@@ -5,15 +5,17 @@ import {
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
   THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY,
   __resetThoughtTranslatorStateForTests,
+  clearThoughtTranslatorApiKey,
   diagnoseThoughtTranslator,
   extractUniqueSourcePaths,
-  getThoughtTranslatorApiKey,
   getThoughtTranslatorConfigSnapshot,
+  getThoughtTranslatorHasApiKey,
   normalizeThoughtTitleSource,
   parseSourcePathSpans,
   requestThoughtTranslation,
-  setThoughtTranslatorApiKey,
+  saveThoughtTranslatorApiKey,
   shouldTranslateThoughtTitle,
+  syncThoughtTranslatorFromServer,
   updateThoughtTranslatorConfig,
 } from "./thoughtTranslator";
 
@@ -53,9 +55,10 @@ describe("thoughtTranslator config & secret isolation", () => {
     vi.unstubAllGlobals();
   });
 
-  it("defaults to mode off and keeps API keys strictly in the separate secret storage key", () => {
+  it("defaults to mode off, never writes plaintext apiKey to localStorage, and syncs encrypted key status via /api/custom/personal-sync", async () => {
     expect(getThoughtTranslatorConfigSnapshot()).toEqual(DEFAULT_THOUGHT_TRANSLATOR_CONFIG);
     expect(getThoughtTranslatorConfigSnapshot().mode).toBe("off");
+    expect(getThoughtTranslatorHasApiKey()).toBe(false);
 
     updateThoughtTranslatorConfig({
       mode: "llm",
@@ -64,17 +67,63 @@ describe("thoughtTranslator config & secret isolation", () => {
       baseUrl: "http://127.0.0.1:11434/v1",
       model: "qwen2.5:7b",
     });
-    setThoughtTranslatorApiKey("sk-never-export-me");
 
+    const syncCalls: Array<{ readonly method: string; readonly body?: Record<string, unknown> }> =
+      [];
+    const syncFetch = vi.fn<typeof fetch>(async (_input, init) => {
+      const method = init?.method ?? "GET";
+      const body =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      syncCalls.push({ method, ...(body ? { body } : {}) });
+      const trPatch = body?.thoughtTranslator as Record<string, unknown> | undefined;
+      const nextHasKey = trPatch?.clearApiKey === true ? false : Boolean(trPatch?.apiKey);
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          version: syncCalls.length,
+          updatedAt: "2026-11-30T00:00:00.000Z",
+          thoughtTranslator: {
+            mode: "llm",
+            view: "immersive",
+            translateTitles: true,
+            targetLang: "zh-CN",
+            baseUrl: "http://127.0.0.1:11434/v1",
+            model: "qwen2.5:7b",
+            hasApiKey: nextHasKey,
+          },
+          assistantReadWatermarks: {},
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const saved = await saveThoughtTranslatorApiKey("sk-never-store-in-localstorage", {
+      fetchImpl: syncFetch,
+    });
+    expect(saved).toEqual({ ok: true, hasApiKey: true });
+    expect(getThoughtTranslatorHasApiKey()).toBe(true);
+
+    // Inspect EVERY localStorage key to prove zero plaintext API key residue.
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)!;
+      const val = localStorage.getItem(key) ?? "";
+      expect(val).not.toContain("sk-never-store-in-localstorage");
+    }
     const rawConfig = localStorage.getItem(THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY) ?? "";
-    const rawSecret = localStorage.getItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY) ?? "";
-
-    expect(rawConfig).not.toContain("sk-never-export-me");
     expect(rawConfig).not.toContain("apiKey");
-    expect(rawSecret).toContain("sk-never-export-me");
-    expect(getThoughtTranslatorApiKey()).toBe("sk-never-export-me");
+    expect(localStorage.getItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY)).toBeNull();
 
-    // Re-hydrating from storage preserves both values separately.
+    // Clearing removes server key and updates local hasApiKey flag.
+    const cleared = await clearThoughtTranslatorApiKey({ fetchImpl: syncFetch });
+    expect(cleared).toEqual({ ok: true, hasApiKey: false });
+    expect(getThoughtTranslatorHasApiKey()).toBe(false);
+    expect(syncCalls[1]?.body).toEqual({
+      thoughtTranslator: { clearApiKey: true },
+    });
+
+    // Re-hydrating from storage preserves non-secret config cleanly without secrets.
     __resetThoughtTranslatorStateForTests();
     expect(getThoughtTranslatorConfigSnapshot()).toMatchObject({
       mode: "llm",
@@ -82,7 +131,125 @@ describe("thoughtTranslator config & secret isolation", () => {
       translateTitles: true,
       model: "qwen2.5:7b",
     });
-    expect(getThoughtTranslatorApiKey()).toBe("sk-never-export-me");
+    expect(getThoughtTranslatorHasApiKey()).toBe(false);
+  });
+
+  it("migrates legacy plaintext localStorage apiKey to server on first sync and immediately wipes it locally", async () => {
+    localStorage.setItem(
+      THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        mode: "llm",
+        view: "bilingual",
+        translateTitles: false,
+        targetLang: "zh-CN",
+        baseUrl: "https://api.example.test/v1",
+        model: "gpt-4o-mini",
+      }),
+    );
+    localStorage.setItem(
+      THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY,
+      JSON.stringify({ apiKey: "sk-legacy-plaintext-key" }),
+    );
+    __resetThoughtTranslatorStateForTests();
+
+    const seenRequests: Array<{
+      readonly method: string;
+      readonly body?: Record<string, unknown>;
+    }> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
+      const method = init?.method ?? "GET";
+      const body =
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      seenRequests.push({ method, ...(body ? { body } : {}) });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          version: 1,
+          updatedAt: "2026-11-30T00:00:00.000Z",
+          thoughtTranslator: {
+            mode: "llm",
+            view: "bilingual",
+            translateTitles: false,
+            targetLang: "zh-CN",
+            baseUrl: "https://api.example.test/v1",
+            model: "gpt-4o-mini",
+            hasApiKey: true,
+          },
+          assistantReadWatermarks: {},
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const migrated = await syncThoughtTranslatorFromServer({ fetchImpl: fetchSpy });
+    expect(migrated).toBe(true);
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.method).toBe("PUT");
+    expect(seenRequests[0]?.body).toEqual({
+      thoughtTranslator: {
+        mode: "llm",
+        view: "bilingual",
+        translateTitles: false,
+        targetLang: "zh-CN",
+        baseUrl: "https://api.example.test/v1",
+        model: "gpt-4o-mini",
+        apiKey: "sk-legacy-plaintext-key",
+      },
+    });
+
+    // Legacy plaintext key must be wiped from localStorage immediately, leaving only hasApiKey status.
+    expect(localStorage.getItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY)).toBeNull();
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)!;
+      expect(localStorage.getItem(key) ?? "").not.toContain("sk-legacy-plaintext-key");
+    }
+    expect(getThoughtTranslatorHasApiKey()).toBe(true);
+  });
+
+  it("omits apiKey on translate and diagnose requests unless explicitly provided for that call", async () => {
+    updateThoughtTranslatorConfig({
+      mode: "llm",
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-4o-mini",
+    });
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      capturedBodies.push(body);
+      if (String(input).endsWith("/diagnose")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            mode: "llm",
+            latencyMs: 30,
+            statusCode: 200,
+            message: "ok",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mode: "llm",
+          translatedText: "使用服务端加密密钥完成翻译",
+          latencyMs: 25,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    await requestThoughtTranslation({ text: "Server holds encrypted key", fetchImpl: fetchSpy });
+    await diagnoseThoughtTranslator({ fetchImpl: fetchSpy });
+    await diagnoseThoughtTranslator({ apiKey: "sk-fresh-one-shot", fetchImpl: fetchSpy });
+
+    expect(capturedBodies).toHaveLength(3);
+    expect(Object.hasOwn(capturedBodies[0]!, "apiKey")).toBe(false);
+    expect(Object.hasOwn(capturedBodies[1]!, "apiKey")).toBe(false);
+    expect(capturedBodies[2]?.apiKey).toBe("sk-fresh-one-shot");
   });
 
   it("makes zero network requests when mode is off", async () => {

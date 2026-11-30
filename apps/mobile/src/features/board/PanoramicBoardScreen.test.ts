@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -8,11 +10,21 @@ vi.mock("@react-navigation/native", () => ({
   useIsFocused: () => true,
 }));
 vi.mock("react-native", () => ({
+  Animated: {
+    View: () => null,
+    loop: () => ({ start: vi.fn(), stop: vi.fn() }),
+    timing: () => ({ start: vi.fn(), stop: vi.fn() }),
+  },
+  Easing: { ease: (value: number) => value, out: (fn: (value: number) => number) => fn },
   Keyboard: { dismiss: vi.fn() },
   Modal: () => null,
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
+  useAnimatedValue: () => ({
+    setValue: vi.fn(),
+    interpolate: () => 0,
+  }),
   View: () => null,
 }));
 vi.mock("expo-haptics", () => ({
@@ -20,18 +32,12 @@ vi.mock("expo-haptics", () => ({
 }));
 vi.mock("react-native-reanimated", () => ({
   default: { View: () => null },
-  cancelAnimation: vi.fn(),
-  Easing: { ease: (value: number) => value, out: (fn: (value: number) => number) => fn },
   FadeIn: {
     duration: () => ({
       reduceMotion: () => undefined,
     }),
   },
   ReduceMotion: { System: "system" },
-  useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
-  useSharedValue: (initial: number) => ({ value: initial }),
-  withRepeat: (animation: unknown) => animation,
-  withTiming: (toValue: number) => toValue,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -182,10 +188,26 @@ afterEach(() => {
 });
 
 describe("PanoramicBoardScreen helpers and controllers", () => {
-  it("gates pulse animation on focus, foreground AppState, and reduceMotion", () => {
+  it("gates pulse animation on focus, tab activity, foreground AppState, and reduceMotion, and uses native Animated.loop instead of Reanimated withRepeat", () => {
     expect(shouldRunPulseAnimation({ isFocused: true, appActive: true, reduceMotion: false })).toBe(
       true,
     );
+    expect(
+      shouldRunPulseAnimation({
+        isFocused: true,
+        tabActive: true,
+        appActive: true,
+        reduceMotion: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRunPulseAnimation({
+        isFocused: true,
+        tabActive: false,
+        appActive: true,
+        reduceMotion: false,
+      }),
+    ).toBe(false);
     expect(
       shouldRunPulseAnimation({ isFocused: false, appActive: true, reduceMotion: false }),
     ).toBe(false);
@@ -195,6 +217,14 @@ describe("PanoramicBoardScreen helpers and controllers", () => {
     expect(shouldRunPulseAnimation({ isFocused: true, appActive: true, reduceMotion: true })).toBe(
       false,
     );
+
+    const source = NodeFS.readFileSync(
+      NodePath.resolve(import.meta.dirname, "./PanoramicBoardScreen.tsx"),
+      "utf8",
+    );
+    expect(source).not.toContain("withRepeat");
+    expect(source).toContain("NativeAnimated.loop");
+    expect(source).toContain("useNativeDriver: true");
   });
 
   it("hides zero-count secondary status buckets unless selected and gates search/project rows", () => {

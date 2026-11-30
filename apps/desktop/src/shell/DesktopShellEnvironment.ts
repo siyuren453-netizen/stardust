@@ -21,6 +21,7 @@ import * as Scope from "effect/Scope";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -46,6 +47,18 @@ interface ShellEnvironmentConfig {
 interface WindowsProbeOptions {
   readonly loadProfile: boolean;
 }
+
+interface WindowsShellProbeState {
+  readonly missingShells: Set<string>;
+  preferredShell?: string;
+}
+
+const isExecutableNotFound = (cause: unknown): boolean => {
+  if (PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound") {
+    return true;
+  }
+  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
+};
 
 const DesktopShellEnvironmentProbe = Schema.Literals([
   "login-shell",
@@ -276,7 +289,12 @@ const extractEnvironment = (output: string, names: ReadonlyArray<string>): Envir
   return environment;
 };
 
-const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(function* (input: {
+interface CommandRunResult {
+  readonly output: string;
+  readonly notFound: boolean;
+}
+
+const runCommandResult = Effect.fn("desktop.shellEnvironment.runCommandOutput")(function* (input: {
   readonly probe: DesktopShellEnvironmentProbe;
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -285,7 +303,7 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   readonly terminateGrace?: Duration.Duration;
   readonly shell?: boolean;
 }): Effect.fn.Return<
-  string,
+  CommandRunResult,
   DesktopShellEnvironmentCommandTimeoutError,
   ChildProcessSpawner.ChildProcessSpawner
 > {
@@ -329,10 +347,22 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
           cause: { exitCode },
         }),
     ),
-    Effect.map(([stdout]) => stdout),
+    Effect.map(([stdout]): CommandRunResult => ({ output: stdout, notFound: false })),
     Effect.catchTags({
-      DesktopShellEnvironmentCommandError: (error) =>
-        logShellEnvironmentCommandError(error).pipe(Effect.as("")),
+      DesktopShellEnvironmentCommandError: (error) => {
+        const notFound = isExecutableNotFound(error.cause);
+        const log =
+          notFound &&
+          (input.probe === "powershell-profile" || input.probe === "powershell-no-profile")
+            ? Effect.logDebug(error.message).pipe(
+                Effect.annotateLogs({
+                  component: "desktop-shell-environment",
+                  executable: error.executable,
+                }),
+              )
+            : logShellEnvironmentCommandError(error);
+        return log.pipe(Effect.as<CommandRunResult>({ output: "", notFound }));
+      },
     }),
     Effect.forkDetach,
   );
@@ -353,6 +383,9 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   });
 });
 
+const runCommandOutput = (input: Parameters<typeof runCommandResult>[0]) =>
+  runCommandResult(input).pipe(Effect.map((result) => result.output));
+
 const orEmptyOnTimeout = <R>(
   effect: Effect.Effect<string, DesktopShellEnvironmentCommandTimeoutError, R>,
 ): Effect.Effect<string, never, R> =>
@@ -360,6 +393,18 @@ const orEmptyOnTimeout = <R>(
     Effect.catchTags({
       DesktopShellEnvironmentCommandTimeoutError: (error) =>
         logShellEnvironmentCommandError(error).pipe(Effect.as("")),
+    }),
+  );
+
+const orEmptyResultOnTimeout = <R>(
+  effect: Effect.Effect<CommandRunResult, DesktopShellEnvironmentCommandTimeoutError, R>,
+): Effect.Effect<CommandRunResult, never, R> =>
+  effect.pipe(
+    Effect.catchTags({
+      DesktopShellEnvironmentCommandTimeoutError: (error) =>
+        logShellEnvironmentCommandError(error).pipe(
+          Effect.as<CommandRunResult>({ output: "", notFound: false }),
+        ),
     }),
   );
 
@@ -400,6 +445,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     options: WindowsProbeOptions,
     env: NodeJS.ProcessEnv,
     budget: ProbeBudget,
+    windowsState: WindowsShellProbeState,
   ): Effect.fn.Return<EnvironmentPatch, never, ChildProcessSpawner.ChildProcessSpawner> {
     if (names.length === 0) return {};
 
@@ -411,17 +457,27 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
       captureWindowsEnvironmentCommand(names),
     ];
 
-    for (const command of WINDOWS_SHELL_CANDIDATES) {
-      const output = yield* runCommandOutput({
+    const candidates = [
+      ...(windowsState.preferredShell !== undefined ? [windowsState.preferredShell] : []),
+      ...WINDOWS_SHELL_CANDIDATES.filter((shell) => shell !== windowsState.preferredShell),
+    ].filter((shell) => !windowsState.missingShells.has(shell));
+
+    for (const command of candidates) {
+      const result = yield* runCommandResult({
         probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
         command,
         args,
         env,
         timeout: budget.timeout,
         terminateGrace: budget.terminateGrace,
-      }).pipe(orEmptyOnTimeout);
-      const environment = extractEnvironment(output, names);
+      }).pipe(orEmptyResultOnTimeout);
+      if (result.notFound) {
+        windowsState.missingShells.add(command);
+        continue;
+      }
+      const environment = extractEnvironment(result.output, names);
       if (Object.keys(environment).length > 0) {
+        windowsState.preferredShell = command;
         return environment;
       }
     }
@@ -433,19 +489,26 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
 const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWindowsEnvironment")(
   function* (
     config: ShellEnvironmentConfig,
+    windowsState: WindowsShellProbeState,
   ): Effect.fn.Return<boolean, never, ChildProcessSpawner.ChildProcessSpawner> {
-    const [noProfile, profile] = yield* Effect.all(
-      [
-        readWindowsEnvironment(["PATH"], { loadProfile: false }, config.env, config.budget),
-        readWindowsEnvironment(
-          WINDOWS_PROFILE_ENV_NAMES,
-          { loadProfile: true },
+    // The profile probe already reads Process + Machine + User PATH; only fall back to -NoProfile
+    // when profile loading fails so cold start spawns one PowerShell process instead of two.
+    const profile = yield* readWindowsEnvironment(
+      WINDOWS_PROFILE_ENV_NAMES,
+      { loadProfile: true },
+      config.env,
+      config.budget,
+      windowsState,
+    );
+    const noProfile = profile.PATH
+      ? {}
+      : yield* readWindowsEnvironment(
+          ["PATH"],
+          { loadProfile: false },
           config.env,
           config.budget,
-        ),
-      ],
-      { concurrency: 2 },
-    );
+          windowsState,
+        );
     const mergedPath = mergePaths("win32", [
       trimNonEmpty(profile.PATH),
       trimNonEmpty(knownWindowsCliDirs(config.env).join(";")),
@@ -467,7 +530,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
-    return Boolean(noProfile.PATH && profile.PATH);
+    return Boolean(profile.PATH);
   },
 );
 
@@ -637,13 +700,14 @@ interface ShellDiscovery {
 
 const installShellEnvironment = (
   config: ShellEnvironmentConfig,
+  windowsState: WindowsShellProbeState,
 ): Effect.Effect<
   ShellDiscovery,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
 > => {
   if (config.platform === "win32") {
-    return installWindowsEnvironment(config).pipe(
+    return installWindowsEnvironment(config, windowsState).pipe(
       Effect.map((prepared) => ({ prepared, fromUserShell: prepared })),
     );
   }
@@ -715,6 +779,7 @@ export const make = Effect.gen(function* () {
   const latest = yield* Ref.make<Option.Option<DesktopShellEnvironmentSnapshot>>(Option.none());
   const discovered = yield* Deferred.make<ShellDiscovery>();
   const settledDiscovery = yield* Deferred.make<void>();
+  const windowsState: WindowsShellProbeState = { missingShells: new Set() };
   const publish = Effect.fn("desktop.shellEnvironment.publish")(function* (
     patch: ShellEnvironmentPatch,
     discovered = false,
@@ -734,11 +799,14 @@ export const make = Effect.gen(function* () {
     function* (budget: ProbeBudget) {
       // Refresh from the inherited baseline so removed cached paths and values do not survive.
       const fresh = { ...inherited };
-      const discovery = yield* installShellEnvironment({
-        env: fresh,
-        platform: environment.platform,
-        budget,
-      });
+      const discovery = yield* installShellEnvironment(
+        {
+          env: fresh,
+          platform: environment.platform,
+          budget,
+        },
+        windowsState,
+      );
       const { prepared } = discovery;
       stripAppImagePaths(fresh);
       const patch = Object.fromEntries(

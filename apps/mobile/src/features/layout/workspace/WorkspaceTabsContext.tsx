@@ -8,7 +8,7 @@ import {
   isSharedSlotTab,
   sharedSlotAbsentee,
   navigationCustomizationAvailable,
-  resolveHiddenNavigationTabs,
+  resolveStoredHiddenNavigationTabs,
   resolveSelectedNavigationTab,
 } from "./navigation-tab-order";
 import {
@@ -48,7 +48,7 @@ function resolveWorkspaceTabsSelection(
   const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
   const hidden = [
     ...(navigationCustomizationAvailable()
-      ? resolveHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
       : []),
     sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
   ];
@@ -70,6 +70,8 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     issues: 0,
     workflows: 0,
     usage: 0,
+    fileTransfer: 0,
+    systemMetrics: 0,
     settings: 0,
   };
   return {

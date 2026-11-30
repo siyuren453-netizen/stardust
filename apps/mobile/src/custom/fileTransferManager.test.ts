@@ -9,15 +9,19 @@ import type {
   MobileFileTransferUploadTransportOutput,
 } from "./fileTransfer";
 import {
+  FILE_TRANSFER_PROGRESS_THROTTLE_MS,
   __resetFileTransferManagerForTests,
+  __setFileTransferManagerClockForTests,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
+  getFileTransferLifecycleSnapshot,
   getFileTransferManagerSnapshot,
   startDropboxDownload,
   startDropboxUploadBatch,
   startHostFsDownload,
   startHostFsUploadBatch,
   subscribeFileTransferCompletion,
+  subscribeFileTransferLifecycle,
   subscribeFileTransferManager,
   type FileTransferCompletionEvent,
 } from "./fileTransferManager";
@@ -380,5 +384,110 @@ describe("fileTransferManager", () => {
     expect(nextOutcome.status).toBe("completed");
     expect(getFileTransferManagerSnapshot().activeTask).toBeNull();
     expect(getFileTransferManagerSnapshot().lastNotice?.tone).toBe("default");
+  });
+
+  it("throttles high-frequency progress updates (<1% within 120ms) while keeping lifecycle subscribers isolated and terminal transitions immediate", async () => {
+    let now = 1_000_000;
+    __setFileTransferManagerClockForTests(() => now);
+
+    const deferred = createDeferred<MobileFileTransferUploadTransportOutput>();
+    let capturedInput: MobileFileTransferUploadTransportInput | null = null;
+
+    const snapshotListener = vi.fn();
+    const lifecycleListener = vi.fn();
+    const unsubSnapshot = subscribeFileTransferManager(snapshotListener);
+    const unsubLifecycle = subscribeFileTransferLifecycle(lifecycleListener);
+
+    const started = startDropboxUploadBatch({
+      connection: CONNECTION,
+      entries: [
+        {
+          uri: "file:///cache/large-archive.bin",
+          name: "large-archive.bin",
+          mimeType: "application/octet-stream",
+          sizeBytes: 1_000_000,
+        },
+      ],
+      maxFileBytes: 500 * 1024 * 1024,
+      sourceClient: "ios",
+      transport: async (input) => {
+        capturedInput = input;
+        return await deferred.promise;
+      },
+    });
+    expect(started).not.toBeNull();
+    // Start emits immediately to both snapshot and lifecycle subscribers.
+    expect(snapshotListener).toHaveBeenCalledTimes(1);
+    expect(lifecycleListener).toHaveBeenCalledTimes(1);
+    expect(getFileTransferLifecycleSnapshot().busy).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(capturedInput).not.toBeNull();
+    });
+
+    // Rapid sub-1% progress updates within the 120ms window are throttled.
+    for (let step = 1; step <= 10; step += 1) {
+      now += 10; // total +100ms < 120ms
+      capturedInput!.onProgress?.({
+        bytesTransferred: step * 300, // 0.03%..0.30%, rounds to 0%
+        totalBytes: 1_000_000,
+        fraction: (step * 300) / 1_000_000,
+      });
+    }
+    expect(snapshotListener).toHaveBeenCalledTimes(1);
+    expect(lifecycleListener).toHaveBeenCalledTimes(1);
+
+    // Once >= 120ms elapses, even a sub-1% byte increment emits so transferred bytes keep moving.
+    now += FILE_TRANSFER_PROGRESS_THROTTLE_MS;
+    capturedInput!.onProgress?.({
+      bytesTransferred: 3_500,
+      totalBytes: 1_000_000,
+      fraction: 0.0035,
+    });
+    expect(snapshotListener).toHaveBeenCalledTimes(2);
+    expect(getFileTransferManagerSnapshot().activeTask?.bytesTransferred).toBe(3_500);
+    // Lifecycle subscriber is completely insulated from progress ticks.
+    expect(lifecycleListener).toHaveBeenCalledTimes(1);
+
+    // A >= 1% jump emits immediately even inside the 120ms window.
+    now += 15;
+    capturedInput!.onProgress?.({
+      bytesTransferred: 20_000,
+      totalBytes: 1_000_000,
+      fraction: 0.02,
+    });
+    expect(snapshotListener).toHaveBeenCalledTimes(3);
+    expect(getFileTransferManagerSnapshot().activeTask?.percent).toBe(2);
+    expect(lifecycleListener).toHaveBeenCalledTimes(1);
+
+    // Completion flushes immediately to both snapshot and lifecycle subscribers.
+    deferred.resolve({
+      status: 201,
+      body: JSON.stringify({
+        ok: true,
+        version: 9,
+        item: {
+          id: "archive-9",
+          kind: "file",
+          name: "large-archive.bin",
+          mimeType: "application/octet-stream",
+          sizeBytes: 1_000_000,
+          isImage: false,
+          sourceClient: "ios",
+          sourceLabel: "iOS",
+          createdAt: "2026-11-30T02:00:00.000Z",
+          expiresAt: "2026-12-07T02:00:00.000Z",
+        },
+      }),
+    });
+
+    await started!.promise;
+    expect(snapshotListener).toHaveBeenCalledTimes(4);
+    expect(lifecycleListener).toHaveBeenCalledTimes(2);
+    expect(getFileTransferLifecycleSnapshot().busy).toBe(false);
+    expect(getFileTransferLifecycleSnapshot().lastNotice?.status).toBe("completed");
+
+    unsubSnapshot();
+    unsubLifecycle();
   });
 });

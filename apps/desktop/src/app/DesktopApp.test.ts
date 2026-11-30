@@ -618,7 +618,9 @@ it.effect(
 
       // First quit attempt is cancelled via before-quit preventDefault + prepareForShutdown(false).
       const initialMenu = electronMock.menuTemplates[0]!;
-      initialMenu[3]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      const quitItem = initialMenu.find((item) => item.label === "退出");
+      assert.isDefined(quitItem);
+      quitItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       yield* Deferred.await(cancelLogged);
       // Let DesktopLifecycle's .then() continuation reset quit.phase back to "running".
       yield* Effect.promise(
@@ -637,7 +639,7 @@ it.effect(
       yield* Deferred.await(revealCalled);
 
       // Second quit attempt is confirmed: scope finalizer disposes tray/blocker once, then will-quit fires.
-      initialMenu[3]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+      quitItem.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
       yield* Fiber.join(app);
       yield* Deferred.await(finalQuitCalled);
 

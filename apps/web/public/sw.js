@@ -1,13 +1,18 @@
 const ASSET_CACHE_NAME = "glimmer-immutable-assets-v1";
 const ASSET_CACHE_PREFIX = "glimmer-immutable-assets-";
 const MAX_CACHED_ASSETS = 260;
-const IMMUTABLE_ASSET_PATH_RE = /^\/assets\/.+-[\w-]{8}\.(?:js|css|woff2|woff|svg|png|webp|wasm)$/;
+const PRUNE_EVERY_N_WRITES = 10;
+const IMMUTABLE_ASSET_PATH_RE =
+  /^\/assets\/.+-[\w-]{8,16}\.(?:js|css|woff2|woff|ttf|bcmap|svg|png|webp|wasm)$/;
+
+let cachedAssetWritesSincePrune = 0;
+let activePrunePromise = null;
 
 function isImmutableHashedAsset(url) {
   return url.origin === self.location.origin && IMMUTABLE_ASSET_PATH_RE.test(url.pathname);
 }
 
-async function pruneAssetCache(cache) {
+async function runPruneAssetCache(cache) {
   try {
     const keys = await cache.keys();
     if (keys.length <= MAX_CACHED_ASSETS) return;
@@ -16,6 +21,28 @@ async function pruneAssetCache(cache) {
   } catch {
     // Best-effort cache housekeeping.
   }
+}
+
+function pruneAssetCache(cache) {
+  if (activePrunePromise) {
+    return activePrunePromise;
+  }
+  const promise = runPruneAssetCache(cache).finally(() => {
+    if (activePrunePromise === promise) {
+      activePrunePromise = null;
+    }
+  });
+  activePrunePromise = promise;
+  return promise;
+}
+
+function maybePruneAssetCache(cache) {
+  cachedAssetWritesSincePrune += 1;
+  if (cachedAssetWritesSincePrune < PRUNE_EVERY_N_WRITES) {
+    return Promise.resolve();
+  }
+  cachedAssetWritesSincePrune = 0;
+  return pruneAssetCache(cache);
 }
 
 self.addEventListener("install", (event) => {
@@ -51,18 +78,37 @@ self.addEventListener("fetch", (event) => {
   }
   if (!isImmutableHashedAsset(url)) return;
 
+  let settleCacheWork;
+  const cacheWorkPromise = new Promise((resolve) => {
+    settleCacheWork = resolve;
+  });
+  if (typeof event.waitUntil === "function") {
+    event.waitUntil(cacheWorkPromise);
+  }
+
   event.respondWith(
     (async () => {
       try {
         const cache = await caches.open(ASSET_CACHE_NAME);
         const cached = await cache.match(request);
-        if (cached) return cached;
+        if (cached) {
+          settleCacheWork();
+          return cached;
+        }
         const response = await fetch(request);
         if (response && response.ok && response.type === "basic") {
-          void cache.put(request, response.clone()).then(() => pruneAssetCache(cache));
+          const cloned = response.clone();
+          void cache
+            .put(request, cloned)
+            .then(() => maybePruneAssetCache(cache))
+            .catch(() => undefined)
+            .finally(settleCacheWork);
+        } else {
+          settleCacheWork();
         }
         return response;
       } catch {
+        settleCacheWork();
         return fetch(request);
       }
     })(),

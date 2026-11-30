@@ -61,6 +61,19 @@ export interface FileTransferManagerSnapshot {
   readonly lastNotice: FileTransferNotice | null;
 }
 
+export interface FileTransferLifecycleSnapshot {
+  readonly busy: boolean;
+  readonly activeTaskId: string | null;
+  readonly activeDirection: FileTransferDirection | null;
+  readonly activeScope: FileTransferScope | null;
+  readonly activeItemId: string | null;
+  readonly activeHostPath: string | null;
+  readonly lastNotice: FileTransferNotice | null;
+}
+
+export const FILE_TRANSFER_PROGRESS_THROTTLE_MS = 120;
+export const FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA = 1;
+
 export interface FileTransferAddedDropboxRecord {
   readonly item: FileTransferItem;
   readonly version: number;
@@ -98,18 +111,43 @@ const INITIAL_SNAPSHOT: FileTransferManagerSnapshot = Object.freeze({
   lastNotice: null,
 });
 
+const INITIAL_LIFECYCLE_SNAPSHOT: FileTransferLifecycleSnapshot = Object.freeze({
+  busy: false,
+  activeTaskId: null,
+  activeDirection: null,
+  activeScope: null,
+  activeItemId: null,
+  activeHostPath: null,
+  lastNotice: null,
+});
+
 const stateListeners = new Set<() => void>();
+const lifecycleListeners = new Set<() => void>();
 const completionListeners = new Set<(event: FileTransferCompletionEvent) => void>();
 
 let currentSnapshot: FileTransferManagerSnapshot = INITIAL_SNAPSHOT;
+let currentLifecycleSnapshot: FileTransferLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;
 let activeController: AbortController | null = null;
 let activeTaskId: string | null = null;
 let taskSequence = 0;
 let noticeSequence = 0;
 let managerGeneration = 0;
+let lastProgressEmitAtMs = 0;
+let lastEmittedProgressPercent: number | null = null;
+let managerNowMs: () => number = Date.now;
+
+export function __setFileTransferManagerClockForTests(clock: (() => number) | null): void {
+  managerNowMs = clock ?? Date.now;
+}
 
 function emitStateChange(): void {
   for (const listener of stateListeners) {
+    listener();
+  }
+}
+
+function emitLifecycleChange(): void {
+  for (const listener of lifecycleListeners) {
     listener();
   }
 }
@@ -120,9 +158,44 @@ function emitCompletion(event: FileTransferCompletionEvent): void {
   }
 }
 
+function deriveLifecycleSnapshot(
+  snapshot: FileTransferManagerSnapshot,
+): FileTransferLifecycleSnapshot {
+  const active = snapshot.activeTask;
+  return Object.freeze({
+    busy: active !== null,
+    activeTaskId: active?.id ?? null,
+    activeDirection: active?.direction ?? null,
+    activeScope: active?.scope ?? null,
+    activeItemId: active?.itemId ?? null,
+    activeHostPath: active?.hostPath ?? null,
+    lastNotice: snapshot.lastNotice,
+  });
+}
+
+function isSameLifecycleSnapshot(
+  left: FileTransferLifecycleSnapshot,
+  right: FileTransferLifecycleSnapshot,
+): boolean {
+  return (
+    left.busy === right.busy &&
+    left.activeTaskId === right.activeTaskId &&
+    left.activeDirection === right.activeDirection &&
+    left.activeScope === right.activeScope &&
+    left.activeItemId === right.activeItemId &&
+    left.activeHostPath === right.activeHostPath &&
+    left.lastNotice === right.lastNotice
+  );
+}
+
 function setSnapshot(next: FileTransferManagerSnapshot): void {
   currentSnapshot = Object.freeze(next);
   emitStateChange();
+  const nextLifecycle = deriveLifecycleSnapshot(currentSnapshot);
+  if (!isSameLifecycleSnapshot(currentLifecycleSnapshot, nextLifecycle)) {
+    currentLifecycleSnapshot = nextLifecycle;
+    emitLifecycleChange();
+  }
 }
 
 function computeProgressMetrics(
@@ -212,6 +285,25 @@ function updateActiveTaskProgress(
   ) {
     return;
   }
+  const nowMs = managerNowMs();
+  const elapsedMs = nowMs - lastProgressEmitAtMs;
+  const percentChanged =
+    metrics.percent !== null &&
+    (lastEmittedProgressPercent === null ||
+      Math.abs(metrics.percent - lastEmittedProgressPercent) >=
+        FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA);
+  const reachedCompletion = metrics.percent === 100 || metrics.fraction === 1;
+  if (
+    !reachedCompletion &&
+    !percentChanged &&
+    elapsedMs >= 0 &&
+    elapsedMs < FILE_TRANSFER_PROGRESS_THROTTLE_MS
+  ) {
+    return;
+  }
+
+  lastProgressEmitAtMs = nowMs;
+  lastEmittedProgressPercent = metrics.percent;
   setSnapshot({
     activeTask: Object.freeze({
       ...current,
@@ -232,6 +324,8 @@ function updateActiveTaskDescriptor(
   if (runGeneration !== managerGeneration || activeTaskId !== taskId) {
     return;
   }
+  lastProgressEmitAtMs = managerNowMs();
+  lastEmittedProgressPercent = nextTask.percent;
   setSnapshot({
     activeTask: nextTask,
     lastNotice: currentSnapshot.lastNotice,
@@ -285,6 +379,8 @@ function finalizeActiveTask(
   if (runGeneration === managerGeneration && activeTaskId === taskId) {
     activeController = null;
     activeTaskId = null;
+    lastProgressEmitAtMs = 0;
+    lastEmittedProgressPercent = null;
     setSnapshot({
       activeTask: null,
       lastNotice: notice,
@@ -299,10 +395,21 @@ export function getFileTransferManagerSnapshot(): FileTransferManagerSnapshot {
   return currentSnapshot;
 }
 
+export function getFileTransferLifecycleSnapshot(): FileTransferLifecycleSnapshot {
+  return currentLifecycleSnapshot;
+}
+
 export function subscribeFileTransferManager(listener: () => void): () => void {
   stateListeners.add(listener);
   return () => {
     stateListeners.delete(listener);
+  };
+}
+
+export function subscribeFileTransferLifecycle(listener: () => void): () => void {
+  lifecycleListeners.add(listener);
+  return () => {
+    lifecycleListeners.delete(listener);
   };
 }
 
@@ -311,6 +418,14 @@ export function useFileTransferManagerSnapshot(): FileTransferManagerSnapshot {
     subscribeFileTransferManager,
     getFileTransferManagerSnapshot,
     () => INITIAL_SNAPSHOT,
+  );
+}
+
+export function useFileTransferLifecycleSnapshot(): FileTransferLifecycleSnapshot {
+  return useSyncExternalStore(
+    subscribeFileTransferLifecycle,
+    getFileTransferLifecycleSnapshot,
+    () => INITIAL_LIFECYCLE_SNAPSHOT,
   );
 }
 
@@ -352,6 +467,8 @@ function beginManagedTransfer(initialTask: ActiveFileTransferTask): {
   const runGeneration = managerGeneration;
   activeController = controller;
   activeTaskId = initialTask.id;
+  lastProgressEmitAtMs = managerNowMs();
+  lastEmittedProgressPercent = initialTask.percent;
   setSnapshot({
     activeTask: initialTask,
     lastNotice: null,
@@ -831,8 +948,13 @@ export function __resetFileTransferManagerForTests(): void {
   activeTaskId = null;
   taskSequence = 0;
   noticeSequence = 0;
+  lastProgressEmitAtMs = 0;
+  lastEmittedProgressPercent = null;
+  managerNowMs = Date.now;
   currentSnapshot = INITIAL_SNAPSHOT;
+  currentLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;
   stateListeners.clear();
+  lifecycleListeners.clear();
   completionListeners.clear();
 }
 /* oxlint-enable t3code/no-untranslated-copy */

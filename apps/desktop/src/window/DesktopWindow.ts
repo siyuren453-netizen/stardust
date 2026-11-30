@@ -52,7 +52,10 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
-import { resolveWindowsTitleBarOverlay } from "./WindowsDesktopPolish.ts";
+import {
+  resolveWindowsTitleBarOverlay,
+  sharedWindowsTrayKeepAlive,
+} from "./WindowsDesktopPolish.ts";
 import { WINDOWS_MICA_ARGUMENT, windowsMicaSupported } from "./WindowsWindowProfile.ts";
 
 const TITLEBAR_HEIGHT = 40;
@@ -464,6 +467,7 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -962,7 +966,23 @@ export const make = Effect.gen(function* () {
     window.on("restore", cancelHiddenCacheTrim);
     window.on("show", cancelHiddenCacheTrim);
     window.on("focus", cancelHiddenCacheTrim);
-    window.on("close", () => {
+    window.on("close", (event) => {
+      const isQuitting = runSync(Ref.get(desktopState.quitting));
+      if (
+        sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
+          platform: environment.platform,
+          isQuitting,
+        })
+      ) {
+        event?.preventDefault?.();
+        runFork(flushBoundsPersist);
+        if (!window.isDestroyed()) {
+          window.webContents.setBackgroundThrottling(true);
+          window.hide();
+          scheduleHiddenCacheTrim();
+        }
+        return;
+      }
       cancelHiddenCacheTrim();
       runFork(flushBoundsPersist);
     });

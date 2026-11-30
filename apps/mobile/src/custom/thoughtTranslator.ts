@@ -44,9 +44,11 @@ const MAX_THOUGHT_TITLE_LENGTH = 240;
 
 const configListeners = new Set<() => void>();
 const apiKeyListeners = new Set<() => void>();
+const serverHasApiKeyListeners = new Set<() => void>();
 const cacheListeners = new Set<() => void>();
 let currentConfig: ThoughtTranslatorConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
 let currentApiKey = "";
+let serverHasApiKey = false;
 let storageAdapter: ThoughtTranslatorStorageAdapter | null = null;
 let hydrated = false;
 let hasLocalMutation = false;
@@ -78,6 +80,12 @@ function emitConfigChange(): void {
 
 function emitApiKeyChange(): void {
   for (const listener of apiKeyListeners) {
+    listener();
+  }
+}
+
+function emitServerHasApiKeyChange(): void {
+  for (const listener of serverHasApiKeyListeners) {
     listener();
   }
 }
@@ -289,6 +297,80 @@ export function setThoughtTranslatorApiKey(apiKey: string): string {
   currentApiKey = normalized;
   emitApiKeyChange();
   return currentApiKey;
+}
+
+export function getThoughtTranslatorServerHasApiKey(): boolean {
+  return serverHasApiKey;
+}
+
+function subscribeThoughtTranslatorServerHasApiKey(listener: () => void): () => void {
+  serverHasApiKeyListeners.add(listener);
+  return () => {
+    serverHasApiKeyListeners.delete(listener);
+  };
+}
+
+export function useThoughtTranslatorServerHasApiKey(): boolean {
+  return useSyncExternalStore(
+    subscribeThoughtTranslatorServerHasApiKey,
+    getThoughtTranslatorServerHasApiKey,
+    () => false,
+  );
+}
+
+export function setThoughtTranslatorServerHasApiKey(next: boolean): boolean {
+  const normalized = Boolean(next);
+  if (normalized === serverHasApiKey) {
+    return serverHasApiKey;
+  }
+  serverHasApiKey = normalized;
+  emitServerHasApiKeyChange();
+  return serverHasApiKey;
+}
+
+export function hasLocalThoughtTranslatorMutation(): boolean {
+  return hasLocalMutation;
+}
+
+export function applySyncedThoughtTranslatorState(remote: {
+  readonly mode?: ThoughtTranslatorMode | undefined;
+  readonly view?: ThoughtTranslatorView | undefined;
+  readonly targetLang?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly model?: string | undefined;
+  readonly hasApiKey?: boolean | undefined;
+}): ThoughtTranslatorConfig {
+  if (remote.hasApiKey !== undefined) {
+    setThoughtTranslatorServerHasApiKey(remote.hasApiKey);
+  }
+  const next: ThoughtTranslatorConfig = Object.freeze({
+    mode: remote.mode !== undefined ? normalizeMode(remote.mode) : currentConfig.mode,
+    view: remote.view !== undefined ? normalizeView(remote.view) : currentConfig.view,
+    translateTitles: currentConfig.translateTitles,
+    targetLang:
+      remote.targetLang !== undefined
+        ? normalizeString(remote.targetLang, DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang) ||
+          DEFAULT_THOUGHT_TRANSLATOR_CONFIG.targetLang
+        : currentConfig.targetLang,
+    baseUrl: remote.baseUrl !== undefined ? remote.baseUrl.trim() : currentConfig.baseUrl,
+    model: remote.model !== undefined ? remote.model.trim() : currentConfig.model,
+  });
+
+  if (
+    next.mode === currentConfig.mode &&
+    next.view === currentConfig.view &&
+    next.translateTitles === currentConfig.translateTitles &&
+    next.targetLang === currentConfig.targetLang &&
+    next.baseUrl === currentConfig.baseUrl &&
+    next.model === currentConfig.model
+  ) {
+    return currentConfig;
+  }
+
+  currentConfig = next;
+  void enqueuePersistConfig(next);
+  emitConfigChange();
+  return next;
 }
 
 function hashText(text: string): string {
@@ -678,7 +760,9 @@ export function __resetThoughtTranslatorStateForTests(): void {
   persistChain = Promise.resolve();
   currentConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
   currentApiKey = "";
+  serverHasApiKey = false;
   clearThoughtTranslationCache();
   emitApiKeyChange();
+  emitServerHasApiKeyChange();
   emitConfigChange();
 }

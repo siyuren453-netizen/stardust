@@ -994,7 +994,10 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // The installed Claude CLI is supplied explicitly; exclude optional bundled executables, retaining SDK JavaScript.
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
   "!**/*.map",
+  "!**/*.pdb",
   "!**/*.d.cts",
+  "!patches",
+  "!patches/**/*",
   "!apps/desktop/resources/browser-secret",
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
@@ -1049,7 +1052,10 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
   "**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
   "**/node_modules/.bin",
   "**/node_modules/.bin/**",
+  "patches",
+  "patches/**",
   "**/*.map",
+  "**/*.pdb",
 ] as const;
 
 export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
@@ -3185,6 +3191,59 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
   }
 });
 
+export const copyServerDistWithoutSourcemaps = Effect.fn("copyServerDistWithoutSourcemaps")(
+  function* (sourceDir: string, destinationDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(destinationDir, { recursive: true });
+    const pending: Array<{ readonly from: string; readonly to: string }> = [
+      { from: sourceDir, to: destinationDir },
+    ];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (current === undefined) break;
+      const entries = yield* fs.readDirectory(current.from);
+      for (const entry of entries) {
+        const fromPath = path.join(current.from, entry);
+        const toPath = path.join(current.to, entry);
+        const stat = yield* fs.stat(fromPath);
+        if (stat.type === "Directory") {
+          yield* fs.makeDirectory(toPath, { recursive: true });
+          pending.push({ from: fromPath, to: toPath });
+        } else if (stat.type === "File" && !entry.endsWith(".map")) {
+          yield* fs.copyFile(fromPath, toPath);
+        }
+      }
+    }
+  },
+);
+
+// Patches are only consumed during staged pnpm installs, and sourcemaps inflate server.asar.
+export const pruneServerStageBeforePack = Effect.fn("pruneServerStageBeforePack")(function* (
+  stageDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.remove(path.join(stageDir, "patches"), { recursive: true, force: true });
+  const pending = [stageDir];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === undefined) break;
+    const entries = yield* fs.readDirectory(current);
+    for (const entry of entries) {
+      const entryPath = path.join(current, entry);
+      const isLink = Exit.isSuccess(yield* Effect.exit(fs.readLink(entryPath)));
+      if (isLink) continue;
+      const stat = yield* fs.stat(entryPath).pipe(Effect.orElseSucceed(() => null));
+      if (stat?.type === "Directory") {
+        pending.push(entryPath);
+      } else if (stat?.type === "File" && entry.endsWith(".map")) {
+        yield* fs.remove(entryPath, { force: true });
+      }
+    }
+  }
+});
+
 export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(function* (input: {
   readonly stageRoot: string;
   readonly repoRoot: string;
@@ -3204,7 +3263,10 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   const serverStageDir = path.join(input.stageRoot, "server");
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
+  yield* copyServerDistWithoutSourcemaps(
+    input.serverDistDir,
+    path.join(serverStageDir, "apps/server/dist"),
+  );
 
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
@@ -3255,6 +3317,7 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
     }),
     { label: "vp install --prod (server sidecar)", verbose: input.verbose },
   );
+  yield* pruneServerStageBeforePack(serverStageDir);
 
   yield* Effect.log("[desktop-artifact] Packing server.asar...");
   yield* fs.makeDirectory(path.dirname(input.asarPath), { recursive: true });
@@ -3905,7 +3968,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     );
   }
   if (options.platform !== "win") {
-    yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
+    yield* copyServerDistWithoutSourcemaps(
+      distDirs.serverDist,
+      path.join(stageAppDir, "apps/server/dist"),
+    );
   }
   yield* stageResourceMonitor({
     repoRoot,
@@ -4091,6 +4157,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     }),
     { label: "vp install --prod", verbose: options.verbose },
   );
+  if (Object.keys(stagePatchedDependencies).length > 0) {
+    yield* fs.remove(path.join(stageAppDir, "patches"), { recursive: true, force: true });
+  }
   yield* stageClerkPasskeyNativeBinaries(stageAppDir, options.platform, options.arch);
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
 

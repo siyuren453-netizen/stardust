@@ -3,6 +3,14 @@ import { useSyncExternalStore } from "react";
 
 import { fetchWebCustomApi } from "./customHttpClient";
 import { vialTranslateText } from "./i18n/vialTranslateText";
+import {
+  canAutoSyncPersonalState,
+  fetchPersonalSyncDocument,
+  patchPersonalSyncDocument,
+  type PersonalSyncRequestOptions,
+  type PersonalSyncThoughtTranslatorPatch,
+  type PersonalSyncThoughtTranslatorRemote,
+} from "./personalPreferences";
 
 export type ThoughtTranslatorMode = "off" | "machine" | "llm";
 export type ThoughtTranslatorView = "immersive" | "bilingual";
@@ -18,7 +26,9 @@ export interface ThoughtTranslatorConfig {
 }
 
 export const THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY = "stardust.custom.thoughtTranslator.v1";
+// Legacy key kept only to detect and purge historical plaintext API keys during server sync migration.
 export const THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY = "stardust.custom.thoughtTranslator.secret.v1";
+const THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY = "stardust.custom.thoughtTranslator.keyStatus.v1";
 
 export const DEFAULT_THOUGHT_TRANSLATOR_CONFIG: ThoughtTranslatorConfig = Object.freeze({
   mode: "off",
@@ -31,15 +41,23 @@ export const DEFAULT_THOUGHT_TRANSLATOR_CONFIG: ThoughtTranslatorConfig = Object
 
 const MAX_CACHE_ENTRIES = 300;
 const MAX_THOUGHT_TITLE_LENGTH = 240;
+const CONFIG_SYNC_DEBOUNCE_MS = 350;
 
 const configListeners = new Set<() => void>();
-const secretListeners = new Set<() => void>();
+const keyStatusListeners = new Set<() => void>();
 
 let cachedConfig: ThoughtTranslatorConfig | null = null;
 let cachedConfigRaw: string | null | undefined;
-let cachedApiKey: string | null = null;
-let cachedSecretRaw: string | null | undefined;
+let cachedHasApiKey: boolean | null = null;
+let cachedKeyStatusRaw: string | null | undefined;
 let storageListenerAttached = false;
+
+let hasAutoSyncedFromServer = false;
+let hasLocalConfigMutationSinceBoot = false;
+let configSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let configSyncInFlight = false;
+let pendingConfigPush: ThoughtTranslatorConfig | null = null;
+let inFlightSyncPromise: Promise<boolean> | null = null;
 
 interface InFlightTranslation {
   promise: Promise<ThoughtTranslationResult>;
@@ -154,6 +172,17 @@ function normalizeString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value.trim() : fallback;
 }
 
+function configsEqual(left: ThoughtTranslatorConfig, right: ThoughtTranslatorConfig): boolean {
+  return (
+    left.mode === right.mode &&
+    left.view === right.view &&
+    left.translateTitles === right.translateTitles &&
+    left.targetLang === right.targetLang &&
+    left.baseUrl === right.baseUrl &&
+    left.model === right.model
+  );
+}
+
 function parseThoughtTranslatorConfig(raw: string | null): ThoughtTranslatorConfig {
   if (raw === null || raw.trim().length === 0) {
     return DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
@@ -184,18 +213,35 @@ function parseThoughtTranslatorConfig(raw: string | null): ThoughtTranslatorConf
   }
 }
 
-function parseThoughtTranslatorSecret(raw: string | null): string {
+function parseLegacyPlaintextApiKey(raw: string | null): string {
   if (raw === null || raw.trim().length === 0) return "";
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       const apiKey = (parsed as Record<string, unknown>).apiKey;
-      return typeof apiKey === "string" ? apiKey : "";
+      return typeof apiKey === "string" ? apiKey.trim() : "";
     }
-    return typeof parsed === "string" ? parsed : "";
+    return typeof parsed === "string" ? parsed.trim() : "";
   } catch {
     return "";
   }
+}
+
+function parseKeyStatus(raw: string | null): boolean {
+  return raw === "1";
+}
+
+function buildRemoteConfigPatch(
+  config: ThoughtTranslatorConfig,
+): PersonalSyncThoughtTranslatorPatch {
+  return {
+    mode: config.mode,
+    view: config.view,
+    translateTitles: config.translateTitles,
+    targetLang: config.targetLang,
+    baseUrl: config.baseUrl,
+    model: config.model,
+  };
 }
 
 function emitConfigChange(): void {
@@ -204,9 +250,107 @@ function emitConfigChange(): void {
   }
 }
 
-function emitSecretChange(): void {
-  for (const listener of secretListeners) {
+function emitKeyStatusChange(): void {
+  for (const listener of keyStatusListeners) {
     listener();
+  }
+}
+
+function setCachedHasApiKey(next: boolean): boolean {
+  const normalized = Boolean(next);
+  const changed = cachedHasApiKey !== normalized;
+  cachedHasApiKey = normalized;
+  if (normalized) {
+    if (writeStorageItem(THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY, "1")) {
+      cachedKeyStatusRaw = "1";
+    }
+  } else if (removeStorageItem(THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY)) {
+    cachedKeyStatusRaw = null;
+  }
+  if (changed) {
+    emitKeyStatusChange();
+  }
+  return normalized;
+}
+
+function commitThoughtTranslatorConfigLocal(
+  next: ThoughtTranslatorConfig,
+): ThoughtTranslatorConfig {
+  // Persist strictly non-secret fields; API keys are encrypted server-side and never written to localStorage.
+  const serialized = JSON.stringify({
+    mode: next.mode,
+    view: next.view,
+    translateTitles: next.translateTitles,
+    targetLang: next.targetLang,
+    baseUrl: next.baseUrl,
+    model: next.model,
+  });
+  cachedConfig = next;
+  if (writeStorageItem(THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY, serialized)) {
+    cachedConfigRaw = serialized;
+  }
+  emitConfigChange();
+  return next;
+}
+
+function flushConfigPushQueue(): void {
+  if (configSyncInFlight || pendingConfigPush === null) return;
+  configSyncInFlight = true;
+  void (async () => {
+    try {
+      while (pendingConfigPush !== null) {
+        const nextConfig = pendingConfigPush;
+        pendingConfigPush = null;
+        const updated = await patchPersonalSyncDocument({
+          thoughtTranslator: buildRemoteConfigPatch(nextConfig),
+        });
+        if (updated?.thoughtTranslator !== undefined) {
+          setCachedHasApiKey(updated.thoughtTranslator.hasApiKey);
+        }
+      }
+    } finally {
+      configSyncInFlight = false;
+    }
+  })();
+}
+
+function scheduleConfigServerSync(next: ThoughtTranslatorConfig): void {
+  if (!canAutoSyncPersonalState()) {
+    return;
+  }
+  pendingConfigPush = next;
+  if (configSyncTimer !== null) {
+    clearTimeout(configSyncTimer);
+  }
+  configSyncTimer = setTimeout(() => {
+    configSyncTimer = null;
+    flushConfigPushQueue();
+  }, CONFIG_SYNC_DEBOUNCE_MS);
+}
+
+function applyRemoteThoughtTranslatorState(
+  remote: PersonalSyncThoughtTranslatorRemote,
+  allowConfigOverride: boolean,
+): void {
+  setCachedHasApiKey(remote.hasApiKey);
+  if (!allowConfigOverride) {
+    return;
+  }
+  const current = getThoughtTranslatorConfigSnapshot();
+  const next: ThoughtTranslatorConfig = Object.freeze({
+    mode: remote.mode !== undefined ? normalizeMode(remote.mode) : current.mode,
+    view: remote.view !== undefined ? normalizeView(remote.view) : current.view,
+    translateTitles:
+      remote.translateTitles !== undefined ? remote.translateTitles : current.translateTitles,
+    targetLang:
+      remote.targetLang !== undefined && remote.targetLang.length > 0
+        ? remote.targetLang
+        : current.targetLang,
+    baseUrl: remote.baseUrl !== undefined ? remote.baseUrl : current.baseUrl,
+    model: remote.model !== undefined ? remote.model : current.model,
+  });
+  if (!configsEqual(current, next)) {
+    commitThoughtTranslatorConfigLocal(next);
   }
 }
 
@@ -220,13 +364,15 @@ function handleStorageEvent(event: StorageEvent): void {
       emitConfigChange();
     }
   }
-  if (event.key === null || event.key === THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY) {
+  if (event.key === null || event.key === THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY) {
     const nextRaw =
-      event.key === null ? readStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY) : event.newValue;
-    if (nextRaw !== cachedSecretRaw || cachedApiKey === null) {
-      cachedSecretRaw = nextRaw;
-      cachedApiKey = parseThoughtTranslatorSecret(nextRaw);
-      emitSecretChange();
+      event.key === null
+        ? readStorageItem(THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY)
+        : event.newValue;
+    if (nextRaw !== cachedKeyStatusRaw || cachedHasApiKey === null) {
+      cachedKeyStatusRaw = nextRaw;
+      cachedHasApiKey = parseKeyStatus(nextRaw);
+      emitKeyStatusChange();
     }
   }
 }
@@ -235,6 +381,91 @@ function ensureStorageListener(): void {
   if (storageListenerAttached || typeof window === "undefined") return;
   window.addEventListener("storage", handleStorageEvent);
   storageListenerAttached = true;
+}
+
+function triggerAutoSyncOnce(): void {
+  if (hasAutoSyncedFromServer || !canAutoSyncPersonalState()) {
+    return;
+  }
+  hasAutoSyncedFromServer = true;
+  void syncThoughtTranslatorFromServer();
+}
+
+export async function syncThoughtTranslatorFromServer(
+  options?: PersonalSyncRequestOptions,
+): Promise<boolean> {
+  const canCoalesce =
+    options?.fetchImpl === undefined &&
+    options?.environmentId === undefined &&
+    options?.signal === undefined;
+  if (canCoalesce && inFlightSyncPromise !== null) {
+    return inFlightSyncPromise;
+  }
+
+  const run = (async (): Promise<boolean> => {
+    const currentConfig = getThoughtTranslatorConfigSnapshot();
+    const legacyPlaintextKey = parseLegacyPlaintextApiKey(
+      readStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY),
+    );
+
+    // One-time migration: upload legacy plaintext localStorage API key to server encrypted store, then wipe it from localStorage immediately.
+    if (legacyPlaintextKey.length > 0) {
+      const migrated = await patchPersonalSyncDocument(
+        {
+          thoughtTranslator: {
+            ...buildRemoteConfigPatch(currentConfig),
+            apiKey: legacyPlaintextKey,
+          },
+        },
+        options,
+      );
+      if (migrated === null) {
+        return false;
+      }
+      removeStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY);
+      if (migrated.thoughtTranslator !== undefined) {
+        applyRemoteThoughtTranslatorState(
+          migrated.thoughtTranslator,
+          !hasLocalConfigMutationSinceBoot,
+        );
+      } else {
+        setCachedHasApiKey(true);
+      }
+      return true;
+    }
+
+    const remote = await fetchPersonalSyncDocument(options);
+    if (remote === null) {
+      return false;
+    }
+
+    if (remote.thoughtTranslator !== undefined) {
+      applyRemoteThoughtTranslatorState(remote.thoughtTranslator, !hasLocalConfigMutationSinceBoot);
+      return true;
+    }
+
+    setCachedHasApiKey(false);
+    if (!configsEqual(currentConfig, DEFAULT_THOUGHT_TRANSLATOR_CONFIG)) {
+      await patchPersonalSyncDocument(
+        {
+          thoughtTranslator: buildRemoteConfigPatch(currentConfig),
+        },
+        options,
+      );
+    }
+    return true;
+  })();
+
+  if (canCoalesce) {
+    inFlightSyncPromise = run;
+    void run.finally(() => {
+      if (inFlightSyncPromise === run) {
+        inFlightSyncPromise = null;
+      }
+    });
+  }
+
+  return run;
 }
 
 export function getThoughtTranslatorConfigSnapshot(): ThoughtTranslatorConfig {
@@ -248,6 +479,7 @@ export function getThoughtTranslatorConfigSnapshot(): ThoughtTranslatorConfig {
 function subscribeThoughtTranslatorConfig(listener: () => void): () => void {
   ensureStorageListener();
   configListeners.add(listener);
+  triggerAutoSyncOnce();
   return () => {
     configListeners.delete(listener);
   };
@@ -281,74 +513,87 @@ export function updateThoughtTranslatorConfig(
     model: patch.model !== undefined ? patch.model.trim() : current.model,
   });
 
-  if (
-    next.mode === current.mode &&
-    next.view === current.view &&
-    next.translateTitles === current.translateTitles &&
-    next.targetLang === current.targetLang &&
-    next.baseUrl === current.baseUrl &&
-    next.model === current.model
-  ) {
+  if (configsEqual(current, next)) {
     return current;
   }
 
-  // Persist strictly non-secret fields; API keys live only in THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY.
-  const serialized = JSON.stringify({
-    mode: next.mode,
-    view: next.view,
-    translateTitles: next.translateTitles,
-    targetLang: next.targetLang,
-    baseUrl: next.baseUrl,
-    model: next.model,
-  });
-  cachedConfig = next;
-  if (writeStorageItem(THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY, serialized)) {
-    cachedConfigRaw = serialized;
-  }
-  emitConfigChange();
-  return next;
+  hasLocalConfigMutationSinceBoot = true;
+  const committed = commitThoughtTranslatorConfigLocal(next);
+  scheduleConfigServerSync(committed);
+  return committed;
 }
 
-export function getThoughtTranslatorApiKey(): string {
-  if (cachedApiKey !== null) return cachedApiKey;
-  const raw = readStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY);
-  cachedSecretRaw = raw;
-  cachedApiKey = parseThoughtTranslatorSecret(raw);
-  return cachedApiKey;
+export function getThoughtTranslatorHasApiKey(): boolean {
+  if (cachedHasApiKey !== null) return cachedHasApiKey;
+  const raw = readStorageItem(THOUGHT_TRANSLATOR_KEY_STATUS_STORAGE_KEY);
+  cachedKeyStatusRaw = raw;
+  cachedHasApiKey = parseKeyStatus(raw);
+  return cachedHasApiKey;
 }
 
-function subscribeThoughtTranslatorApiKey(listener: () => void): () => void {
+function subscribeThoughtTranslatorHasApiKey(listener: () => void): () => void {
   ensureStorageListener();
-  secretListeners.add(listener);
+  keyStatusListeners.add(listener);
+  triggerAutoSyncOnce();
   return () => {
-    secretListeners.delete(listener);
+    keyStatusListeners.delete(listener);
   };
 }
 
-export function useThoughtTranslatorApiKey(): string {
+export function useThoughtTranslatorHasApiKey(): boolean {
   return useSyncExternalStore(
-    subscribeThoughtTranslatorApiKey,
-    getThoughtTranslatorApiKey,
-    () => "",
+    subscribeThoughtTranslatorHasApiKey,
+    getThoughtTranslatorHasApiKey,
+    () => false,
   );
 }
 
-export function setThoughtTranslatorApiKey(apiKey: string): string {
-  const normalized = apiKey.trim();
-  if (cachedApiKey === normalized) return normalized;
-  cachedApiKey = normalized;
-  if (normalized.length === 0) {
-    if (removeStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY)) {
-      cachedSecretRaw = null;
-    }
-  } else {
-    const serialized = JSON.stringify({ apiKey: normalized });
-    if (writeStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY, serialized)) {
-      cachedSecretRaw = serialized;
-    }
+export async function saveThoughtTranslatorApiKey(
+  apiKey: string,
+  options?: PersonalSyncRequestOptions,
+): Promise<{ readonly ok: boolean; readonly hasApiKey: boolean }> {
+  const trimmed = apiKey.trim();
+  if (trimmed.length === 0) {
+    return clearThoughtTranslatorApiKey(options);
   }
-  emitSecretChange();
-  return normalized;
+
+  const currentConfig = getThoughtTranslatorConfigSnapshot();
+  const updated = await patchPersonalSyncDocument(
+    {
+      thoughtTranslator: {
+        ...buildRemoteConfigPatch(currentConfig),
+        apiKey: trimmed,
+      },
+    },
+    options,
+  );
+  if (updated === null) {
+    return { ok: false, hasApiKey: getThoughtTranslatorHasApiKey() };
+  }
+
+  // Ensure any historical plaintext key is purged from localStorage; never write plaintext locally.
+  removeStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY);
+  const nextHasApiKey = setCachedHasApiKey(updated.thoughtTranslator?.hasApiKey ?? true);
+  return { ok: true, hasApiKey: nextHasApiKey };
+}
+
+export async function clearThoughtTranslatorApiKey(
+  options?: PersonalSyncRequestOptions,
+): Promise<{ readonly ok: boolean; readonly hasApiKey: boolean }> {
+  removeStorageItem(THOUGHT_TRANSLATOR_SECRET_STORAGE_KEY);
+  const updated = await patchPersonalSyncDocument(
+    {
+      thoughtTranslator: {
+        clearApiKey: true,
+      },
+    },
+    options,
+  );
+  if (updated === null) {
+    return { ok: false, hasApiKey: getThoughtTranslatorHasApiKey() };
+  }
+  const nextHasApiKey = setCachedHasApiKey(updated.thoughtTranslator?.hasApiKey ?? false);
+  return { ok: true, hasApiKey: nextHasApiKey };
 }
 
 export function reloadThoughtTranslatorConfigFromStorage(): ThoughtTranslatorConfig {
@@ -504,7 +749,8 @@ export async function requestThoughtTranslation(input: {
   }
 
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
-  const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
+  // Only include apiKey when explicitly entered for this call; otherwise let the server load its encrypted key.
+  const explicitApiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   const controller = new AbortController();
   const entry: InFlightTranslation = {
     promise: Promise.resolve({ ok: false, error: "" }),
@@ -532,7 +778,7 @@ export async function requestThoughtTranslation(input: {
             ? {
                 baseUrl: config.baseUrl,
                 model: config.model,
-                ...(apiKey.length > 0 ? { apiKey } : {}),
+                ...(explicitApiKey.length > 0 ? { apiKey: explicitApiKey } : {}),
               }
             : {}),
         }),
@@ -582,7 +828,8 @@ export async function diagnoseThoughtTranslator(input: {
 }): Promise<ThoughtDiagnoseResult> {
   const config = input.config ?? getThoughtTranslatorConfigSnapshot();
   const mode: "machine" | "llm" = config.mode === "llm" ? "llm" : "machine";
-  const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
+  // Omit apiKey when not entered in this round so the server resolves the encrypted stored key.
+  const explicitApiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   const startedAt = Date.now();
 
@@ -603,7 +850,7 @@ export async function diagnoseThoughtTranslator(input: {
           ? {
               baseUrl: config.baseUrl,
               model: config.model,
-              ...(apiKey.length > 0 ? { apiKey } : {}),
+              ...(explicitApiKey.length > 0 ? { apiKey: explicitApiKey } : {}),
             }
           : {}),
       }),
@@ -701,7 +948,7 @@ function parseLineAnchor(anchor: string): {
     const endLine = Number(colonRange[2]);
     return {
       line: line > 0 ? line : null,
-      endLine: endLine > 0 ? endLine : null,
+      endLine: endLine !== null && endLine > 0 ? endLine : null,
       column: null,
     };
   }
@@ -781,7 +1028,16 @@ export function extractUniqueSourcePaths(
 export function __resetThoughtTranslatorStateForTests(): void {
   cachedConfig = null;
   cachedConfigRaw = undefined;
-  cachedApiKey = null;
-  cachedSecretRaw = undefined;
+  cachedHasApiKey = null;
+  cachedKeyStatusRaw = undefined;
+  hasAutoSyncedFromServer = false;
+  hasLocalConfigMutationSinceBoot = false;
+  if (configSyncTimer !== null) {
+    clearTimeout(configSyncTimer);
+    configSyncTimer = null;
+  }
+  configSyncInFlight = false;
+  pendingConfigPush = null;
+  inFlightSyncPromise = null;
   clearThoughtTranslationCache();
 }

@@ -594,4 +594,140 @@ describe("VcsProcess.run", () => {
       expect(Buffer.concat(chunks).toString()).toBe("x".repeat(131072) + "\0S final\0");
     }).pipe(provideLive),
   );
+
+  it.effect(
+    "caches gh unauthenticated failures for 5 minutes without blocking manual refresh or sign-in recovery",
+    () =>
+      Effect.gen(function* () {
+        let spawns = 0;
+        let signedIn = false;
+        const service = yield* VcsProcess.make.pipe(
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            ProcessRunner.ProcessRunner.of({
+              run: (input) =>
+                Effect.sync(() => {
+                  spawns += 1;
+                  if (input.args[0] === "auth" && input.args[1] === "status") {
+                    return {
+                      stdout: signedIn
+                        ? JSON.stringify({
+                            hosts: {
+                              "github.com": [{ login: "octocat", state: "success", active: true }],
+                            },
+                          })
+                        : JSON.stringify({ hosts: {} }),
+                      stderr: signedIn ? "" : "You are not logged into any GitHub hosts.",
+                      code: ChildProcessSpawner.ExitCode(signedIn ? 0 : 1),
+                      timedOut: false,
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                      stdoutInvalidUtf8: false,
+                      stderrInvalidUtf8: false,
+                    };
+                  }
+                  const hasEnvToken = Boolean(input.env?.GH_TOKEN);
+                  if (signedIn || hasEnvToken) {
+                    return {
+                      stdout: "gho_valid_token\n",
+                      stderr: "",
+                      code: ChildProcessSpawner.ExitCode(0),
+                      timedOut: false,
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                      stdoutInvalidUtf8: false,
+                      stderrInvalidUtf8: false,
+                    };
+                  }
+                  return {
+                    stdout: "",
+                    stderr: "not logged in to github.com",
+                    code: ChildProcessSpawner.ExitCode(1),
+                    timedOut: false,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  };
+                }),
+            }),
+          ),
+        );
+
+        const tokenInput: VcsProcess.VcsProcessInput = {
+          operation: "GitHubCredentials.get",
+          command: "gh",
+          args: ["auth", "token", "--hostname", "github.com"],
+          cwd: "/workspace",
+        };
+
+        // First call spawns gh and caches the unauthenticated failure.
+        const firstError = yield* Effect.flip(service.run(tokenInput));
+        assert.instanceOf(firstError, VcsProcessExitError);
+        expect(firstError.failureKind).toBe("authentication");
+        expect(spawns).toBe(1);
+
+        // Repeated calls within 5 minutes short-circuit without spawning gh.
+        yield* TestClock.adjust("4 minutes");
+        const cachedError = yield* Effect.flip(service.run(tokenInput));
+        assert.instanceOf(cachedError, VcsProcessExitError);
+        expect(cachedError.failureKind).toBe("authentication");
+        expect(spawns).toBe(1);
+
+        // Changing auth env or targeting another host is not blocked by the cached failure.
+        const withEnvToken = yield* service.run({
+          ...tokenInput,
+          env: { GH_TOKEN: "ghp_manual" },
+        });
+        expect(withEnvToken.stdout.trim()).toBe("gho_valid_token");
+        expect(spawns).toBe(2);
+
+        // Passing BypassAuthNegativeCache forces a live check and clears cache upon success.
+        const reCachedError = yield* Effect.flip(service.run(tokenInput));
+        assert.instanceOf(reCachedError, VcsProcessExitError);
+        expect(spawns).toBe(3);
+
+        signedIn = true;
+        const stillCached = yield* Effect.flip(service.run(tokenInput));
+        assert.instanceOf(stillCached, VcsProcessExitError);
+        expect(spawns).toBe(3);
+
+        const manualRefresh = yield* service
+          .run(tokenInput)
+          .pipe(Effect.provideService(VcsProcess.BypassAuthNegativeCache, true));
+        expect(manualRefresh.stdout.trim()).toBe("gho_valid_token");
+        expect(spawns).toBe(4);
+
+        // Subsequent normal call succeeds now that negative cache was cleared.
+        const afterManual = yield* service.run(tokenInput);
+        expect(afterManual.stdout.trim()).toBe("gho_valid_token");
+        expect(spawns).toBe(5);
+
+        // Sign out again and verify TTL expiry and `gh auth status` recovery.
+        signedIn = false;
+        yield* Effect.flip(service.run(tokenInput));
+        expect(spawns).toBe(6);
+
+        // After 5 minutes TTL expires and spawns again.
+        yield* TestClock.adjust("5 minutes");
+        yield* Effect.flip(service.run(tokenInput));
+        expect(spawns).toBe(7);
+
+        // `gh auth status` is never blocked and clears negative cache when signed in.
+        signedIn = true;
+        const status = yield* service.run({
+          operation: "source-control.discovery.auth",
+          command: "gh",
+          args: ["auth", "status", "--json", "hosts"],
+          cwd: "/workspace",
+          allowNonZeroExit: true,
+        });
+        expect(status.exitCode).toBe(0);
+        expect(spawns).toBe(8);
+
+        const recovered = yield* service.run(tokenInput);
+        expect(recovered.stdout.trim()).toBe("gho_valid_token");
+        expect(spawns).toBe(9);
+      }),
+  );
 });

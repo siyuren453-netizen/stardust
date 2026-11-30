@@ -1,0 +1,395 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import type {
+  FileTransferItem,
+  FileTransferUploadHandle,
+  FileTransferUploadProgress,
+  FileTransferUploadResult,
+  HostFsDownloadHandle,
+  HostFsDownloadProgress,
+  HostFsDownloadResult,
+  HostFsEntry,
+  HostFsUploadHandle,
+  HostFsUploadResult,
+} from "./fileTransferClient";
+import {
+  WEB_TRANSFER_PROGRESS_THROTTLE_MS,
+  __resetWebFileTransferManagerForTests,
+  cancelOrDismissWebDropboxUpload,
+  cancelOrDismissWebHostUpload,
+  cancelWebHostDownload,
+  dismissWebHostDownloadError,
+  enqueueWebDropboxUploads,
+  enqueueWebHostUploads,
+  getWebFileTransferBadgeSnapshot,
+  getWebFileTransferSnapshot,
+  setWebFileTransferNotifier,
+  startWebHostDownload,
+  subscribeWebFileTransferBadge,
+  subscribeWebFileTransferCompletion,
+  subscribeWebFileTransferManager,
+  type WebFileTransferCompletionEvent,
+  type WebFileTransferNotice,
+} from "./webFileTransferManager";
+
+interface DeferredUpload<TResult> {
+  readonly file: File;
+  readonly emitProgress: (progress: FileTransferUploadProgress) => void;
+  readonly resolve: (result: TResult) => void;
+  readonly cancelSpy: ReturnType<typeof vi.fn>;
+}
+
+function makeDropboxItem(name: string): FileTransferItem {
+  return {
+    id: `item-${name}`,
+    kind: "file",
+    name,
+    mimeType: "application/octet-stream",
+    sizeBytes: 1_000,
+    isImage: false,
+    sourceClient: "web",
+    sourceLabel: "网页端",
+    createdAt: "2026-11-30T00:00:00.000Z",
+    expiresAt: "2026-12-07T00:00:00.000Z",
+  };
+}
+
+function makeHostEntry(name: string, dir = "D:\\Uploads"): HostFsEntry {
+  return {
+    name,
+    path: `${dir}\\${name}`,
+    kind: "file",
+    size: 1_000,
+    mtimeMs: Date.parse("2026-11-30T00:00:00.000Z"),
+    isImage: false,
+  };
+}
+
+function createControlledDropboxUpload() {
+  const handles: Array<DeferredUpload<FileTransferUploadResult>> = [];
+  const uploadImpl = vi.fn(
+    (
+      file: File,
+      options?: {
+        readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
+      },
+    ): FileTransferUploadHandle => {
+      let resolvePromise!: (result: FileTransferUploadResult) => void;
+      const promise = new Promise<FileTransferUploadResult>((resolve) => {
+        resolvePromise = resolve;
+      });
+      const cancelSpy = vi.fn(() => {
+        resolvePromise({ ok: false, aborted: true, error: "已取消上传" });
+      });
+      handles.push({
+        file,
+        emitProgress: (progress) => options?.onProgress?.(progress),
+        resolve: resolvePromise,
+        cancelSpy,
+      });
+      return { promise, cancel: cancelSpy };
+    },
+  );
+  return { uploadImpl, handles };
+}
+
+function createControlledHostUpload() {
+  const handles: Array<DeferredUpload<HostFsUploadResult>> = [];
+  const uploadImpl = vi.fn(
+    (
+      file: File,
+      options: {
+        readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
+      },
+    ): HostFsUploadHandle => {
+      let resolvePromise!: (result: HostFsUploadResult) => void;
+      const promise = new Promise<HostFsUploadResult>((resolve) => {
+        resolvePromise = resolve;
+      });
+      const cancelSpy = vi.fn(() => {
+        resolvePromise({ ok: false, aborted: true, error: "已取消上传" });
+      });
+      handles.push({
+        file,
+        emitProgress: (progress) => options.onProgress?.(progress),
+        resolve: resolvePromise,
+        cancelSpy,
+      });
+      return { promise, cancel: cancelSpy };
+    },
+  );
+  return { uploadImpl, handles };
+}
+
+function createControlledHostDownload() {
+  const handles: Array<{
+    readonly emitProgress: (progress: HostFsDownloadProgress) => void;
+    readonly resolve: (result: HostFsDownloadResult) => void;
+    readonly cancelSpy: ReturnType<typeof vi.fn>;
+  }> = [];
+  const downloadImpl = vi.fn(
+    (
+      _entry: Pick<HostFsEntry, "path" | "name" | "size">,
+      options?: {
+        readonly onProgress?: ((progress: HostFsDownloadProgress) => void) | undefined;
+      },
+    ): HostFsDownloadHandle => {
+      let resolvePromise!: (result: HostFsDownloadResult) => void;
+      const promise = new Promise<HostFsDownloadResult>((resolve) => {
+        resolvePromise = resolve;
+      });
+      const cancelSpy = vi.fn(() => {
+        resolvePromise({ ok: false, aborted: true, error: "已取消下载" });
+      });
+      handles.push({
+        emitProgress: (progress) => options?.onProgress?.(progress),
+        resolve: resolvePromise,
+        cancelSpy,
+      });
+      return { promise, cancel: cancelSpy };
+    },
+  );
+  return { downloadImpl, handles };
+}
+
+async function flushMicrotasks(rounds = 12): Promise<void> {
+  for (let index = 0; index < rounds; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("webFileTransferManager", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-30T00:00:00.000Z"));
+    __resetWebFileTransferManagerForTests();
+  });
+
+  afterEach(() => {
+    __resetWebFileTransferManagerForTests();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps background uploads running after page listeners unsubscribe and notifies completion", async () => {
+    const notices: WebFileTransferNotice[] = [];
+    const completions: WebFileTransferCompletionEvent[] = [];
+    setWebFileTransferNotifier((notice) => notices.push(notice));
+
+    const { uploadImpl, handles } = createControlledDropboxUpload();
+    const pageListener = vi.fn();
+    const unsubPage = subscribeWebFileTransferManager(pageListener);
+    const unsubCompletion = subscribeWebFileTransferCompletion((event) => completions.push(event));
+
+    const file = new File(["0123456789"], "report.pdf", { type: "application/pdf" });
+    enqueueWebDropboxUploads([file], { uploadImpl });
+
+    expect(handles).toHaveLength(1);
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 1,
+      progressPercent: 0,
+      hasError: false,
+    });
+
+    // Simulate navigating away from FileTransferPage: page unsubscribes, but transfer keeps running.
+    unsubPage();
+    unsubCompletion();
+    expect(handles[0]!.cancelSpy).not.toHaveBeenCalled();
+
+    handles[0]!.emitProgress({ loaded: 5, total: 10, percent: 50 });
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 1,
+      progressPercent: 50,
+      hasError: false,
+    });
+
+    handles[0]!.resolve({ ok: true, version: 7, item: makeDropboxItem("report.pdf") });
+    await flushMicrotasks();
+
+    expect(getWebFileTransferSnapshot().dropboxUploads).toHaveLength(0);
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: false,
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.type).toBe("success");
+    expect(completions).toHaveLength(0);
+  });
+
+  it("throttles rapid sub-1% progress ticks to 120ms while emitting >=1% jumps and lifecycle edges immediately", async () => {
+    const { uploadImpl, handles } = createControlledDropboxUpload();
+    const stateListener = vi.fn();
+    const badgeListener = vi.fn();
+    const unsubState = subscribeWebFileTransferManager(stateListener);
+    const unsubBadge = subscribeWebFileTransferBadge(badgeListener);
+
+    const file = new File([new Uint8Array(10_000)], "video.mp4", { type: "video/mp4" });
+    enqueueWebDropboxUploads([file], { uploadImpl });
+    stateListener.mockClear();
+    badgeListener.mockClear();
+
+    // First progress tick emits immediately.
+    handles[0]!.emitProgress({ loaded: 10, total: 10_000, percent: 0 });
+    expect(stateListener).toHaveBeenCalledTimes(1);
+    expect(badgeListener).toHaveBeenCalledTimes(0);
+
+    // Burst of 5 sub-1% updates within 40ms must NOT spam subscribers.
+    vi.advanceTimersByTime(10);
+    handles[0]!.emitProgress({ loaded: 20, total: 10_000, percent: 0 });
+    vi.advanceTimersByTime(10);
+    handles[0]!.emitProgress({ loaded: 30, total: 10_000, percent: 0 });
+    vi.advanceTimersByTime(10);
+    handles[0]!.emitProgress({ loaded: 45, total: 10_000, percent: 0 });
+    expect(stateListener).toHaveBeenCalledTimes(1);
+
+    // After the 120ms throttle window elapses, trailing flush emits the latest byte count once.
+    vi.advanceTimersByTime(WEB_TRANSFER_PROGRESS_THROTTLE_MS);
+    expect(stateListener).toHaveBeenCalledTimes(2);
+    expect(getWebFileTransferSnapshot().dropboxUploads[0]?.loadedBytes).toBe(45);
+
+    // A >=1% change within 15ms emits immediately and notifies the badge subscriber.
+    vi.advanceTimersByTime(15);
+    handles[0]!.emitProgress({ loaded: 200, total: 10_000, percent: 2 });
+    expect(stateListener).toHaveBeenCalledTimes(3);
+    expect(badgeListener).toHaveBeenCalledTimes(1);
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 1,
+      progressPercent: 2,
+      hasError: false,
+    });
+
+    // Completion clears immediately regardless of throttle timers.
+    handles[0]!.resolve({ ok: true, version: 2, item: makeDropboxItem("video.mp4") });
+    await flushMicrotasks();
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: false,
+    });
+
+    unsubState();
+    unsubBadge();
+  });
+
+  it("enforces max concurrency of 2, aggregates multi-transfer badge progress, and tracks errors until dismissed", async () => {
+    const dropbox = createControlledDropboxUpload();
+    const host = createControlledHostUpload();
+    const download = createControlledHostDownload();
+
+    const files = [
+      new File([new Uint8Array(100)], "a.bin"),
+      new File([new Uint8Array(100)], "b.bin"),
+      new File([new Uint8Array(100)], "c.bin"),
+    ];
+    const dropboxTasks = enqueueWebDropboxUploads(files, { uploadImpl: dropbox.uploadImpl });
+    expect(dropboxTasks).toHaveLength(3);
+    expect(dropbox.handles).toHaveLength(2);
+
+    const hostTasks = enqueueWebHostUploads([new File([new Uint8Array(100)], "host.bin")], {
+      targetDir: "D:\\Uploads",
+      uploadImpl: host.uploadImpl,
+    });
+    expect(hostTasks).toHaveLength(1);
+    expect(host.handles).toHaveLength(1);
+
+    startWebHostDownload(
+      { path: "D:\\Videos\\clip.mp4", name: "clip.mp4", size: 100 },
+      { downloadImpl: download.downloadImpl },
+    );
+    expect(download.handles).toHaveLength(1);
+
+    // 3 dropbox + 1 host upload + 1 active download = 5 active tasks.
+    dropbox.handles[0]!.emitProgress({ loaded: 50, total: 100, percent: 50 });
+    host.handles[0]!.emitProgress({ loaded: 100, total: 100, percent: 100 });
+    download.handles[0]!.emitProgress({ loaded: 50, total: 100, percent: 50 });
+
+    // Loaded: 50 + 0 + 0 + 100 + 50 = 200 out of 500 bytes => 40%.
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 5,
+      progressPercent: 40,
+      hasError: false,
+    });
+
+    // Fail first dropbox upload -> advances queued 3rd file and flips hasError = true.
+    dropbox.handles[0]!.resolve({ ok: false, error: "磁盘空间不足" });
+    await flushMicrotasks();
+    expect(dropbox.handles).toHaveLength(3);
+    expect(getWebFileTransferBadgeSnapshot().hasError).toBe(true);
+    expect(getWebFileTransferBadgeSnapshot().activeCount).toBe(4);
+
+    // Cancel remaining uploads and download.
+    cancelOrDismissWebDropboxUpload(dropboxTasks[1]!.id);
+    cancelOrDismissWebDropboxUpload(dropboxTasks[2]!.id);
+    cancelOrDismissWebHostUpload(hostTasks[0]!.id);
+    cancelWebHostDownload();
+    await flushMicrotasks();
+
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: true,
+    });
+
+    // Dismissing the failed upload clears hasError cleanly.
+    cancelOrDismissWebDropboxUpload(dropboxTasks[0]!.id);
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: false,
+    });
+  });
+
+  it("emits host upload completion with targetDir and tracks/dismisses download failure state", async () => {
+    const completions: WebFileTransferCompletionEvent[] = [];
+    const unsub = subscribeWebFileTransferCompletion((event) => completions.push(event));
+    const host = createControlledHostUpload();
+    const download = createControlledHostDownload();
+
+    enqueueWebHostUploads([new File(["abc"], "doc.txt")], {
+      targetDir: "D:\\Docs",
+      uploadImpl: host.uploadImpl,
+    });
+    host.handles[0]!.resolve({
+      ok: true,
+      entry: makeHostEntry("doc (1).txt", "D:\\Docs"),
+      renamedFrom: "doc.txt",
+    });
+    await flushMicrotasks();
+
+    expect(completions).toHaveLength(1);
+    expect(completions[0]).toMatchObject({
+      kind: "host-upload",
+      status: "completed",
+      targetDir: "D:\\Docs",
+      fileName: "doc (1).txt",
+      renamedFrom: "doc.txt",
+    });
+
+    startWebHostDownload(
+      { path: "D:\\Docs\\missing.zip", name: "missing.zip", size: 500 },
+      { downloadImpl: download.downloadImpl },
+    );
+    download.handles[0]!.resolve({ ok: false, error: "文件不存在" });
+    await flushMicrotasks();
+
+    expect(getWebFileTransferSnapshot().hostDownloadError).toMatchObject({
+      name: "missing.zip",
+      error: "文件不存在",
+    });
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: true,
+    });
+
+    dismissWebHostDownloadError();
+    expect(getWebFileTransferBadgeSnapshot()).toEqual({
+      activeCount: 0,
+      progressPercent: null,
+      hasError: false,
+    });
+
+    unsub();
+  });
+});

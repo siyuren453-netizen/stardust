@@ -1,5 +1,11 @@
 import * as Electron from "electron";
 
+import {
+  createFileWindowsTrayPreferencesStore,
+  DEFAULT_WINDOWS_TRAY_PREFERENCES,
+  type WindowsTrayPreferencesStore,
+} from "./WindowsTrayPreferences.ts";
+
 const WINDOWS_TITLEBAR_OVERLAY_COLOR = "#00000000";
 const WINDOWS_TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const WINDOWS_TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
@@ -239,6 +245,103 @@ export function createPowerSaveBlockerController(
 
 export const sharedWindowsPowerSaveBlocker = createPowerSaveBlockerController();
 
+export interface WindowsTrayKeepAliveController {
+  readonly isTrayCreated: () => boolean;
+  readonly isCloseToTrayEnabled: () => boolean;
+  readonly isQuitRequested: () => boolean;
+  readonly attachTray: (isAlive: () => boolean) => () => void;
+  readonly setCloseToTrayEnabled: (enabled: boolean) => boolean;
+  readonly toggleCloseToTray: () => boolean;
+  readonly loadPreferences: (store?: WindowsTrayPreferencesStore) => boolean;
+  readonly markQuitRequested: () => void;
+  readonly clearQuitRequested: () => void;
+  readonly shouldKeepAliveOnClose: (input: {
+    readonly platform: NodeJS.Platform;
+    readonly isQuitting: boolean;
+  }) => boolean;
+  readonly reset: () => void;
+}
+
+export function createWindowsTrayKeepAliveController(options?: {
+  readonly initialCloseToTray?: boolean;
+  readonly preferencesStore?: WindowsTrayPreferencesStore;
+}): WindowsTrayKeepAliveController {
+  let closeToTrayEnabled =
+    options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+  let quitRequested = false;
+  let store: WindowsTrayPreferencesStore | null = options?.preferencesStore ?? null;
+  const activeTrayChecks = new Set<() => boolean>();
+
+  const isTrayCreated = (): boolean => {
+    for (const check of activeTrayChecks) {
+      try {
+        if (check()) return true;
+      } catch {
+        // Treat a throwing tray handle as destroyed.
+      }
+    }
+    return false;
+  };
+
+  const setCloseToTrayEnabled = (enabled: boolean): boolean => {
+    closeToTrayEnabled = enabled;
+    try {
+      store?.save({ closeToTray: enabled });
+    } catch {
+      // Degrade gracefully when preference persistence is unavailable.
+    }
+    return closeToTrayEnabled;
+  };
+
+  return {
+    isTrayCreated,
+    isCloseToTrayEnabled: () => closeToTrayEnabled,
+    isQuitRequested: () => quitRequested,
+    attachTray(isAlive) {
+      quitRequested = false;
+      activeTrayChecks.add(isAlive);
+      return () => {
+        activeTrayChecks.delete(isAlive);
+      };
+    },
+    setCloseToTrayEnabled,
+    toggleCloseToTray: () => setCloseToTrayEnabled(!closeToTrayEnabled),
+    loadPreferences(nextStore) {
+      store = nextStore ?? store ?? createFileWindowsTrayPreferencesStore();
+      try {
+        closeToTrayEnabled = store.load().closeToTray;
+      } catch {
+        closeToTrayEnabled = DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+      }
+      return closeToTrayEnabled;
+    },
+    markQuitRequested() {
+      quitRequested = true;
+    },
+    clearQuitRequested() {
+      quitRequested = false;
+    },
+    shouldKeepAliveOnClose(input) {
+      return (
+        input.platform === "win32" &&
+        !input.isQuitting &&
+        !quitRequested &&
+        closeToTrayEnabled &&
+        isTrayCreated()
+      );
+    },
+    reset() {
+      activeTrayChecks.clear();
+      closeToTrayEnabled =
+        options?.initialCloseToTray ?? DEFAULT_WINDOWS_TRAY_PREFERENCES.closeToTray;
+      quitRequested = false;
+      store = options?.preferencesStore ?? null;
+    },
+  };
+}
+
+export const sharedWindowsTrayKeepAlive = createWindowsTrayKeepAliveController();
+
 export interface TrayLike {
   readonly setToolTip: (toolTip: string) => void;
   readonly setContextMenu: (menu: Electron.Menu | null) => void;
@@ -258,6 +361,8 @@ interface CreateWindowsTrayControllerOptions {
   readonly tooltip: string;
   readonly iconPath: string | null;
   readonly powerSaveController: PowerSaveBlockerController;
+  readonly keepAliveController?: WindowsTrayKeepAliveController;
+  readonly preferencesStore?: WindowsTrayPreferencesStore;
   readonly onShowMainWindow: () => void;
   readonly onQuit: () => void;
   readonly createTray?: (iconPath: string) => TrayLike | null;
@@ -295,8 +400,10 @@ function defaultCreateTray(iconPath: string): TrayLike | null {
 
 function buildWindowsTrayMenuTemplate(options: {
   readonly powerSaveEnabled: boolean;
+  readonly closeToTrayEnabled: boolean;
   readonly onShowMainWindow: () => void;
   readonly onTogglePowerSave: () => void;
+  readonly onToggleCloseToTray: () => void;
   readonly onQuit: () => void;
 }): Electron.MenuItemConstructorOptions[] {
   return [
@@ -312,6 +419,14 @@ function buildWindowsTrayMenuTemplate(options: {
       checked: options.powerSaveEnabled,
       click: () => {
         options.onTogglePowerSave();
+      },
+    },
+    {
+      label: "关闭按钮最小化到托盘",
+      type: "checkbox",
+      checked: options.closeToTrayEnabled,
+      click: () => {
+        options.onToggleCloseToTray();
       },
     },
     { type: "separator" },
@@ -346,18 +461,32 @@ export function createWindowsTrayController(
     };
   }
 
+  const keepAliveController = options.keepAliveController ?? sharedWindowsTrayKeepAlive;
+  if (options.preferencesStore !== undefined || options.keepAliveController === undefined) {
+    keepAliveController.loadPreferences(options.preferencesStore);
+  }
+
   let disposed = false;
+  const detachTray = keepAliveController.attachTray(() => !disposed && !tray.isDestroyed?.());
 
   const refreshMenu = () => {
     if (disposed || tray.isDestroyed?.()) return;
     const template = buildWindowsTrayMenuTemplate({
       powerSaveEnabled: options.powerSaveController.isEnabled(),
+      closeToTrayEnabled: keepAliveController.isCloseToTrayEnabled(),
       onShowMainWindow: options.onShowMainWindow,
       onTogglePowerSave: () => {
         options.powerSaveController.toggleEnabled();
         refreshMenu();
       },
-      onQuit: options.onQuit,
+      onToggleCloseToTray: () => {
+        keepAliveController.toggleCloseToTray();
+        refreshMenu();
+      },
+      onQuit: () => {
+        keepAliveController.markQuitRequested();
+        options.onQuit();
+      },
     });
     tray.setContextMenu(buildMenu(template));
   };
@@ -373,6 +502,8 @@ export function createWindowsTrayController(
     dispose() {
       if (disposed) return;
       disposed = true;
+      detachTray();
+      keepAliveController.clearQuitRequested();
       try {
         if (!tray.isDestroyed?.()) {
           tray.destroy();

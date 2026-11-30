@@ -429,7 +429,10 @@ interface CachedDatabase {
   readonly data: Effect.Success<ReturnType<typeof readDatabase>>;
 }
 
-const MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES = 128;
+export const MAX_ANTIGRAVITY_USAGE_CACHE_ENTRIES = 2048;
+
+// Guard against small clock skew or mtimes slightly older than an embedded record timestamp.
+const OLD_DATABASE_MTIME_SLACK_MS = 5 * 60 * 1000;
 
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = () => new Map<string, CachedDatabase>();
@@ -550,6 +553,11 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         setBoundedAntigravityUsageCacheEntry(cache, canonical, cached);
       }
       return cached.data;
+    }
+    const latestMtimeMs =
+      wal._tag === "Some" ? Math.max(stat.mtimeMs, wal.value.stat.mtimeMs) : stat.mtimeMs;
+    if (sinceMs > 0 && latestMtimeMs + OLD_DATABASE_MTIME_SLACK_MS < sinceMs) {
+      return null;
     }
     const data = yield* readDatabase(path, pathService.basename(path, ".db"), stat.mtimeMs).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })),

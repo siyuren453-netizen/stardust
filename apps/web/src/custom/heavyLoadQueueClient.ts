@@ -1,16 +1,13 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom heavy-load queue HTTP client returns plain diagnostic fallback messages */
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { DpopProof } from "@t3tools/client-runtime/relay";
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { layer as dpopLayer, loadOrCreateProofKey } from "../cloud/dpop";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
+import { fetchWebCustomApi } from "./customHttpClient";
 
 const HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
 
@@ -19,6 +16,24 @@ const SSE_MAX_RETRY_MS = 30_000;
 const SSE_AUTH_INITIAL_BACKOFF_MS = 2_000;
 const SSE_AUTH_MAX_BACKOFF_MS = 60_000;
 const SSE_RECOVERY_DEBOUNCE_MS = 250;
+
+const ACTIVE_QUEUE_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "queued",
+  "pending",
+  "running",
+]);
+
+const TERMINAL_QUEUE_THREAD_STATUSES: ReadonlySet<string> = new Set([
+  "idle",
+  "ready",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
 
 export const DEFAULT_HEAVY_LOAD_MAX_CONCURRENT = 3;
 export const HEAVY_LOAD_MAX_CONCURRENT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
@@ -100,13 +115,8 @@ export const EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT: HeavyLoadQueueSnapshot = Object.fr
   updatedAt: "",
 });
 
-let cachedDpopKeyPromise: Promise<DpopProof.DpopProofKey | null> | null = null;
-
-function readFallbackOrigin(): string {
-  if (typeof window !== "undefined" && window.location?.href) {
-    return window.location.href;
-  }
-  return "http://127.0.0.1";
+function isAuthFailureStatus(status: number | undefined): boolean {
+  return status === 401 || status === 403;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -252,6 +262,16 @@ export function findQueuedEntryForThread(
   return snapshot.queued.find((entry) => entry.threadId === threadId) ?? null;
 }
 
+export function isHeavyLoadQueueActiveThreadStatus(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return ACTIVE_QUEUE_THREAD_STATUSES.has(status.trim().toLowerCase());
+}
+
+export function isHeavyLoadQueueTerminalThreadStatus(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return TERMINAL_QUEUE_THREAD_STATUSES.has(status.trim().toLowerCase());
+}
+
 export function formatQueueElapsedSeconds(enqueuedAtMs: number, nowMs: number): string {
   const totalSeconds =
     Number.isFinite(enqueuedAtMs) && enqueuedAtMs > 0
@@ -263,98 +283,6 @@ export function formatQueueElapsedSeconds(enqueuedAtMs: number, nowMs: number): 
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
-function buildHeavyLoadQueueUrl(
-  pathname: string,
-  httpBaseUrl?: string | null,
-  fallbackOrigin: string = readFallbackOrigin(),
-): string {
-  if (!httpBaseUrl) return pathname;
-  try {
-    return new URL(pathname, new URL(httpBaseUrl, fallbackOrigin)).toString();
-  } catch {
-    return pathname;
-  }
-}
-
-async function loadBrowserDpopKey(): Promise<DpopProof.DpopProofKey | null> {
-  if (cachedDpopKeyPromise === null) {
-    cachedDpopKeyPromise = Effect.runPromise(
-      loadOrCreateProofKey().pipe(Effect.provide(dpopLayer)),
-    ).catch(() => {
-      cachedDpopKeyPromise = null;
-      return null;
-    });
-  }
-  return cachedDpopKeyPromise;
-}
-
-async function createRemoteDpopProofHeader(
-  method: string,
-  absoluteUrl: string,
-  accessToken: string,
-): Promise<string | null> {
-  const key = await loadBrowserDpopKey();
-  if (!key) return null;
-  return Effect.runPromise(
-    DpopProof.createProof({
-      method,
-      url: absoluteUrl,
-      accessToken,
-      key,
-    }).pipe(Effect.provide(dpopLayer)),
-  ).catch(() => null);
-}
-
-interface ResolvedQueueRequestConfig {
-  readonly url: string;
-  readonly headers: Record<string, string>;
-  readonly credentials: RequestCredentials;
-}
-
-async function resolveHeavyLoadQueueRequestConfig(input: {
-  readonly method: string;
-  readonly pathname: string;
-  readonly environmentId?: EnvironmentId | null | undefined;
-  readonly extraHeaders?: Readonly<Record<string, string>> | undefined;
-}): Promise<ResolvedQueueRequestConfig> {
-  const resolvedEnvId = input.environmentId ?? readPrimaryEnvironmentId();
-  const connection = resolvedEnvId ? readPreparedConnection(resolvedEnvId) : null;
-  const url = buildHeavyLoadQueueUrl(input.pathname, connection?.httpBaseUrl);
-  const headers: Record<string, string> = {
-    ...input.extraHeaders,
-  };
-
-  if (connection?.httpAuthorization?._tag === "Bearer") {
-    headers.Authorization = `Bearer ${connection.httpAuthorization.token}`;
-    return { url, headers, credentials: "omit" };
-  }
-
-  if (connection?.httpAuthorization?._tag === "Dpop") {
-    const accessToken = connection.httpAuthorization.accessToken;
-    const absoluteUrl = new URL(url, readFallbackOrigin()).toString();
-    const proof = await createRemoteDpopProofHeader(input.method, absoluteUrl, accessToken);
-    headers.Authorization = `DPoP ${accessToken}`;
-    if (proof) {
-      headers.DPoP = proof;
-    }
-    return { url, headers, credentials: "omit" };
-  }
-
-  if (
-    typeof window !== "undefined" &&
-    window.desktopBridge &&
-    (!connection || connection.target._tag === "PrimaryConnectionTarget")
-  ) {
-    const token = await readDesktopPrimaryBearerToken().catch(() => null);
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-      return { url, headers, credentials: "omit" };
-    }
-  }
-
-  return { url, headers, credentials: "include" };
 }
 
 function readServerError(payload: unknown, fallback: string): string {
@@ -375,18 +303,12 @@ export async function fetchHeavyLoadQueueStatus(options?: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueFetchResult> {
   try {
-    const config = await resolveHeavyLoadQueueRequestConfig({
+    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/status`, {
       method: "GET",
-      pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/status`,
       environmentId: options?.environmentId,
-      extraHeaders: { Accept: "application/json" },
-    });
-    const fetchFn = options?.fetchImpl ?? fetch;
-    const response = await fetchFn(config.url, {
-      method: "GET",
-      headers: config.headers,
-      credentials: config.credentials,
+      headers: { Accept: "application/json" },
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+      ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
     const snapshot = parseHeavyLoadQueueSnapshot(payload);
@@ -398,6 +320,7 @@ export async function fetchHeavyLoadQueueStatus(options?: {
       };
     }
     publishSharedHeavyLoadQueueSnapshot(options?.environmentId ?? null, snapshot);
+    notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return { ok: true, snapshot };
   } catch (error) {
     return {
@@ -415,25 +338,19 @@ export async function updateHeavyLoadQueueConfig(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueUpdateConfigResult> {
   try {
-    const config = await resolveHeavyLoadQueueRequestConfig({
+    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
       method: "PUT",
-      pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/config`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-    });
-    const fetchFn = input.fetchImpl ?? fetch;
-    const response = await fetchFn(config.url, {
-      method: "PUT",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify({
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
       }),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
     const snapshot = parseHeavyLoadQueueSnapshot(payload);
@@ -445,6 +362,7 @@ export async function updateHeavyLoadQueueConfig(input: {
       };
     }
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return { ok: true, snapshot };
   } catch (error) {
     return {
@@ -462,25 +380,19 @@ export async function prioritizeHeavyLoadQueueEntry(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueuePrioritizeResult> {
   try {
-    const config = await resolveHeavyLoadQueueRequestConfig({
+    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/prioritize`, {
       method: "POST",
-      pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/prioritize`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-    });
-    const fetchFn = input.fetchImpl ?? fetch;
-    const response = await fetchFn(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify({
         ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
         ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
       }),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
     const snapshot = parseHeavyLoadQueueSnapshot(payload);
@@ -492,6 +404,7 @@ export async function prioritizeHeavyLoadQueueEntry(input: {
       };
     }
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
       found: isRecord(payload) && payload.found === true,
@@ -513,25 +426,19 @@ export async function cancelHeavyLoadQueueEntry(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueCancelResult> {
   try {
-    const config = await resolveHeavyLoadQueueRequestConfig({
+    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/cancel`, {
       method: "POST",
-      pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/cancel`,
       environmentId: input.environmentId,
-      extraHeaders: {
+      headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-    });
-    const fetchFn = input.fetchImpl ?? fetch;
-    const response = await fetchFn(config.url, {
-      method: "POST",
-      headers: config.headers,
-      credentials: config.credentials,
       body: JSON.stringify({
         ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
         ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
       }),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
     const snapshot = parseHeavyLoadQueueSnapshot(payload);
@@ -543,6 +450,7 @@ export async function cancelHeavyLoadQueueEntry(input: {
       };
     }
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
+    notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
       cancelled: isRecord(payload) && payload.cancelled === true,
@@ -626,7 +534,9 @@ function subscribeDefaultEnvironmentReady(
         const targetChanged = nextFingerprint.baseUrl !== lastFingerprint.baseUrl;
         const authChanged = targetChanged || nextFingerprint.authKey !== lastFingerprint.authKey;
         lastFingerprint = nextFingerprint;
-        onReady({ targetChanged, authChanged });
+        if (targetChanged || authChanged) {
+          onReady({ targetChanged, authChanged });
+        }
       },
     );
 
@@ -681,6 +591,11 @@ function subscribeDefaultEnvironmentReady(
   };
 }
 
+interface HeavyLoadQueueEventSubscriptionHandle {
+  readonly unsubscribe: () => void;
+  readonly recoverIfAuthBlocked: () => void;
+}
+
 function subscribeHeavyLoadQueueEvents(input: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly onSnapshot: (snapshot: HeavyLoadQueueSnapshot) => void;
@@ -691,9 +606,10 @@ function subscribeHeavyLoadQueueEvents(input: {
     | ((onReady: (signal?: EnvironmentReadySignal) => void) => () => void)
     | undefined;
   readonly nowMs?: (() => number) | undefined;
-}): () => void {
+}): HeavyLoadQueueEventSubscriptionHandle {
   const nowMs = input.nowMs ?? Date.now;
   let disposed = false;
+  let authBlocked = false;
   let retryDelayMs = SSE_INITIAL_RETRY_MS;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let scheduledConnectAtMs: number | null = null;
@@ -741,7 +657,7 @@ function subscribeHeavyLoadQueueEvents(input: {
   };
 
   const scheduleReconnect = () => {
-    if (disposed || input.signal?.aborted || isDocumentHidden()) return;
+    if (disposed || authBlocked || input.signal?.aborted || isDocumentHidden()) return;
     clearRetryTimer();
     const delay = retryDelayMs;
     retryDelayMs = Math.min(SSE_MAX_RETRY_MS, retryDelayMs * 2);
@@ -771,7 +687,7 @@ function subscribeHeavyLoadQueueEvents(input: {
     if (endpointMissing) return;
     if (activeController !== null) return;
 
-    if (authFailureCount === 0) {
+    if (!authBlocked && authFailureCount === 0) {
       retryDelayMs = SSE_INITIAL_RETRY_MS;
       if (reason === "visibility") {
         clearRetryTimer();
@@ -779,6 +695,14 @@ function subscribeHeavyLoadQueueEvents(input: {
       } else {
         scheduleConnectAfter(SSE_RECOVERY_DEBOUNCE_MS);
       }
+      return;
+    }
+
+    if (
+      reason === "environment-ready" &&
+      signal?.authChanged !== true &&
+      signal?.targetChanged !== true
+    ) {
       return;
     }
 
@@ -790,6 +714,16 @@ function subscribeHeavyLoadQueueEvents(input: {
         ? SSE_RECOVERY_DEBOUNCE_MS
         : Math.max(SSE_RECOVERY_DEBOUNCE_MS, remainingBackoffMs);
     scheduleConnectAfter(delayMs);
+  };
+
+  const recoverIfAuthBlocked = () => {
+    if (disposed || !authBlocked || input.signal?.aborted || isDocumentHidden()) return;
+    if (activeController !== null) return;
+    authBlocked = false;
+    authFailureCount = 0;
+    lastAuthFailureAtMs = null;
+    retryDelayMs = SSE_INITIAL_RETRY_MS;
+    scheduleConnectAfter(SSE_RECOVERY_DEBOUNCE_MS);
   };
 
   const connect = async () => {
@@ -806,48 +740,33 @@ function subscribeHeavyLoadQueueEvents(input: {
     };
 
     try {
-      let configErrorMessage: string | null = null;
-      const config = await resolveHeavyLoadQueueRequestConfig({
+      let fetchErrorMessage: string | null = null;
+      const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/events`, {
         method: "GET",
-        pathname: `${HEAVY_LOAD_QUEUE_API_BASE}/events`,
         environmentId: input.environmentId,
-        extraHeaders: {
+        headers: {
           Accept: "text/event-stream",
           "Cache-Control": "no-cache",
         },
-      }).catch((error: unknown) => {
-        configErrorMessage = error instanceof Error ? error.message : "Queue stream error";
-        return null;
-      });
-      if (disposed || controller.signal.aborted) return;
-      if (config === null) {
-        releaseActiveController();
-        if (configErrorMessage !== null) {
-          input.onError?.(configErrorMessage);
-        }
-        scheduleReconnect();
-        return;
-      }
-
-      const fetchFn = input.fetchImpl ?? fetch;
-      let fetchErrorMessage: string | null = null;
-      const response = await fetchFn(config.url, {
-        method: "GET",
-        headers: config.headers,
-        credentials: config.credentials,
         signal: controller.signal,
+        ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
+        ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
       }).catch((error: unknown) => {
         fetchErrorMessage = error instanceof Error ? error.message : "Queue stream error";
         return null;
       });
 
-      if (disposed || controller.signal.aborted) return;
+      if (disposed || controller.signal.aborted) {
+        void response?.body?.cancel().catch(() => undefined);
+        return;
+      }
       if (!response || !response.ok || !response.body) {
         releaseActiveController();
         void response?.body?.cancel().catch(() => undefined);
         if (response && !response.ok) {
-          // Do not auto-loop on 401/403/404; wait for visibility or environment readiness recovery.
-          if (response.status === 401 || response.status === 403) {
+          // Do not auto-loop on 401/403/404 after fetchWebCustomApi has exhausted DPoP retry.
+          if (isAuthFailureStatus(response.status)) {
+            authBlocked = true;
             authFailureCount += 1;
             lastAuthFailureAtMs = nowMs();
             input.onError?.(`HTTP ${response.status}`);
@@ -866,6 +785,7 @@ function subscribeHeavyLoadQueueEvents(input: {
         return;
       }
 
+      authBlocked = false;
       retryDelayMs = SSE_INITIAL_RETRY_MS;
       authFailureCount = 0;
       lastAuthFailureAtMs = null;
@@ -906,7 +826,7 @@ function subscribeHeavyLoadQueueEvents(input: {
       const endedUnexpectedly = await readLoop();
       releaseActiveController();
       void reader.cancel().catch(() => undefined);
-      if (endedUnexpectedly && !disposed && !controller.signal.aborted) {
+      if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
         scheduleReconnect();
       }
     } finally {
@@ -955,13 +875,17 @@ function subscribeHeavyLoadQueueEvents(input: {
   input.signal?.addEventListener("abort", handleExternalAbort, { once: true });
 
   void connect();
-  return dispose;
+  return {
+    unsubscribe: dispose,
+    recoverIfAuthBlocked,
+  };
 }
 
 interface SharedQueueSubscription {
   latestSnapshot: HeavyLoadQueueSnapshot;
   readonly listeners: Set<(snapshot: HeavyLoadQueueSnapshot) => void>;
   readonly unsubscribe: () => void;
+  readonly recoverIfAuthBlocked: () => void;
 }
 
 const sharedSubscriptions = new Map<string, SharedQueueSubscription>();
@@ -997,6 +921,15 @@ function publishSharedHeavyLoadQueueSnapshot(
   }
 }
 
+function notifyAuthRecoveredSubscriptions(environmentId: EnvironmentId | null): void {
+  if (sharedSubscriptions.size === 0) return;
+  for (const key of resolveSharedSubscriptionKeys(environmentId)) {
+    const entry = sharedSubscriptions.get(key);
+    if (!entry) continue;
+    entry.recoverIfAuthBlocked();
+  }
+}
+
 /**
  * Shares a single authenticated SSE connection per environment across split panes and views.
  */
@@ -1013,8 +946,9 @@ export function subscribeSharedHeavyLoadQueue(
       latestSnapshot: EMPTY_HEAVY_LOAD_QUEUE_SNAPSHOT,
       listeners,
       unsubscribe: () => {},
+      recoverIfAuthBlocked: () => {},
     };
-    const unsubscribe = subscribeHeavyLoadQueueEvents({
+    const handle = subscribeHeavyLoadQueueEvents({
       environmentId,
       ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
       ...(options?.onError !== undefined ? { onError: options.onError } : {}),
@@ -1037,7 +971,8 @@ export function subscribeSharedHeavyLoadQueue(
         created.latestSnapshot = value;
       },
       listeners,
-      unsubscribe,
+      unsubscribe: handle.unsubscribe,
+      recoverIfAuthBlocked: handle.recoverIfAuthBlocked,
     };
     sharedSubscriptions.set(key, entry);
   }

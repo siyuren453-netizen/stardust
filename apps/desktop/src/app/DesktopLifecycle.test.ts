@@ -18,6 +18,7 @@ import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { sharedWindowsTrayKeepAlive } from "../window/WindowsDesktopPolish.ts";
 
 function layerElectronApp(
   appListeners: Map<string, (...args: readonly unknown[]) => void>,
@@ -421,5 +422,220 @@ describe("DesktopLifecycle", () => {
         }),
       ).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect(
+    "keeps Windows alive on window-all-closed while tray keepalive is enabled, and quits when disabled or on Linux",
+    () =>
+      Effect.gen(function* () {
+        const runWindowAllClosed = (input: {
+          readonly platform: NodeJS.Platform;
+          readonly trayCreated: boolean;
+          readonly closeToTray: boolean;
+          readonly quitting?: boolean;
+        }) =>
+          Effect.gen(function* () {
+            const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+            let quitCount = 0;
+            const layer = DesktopLifecycle.layer.pipe(
+              Layer.provideMerge(
+                layerElectronApp(
+                  appListeners,
+                  Effect.sync(() => {
+                    quitCount += 1;
+                  }),
+                ),
+              ),
+              Layer.provideMerge(layerElectronTheme),
+              Layer.provideMerge(layerElectronWindow()),
+              Layer.provideMerge(layerDesktopWindow()),
+              Layer.provideMerge(
+                Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                  platform: input.platform,
+                  isDevelopment: false,
+                  appImagePath: Option.none(),
+                } as DesktopEnvironment.DesktopEnvironment["Service"]),
+              ),
+              Layer.provideMerge(DesktopShutdown.layer),
+              Layer.provideMerge(DesktopState.layer),
+            );
+
+            sharedWindowsTrayKeepAlive.reset();
+            const detach = input.trayCreated
+              ? sharedWindowsTrayKeepAlive.attachTray(() => true)
+              : () => undefined;
+            sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(input.closeToTray);
+
+            return yield* Effect.scoped(
+              Effect.gen(function* () {
+                const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+                const state = yield* DesktopState.DesktopState;
+                yield* lifecycle.register;
+                if (input.quitting) {
+                  yield* Ref.set(state.quitting, true);
+                }
+
+                appListeners.get("window-all-closed")?.();
+                yield* Effect.promise(() => Promise.resolve());
+                return quitCount;
+              }),
+            ).pipe(
+              Effect.provide(layer),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  detach();
+                  sharedWindowsTrayKeepAlive.reset();
+                }),
+              ),
+            );
+          });
+
+        // Windows + active tray + closeToTray ON -> stays alive.
+        assert.equal(
+          yield* runWindowAllClosed({ platform: "win32", trayCreated: true, closeToTray: true }),
+          0,
+        );
+        // Windows + active tray + closeToTray OFF -> quits normally.
+        assert.equal(
+          yield* runWindowAllClosed({ platform: "win32", trayCreated: true, closeToTray: false }),
+          1,
+        );
+        // Windows + no tray -> quits normally.
+        assert.equal(
+          yield* runWindowAllClosed({ platform: "win32", trayCreated: false, closeToTray: true }),
+          1,
+        );
+        // Linux unaffected even if tray keepalive state is active.
+        assert.equal(
+          yield* runWindowAllClosed({ platform: "linux", trayCreated: true, closeToTray: true }),
+          1,
+        );
+        // macOS never quits on window-all-closed.
+        assert.equal(
+          yield* runWindowAllClosed({ platform: "darwin", trayCreated: false, closeToTray: false }),
+          0,
+        );
+      }),
+  );
+
+  it.effect(
+    "clears tray quit request when before-quit is cancelled so close-to-tray keeps working",
+    () =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(layerElectronApp(appListeners)),
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerDesktopWindow({ prepareForShutdown: Effect.succeed(false) })),
+          Layer.provideMerge(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              platform: "win32",
+              isDevelopment: false,
+              appImagePath: Option.none(),
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+          Layer.provideMerge(DesktopShutdown.layer),
+          Layer.provideMerge(DesktopState.layer),
+        );
+
+        sharedWindowsTrayKeepAlive.reset();
+        const detach = sharedWindowsTrayKeepAlive.attachTray(() => true);
+        sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(true);
+        sharedWindowsTrayKeepAlive.markQuitRequested();
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            yield* lifecycle.register;
+
+            const event = { preventDefault: () => undefined } as Electron.Event;
+            appListeners.get("before-quit")?.(event);
+            yield* Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  queueMicrotask(() => queueMicrotask(resolve));
+                }),
+            );
+
+            assert.isFalse(sharedWindowsTrayKeepAlive.isQuitRequested());
+            assert.isTrue(
+              sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
+                platform: "win32",
+                isQuitting: false,
+              }),
+            );
+          }),
+        ).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              detach();
+              sharedWindowsTrayKeepAlive.reset();
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "lets updater quit bypass Windows tray keepalive immediately on before-quit-for-update",
+    () =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        let windowsDestroyed = false;
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(layerElectronApp(appListeners)),
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(
+            layerElectronWindow(
+              Effect.sync(() => {
+                windowsDestroyed = true;
+              }),
+            ),
+          ),
+          Layer.provideMerge(layerDesktopWindow()),
+          Layer.provideMerge(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              platform: "win32",
+              isDevelopment: false,
+              appImagePath: Option.none(),
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+          Layer.provideMerge(DesktopShutdown.layer),
+          Layer.provideMerge(DesktopState.layer),
+        );
+
+        sharedWindowsTrayKeepAlive.reset();
+        const detach = sharedWindowsTrayKeepAlive.attachTray(() => true);
+        sharedWindowsTrayKeepAlive.setCloseToTrayEnabled(true);
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            const state = yield* DesktopState.DesktopState;
+            yield* lifecycle.register;
+
+            appListeners.get("before-quit-for-update")?.();
+            const isQuitting = yield* Ref.get(state.quitting);
+            assert.isTrue(isQuitting);
+            assert.isTrue(windowsDestroyed);
+            assert.isFalse(
+              sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
+                platform: "win32",
+                isQuitting,
+              }),
+            );
+          }),
+        ).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              detach();
+              sharedWindowsTrayKeepAlive.reset();
+            }),
+          ),
+        );
+      }),
   );
 });

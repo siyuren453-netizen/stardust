@@ -1,5 +1,5 @@
 import { ActivityIcon, CheckCircle2Icon, LanguagesIcon, XCircleIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { SettingsRow, SettingsSection } from "../components/settings/settingsLayout";
 import { Badge } from "../components/ui/badge";
@@ -15,11 +15,13 @@ import {
 import { Switch } from "../components/ui/switch";
 import { useVialTranslateText, type VialTranslateCopyKey } from "./i18n/vialTranslateText";
 import {
+  clearThoughtTranslatorApiKey,
   diagnoseThoughtTranslator,
-  setThoughtTranslatorApiKey,
+  saveThoughtTranslatorApiKey,
+  syncThoughtTranslatorFromServer,
   updateThoughtTranslatorConfig,
-  useThoughtTranslatorApiKey,
   useThoughtTranslatorConfig,
+  useThoughtTranslatorHasApiKey,
   type ThoughtDiagnoseResult,
   type ThoughtTranslatorMode,
   type ThoughtTranslatorView,
@@ -36,19 +38,93 @@ const VIEW_LABEL_KEY: Record<ThoughtTranslatorView, VialTranslateCopyKey> = {
   immersive: "Immersive view",
 };
 
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps server-encrypted API key UI copy self-contained without touching shared i18n catalogs */
+function encryptedKeyCopy(locale: "zh-CN" | "en") {
+  if (locale === "zh-CN") {
+    return {
+      description: "密钥仅加密保存在服务端，绝不明文写入浏览器存储，导出备份时绝不包含。",
+      savedBadge: "已加密保存",
+      replacePlaceholder: "已保存在服务端，输入新密钥可覆盖",
+      save: "保存",
+      saving: "保存中…",
+      clear: "清除",
+      savedNotice: "API Key 已加密保存至服务端。",
+      clearedNotice: "已清除服务端保存的 API Key。",
+      saveError: "保存 API Key 失败，请检查服务连接。",
+      clearError: "清除 API Key 失败，请稍后重试。",
+    };
+  }
+  return {
+    description:
+      "Encrypted and stored on the server only. Never written to browser storage or config backups.",
+    savedBadge: "Saved on server",
+    replacePlaceholder: "Saved on server. Enter a new key to replace",
+    save: "Save",
+    saving: "Saving...",
+    clear: "Clear",
+    savedNotice: "API key encrypted and saved on the server.",
+    clearedNotice: "Cleared the server-stored API key.",
+    saveError: "Failed to save API key. Check your server connection.",
+    clearError: "Failed to clear API key. Please try again.",
+  };
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
+
 export function ThoughtTranslatorSettingsCard() {
-  const { t } = useVialTranslateText();
+  const { locale, t } = useVialTranslateText();
+  const keyCopy = encryptedKeyCopy(locale);
   const config = useThoughtTranslatorConfig();
-  const apiKey = useThoughtTranslatorApiKey();
+  const hasApiKey = useThoughtTranslatorHasApiKey();
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+  const [keyStatus, setKeyStatus] = useState<{
+    readonly tone: "success" | "error";
+    readonly message: string;
+  } | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagnoseResult, setDiagnoseResult] = useState<ThoughtDiagnoseResult | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pulls synced translator config and server-stored key status (and migrates any legacy plaintext localStorage key) when settings mount.
+  useEffect(() => {
+    void syncThoughtTranslatorFromServer();
+  }, []);
+
+  const handleSaveApiKey = async () => {
+    const trimmed = apiKeyDraft.trim();
+    if (trimmed.length === 0 || savingKey) return;
+    setSavingKey(true);
+    setKeyStatus(null);
+    const result = await saveThoughtTranslatorApiKey(trimmed);
+    setSavingKey(false);
+    if (result.ok) {
+      setApiKeyDraft("");
+      setKeyStatus({ tone: "success", message: keyCopy.savedNotice });
+    } else {
+      setKeyStatus({ tone: "error", message: keyCopy.saveError });
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    if (savingKey) return;
+    setSavingKey(true);
+    setKeyStatus(null);
+    const result = await clearThoughtTranslatorApiKey();
+    setSavingKey(false);
+    if (result.ok) {
+      setApiKeyDraft("");
+      setKeyStatus({ tone: "success", message: keyCopy.clearedNotice });
+    } else {
+      setKeyStatus({ tone: "error", message: keyCopy.clearError });
+    }
+  };
 
   const runDiagnostics = async () => {
     setDiagnosing(true);
     setDiagnoseResult(null);
+    const freshDraftKey = apiKeyDraft.trim();
     const result = await diagnoseThoughtTranslator({
       config: config.mode === "off" ? { ...config, mode: "machine" } : config,
-      apiKey,
+      ...(freshDraftKey.length > 0 ? { apiKey: freshDraftKey } : {}),
     });
     setDiagnoseResult(result);
     setDiagnosing(false);
@@ -191,23 +267,71 @@ export function ThoughtTranslatorSettingsCard() {
 
           <SettingsRow
             title={t("API Key")}
-            description={t("Stored locally only and never included in sanitized config backups.")}
+            status={
+              hasApiKey ? (
+                <Badge size="sm" variant="success">
+                  {keyCopy.savedBadge}
+                </Badge>
+              ) : undefined
+            }
+            description={keyCopy.description}
             devicePreference
             control={
-              <div className="w-full sm:w-64">
-                <Input
+              <div className="flex w-full items-center gap-1.5 sm:w-72">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    size="sm"
+                    font="mono"
+                    type="password"
+                    autoComplete="off"
+                    aria-label={t("API Key")}
+                    placeholder={hasApiKey ? keyCopy.replacePlaceholder : t("API Key placeholder")}
+                    value={apiKeyDraft}
+                    onChange={(event) => {
+                      setApiKeyDraft(event.currentTarget.value);
+                      if (keyStatus !== null) setKeyStatus(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void handleSaveApiKey();
+                      }
+                    }}
+                  />
+                </div>
+                <Button
                   size="sm"
-                  font="mono"
-                  type="password"
-                  autoComplete="off"
-                  aria-label={t("API Key")}
-                  placeholder={t("API Key placeholder")}
-                  value={apiKey}
-                  onChange={(event) => setThoughtTranslatorApiKey(event.currentTarget.value)}
-                />
+                  variant="outline"
+                  disabled={savingKey || apiKeyDraft.trim().length === 0}
+                  onClick={() => void handleSaveApiKey()}
+                >
+                  {savingKey ? keyCopy.saving : keyCopy.save}
+                </Button>
+                {hasApiKey ? (
+                  <Button
+                    size="sm"
+                    variant="ghost-muted"
+                    disabled={savingKey}
+                    onClick={() => void handleClearApiKey()}
+                  >
+                    {keyCopy.clear}
+                  </Button>
+                ) : null}
               </div>
             }
-          />
+          >
+            {keyStatus ? (
+              <p
+                className={
+                  keyStatus.tone === "error"
+                    ? "mt-1.5 text-xs text-destructive"
+                    : "mt-1.5 text-xs text-muted-foreground"
+                }
+              >
+                {keyStatus.message}
+              </p>
+            ) : null}
+          </SettingsRow>
         </>
       ) : null}
 

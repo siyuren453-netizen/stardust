@@ -17,6 +17,11 @@ import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { describe, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { SECRET_REDACTED } from "../settingsSecrets.ts";
+import {
+  PersonalSyncService,
+  type PersonalSyncThoughtTranslatorCredentials,
+} from "./personalSyncService.ts";
 import {
   makeThoughtTranslateRoutes,
   normalizeLlmEndpointUrl,
@@ -674,4 +679,169 @@ describe("thoughtTranslateRoute concurrency, timeout, and diagnostics", () => {
         }),
       ),
   );
+});
+
+describe("thoughtTranslateRoute PersonalSync encrypted API key fallback", () => {
+  function buildHandlerWithPersonalSync(
+    credentials: PersonalSyncThoughtTranslatorCredentials | null,
+    options: ThoughtTranslateRouteOptions = {},
+  ) {
+    const baseServices = buildServicesLayer("operate");
+    const services =
+      credentials === null
+        ? baseServices
+        : Layer.mergeAll(
+            baseServices,
+            Layer.mock(PersonalSyncService)({
+              getThoughtTranslatorCredentials: Effect.succeed(credentials),
+            }),
+          );
+    return HttpRouter.toWebHandler(
+      makeThoughtTranslateRoutes(options).pipe(HttpRouter.provideRequest(services)),
+      { disableLogger: true },
+    );
+  }
+
+  it("falls back to stored encrypted apiKey, baseUrl, and model on /translate when omitted or redacted", async () => {
+    const seenAuthHeaders: Array<string | null> = [];
+    const seenUrls: string[] = [];
+    const seenModels: string[] = [];
+    const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const headers = new Headers(init?.headers);
+      seenAuthHeaders.push(headers.get("Authorization"));
+      seenUrls.push(String(input));
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as { model?: string };
+      seenModels.push(parsedBody.model ?? "");
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "使用服务端托管密钥翻译成功。" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const { handler, dispose } = buildHandlerWithPersonalSync(
+      {
+        baseUrl: "https://api.example.com/v1",
+        model: "gpt-4o-mini",
+        apiKey: "sk-stored-encrypted-secret",
+        hasApiKey: true,
+      },
+      { fetchImpl: fetchSpy, dnsLookup: publicDns },
+    );
+    try {
+      // 1. Omitted apiKey, baseUrl, and model all fall back to stored PersonalSync config.
+      const resOmitted = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Inspect route handler",
+        }),
+      );
+      expect(resOmitted.status).toBe(200);
+
+      // 2. Redacted placeholder "••••••" triggers fallback to stored key instead of forwarding dots.
+      const resRedacted = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Inspect route handler again",
+          baseUrl: "https://api.example.com/v1",
+          model: "gpt-4.1-mini",
+          apiKey: SECRET_REDACTED,
+        }),
+      );
+      expect(resRedacted.status).toBe(200);
+
+      // 3. Explicit new apiKey overrides the stored key.
+      const resExplicit = await handler(
+        postJson("/api/custom/translate", {
+          mode: "llm",
+          text: "Test unsaved key",
+          baseUrl: "https://api.example.com/v1",
+          model: "gpt-4.1-mini",
+          apiKey: "sk-explicit-new-key",
+        }),
+      );
+      expect(resExplicit.status).toBe(200);
+
+      expect(seenAuthHeaders).toEqual([
+        "Bearer sk-stored-encrypted-secret",
+        "Bearer sk-stored-encrypted-secret",
+        "Bearer sk-explicit-new-key",
+      ]);
+      expect(seenUrls).toEqual([
+        "https://api.example.com/v1/chat/completions",
+        "https://api.example.com/v1/chat/completions",
+        "https://api.example.com/v1/chat/completions",
+      ]);
+      expect(seenModels).toEqual(["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-mini"]);
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("falls back to stored encrypted apiKey, baseUrl, and model on /translate/diagnose and never forwards redacted placeholders", async () => {
+    const seenAuthHeaders: Array<string | null> = [];
+    const publicDns: DnsLookupFn = async () => [{ address: "93.184.216.34", family: 4 }];
+    const fetchSpy = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      seenAuthHeaders.push(headers.get("Authorization"));
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "诊断连通性正常。" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const withStored = buildHandlerWithPersonalSync(
+      {
+        baseUrl: "https://api.example.com/v1",
+        model: "gpt-4o-mini",
+        apiKey: "sk-diagnose-stored-key",
+        hasApiKey: true,
+      },
+      { fetchImpl: fetchSpy, dnsLookup: publicDns },
+    );
+    try {
+      const res1 = await withStored.handler(
+        postJson("/api/custom/translate/diagnose", { mode: "llm" }),
+      );
+      expect(res1.status).toBe(200);
+
+      const res2 = await withStored.handler(
+        postJson("/api/custom/translate/diagnose", {
+          mode: "llm",
+          apiKey: SECRET_REDACTED,
+        }),
+      );
+      expect(res2.status).toBe(200);
+    } finally {
+      await withStored.dispose();
+    }
+
+    const withoutStored = buildHandlerWithPersonalSync(null, {
+      fetchImpl: fetchSpy,
+      dnsLookup: publicDns,
+    });
+    try {
+      const resNoStored = await withoutStored.handler(
+        postJson("/api/custom/translate/diagnose", {
+          mode: "llm",
+          baseUrl: "http://127.0.0.1:11434",
+          model: "qwen2.5:7b",
+          apiKey: SECRET_REDACTED,
+        }),
+      );
+      expect(resNoStored.status).toBe(200);
+    } finally {
+      await withoutStored.dispose();
+    }
+
+    expect(seenAuthHeaders).toEqual([
+      "Bearer sk-diagnose-stored-key",
+      "Bearer sk-diagnose-stored-key",
+      null,
+    ]);
+  });
 });
