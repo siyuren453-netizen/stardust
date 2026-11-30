@@ -4,6 +4,7 @@ import { useIsFocused } from "@react-navigation/native";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -17,6 +18,8 @@ import {
 import Animated, {
   cancelAnimation,
   Easing,
+  FadeIn,
+  ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -26,10 +29,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarOverlap, useContentBottomInset } from "../../components/ui/useBarInset";
 import { environmentCatalog } from "../../connection/catalog";
 import {
@@ -42,6 +47,7 @@ import {
   formatBoardRelativeTime,
   formatSwarmMemberSummary,
   partitionSwarmBoards,
+  summarizeBoardError,
   type BoardBucket,
   type BoardChildItem,
   type BoardCounts,
@@ -98,6 +104,47 @@ export function shouldRunPulseAnimation(input: {
   readonly reduceMotion: boolean;
 }): boolean {
   return input.isFocused && input.appActive && !input.reduceMotion;
+}
+
+export interface VisibleStatusBucketItem {
+  readonly bucket: BoardBucket;
+  readonly label: string;
+  readonly count: number;
+}
+
+export function selectVisibleStatusBuckets(
+  counts: BoardCounts,
+  activeBucket: BoardBucket,
+): readonly VisibleStatusBucketItem[] {
+  const items: VisibleStatusBucketItem[] = [
+    { bucket: "all", label: "全部", count: counts.total },
+    { bucket: "running", label: "运行中", count: counts.running },
+  ];
+  if (counts.needsYou > 0 || activeBucket === "needs_you") {
+    items.push({ bucket: "needs_you", label: "待确认", count: counts.needsYou });
+  }
+  if (counts.error > 0 || activeBucket === "error") {
+    items.push({ bucket: "error", label: "报错", count: counts.error });
+  }
+  if (counts.done > 0 || activeBucket === "done") {
+    items.push({ bucket: "done", label: "已完成", count: counts.done });
+  }
+  return items;
+}
+
+export function shouldShowProjectFilterRow(
+  projectOptionCount: number,
+  selectedProjectKey: string | null,
+): boolean {
+  return projectOptionCount > 1 || selectedProjectKey !== null;
+}
+
+export function shouldShowSearchInput(searchOpen: boolean, query: string): boolean {
+  return searchOpen || query.length > 0;
+}
+
+function triggerLightSelectionHaptic() {
+  void Haptics.selectionAsync().catch(() => undefined);
 }
 
 export function selectTaskRefreshEnvironmentIds(
@@ -382,7 +429,7 @@ function taskCardKeyExtractor(item: BoardItem): string {
 }
 
 function TaskCardSeparator() {
-  return <View className="h-2" />;
+  return <View className="h-2.5" />;
 }
 
 interface BoardCardSurface {
@@ -392,6 +439,10 @@ interface BoardCardSurface {
   readonly subtleCardStyle: ViewStyle | undefined;
   readonly inputStyle: ViewStyle | undefined;
   readonly pillStyle: ViewStyle | undefined;
+  readonly selectedPillStyle: ViewStyle;
+  readonly selectedPillTextColor: string | undefined;
+  readonly selectedPillCountColor: string | undefined;
+  readonly modalCardStyle: ViewStyle | undefined;
 }
 
 function resolveCardSurface(isRainyWindow: boolean, isDark: boolean): BoardCardSurface {
@@ -403,26 +454,43 @@ function resolveCardSurface(isRainyWindow: boolean, isDark: boolean): BoardCardS
       subtleCardStyle: undefined,
       inputStyle: undefined,
       pillStyle: undefined,
+      selectedPillStyle: {
+        backgroundColor: isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.08)",
+        borderColor: isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(15, 23, 42, 0.24)",
+      },
+      selectedPillTextColor: undefined,
+      selectedPillCountColor: undefined,
+      modalCardStyle: undefined,
     };
   }
   return {
     isRainyWindow: true,
     isDark,
     cardStyle: {
-      backgroundColor: isDark ? "#181B33D8" : "#F6F2EAD8",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.2)" : "rgba(120, 108, 92, 0.16)",
+      backgroundColor: isDark ? "#161A34CC" : "rgba(250, 247, 241, 0.84)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.17)" : "rgba(120, 108, 92, 0.14)",
     },
     subtleCardStyle: {
-      backgroundColor: isDark ? "#1F2342C8" : "#EFE8DBC8",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.16)" : "rgba(120, 108, 92, 0.14)",
+      backgroundColor: isDark ? "rgba(28, 33, 64, 0.72)" : "rgba(241, 235, 224, 0.78)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.15)" : "rgba(120, 108, 92, 0.13)",
     },
     inputStyle: {
-      backgroundColor: isDark ? "#181B33CC" : "#F6F2EACC",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.22)" : "rgba(120, 108, 92, 0.18)",
+      backgroundColor: isDark ? "rgba(22, 26, 52, 0.82)" : "rgba(250, 247, 241, 0.90)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.22)" : "rgba(120, 108, 92, 0.18)",
     },
     pillStyle: {
-      backgroundColor: isDark ? "#1B1F3ACC" : "#F3EDE2CC",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.18)" : "rgba(120, 108, 92, 0.16)",
+      backgroundColor: isDark ? "rgba(22, 26, 52, 0.68)" : "rgba(250, 247, 241, 0.80)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.16)" : "rgba(120, 108, 92, 0.15)",
+    },
+    selectedPillStyle: {
+      backgroundColor: isDark ? "rgba(130, 152, 245, 0.24)" : "rgba(67, 83, 148, 0.14)",
+      borderColor: isDark ? "rgba(174, 190, 255, 0.44)" : "rgba(67, 83, 148, 0.34)",
+    },
+    selectedPillTextColor: isDark ? "#F3F6FF" : "#243163",
+    selectedPillCountColor: isDark ? "#FFFFFF" : "#1B2652",
+    modalCardStyle: {
+      backgroundColor: isDark ? "#191E3BF2" : "#FAF7F1F5",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.22)" : "rgba(120, 108, 92, 0.16)",
     },
   };
 }
@@ -432,30 +500,34 @@ function statusColors(status: BoardStatus, isDark: boolean) {
     case "running":
       return {
         dot: "#10B981",
-        badgeBg: isDark ? "rgba(16, 185, 129, 0.18)" : "rgba(16, 185, 129, 0.12)",
+        accentBar: isDark ? "rgba(52, 211, 153, 0.82)" : "#10B981",
+        badgeBg: isDark ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.11)",
         badgeText: isDark ? "#6EE7B7" : "#047857",
-        activeBorder: isDark ? "rgba(16, 185, 129, 0.48)" : "rgba(16, 185, 129, 0.42)",
+        activeBorder: isDark ? "rgba(110, 231, 183, 0.24)" : "rgba(16, 185, 129, 0.22)",
       };
     case "needs_you":
       return {
         dot: "#F59E0B",
-        badgeBg: isDark ? "rgba(245, 158, 11, 0.18)" : "rgba(245, 158, 11, 0.13)",
+        accentBar: isDark ? "rgba(251, 191, 36, 0.86)" : "#F59E0B",
+        badgeBg: isDark ? "rgba(245, 158, 11, 0.16)" : "rgba(245, 158, 11, 0.12)",
         badgeText: isDark ? "#FCD34D" : "#B45309",
-        activeBorder: isDark ? "rgba(245, 158, 11, 0.5)" : "rgba(217, 119, 6, 0.42)",
+        activeBorder: isDark ? "rgba(251, 191, 36, 0.26)" : "rgba(217, 119, 6, 0.24)",
       };
     case "error":
       return {
         dot: "#EF4444",
-        badgeBg: isDark ? "rgba(239, 68, 68, 0.18)" : "rgba(239, 68, 68, 0.12)",
+        accentBar: isDark ? "rgba(248, 113, 113, 0.86)" : "#EF4444",
+        badgeBg: isDark ? "rgba(239, 68, 68, 0.16)" : "rgba(239, 68, 68, 0.11)",
         badgeText: isDark ? "#FCA5A5" : "#B91C1C",
-        activeBorder: isDark ? "rgba(239, 68, 68, 0.5)" : "rgba(220, 38, 38, 0.42)",
+        activeBorder: isDark ? "rgba(248, 113, 113, 0.26)" : "rgba(220, 38, 38, 0.20)",
       };
     case "done":
       return {
         dot: isDark ? "#94A3B8" : "#64748B",
-        badgeBg: isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(100, 116, 139, 0.1)",
+        accentBar: isDark ? "rgba(148, 163, 184, 0.34)" : "rgba(100, 116, 139, 0.30)",
+        badgeBg: isDark ? "rgba(148, 163, 184, 0.13)" : "rgba(100, 116, 139, 0.09)",
         badgeText: isDark ? "#CBD5E1" : "#475569",
-        activeBorder: isDark ? "rgba(148, 163, 184, 0.42)" : "rgba(100, 116, 139, 0.36)",
+        activeBorder: undefined,
       };
   }
 }
@@ -536,14 +608,15 @@ function StatusFilterPill(props: {
       accessibilityRole="button"
       accessibilityLabel={`${props.label} ${props.count} 项`}
       accessibilityState={{ selected: props.selected }}
-      onPress={props.onPress}
+      onPress={() => {
+        triggerLightSelectionHaptic();
+        props.onPress();
+      }}
       className={cn(
         "h-[34px] flex-row items-center gap-1.5 rounded-full border px-3 active:opacity-75",
-        props.selected
-          ? "border-primary bg-primary"
-          : !props.surface.isRainyWindow && "border-border-subtle bg-card",
+        !props.selected && !props.surface.isRainyWindow && "border-border-subtle bg-card",
       )}
-      style={!props.selected ? props.surface.pillStyle : undefined}
+      style={props.selected ? props.surface.selectedPillStyle : props.surface.pillStyle}
     >
       {props.dotColor ? (
         <View
@@ -551,25 +624,33 @@ function StatusFilterPill(props: {
             width: 6,
             height: 6,
             borderRadius: 3,
-            backgroundColor: props.selected ? "#FFFFFF" : props.dotColor,
+            backgroundColor: props.dotColor,
           }}
         />
       ) : null}
       <AppText
         textRole="caption"
         className={cn(
-          "font-t3-medium",
-          props.selected ? "text-primary-foreground" : "text-foreground-secondary",
+          props.selected
+            ? "font-t3-semibold text-foreground"
+            : "font-t3-medium text-foreground-secondary",
         )}
+        style={
+          props.selected && props.surface.selectedPillTextColor
+            ? { color: props.surface.selectedPillTextColor }
+            : undefined
+        }
       >
         {props.label}
       </AppText>
       <AppText
         textRole="caption"
-        className={cn(
-          "font-t3-semibold tabular-nums",
-          props.selected ? "text-primary-foreground" : "text-foreground",
-        )}
+        className="font-t3-semibold tabular-nums text-foreground"
+        style={
+          props.selected && props.surface.selectedPillCountColor
+            ? { color: props.surface.selectedPillCountColor }
+            : undefined
+        }
       >
         {props.count}
       </AppText>
@@ -589,22 +670,30 @@ function CompactFilterPill(props: {
       accessibilityRole="button"
       accessibilityLabel={props.count !== undefined ? `${props.label} ${props.count}` : props.label}
       accessibilityState={{ selected: props.selected }}
-      onPress={props.onPress}
+      onPress={() => {
+        triggerLightSelectionHaptic();
+        props.onPress();
+      }}
       className={cn(
         "h-[30px] flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
-        props.selected
-          ? "border-primary bg-primary"
-          : !props.surface.isRainyWindow && "border-border-subtle bg-subtle",
+        !props.selected && !props.surface.isRainyWindow && "border-border-subtle bg-subtle",
       )}
-      style={!props.selected ? props.surface.pillStyle : undefined}
+      style={props.selected ? props.surface.selectedPillStyle : props.surface.pillStyle}
     >
       <AppText
         textRole="micro"
         numberOfLines={1}
         className={cn(
-          "max-w-[130px] font-t3-medium",
-          props.selected ? "text-primary-foreground" : "text-foreground-muted",
+          "max-w-[130px]",
+          props.selected
+            ? "font-t3-semibold text-foreground"
+            : "font-t3-medium text-foreground-muted",
         )}
+        style={
+          props.selected && props.surface.selectedPillTextColor
+            ? { color: props.surface.selectedPillTextColor }
+            : undefined
+        }
       >
         {props.label}
       </AppText>
@@ -613,8 +702,13 @@ function CompactFilterPill(props: {
           textRole="micro"
           className={cn(
             "tabular-nums",
-            props.selected ? "text-primary-foreground/85" : "text-foreground-tertiary",
+            props.selected ? "font-t3-medium text-foreground" : "text-foreground-tertiary",
           )}
+          style={
+            props.selected && props.surface.selectedPillCountColor
+              ? { color: props.surface.selectedPillCountColor }
+              : undefined
+          }
         >
           {props.count}
         </AppText>
@@ -628,6 +722,8 @@ function BoardTaskCard(props: {
   readonly nowMs: number;
   readonly surface: BoardCardSurface;
   readonly pulseActive: boolean;
+  readonly errorExpanded: boolean;
+  readonly onToggleErrorDetail: (threadKey: string) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { item, surface } = props;
@@ -637,7 +733,11 @@ function BoardTaskCard(props: {
     props.nowMs,
   );
   const childCount = item.childItems.length;
-  const errorText = item.thread.runtime?.lastError?.trim() ?? "";
+  const errorSummary =
+    item.status === "error" ? summarizeBoardError(item.thread.runtime?.lastError) : null;
+  const canExpandErrorDetail =
+    errorSummary !== null &&
+    (errorSummary.matched || errorSummary.detail.length > 26 || errorSummary.detail.includes("\n"));
 
   const metaParts: string[] = [item.projectName];
   if (item.modelLabel) {
@@ -652,67 +752,162 @@ function BoardTaskCard(props: {
   }
   const metaLine = metaParts.join(" · ");
 
+  const errorBannerStyle: ViewStyle = {
+    backgroundColor: surface.isDark ? "rgba(239, 68, 68, 0.12)" : "rgba(239, 68, 68, 0.08)",
+    borderColor: surface.isDark ? "rgba(248, 113, 113, 0.24)" : "rgba(220, 38, 38, 0.18)",
+  };
+  const errorIconColor = surface.isDark ? "#FCA5A5" : "#DC2626";
+  const errorSummaryColor = surface.isDark ? "#FECACA" : "#B91C1C";
+  const errorActionColor = surface.isDark ? "rgba(252, 165, 165, 0.88)" : "rgba(185, 28, 28, 0.78)";
+  const errorDetailBg = surface.isDark ? "rgba(15, 18, 36, 0.48)" : "rgba(127, 29, 29, 0.06)";
+  const errorDetailColor = surface.isDark ? "rgba(254, 202, 202, 0.84)" : "rgba(153, 27, 27, 0.88)";
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`打开任务 ${item.thread.title}，状态${item.statusLabel}`}
-      onPress={() => props.onOpenThread(item.thread.environmentId, item.thread.id)}
+      onPress={() => {
+        triggerLightSelectionHaptic();
+        props.onOpenThread(item.thread.environmentId, item.thread.id);
+      }}
       className={cn(
-        "gap-1.5 rounded-xl border px-3.5 py-2.5 active:opacity-80",
+        "relative overflow-hidden rounded-[18px] border py-3 pl-[18px] pr-3.5 active:opacity-80",
         !surface.isRainyWindow && "border-border-subtle bg-card",
       )}
       style={[
         surface.cardStyle,
-        item.status === "running" || item.status === "needs_you"
-          ? { borderColor: palette.activeBorder }
-          : undefined,
+        palette.activeBorder ? { borderColor: palette.activeBorder } : undefined,
       ]}
     >
-      <View className="flex-row items-center gap-2">
-        <PulseStatusDot
-          color={palette.dot}
-          pulsing={item.status === "running"}
-          active={props.pulseActive}
-          size={7}
-        />
-        <AppText
-          textRole="body"
-          numberOfLines={1}
-          className="min-w-0 flex-1 font-t3-semibold text-foreground"
-        >
-          {item.thread.title}
-        </AppText>
-        <View
-          className="shrink-0 rounded-full px-2 py-0.5"
-          style={{ backgroundColor: palette.badgeBg }}
-        >
-          <AppText textRole="micro" className="font-t3-medium" style={{ color: palette.badgeText }}>
-            {item.statusLabel}
-          </AppText>
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          left: 6,
+          top: 10,
+          bottom: 10,
+          width: 3,
+          borderRadius: 999,
+          backgroundColor: palette.accentBar,
+        }}
+      />
+
+      <View className="flex-row items-center gap-2.5">
+        <View className="min-w-0 flex-1 gap-1.5">
+          <View className="flex-row items-center gap-2">
+            <PulseStatusDot
+              color={palette.dot}
+              pulsing={item.status === "running"}
+              active={props.pulseActive}
+              size={7}
+            />
+            <AppText
+              textRole="body"
+              numberOfLines={1}
+              className="min-w-0 flex-1 font-t3-semibold text-foreground"
+            >
+              {item.thread.title}
+            </AppText>
+            <View
+              className="shrink-0 rounded-full px-2 py-0.5"
+              style={{ backgroundColor: palette.badgeBg }}
+            >
+              <AppText
+                textRole="micro"
+                className="font-t3-medium"
+                style={{ color: palette.badgeText }}
+              >
+                {item.statusLabel}
+              </AppText>
+            </View>
+          </View>
+
+          <View className="flex-row items-center justify-between gap-2 pl-[19px]">
+            <AppText
+              textRole="micro"
+              numberOfLines={1}
+              className="min-w-0 flex-1 text-foreground-muted"
+            >
+              {metaLine}
+            </AppText>
+            {relativeTime.length > 0 ? (
+              <AppText textRole="micro" className="shrink-0 tabular-nums text-foreground-tertiary">
+                {relativeTime}
+              </AppText>
+            ) : null}
+          </View>
         </View>
+
+        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
       </View>
 
-      <View className="flex-row items-center justify-between gap-2 pl-[19px]">
-        <AppText
-          textRole="micro"
-          numberOfLines={1}
-          className="min-w-0 flex-1 text-foreground-muted"
-        >
-          {metaLine}
-        </AppText>
-        {relativeTime.length > 0 ? (
-          <AppText textRole="micro" className="shrink-0 tabular-nums text-foreground-tertiary">
-            {relativeTime}
-          </AppText>
-        ) : null}
-      </View>
-
-      {item.status === "error" && errorText.length > 0 ? (
-        <View className="ml-[19px] rounded-lg bg-danger px-2.5 py-1">
-          <AppText textRole="micro" numberOfLines={1} className="text-danger-foreground">
-            {errorText}
-          </AppText>
-        </View>
+      {errorSummary !== null ? (
+        canExpandErrorDetail ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: props.errorExpanded }}
+            accessibilityLabel={props.errorExpanded ? "收起错误详情" : "查看错误详情"}
+            onPress={(event) => {
+              event.stopPropagation();
+              triggerLightSelectionHaptic();
+              props.onToggleErrorDetail(item.threadKey);
+            }}
+            className="mt-2.5 rounded-xl border px-2.5 py-2 active:opacity-80"
+            style={errorBannerStyle}
+          >
+            <View className="flex-row items-center gap-2">
+              <SymbolView name="exclamationmark.triangle" size={13} tintColor={errorIconColor} />
+              <AppText
+                textRole="micro"
+                numberOfLines={props.errorExpanded ? undefined : 1}
+                className="min-w-0 flex-1 font-t3-medium"
+                style={{ color: errorSummaryColor }}
+              >
+                {errorSummary.summary}
+              </AppText>
+              <View className="shrink-0 flex-row items-center gap-0.5">
+                <AppText textRole="micro" style={{ color: errorActionColor }}>
+                  {props.errorExpanded ? "收起" : errorSummary.matched ? "查看详情" : "展开"}
+                </AppText>
+                <SymbolView
+                  name={props.errorExpanded ? "chevron.up" : "chevron.down"}
+                  size={10}
+                  tintColor={errorIconColor}
+                />
+              </View>
+            </View>
+            {props.errorExpanded ? (
+              <View
+                className="mt-1.5 rounded-lg px-2 py-1.5"
+                style={{ backgroundColor: errorDetailBg }}
+              >
+                <AppText
+                  textRole="micro"
+                  numberOfLines={6}
+                  selectable
+                  style={{ color: errorDetailColor }}
+                >
+                  {errorSummary.detail}
+                </AppText>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : (
+          <View
+            className="mt-2.5 flex-row items-center gap-2 rounded-xl border px-2.5 py-2"
+            style={errorBannerStyle}
+          >
+            <SymbolView name="exclamationmark.triangle" size={13} tintColor={errorIconColor} />
+            <AppText
+              textRole="micro"
+              numberOfLines={1}
+              className="min-w-0 flex-1 font-t3-medium"
+              style={{ color: errorSummaryColor }}
+            >
+              {errorSummary.summary}
+            </AppText>
+          </View>
+        )
       ) : null}
     </Pressable>
   );
@@ -788,12 +983,14 @@ function DelegationTreeCard(props: {
   return (
     <View
       className={cn(
-        "gap-2 rounded-xl border p-3",
+        "gap-2 rounded-[18px] border p-3.5",
         !surface.isRainyWindow && "border-border-subtle bg-card",
       )}
       style={[
         surface.cardStyle,
-        tree.runningChildren > 0 ? { borderColor: rootPalette.activeBorder } : undefined,
+        tree.runningChildren > 0 && rootPalette.activeBorder
+          ? { borderColor: rootPalette.activeBorder }
+          : undefined,
       ]}
     >
       <Pressable
@@ -844,7 +1041,10 @@ function DelegationTreeCard(props: {
         {hiddenCount > 0 || (expandedAll && tree.children.length > 3) ? (
           <Pressable
             accessibilityRole="button"
-            onPress={() => setExpandedAll((current) => !current)}
+            onPress={() => {
+              triggerLightSelectionHaptic();
+              setExpandedAll((current) => !current);
+            }}
             className="self-start py-0.5 active:opacity-65"
           >
             <AppText textRole="micro" className="font-t3-medium text-primary-text">
@@ -876,7 +1076,9 @@ function SwarmMemberBadge(props: {
       )}
       style={[
         surface.subtleCardStyle,
-        member.state === "running" ? { borderColor: palette.activeBorder } : undefined,
+        member.state === "running" && palette.activeBorder
+          ? { borderColor: palette.activeBorder }
+          : undefined,
       ]}
     >
       <View
@@ -927,12 +1129,14 @@ function ActiveSwarmCard(props: {
   return (
     <View
       className={cn(
-        "gap-2 rounded-xl border p-3.5",
+        "gap-2 rounded-[18px] border p-3.5",
         !surface.isRainyWindow && "border-border-subtle bg-card",
       )}
       style={[
         surface.cardStyle,
-        hasRunning ? { borderColor: runningPalette.activeBorder } : undefined,
+        hasRunning && runningPalette.activeBorder
+          ? { borderColor: runningPalette.activeBorder }
+          : undefined,
       ]}
     >
       <View className="flex-row items-center justify-between gap-2">
@@ -978,7 +1182,10 @@ function ActiveSwarmCard(props: {
         {endedMembers.length > 0 ? (
           <Pressable
             accessibilityRole="button"
-            onPress={() => setShowAllMembers((current) => !current)}
+            onPress={() => {
+              triggerLightSelectionHaptic();
+              setShowAllMembers((current) => !current);
+            }}
             hitSlop={6}
             className="active:opacity-65"
           >
@@ -1047,7 +1254,10 @@ function CompletedSwarmRow(props: {
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         accessibilityLabel={`${swarm.title}，共 ${swarm.totalMembers} 人`}
-        onPress={() => setExpanded((current) => !current)}
+        onPress={() => {
+          triggerLightSelectionHaptic();
+          setExpanded((current) => !current);
+        }}
         className="flex-row items-center gap-2 px-3.5 py-2.5 active:opacity-75"
       >
         <View
@@ -1141,6 +1351,8 @@ function TasksListHeader(props: {
   readonly bucket: BoardBucket;
   readonly selectedProjectKey: string | null;
   readonly query: string;
+  readonly searchExpanded: boolean;
+  readonly autoFocusSearch: boolean;
   readonly range: BoardRange;
   readonly currentRangeOption: (typeof RANGE_OPTIONS)[number];
   readonly surface: BoardCardSurface;
@@ -1152,92 +1364,129 @@ function TasksListHeader(props: {
   readonly onSelectBucket: (target: BoardBucket) => void;
   readonly onChangeQuery: (value: string) => void;
   readonly onSelectProjectKey: (projectKey: string | null) => void;
-  readonly onOpenRangeMenu: () => void;
+  readonly onClearRange: () => void;
 }) {
   const { surface } = props;
   const isCustomRange = props.range !== "all";
+  const visibleBuckets = selectVisibleStatusBuckets(props.counts, props.bucket);
+  const showProjectRow = shouldShowProjectFilterRow(
+    props.projectOptions.length,
+    props.selectedProjectKey,
+  );
+  const dotColorForBucket = (target: BoardBucket): string | undefined => {
+    switch (target) {
+      case "running":
+        return props.runningDotColor;
+      case "needs_you":
+        return props.needsYouDotColor;
+      case "error":
+        return props.errorDotColor;
+      case "done":
+        return props.doneDotColor;
+      case "all":
+        return undefined;
+    }
+  };
+
   return (
-    <View className="gap-2.5 pb-3">
+    <View className="gap-2 pb-2.5">
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerClassName="flex-row items-center gap-1.5"
       >
-        <StatusFilterPill
-          label="全部"
-          count={props.counts.total}
-          selected={props.bucket === "all"}
-          surface={surface}
-          onPress={() => props.onSelectBucket("all")}
-        />
-        <StatusFilterPill
-          label="运行中"
-          count={props.counts.running}
-          dotColor={props.runningDotColor}
-          selected={props.bucket === "running"}
-          surface={surface}
-          onPress={() => props.onSelectBucket("running")}
-        />
-        <StatusFilterPill
-          label="待确认"
-          count={props.counts.needsYou}
-          dotColor={props.needsYouDotColor}
-          selected={props.bucket === "needs_you"}
-          surface={surface}
-          onPress={() => props.onSelectBucket("needs_you")}
-        />
-        <StatusFilterPill
-          label="报错"
-          count={props.counts.error}
-          dotColor={props.errorDotColor}
-          selected={props.bucket === "error"}
-          surface={surface}
-          onPress={() => props.onSelectBucket("error")}
-        />
-        <StatusFilterPill
-          label="已完成"
-          count={props.counts.done}
-          dotColor={props.doneDotColor}
-          selected={props.bucket === "done"}
-          surface={surface}
-          onPress={() => props.onSelectBucket("done")}
-        />
+        {visibleBuckets.map((item) => (
+          <StatusFilterPill
+            key={item.bucket}
+            label={item.label}
+            count={item.count}
+            dotColor={dotColorForBucket(item.bucket)}
+            selected={props.bucket === item.bucket}
+            surface={surface}
+            onPress={() => props.onSelectBucket(item.bucket)}
+          />
+        ))}
       </ScrollView>
 
-      <View
-        className={cn(
-          "flex-row items-center gap-2 rounded-xl border px-3",
-          !props.isRainyWindow && "border-input-border bg-input",
-        )}
-        style={surface.inputStyle}
-      >
-        <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
-        <AppTextInput
-          accessibilityLabel="搜索任务标题、项目或模型"
-          value={props.query}
-          onChangeText={props.onChangeQuery}
-          placeholder="搜索任务、项目或模型"
-          returnKeyType="search"
-          className="min-h-9 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
-        />
-        {props.query.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="清空搜索"
-            onPress={() => props.onChangeQuery("")}
-            hitSlop={8}
-            className="p-0.5 active:opacity-60"
+      {isCustomRange ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`清除时间范围筛选：${props.currentRangeOption.label}`}
+          onPress={() => {
+            triggerLightSelectionHaptic();
+            props.onClearRange();
+          }}
+          className="h-[28px] self-start flex-row items-center gap-1.5 rounded-full border px-2.5 active:opacity-75"
+          style={surface.selectedPillStyle}
+        >
+          <SymbolView
+            name="calendar.badge.clock"
+            size={12}
+            tintColor={surface.selectedPillTextColor}
+            tintColorClassName={surface.selectedPillTextColor ? undefined : "accent-foreground"}
+          />
+          <AppText
+            textRole="micro"
+            className="font-t3-medium text-foreground"
+            style={
+              surface.selectedPillTextColor ? { color: surface.selectedPillTextColor } : undefined
+            }
           >
-            <SymbolView name="xmark.circle.fill" size={15} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        ) : null}
-      </View>
+            时间：{props.currentRangeOption.label}
+          </AppText>
+          <SymbolView
+            name="xmark.circle.fill"
+            size={13}
+            tintColor={surface.selectedPillTextColor}
+            tintColorClassName={surface.selectedPillTextColor ? undefined : "accent-icon-muted"}
+          />
+        </Pressable>
+      ) : null}
 
-      <View className="flex-row items-center gap-2">
+      {props.searchExpanded ? (
+        <Animated.View
+          entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+          className={cn(
+            "flex-row items-center gap-2 rounded-2xl border px-3",
+            !props.isRainyWindow && "border-input-border bg-input",
+          )}
+          style={surface.inputStyle}
+        >
+          <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
+          <AppTextInput
+            accessibilityLabel="搜索任务标题、项目或模型"
+            value={props.query}
+            onChangeText={props.onChangeQuery}
+            autoFocus={props.autoFocusSearch}
+            placeholder="搜索任务、项目或模型"
+            returnKeyType="search"
+            className="min-h-9 flex-1 border-0 bg-transparent px-0 py-1.5 text-sm"
+          />
+          {props.query.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清空搜索"
+              onPress={() => {
+                triggerLightSelectionHaptic();
+                props.onChangeQuery("");
+              }}
+              hitSlop={8}
+              className="p-0.5 active:opacity-60"
+            >
+              <SymbolView
+                name="xmark.circle.fill"
+                size={15}
+                tintColorClassName="accent-icon-muted"
+              />
+            </Pressable>
+          ) : null}
+        </Animated.View>
+      ) : null}
+
+      {showProjectRow ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          className="min-w-0 flex-1"
           contentContainerClassName="flex-row items-center gap-1.5 pr-1"
         >
           <CompactFilterPill
@@ -1261,37 +1510,7 @@ function TasksListHeader(props: {
             />
           ))}
         </ScrollView>
-
-        <View className="h-4 w-px bg-border-subtle" />
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`切换时间范围，当前${props.currentRangeOption.label}`}
-          onPress={props.onOpenRangeMenu}
-          className={cn(
-            "h-[30px] shrink-0 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
-            isCustomRange
-              ? "border-primary/45 bg-primary/12"
-              : !props.isRainyWindow && "border-border-subtle bg-subtle",
-          )}
-          style={!isCustomRange ? surface.pillStyle : undefined}
-        >
-          <AppText
-            textRole="micro"
-            className={cn(
-              "font-t3-medium",
-              isCustomRange ? "text-primary-text" : "text-foreground-muted",
-            )}
-          >
-            {props.currentRangeOption.shortLabel}
-          </AppText>
-          <SymbolView
-            name="chevron.down"
-            size={10}
-            tintColorClassName={isCustomRange ? "accent-primary" : "accent-icon-muted"}
-          />
-        </Pressable>
-      </View>
+      ) : null}
     </View>
   );
 }
@@ -1305,7 +1524,7 @@ function TasksEmptyState(props: {
   return (
     <View
       className={cn(
-        "items-center justify-center gap-2 rounded-xl border px-5 py-8",
+        "items-center justify-center gap-2 rounded-[18px] border px-5 py-8",
         !props.isRainyWindow && "border-border-subtle bg-card",
       )}
       style={props.surface.cardStyle}
@@ -1322,10 +1541,22 @@ function TasksEmptyState(props: {
       {props.hasActiveFilter ? (
         <Pressable
           accessibilityRole="button"
-          onPress={props.onResetFilters}
-          className="mt-1 rounded-full bg-primary px-3.5 py-1.5 active:opacity-75"
+          onPress={() => {
+            triggerLightSelectionHaptic();
+            props.onResetFilters();
+          }}
+          className="mt-1 rounded-full border px-3.5 py-1.5 active:opacity-75"
+          style={props.surface.selectedPillStyle}
         >
-          <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
+          <AppText
+            textRole="micro"
+            className="font-t3-semibold text-foreground"
+            style={
+              props.surface.selectedPillTextColor
+                ? { color: props.surface.selectedPillTextColor }
+                : undefined
+            }
+          >
             重置筛选
           </AppText>
         </Pressable>
@@ -1426,6 +1657,8 @@ export function PanoramicBoardScreen() {
   const [bucket, setBucket] = useState<BoardBucket>("all");
   const [selectedProjectKey, setSelectedProjectKey] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [expandedErrorKeys, setExpandedErrorKeys] = useState<readonly string[]>([]);
   const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1576,6 +1809,44 @@ export function PanoramicBoardScreen() {
     setSelectedProjectKey(null);
     setRange("all");
     setQuery("");
+    setSearchOpen(false);
+  };
+
+  const searchExpanded = shouldShowSearchInput(searchOpen, query);
+  const isCustomRange = range !== "all";
+  const activeToolbarTint = isDark ? "#A5B4FC" : "#4353A4";
+
+  const handleToggleSearch = () => {
+    triggerLightSelectionHaptic();
+    if (searchExpanded) {
+      Keyboard.dismiss();
+      setQuery("");
+      setSearchOpen(false);
+    } else {
+      setSearchOpen(true);
+    }
+  };
+
+  const handleOpenRangeMenu = () => {
+    triggerLightSelectionHaptic();
+    Keyboard.dismiss();
+    setRangeMenuOpen(true);
+  };
+
+  const handleToggleErrorDetail = (threadKey: string) => {
+    setExpandedErrorKeys((current) =>
+      current.includes(threadKey)
+        ? current.filter((key) => key !== threadKey)
+        : [...current, threadKey],
+    );
+  };
+
+  const handleSelectSegment = (next: BoardSegment) => {
+    triggerLightSelectionHaptic();
+    if (next !== "tasks") {
+      Keyboard.dismiss();
+    }
+    setSegment(next);
   };
 
   const handleTaskRefresh = () => {
@@ -1607,8 +1878,28 @@ export function PanoramicBoardScreen() {
   const needsYouPalette = statusColors("needs_you", isDark);
   const errorPalette = statusColors("error", isDark);
   const donePalette = statusColors("done", isDark);
-  const taskListExtraData = `${nowMs}:${pulseActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}`;
-  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 14 : isRainyWindow ? 18 : 12;
+  const expandedErrorKeySet = useMemo(() => new Set(expandedErrorKeys), [expandedErrorKeys]);
+  const taskListExtraData = `${nowMs}:${pulseActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}:${expandedErrorKeys.join("|")}`;
+  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 10 : isRainyWindow ? 16 : 10;
+  const androidBarActions: ReadonlyArray<AppBarAction> | undefined =
+    Platform.OS === "android" && segment === "tasks"
+      ? [
+          {
+            accessibilityLabel: searchExpanded ? "收起搜索" : "搜索任务",
+            icon: searchExpanded ? "xmark" : "magnifyingglass",
+            selected: searchExpanded || query.trim().length > 0,
+            tintColor: searchExpanded || query.trim().length > 0 ? activeToolbarTint : undefined,
+            onPress: handleToggleSearch,
+          },
+          {
+            accessibilityLabel: `筛选时间范围，当前${currentRangeOption.label}`,
+            icon: "calendar.badge.clock",
+            selected: isCustomRange,
+            tintColor: isCustomRange ? activeToolbarTint : undefined,
+            onPress: handleOpenRangeMenu,
+          },
+        ]
+      : undefined;
   const emptySwarmTitle = swarmError
     ? "暂时无法读取协作状态"
     : customConnection === null
@@ -1624,10 +1915,35 @@ export function PanoramicBoardScreen() {
     <View className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}>
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
 
-      {Platform.OS === "android" ? <AppBar title="看板" hideBottomBorder /> : null}
+      {Platform.OS === "ios" ? (
+        <Toolbar placement="right">
+          {segment === "tasks" ? (
+            <>
+              <Toolbar.Button
+                identifier="board-search"
+                accessibilityLabel={searchExpanded ? "收起搜索" : "搜索任务"}
+                icon={searchExpanded ? "xmark" : "magnifyingglass"}
+                tintColor={
+                  searchExpanded || query.trim().length > 0 ? activeToolbarTint : undefined
+                }
+                onPress={handleToggleSearch}
+              />
+              <Toolbar.Button
+                identifier="board-range"
+                accessibilityLabel={`筛选时间范围，当前${currentRangeOption.label}`}
+                icon="calendar"
+                tintColor={isCustomRange ? activeToolbarTint : undefined}
+                onPress={handleOpenRangeMenu}
+              />
+            </>
+          ) : null}
+        </Toolbar>
+      ) : (
+        <AppBar title="看板" hideBottomBorder actions={androidBarActions} />
+      )}
 
       <View
-        className="px-4 pb-2.5"
+        className="px-4 pb-2"
         style={{
           paddingTop: headerTopPadding,
         }}
@@ -1635,7 +1951,7 @@ export function PanoramicBoardScreen() {
         <SegmentedControl
           options={segmentOptions}
           selected={segment}
-          onSelect={setSegment}
+          onSelect={handleSelectSegment}
           size="compact"
           role="tab"
         />
@@ -1648,7 +1964,7 @@ export function PanoramicBoardScreen() {
           data={board.items}
           extraData={taskListExtraData}
           keyExtractor={taskCardKeyExtractor}
-          estimatedItemSize={76}
+          estimatedItemSize={84}
           drawDistance={500}
           recycleItems
           keyboardDismissMode="on-drag"
@@ -1670,6 +1986,8 @@ export function PanoramicBoardScreen() {
               bucket={bucket}
               selectedProjectKey={selectedProjectKey}
               query={query}
+              searchExpanded={searchExpanded}
+              autoFocusSearch={searchOpen && query.length === 0}
               range={range}
               currentRangeOption={currentRangeOption}
               surface={surface}
@@ -1681,9 +1999,9 @@ export function PanoramicBoardScreen() {
               onSelectBucket={selectBucket}
               onChangeQuery={setQuery}
               onSelectProjectKey={setSelectedProjectKey}
-              onOpenRangeMenu={() => {
-                Keyboard.dismiss();
-                setRangeMenuOpen(true);
+              onClearRange={() => {
+                setRange("all");
+                setNowMs(Date.now());
               }}
             />
           }
@@ -1701,6 +2019,8 @@ export function PanoramicBoardScreen() {
               nowMs={nowMs}
               surface={surface}
               pulseActive={pulseActive}
+              errorExpanded={expandedErrorKeySet.has(item.threadKey)}
+              onToggleErrorDetail={handleToggleErrorDetail}
               onOpenThread={openThread}
             />
           )}
@@ -1775,7 +2095,7 @@ export function PanoramicBoardScreen() {
             ) : (
               <View
                 className={cn(
-                  "items-center justify-center gap-1 rounded-xl border px-4 py-6",
+                  "items-center justify-center gap-1 rounded-[18px] border px-4 py-6",
                   !isRainyWindow && "border-border-subtle bg-card",
                 )}
                 style={surface.cardStyle}
@@ -1820,7 +2140,7 @@ export function PanoramicBoardScreen() {
           {completedSwarms.length > 0 ? (
             <View
               className={cn(
-                "overflow-hidden rounded-xl border",
+                "overflow-hidden rounded-[18px] border",
                 !isRainyWindow && "border-border-subtle bg-card",
               )}
               style={surface.cardStyle}
@@ -1829,7 +2149,10 @@ export function PanoramicBoardScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ expanded: historyExpanded }}
                 accessibilityLabel={`历史协作 ${completedSwarms.length} 项`}
-                onPress={() => setHistoryExpanded((current) => !current)}
+                onPress={() => {
+                  triggerLightSelectionHaptic();
+                  setHistoryExpanded((current) => !current);
+                }}
                 className={cn(
                   "flex-row items-center justify-between px-3.5 py-2.5 active:opacity-75",
                   historyExpanded && "border-b border-border-subtle",
@@ -1880,7 +2203,11 @@ export function PanoramicBoardScreen() {
         >
           <Pressable
             onPress={() => undefined}
-            className="w-full max-w-xs overflow-hidden rounded-2xl border border-border-subtle bg-card"
+            className={cn(
+              "w-full max-w-xs overflow-hidden rounded-[20px] border",
+              !isRainyWindow && "border-border-subtle bg-card",
+            )}
+            style={surface.modalCardStyle}
           >
             <View className="border-b border-border-subtle px-4 py-3">
               <AppText textRole="footnote" className="font-t3-semibold text-foreground">
@@ -1895,6 +2222,7 @@ export function PanoramicBoardScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   onPress={() => {
+                    triggerLightSelectionHaptic();
                     setRange(option.value);
                     setNowMs(Date.now());
                     setRangeMenuOpen(false);
@@ -1906,12 +2234,13 @@ export function PanoramicBoardScreen() {
                 >
                   <AppText
                     textRole="body"
-                    className={selected ? "font-t3-semibold text-primary-text" : "text-foreground"}
+                    className={selected ? "font-t3-semibold text-foreground" : "text-foreground"}
+                    style={selected ? { color: activeToolbarTint } : undefined}
                   >
                     {option.label}
                   </AppText>
                   {selected ? (
-                    <SymbolView name="checkmark" size={15} tintColorClassName="accent-primary" />
+                    <SymbolView name="checkmark" size={15} tintColor={activeToolbarTint} />
                   ) : null}
                 </Pressable>
               );

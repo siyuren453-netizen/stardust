@@ -42,6 +42,7 @@ import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
 import { useCollapsedSplitColumn } from "./useCollapsedSplitColumn";
@@ -214,6 +215,7 @@ function WorkspaceColumns(
   props: ViewProps & { readonly primary: Route; readonly detail: Route[] },
 ) {
   const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
   const {
     layout,
     setPrimarySidebarVisible,
@@ -337,6 +339,7 @@ function WorkspaceColumns(
     <Split.Host
       ref={hostRef}
       testID="adaptive-workspace-layout"
+      colorScheme={themeAppearance}
       preferredSplitBehavior={
         !sidebarByOrientation && layout.variant === "medium" ? "overlay" : "tile"
       }
@@ -487,6 +490,7 @@ function WorkspaceColumns(
 
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
+  const { themeAppearance } = useAppearancePreferences();
   const deviceType = useDeviceType();
   const workspace = useWorkspaceTabs()!;
   // Native dismiss commits the route pop after the transition. Restore the dock
@@ -517,7 +521,13 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     navigation: props.descriptors[visibleRoute.key]!.navigation,
     // Identify the real visible route under the stable envelope key, or useIsFocused closes media viewers.
     route: visibleRoute,
-    options: { headerShown: false },
+    options: {
+      headerShown: false,
+      statusBarStyle:
+        props.descriptors[visibleRoute.key]?.options.statusBarStyle ??
+        primaryDescriptor.options.statusBarStyle ??
+        (themeAppearance === "dark" ? "light" : "dark"),
+    },
     render: () => (
       <WorkspaceNativeTabs
         tabsInSidebarColumn={props.nativeColumns && !workspacePage && deviceType === "pad"}

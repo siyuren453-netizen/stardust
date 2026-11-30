@@ -162,7 +162,7 @@ export function WorkspaceNativeTabs(props: {
     layout.usesSplitView &&
     workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
     !panes.primarySidebarVisible;
-  const { colors } = useControlTheme();
+  const { colors, colorScheme } = useControlTheme();
   const selectedTab = workspace.state.selectedTab;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
@@ -201,6 +201,7 @@ export function WorkspaceNativeTabs(props: {
       <WorkspaceColumnMetricsContext value={sharedColumnMetrics}>
         <Tabs.Host
           navStateRequest={request}
+          colorScheme={colorScheme}
           tabBarHidden={props.hidden || !systemTabBar}
           ios={{
             tabBarControllerMode: "tabBar",
@@ -233,6 +234,7 @@ export function WorkspaceNativeTabs(props: {
                   settings ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])
                 }
                 ios={{
+                  experimental_userInterfaceStyle: colorScheme,
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: settings

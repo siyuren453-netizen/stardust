@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub panel intentionally renders concise Chinese UI copy */
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
+import * as Haptics from "expo-haptics";
 import { memo, useId, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, useColorScheme, View, type ViewStyle } from "react-native";
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
@@ -352,6 +353,12 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     }
   }
 
+  const glassSeparatorColor = props.cardStyle
+    ? props.appearance === "dark"
+      ? "rgba(170, 184, 232, 0.12)"
+      : "rgba(120, 108, 92, 0.12)"
+    : undefined;
+
   return (
     <ScrollView
       className="flex-1"
@@ -384,7 +391,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="清空搜索"
-                onPress={() => setQuery("")}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setQuery("");
+                }}
                 hitSlop={8}
                 className="p-1 active:opacity-60"
               >
@@ -402,97 +412,131 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {!hasQuery ? props.header : null}
 
       {filtered.configured.length > 0 ? (
-        <View
-          className={cn(props.cardStyle && "mx-4 overflow-hidden rounded-2xl border")}
-          style={props.cardStyle}
-        >
-          {filtered.configured.map((card, index) => {
-            const isSelected = card.thread.id === props.selectedThreadId;
-            const latestConversationId = card.history[0]?.id ?? card.thread.id;
-            const dateLabel = formatCompactMobileDate(card.latestActivityAt);
-            return (
-              <View key={card.key}>
-                {index > 0 ? <View className="ml-[70px] mr-4 h-px bg-border-subtle/55" /> : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`打开助手 ${card.name}`}
-                  onPress={() =>
-                    props.onOpenAssistant?.({
-                      threadId: card.thread.id,
-                      environmentId: card.thread.environmentId,
-                      assistant: card.thread,
-                      latestConversationId,
-                    })
-                  }
-                  className={cn(
-                    "flex-row items-center gap-3.5 px-4 py-3 active:opacity-70",
-                    isSelected && "bg-subtle/75",
-                  )}
-                >
-                  <AssistantAvatarSvg
-                    preset={card.preset}
-                    seed={card.thread.id}
-                    mood={card.mood}
-                    appearance={props.appearance}
-                    size={40}
-                    hideStatusDot
-                  />
-
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <View className="flex-row items-center gap-1.5">
-                      <AppText
-                        textRole="body"
-                        numberOfLines={1}
-                        className="shrink font-t3-semibold text-[15px] text-foreground"
-                      >
-                        {card.name}
-                      </AppText>
-                      {card.isButler ? (
-                        <View className="rounded bg-subtle-strong px-1.5 py-0.5">
-                          <AppText
-                            textRole="micro"
-                            className="text-[10px] font-t3-medium text-foreground-muted"
-                          >
-                            常驻
-                          </AppText>
-                        </View>
-                      ) : null}
-                      <View className="ml-auto flex-row items-center gap-1.5">
-                        <CompactStatusDot
-                          waitingCount={card.waitingCount}
-                          errorCount={card.errorCount}
-                          runningCount={card.runningCount}
-                          unreadCount={card.unreadCount}
-                        />
-                        {dateLabel ? (
-                          <AppText
-                            textRole="micro"
-                            className="tabular-nums text-foreground-tertiary"
-                          >
-                            {dateLabel}
-                          </AppText>
-                        ) : null}
-                      </View>
+        <View className="mt-1">
+          <View className="mb-1.5 flex-row items-center justify-between px-5">
+            <AppText
+              textRole="footnote"
+              className="font-t3-medium tracking-wide text-foreground-muted"
+            >
+              {hasQuery ? "匹配的助手" : "专长助手"}
+            </AppText>
+          </View>
+          <View
+            className={cn(
+              "mx-4 overflow-hidden rounded-[20px] border",
+              !props.cardStyle && "border-border-subtle/70 bg-card",
+            )}
+            style={props.cardStyle}
+          >
+            {filtered.configured.map((card, index) => {
+              const isSelected = card.thread.id === props.selectedThreadId;
+              const latestConversationId = card.history[0]?.id ?? card.thread.id;
+              const dateLabel = formatCompactMobileDate(card.latestActivityAt);
+              return (
+                <View key={card.key}>
+                  {index > 0 ? (
+                    <View
+                      className={cn(
+                        "ml-[68px] h-px",
+                        !glassSeparatorColor && "bg-border-subtle/55",
+                      )}
+                      style={
+                        glassSeparatorColor ? { backgroundColor: glassSeparatorColor } : undefined
+                      }
+                    />
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`打开助手 ${card.name}`}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onOpenAssistant?.({
+                        threadId: card.thread.id,
+                        environmentId: card.thread.environmentId,
+                        assistant: card.thread,
+                        latestConversationId,
+                      });
+                    }}
+                    className={cn(
+                      "flex-row items-center px-3.5 py-3 active:opacity-75",
+                      isSelected && "bg-subtle/75",
+                    )}
+                  >
+                    <View className="mr-3.5 shrink-0">
+                      <AssistantAvatarSvg
+                        preset={card.preset}
+                        seed={card.thread.id}
+                        mood={card.mood}
+                        appearance={props.appearance}
+                        size={40}
+                        hideStatusDot
+                      />
                     </View>
 
-                    <AppText
-                      textRole="caption"
-                      numberOfLines={1}
-                      className="text-[13px] text-foreground-muted"
-                    >
-                      {card.subtitle || "轻点开始对话"}
-                    </AppText>
-                  </View>
-                </Pressable>
-              </View>
-            );
-          })}
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <View className="flex-row items-center gap-1.5">
+                        <AppText
+                          textRole="body"
+                          numberOfLines={1}
+                          className="shrink font-t3-semibold text-[15px] text-foreground"
+                        >
+                          {card.name}
+                        </AppText>
+                        {card.isButler ? (
+                          <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                            <AppText
+                              textRole="micro"
+                              className="text-[10px] font-t3-medium text-foreground-muted"
+                            >
+                              常驻
+                            </AppText>
+                          </View>
+                        ) : null}
+                        <View className="ml-auto flex-row items-center gap-1.5">
+                          <CompactStatusDot
+                            waitingCount={card.waitingCount}
+                            errorCount={card.errorCount}
+                            runningCount={card.runningCount}
+                            unreadCount={card.unreadCount}
+                          />
+                          {dateLabel ? (
+                            <AppText
+                              textRole="micro"
+                              className="tabular-nums text-foreground-tertiary"
+                            >
+                              {dateLabel}
+                            </AppText>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <AppText
+                        textRole="caption"
+                        numberOfLines={1}
+                        className="text-[13px] text-foreground-muted"
+                      >
+                        {card.subtitle || "轻点开始对话"}
+                      </AppText>
+                    </View>
+
+                    <View className="ml-2 shrink-0">
+                      <SymbolView
+                        name="chevron.right"
+                        size={11}
+                        tintColorClassName="accent-chevron"
+                      />
+                    </View>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
         </View>
       ) : null}
 
       {activeDelegatedTasks.length > 0 ? (
         <View className="mt-4 px-4">
-          <View className="flex-row items-center gap-2 py-2">
+          <View className="flex-row items-center gap-2 px-1 py-2">
             <View className="h-2 w-2 rounded-full" style={{ backgroundColor: "#10B981" }} />
             <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
               进行中的交办任务 · {activeDelegatedTasks.length}
@@ -500,7 +544,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           </View>
           <View
             className={cn(
-              "mt-1 overflow-hidden rounded-2xl border",
+              "mt-1 overflow-hidden rounded-[20px] border",
               !props.cardStyle && "border-border-subtle/70 bg-card/75",
             )}
             style={props.cardStyle}
@@ -512,18 +556,24 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                   key={task.key}
                   accessibilityRole="button"
                   accessibilityLabel={`打开交办任务 ${task.thread.title}`}
-                  onPress={() =>
+                  onPress={() => {
+                    void Haptics.selectionAsync();
                     props.onOpenDelegatedTask?.({
                       threadId: task.thread.id,
                       environmentId: task.thread.environmentId,
                       thread: task.thread,
                       assistant: task.assistant,
-                    })
-                  }
+                    });
+                  }}
                   className={cn(
-                    "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-70",
+                    "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75",
                     index > 0 && "border-t border-border-subtle/60",
                   )}
+                  style={
+                    index > 0 && glassSeparatorColor
+                      ? { borderTopColor: glassSeparatorColor }
+                      : undefined
+                  }
                 >
                   <View
                     className="h-2 w-2 shrink-0 rounded-full"
@@ -547,7 +597,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       className="h-2 w-2 rounded-full bg-primary"
                     />
                   ) : null}
-                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
+                  <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
                 </Pressable>
               );
             })}
@@ -560,8 +610,11 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: showDelegatedList }}
-            onPress={() => setDelegatedExpanded((current) => !current)}
-            className="flex-row items-center justify-between py-2 active:opacity-70"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setDelegatedExpanded((current) => !current);
+            }}
+            className="flex-row items-center justify-between px-1 py-2 active:opacity-70"
           >
             <View className="flex-row items-center gap-2">
               <SymbolView name="list.number" size={14} tintColorClassName="accent-icon-muted" />
@@ -579,7 +632,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             </View>
             <SymbolView
               name={showDelegatedList ? "chevron.down" : "chevron.right"}
-              size={12}
+              size={11}
               tintColorClassName="accent-icon-muted"
             />
           </Pressable>
@@ -587,7 +640,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           {showDelegatedList ? (
             <View
               className={cn(
-                "mt-1 overflow-hidden rounded-2xl border",
+                "mt-1 overflow-hidden rounded-[20px] border",
                 !props.cardStyle && "border-border-subtle/70 bg-card/75",
               )}
               style={props.cardStyle}
@@ -599,18 +652,24 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     key={task.key}
                     accessibilityRole="button"
                     accessibilityLabel={`打开交办任务 ${task.thread.title}`}
-                    onPress={() =>
+                    onPress={() => {
+                      void Haptics.selectionAsync();
                       props.onOpenDelegatedTask?.({
                         threadId: task.thread.id,
                         environmentId: task.thread.environmentId,
                         thread: task.thread,
                         assistant: task.assistant,
-                      })
-                    }
+                      });
+                    }}
                     className={cn(
-                      "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-70",
+                      "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75",
                       index > 0 && "border-t border-border-subtle/60",
                     )}
+                    style={
+                      index > 0 && glassSeparatorColor
+                        ? { borderTopColor: glassSeparatorColor }
+                        : undefined
+                    }
                   >
                     <View
                       className="h-2 w-2 shrink-0 rounded-full"
@@ -636,7 +695,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     ) : null}
                     <SymbolView
                       name="chevron.right"
-                      size={12}
+                      size={11}
                       tintColorClassName="accent-chevron"
                     />
                   </Pressable>
@@ -654,6 +713,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               accessibilityRole="button"
               accessibilityLabel="添加专长助手"
               onPress={() => {
+                void Haptics.selectionAsync();
                 if (props.onOpenPresets) props.onOpenPresets();
                 else setPresetsExpanded((current) => !current);
               }}
@@ -667,7 +727,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               </View>
               <SymbolView
                 name={showInlinePresets ? "chevron.down" : "chevron.right"}
-                size={12}
+                size={11}
                 tintColorClassName="accent-icon-muted"
               />
             </Pressable>
@@ -683,7 +743,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           {showInlinePresets ? (
             <View
               className={cn(
-                "mt-1 overflow-hidden rounded-2xl border",
+                "mt-1 overflow-hidden rounded-[20px] border",
                 !props.cardStyle && "border-border-subtle/70 bg-card/75",
               )}
               style={props.cardStyle}
@@ -696,18 +756,24 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     accessibilityRole="button"
                     accessibilityLabel={`新建并打开${card.name}`}
                     disabled={props.creatingPreset != null}
-                    onPress={() =>
+                    onPress={() => {
+                      void Haptics.selectionAsync();
                       props.onCreateAssistant?.({
                         preset: card.preset,
                         name: card.name,
                         profile: card.profile,
-                      })
-                    }
+                      });
+                    }}
                     className={cn(
-                      "flex-row items-center gap-3 px-3.5 py-3 active:opacity-70",
+                      "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
                       index > 0 && "border-t border-border-subtle/60",
                       props.creatingPreset != null && !isCreating && "opacity-55",
                     )}
+                    style={
+                      index > 0 && glassSeparatorColor
+                        ? { borderTopColor: glassSeparatorColor }
+                        : undefined
+                    }
                   >
                     <AssistantAvatarSvg
                       preset={card.preset}

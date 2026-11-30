@@ -150,6 +150,7 @@ import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNo
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
+import { useAppearancePreferences } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
 import {
@@ -952,6 +953,7 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
   const nativeMetrics = useNativeLayoutMetrics();
   const usesSplitView = deriveLayout({ width, height, nativeMetrics }).usesSplitView;
   const resolve = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
 
   /* oxlint-disable react/no-unstable-nested-components -- React Navigation invokes screenLayout as a render callback. */
   return (
@@ -965,6 +967,7 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
               ? undefined
               : resolve(ROUTE_TITLES[route.name]);
         return {
+          statusBarStyle: themeAppearance === "dark" ? "light" : "dark",
           ...(title === undefined ? {} : { title }),
           ...(Platform.OS === "android"
             ? {

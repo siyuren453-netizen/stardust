@@ -2,6 +2,7 @@ import { Platform, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { AppText as Text } from "./ui/AppText";
@@ -37,6 +38,29 @@ export function CompactBrandTitle(
 ) {
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isDark = themeAppearance === "dark";
+  const isRainyWindow = themeId === "rainy-window";
+  const badgeSize = Math.round(26 * scale);
+  const badgeSurface = isDark
+    ? isRainyWindow
+      ? {
+          backgroundColor: "rgba(99, 114, 214, 0.2)",
+          borderColor: "rgba(170, 184, 232, 0.26)",
+        }
+      : {
+          backgroundColor: "rgba(129, 140, 248, 0.15)",
+          borderColor: "rgba(165, 180, 252, 0.22)",
+        }
+    : isRainyWindow
+      ? {
+          backgroundColor: "rgba(99, 102, 241, 0.11)",
+          borderColor: "rgba(99, 102, 241, 0.2)",
+        }
+      : {
+          backgroundColor: "rgba(99, 102, 241, 0.1)",
+          borderColor: "rgba(99, 102, 241, 0.18)",
+        };
 
   const title = (
     <View
@@ -44,16 +68,24 @@ export function CompactBrandTitle(
       accessibilityLabel={props.accessibilityLabel ?? BRAND_NAME}
       accessible
       role="heading"
-      className="flex-row items-center gap-1.5"
+      className="flex-row items-center"
       style={[
-        { marginLeft: titleOffset },
-        Platform.OS === "android" && { gap: 5 * scale },
+        {
+          marginLeft: titleOffset,
+          gap: Math.round((Platform.OS === "android" ? 6 : 7) * scale),
+        },
         props.fit && { flexShrink: 0 },
       ]}
     >
       <View
-        className="items-center justify-center rounded-lg bg-subtle"
-        style={{ width: Math.round(24 * scale), height: Math.round(24 * scale) }}
+        className="items-center justify-center"
+        style={{
+          width: badgeSize,
+          height: badgeSize,
+          borderRadius: Math.round(9 * scale),
+          borderWidth: 1,
+          ...badgeSurface,
+        }}
       >
         <GlimmerGlyph size={Math.round(15 * scale)} />
       </View>
@@ -61,7 +93,12 @@ export function CompactBrandTitle(
         allowFontScaling={props.allowFontScaling}
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
         className="font-t3-bold text-foreground"
-        style={{ fontSize: 19 * scale, letterSpacing: -0.3 * scale }}
+        style={{
+          fontSize: 19 * scale,
+          lineHeight: Math.round(24 * scale),
+          letterSpacing: 0.3 * scale,
+          includeFontPadding: false,
+        }}
       >
         {BRAND_NAME}
       </Text>

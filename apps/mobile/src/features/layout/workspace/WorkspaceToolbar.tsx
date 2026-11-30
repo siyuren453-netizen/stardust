@@ -13,6 +13,7 @@ import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
 import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
+import { useSettingsEnvironmentFilter } from "../../settings/settings-environment-filter";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
@@ -59,6 +60,11 @@ export function WorkspaceToolbar(props: {
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
+  const settingsEnvironmentFilter = useSettingsEnvironmentFilter();
+  const showSettingsEnvironmentFilter =
+    settingsEnvironmentFilter.availableTargets.length > 1 ||
+    settingsEnvironmentFilter.selectedIds !== null ||
+    settingsEnvironmentFilter.selectedProjectKey !== null;
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
@@ -209,7 +215,7 @@ export function WorkspaceToolbar(props: {
       {workspace.settingsOpen ? (
         <Toolbar placement="right">
           {searchButton}
-          {createNativeHeaderMenu(settingsMenu)}
+          {showSettingsEnvironmentFilter ? createNativeHeaderMenu(settingsMenu) : null}
         </Toolbar>
       ) : (
         <Toolbar placement="right">

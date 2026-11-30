@@ -9,7 +9,7 @@ import type {
 } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_V2_MONO_FONT = "Menlo";
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3.5 py-3";
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-4 py-3.5";
 export const THREAD_LIST_V2_ROW_DIVIDERS = false;
 export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
   borderRadius: 12,
@@ -22,17 +22,17 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
 } satisfies ViewStyle;
 
 const CARD_ROW_CONTAINER_STYLE = {
-  borderRadius: 16,
+  borderRadius: 18,
   overflow: "hidden",
-  marginHorizontal: 14,
-  marginVertical: 4.5,
+  marginHorizontal: 16,
+  marginVertical: 5.5,
 } satisfies ViewStyle;
 
 const SLIM_ROW_CONTAINER_STYLE = {
-  borderRadius: 14,
+  borderRadius: 15,
   overflow: "hidden",
-  marginHorizontal: 14,
-  marginVertical: 3.5,
+  marginHorizontal: 16,
+  marginVertical: 4,
 } satisfies ViewStyle;
 
 export const selectedThreadRowColors = {
@@ -64,7 +64,7 @@ export function getThreadListV2RowAppearance(
   const isWorking = options?.isWorking === true;
   const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const workingBorderColor = isDark ? "rgba(52, 211, 153, 0.46)" : "rgba(16, 185, 129, 0.42)";
+  const workingBorderColor = isDark ? "rgba(52, 211, 153, 0.34)" : "rgba(16, 185, 129, 0.34)";
 
   if (sidebarPane) {
     const style: ViewStyle = {
@@ -94,15 +94,15 @@ export function getThreadListV2RowAppearance(
     : isRainyWindow
       ? isDark
         ? isWorking
-          ? "#152336D8"
+          ? "#152236D4"
           : isSlim
-            ? "#181B3399"
-            : "#181B33CC"
+            ? "#161A34A4"
+            : "#161A34CC"
         : isWorking
-          ? "#F5FAF6E2"
+          ? "#F4FAF6E4"
           : isSlim
-            ? "#F6F2EAA8"
-            : "#F6F2EAD4"
+            ? "#FAF7F1B0"
+            : "#FAF7F1DC"
       : isSlim
         ? theme["--color-card-translucent"]
         : theme["--color-card"];
@@ -114,16 +114,16 @@ export function getThreadListV2RowAppearance(
       : isRainyWindow
         ? isDark
           ? isSlim
-            ? "rgba(165, 178, 225, 0.12)"
-            : "rgba(165, 178, 225, 0.16)"
+            ? "rgba(170, 184, 232, 0.12)"
+            : "rgba(170, 184, 232, 0.17)"
           : isSlim
-            ? "rgba(120, 108, 92, 0.11)"
-            : "rgba(120, 108, 92, 0.14)"
+            ? "rgba(120, 108, 92, 0.12)"
+            : "rgba(120, 108, 92, 0.15)"
         : isSlim
           ? theme["--color-separator"]
           : theme["--color-border-subtle"];
 
-  const borderRadius = isSlim ? 14 : 16;
+  const borderRadius = isSlim ? 15 : 18;
   const surfaceStyle: ViewStyle = {
     backgroundColor: cardBackgroundColor,
     borderColor: cardBorderColor,
@@ -148,8 +148,12 @@ export function getThreadListV2RowAppearance(
       ? selectedBackgroundColor
       : isRainyWindow
         ? isDark
-          ? "#181B33"
-          : "#F6F2EA"
+          ? isWorking
+            ? "#152236"
+            : "#161A34"
+          : isWorking
+            ? "#F4FAF6"
+            : "#FAF7F1"
         : theme["--color-card"],
   };
 }

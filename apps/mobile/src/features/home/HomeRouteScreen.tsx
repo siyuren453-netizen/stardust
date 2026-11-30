@@ -215,8 +215,6 @@ export function HomeRouteScreen() {
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
           onOpenAssistants={handleOpenAssistants}
-          onOpenFileTransfer={handleOpenFileTransfer}
-          onOpenSystemMetrics={handleOpenSystemMetrics}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

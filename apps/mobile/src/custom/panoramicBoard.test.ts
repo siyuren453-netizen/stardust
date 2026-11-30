@@ -18,6 +18,7 @@ import {
   parseSwarmBoardsResponse,
   partitionSwarmBoards,
   projectDisplayName,
+  summarizeBoardError,
 } from "./panoramicBoard";
 
 describe("panoramic board", () => {
@@ -73,12 +74,18 @@ describe("panoramic board", () => {
     });
     expect(needsYouView.counts).toEqual({
       total: 4,
-      needsYou: 2,
+      needsYou: 1,
       running: 1,
       done: 1,
       error: 1,
     });
-    expect(needsYouView.items.map((item) => item.thread.id)).toEqual([approval.id, error.id]);
+    expect(
+      needsYouView.counts.running +
+        needsYouView.counts.needsYou +
+        needsYouView.counts.error +
+        needsYouView.counts.done,
+    ).toBe(needsYouView.counts.total);
+    expect(needsYouView.items.map((item) => item.thread.id)).toEqual([approval.id]);
 
     const errorOnlyView = buildPanoramicBoard({
       threads: [settled, running, error, approval],
@@ -87,6 +94,107 @@ describe("panoramic board", () => {
       bucket: "error",
     });
     expect(errorOnlyView.items.map((item) => item.thread.id)).toEqual([error.id]);
+
+    const runningOnlyView = buildPanoramicBoard({
+      threads: [settled, running, error, approval],
+      projects: [],
+      range: "all",
+      bucket: "running",
+    });
+    expect(runningOnlyView.items.map((item) => item.thread.id)).toEqual([running.id]);
+
+    const doneOnlyView = buildPanoramicBoard({
+      threads: [settled, running, error, approval],
+      projects: [],
+      range: "all",
+      bucket: "done",
+    });
+    expect(doneOnlyView.items.map((item) => item.thread.id)).toEqual([settled.id]);
+  });
+
+  it("keeps status bucket counts strictly mutually exclusive and reconciles with total", () => {
+    const base = makeThreadShellFixture({ id: ThreadId.make("base") });
+    const makeRunning = (id: string) =>
+      makeThreadShellFixture({
+        id: ThreadId.make(id),
+        runtime: {
+          status: "running",
+          activeRunId: null,
+          providerInstanceId: base.providerInstanceId,
+          providerName: "Codex",
+          lastError: null,
+          updatedAt: base.updatedAt,
+        },
+      });
+    const failed = makeThreadShellFixture({
+      id: ThreadId.make("failed-1"),
+      runtime: {
+        status: "failed",
+        activeRunId: null,
+        providerInstanceId: base.providerInstanceId,
+        providerName: "Antigravity",
+        lastError: "Failed to open antigravity provider session",
+        updatedAt: base.updatedAt,
+      },
+    });
+
+    const board = buildPanoramicBoard({
+      threads: [makeRunning("r-1"), makeRunning("r-2"), makeRunning("r-3"), failed],
+      projects: [],
+      range: "all",
+      bucket: "all",
+    });
+    expect(board.counts).toEqual({
+      total: 4,
+      running: 3,
+      needsYou: 0,
+      error: 1,
+      done: 0,
+    });
+    expect(
+      board.counts.running + board.counts.needsYou + board.counts.error + board.counts.done,
+    ).toBe(board.counts.total);
+  });
+
+  it("maps raw technical errors into gentle Chinese summaries and collapses unknown errors", () => {
+    expect(summarizeBoardError("")).toBeNull();
+    expect(summarizeBoardError("   ")).toBeNull();
+
+    expect(
+      summarizeBoardError("Failed to open antigravity provider session: spawn antigravity ENOENT"),
+    ).toEqual({
+      summary: "引擎会话启动失败，请重试或切换模型",
+      detail: "Failed to open antigravity provider session: spawn antigravity ENOENT",
+      matched: true,
+    });
+
+    expect(summarizeBoardError("Request timed out after 30000ms")).toMatchObject({
+      summary: "请求响应超时，请稍后重试",
+      matched: true,
+    });
+
+    expect(summarizeBoardError("fetch failed: ECONNREFUSED 127.0.0.1:3773")).toMatchObject({
+      summary: "网络连接异常，请检查主机或网络",
+      matched: true,
+    });
+
+    expect(summarizeBoardError("HTTP 401 Unauthorized: token expired")).toMatchObject({
+      summary: "登录或授权已失效，请重新验证",
+      matched: true,
+    });
+
+    expect(summarizeBoardError("429 Too Many Requests: rate limit exceeded")).toMatchObject({
+      summary: "额度或请求频率受限，请稍后重试",
+      matched: true,
+    });
+
+    expect(
+      summarizeBoardError("Error: Unexpected widget state\n    at renderWidget (app.ts:42)"),
+    ).toEqual({
+      summary: "Unexpected widget state",
+      detail: "Error: Unexpected widget state\n    at renderWidget (app.ts:42)",
+      matched: false,
+    });
   });
 
   it("filters by time range (today, 7d, 30d, all) and drops deleted or archived threads", () => {

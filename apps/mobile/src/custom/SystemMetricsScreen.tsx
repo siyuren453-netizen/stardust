@@ -127,12 +127,12 @@ function resolveSurfacePalette(
   const isDark = appearance === "dark";
   return {
     cardStyle: {
-      backgroundColor: isDark ? "#181B33D4" : "#F6F2EAD4",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.2)" : "rgba(120, 108, 92, 0.16)",
+      backgroundColor: isDark ? "rgba(22, 26, 52, 0.74)" : "rgba(250, 247, 241, 0.84)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.16)" : "rgba(120, 108, 92, 0.14)",
     },
     subtleStyle: {
-      backgroundColor: isDark ? "#202444C4" : "#EFE8DBC8",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.16)" : "rgba(120, 108, 92, 0.14)",
+      backgroundColor: isDark ? "rgba(30, 35, 68, 0.68)" : "rgba(239, 232, 219, 0.76)",
+      borderColor: isDark ? "rgba(170, 184, 232, 0.14)" : "rgba(120, 108, 92, 0.13)",
     },
   };
 }

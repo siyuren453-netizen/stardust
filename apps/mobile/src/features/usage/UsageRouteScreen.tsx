@@ -26,17 +26,20 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
 import type { MessageResolver } from "../../i18n/messages";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
@@ -86,6 +89,21 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
+function rainyWindowCardStyle(isRainyWindow: boolean, appearance: MobileThemeAppearance) {
+  if (!isRainyWindow) return undefined;
+  return appearance === "dark"
+    ? {
+        backgroundColor: "rgba(22, 26, 52, 0.74)",
+        borderColor: "rgba(170, 184, 232, 0.16)",
+        borderWidth: 1,
+      }
+    : {
+        backgroundColor: "rgba(250, 247, 241, 0.84)",
+        borderColor: "rgba(120, 108, 92, 0.14)",
+        borderWidth: 1,
+      };
+}
+
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
   const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
   return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
@@ -104,6 +122,10 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const workspace = useWorkspaceTabs();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const summaryCardStyle = rainyWindowCardStyle(isRainyWindow, themeAppearance);
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -210,7 +232,7 @@ function UsageScreen(props: {
   };
   const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
-  const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
+  const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (value: string) => {
     if (value === "all") {
       setSelectedEnvironmentIds(null);
@@ -259,6 +281,12 @@ function UsageScreen(props: {
       ]
     : undefined;
 
+  const bottomPadding = props.workspace
+    ? Platform.OS === "ios"
+      ? Math.max(insets.bottom, 20) + 64
+      : Math.max(Math.max(insets.bottom, 20) + 48, (workspace?.bottomClearance ?? 0) + 32)
+    : Math.max(insets.bottom, 20) + 32;
+
   return (
     <SettingsScreen
       title={gt("Usage", { $context: "screen title" })}
@@ -271,8 +299,8 @@ function UsageScreen(props: {
           contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 32 }}
+          contentContainerClassName="px-4 pt-4"
+          contentContainerStyle={{ paddingBottom: bottomPadding }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
             showingLimits || canReadDiagnostics ? (
@@ -383,7 +411,13 @@ function UsageScreen(props: {
                         {wide ? (
                           <View className="flex-row gap-6">
                             <View className="w-72 gap-6">
-                              <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
+                              <View
+                                className={cn(
+                                  "rounded-[20px] border-continuous p-4",
+                                  !isRainyWindow && "bg-grouped-card",
+                                )}
+                                style={summaryCardStyle}
+                              >
                                 <UsageSummary merged={merged} metric={metric} />
                               </View>
                               {providers}
@@ -489,6 +523,9 @@ function ChartCard(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const locale = useLocale();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const cardStyle = rainyWindowCardStyle(isRainyWindow, themeAppearance);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -504,7 +541,12 @@ function ChartCard(props: {
 
   return (
     <View
-      className={`gap-4 rounded-[24px] border-continuous bg-grouped-card p-4${props.fill ? " flex-1" : ""}`}
+      className={cn(
+        "gap-4 rounded-[20px] border-continuous p-4",
+        !isRainyWindow && "bg-grouped-card",
+        props.fill && "flex-1",
+      )}
+      style={cardStyle}
     >
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
@@ -591,6 +633,8 @@ function ProviderSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
   if (merged.providers.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -637,7 +681,22 @@ function ProviderSection(props: {
               </Text>
             </View>
             {props.compact ? null : (
-              <View className="h-1 flex-row overflow-hidden rounded-full bg-subtle">
+              <View
+                className={cn(
+                  "h-1 flex-row overflow-hidden rounded-full",
+                  !isRainyWindow && "bg-subtle",
+                )}
+                style={
+                  isRainyWindow
+                    ? {
+                        backgroundColor:
+                          themeAppearance === "dark"
+                            ? "rgba(255, 255, 255, 0.05)"
+                            : "rgba(120, 108, 92, 0.12)",
+                      }
+                    : undefined
+                }
+              >
                 <View
                   className="h-full rounded-full"
                   style={{ flex: share, backgroundColor: colors[provider.provider] }}

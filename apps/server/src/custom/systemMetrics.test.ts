@@ -226,21 +226,21 @@ describe("SystemMetrics pure parsers and calculators", () => {
     expect(sensor?.cpuTemperatureC).toBe(64.5);
     expect(sensor?.cpuTemperatureSource).toBe("cpu_sensor");
 
-    const thermal = parseWindowsProbeOutput(
+    const thermalStub = parseWindowsProbeOutput(
       JSON.stringify({
         rx: 100,
         tx: 50,
         gMem: 0,
         gCnt: 0,
         procs: [],
-        cTemp: 52.3,
+        cTemp: 27.9,
         cTempSrc: "thermal_zone",
       }),
       4000,
       3000,
     );
-    expect(thermal?.cpuTemperatureC).toBe(52.3);
-    expect(thermal?.cpuTemperatureSource).toBe("thermal_zone");
+    expect(thermalStub?.cpuTemperatureC).toBeNull();
+    expect(thermalStub?.cpuTemperatureSource).toBeNull();
 
     const outOfRange = parseWindowsProbeOutput(
       JSON.stringify({
@@ -738,6 +738,9 @@ describe("Windows persistent PowerShell probe worker", () => {
     expect(script).toContain("Stopwatch]::StartNew()");
     expect(script).toContain("[System.Diagnostics.Process]::GetProcesses()");
     expect(script).toContain("$p.Dispose()");
+    // Guard against bogus Windows ACPI/Perf thermal zone stubs (e.g. static 27.85°C / 28°C readings).
+    expect(script).not.toContain("MSAcpi_ThermalZoneTemperature");
+    expect(script).not.toContain("Win32_PerfFormattedData_Counters_ThermalZoneInformation");
   });
 
   it("parses framed worker output lines and ignores unrelated noise", () => {

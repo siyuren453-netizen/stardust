@@ -234,6 +234,86 @@ export function formatBoardRelativeTime(
   return `${month}-${day}`;
 }
 
+export interface BoardErrorSummary {
+  readonly summary: string;
+  readonly detail: string;
+  readonly matched: boolean;
+}
+
+const BOARD_ERROR_SUMMARY_RULES: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly summary: string;
+}> = [
+  {
+    pattern:
+      /rate[\s_-]*limit|too many requests|\b429\b|insufficient[\s_-]*quota|quota|exhausted|capacity|overloaded|billing|credit/i,
+    summary: "额度或请求频率受限，请稍后重试",
+  },
+  {
+    pattern:
+      /unauthoriz|forbidden|\b401\b|\b403\b|invalid[\s_-]*(api[\s_-]*)?key|auth(entication|orization)?(\s+(failed|error|required))?|token[\s_-]*(expired|invalid)|expired[\s_-]*token|login[\s_-]*required|not[\s_-]*logged[\s_-]*in|sign[\s_-]*in|credential/i,
+    summary: "登录或授权已失效，请重新验证",
+  },
+  {
+    pattern: /timed?\s*out|timeout|etimedout|deadline[\s_-]*exceeded|aborterror|took too long/i,
+    summary: "请求响应超时，请稍后重试",
+  },
+  {
+    pattern:
+      /context[\s_-]*(length|window)|maximum context|too many tokens|token limit|payload too large|\b413\b/i,
+    summary: "上下文过长，建议新开任务继续",
+  },
+  {
+    pattern:
+      /econnrefused|econnreset|enotfound|enetunreach|ehostunreach|fetch failed|network(\s+error)?|socket(\s+(hang\s+up|closed))?|connection[\s_-]*(refused|reset|closed|lost|failed)|websocket|disconnected|offline|unable to connect|cannot connect|\bdns\b/i,
+    summary: "网络连接异常，请检查主机或网络",
+  },
+  {
+    pattern:
+      /provider[\s_-]*session|(failed to|cannot|unable to)\s+(open|start|create)\b.*session|session[\s_-]*(failed|closed|ended|terminated|disconnected|error)|\bacp\b|\bspawn\b|\benoent\b|child process|exited with code|not installed|command not found|executable not found/i,
+    summary: "引擎会话启动失败，请重试或切换模型",
+  },
+  {
+    pattern: /\b50[0234]\b|internal server error|bad gateway|service unavailable|upstream/i,
+    summary: "服务端暂时不可用，请稍后重试",
+  },
+  {
+    pattern: /\beacces\b|\beperm\b|permission denied|access denied/i,
+    summary: "运行权限不足，请检查目录或权限设置",
+  },
+];
+
+export function summarizeBoardError(rawError: string | null | undefined): BoardErrorSummary | null {
+  const detail = rawError?.trim() ?? "";
+  if (detail.length === 0) return null;
+
+  for (const rule of BOARD_ERROR_SUMMARY_RULES) {
+    if (rule.pattern.test(detail)) {
+      return {
+        summary: rule.summary,
+        detail,
+        matched: true,
+      };
+    }
+  }
+
+  const firstLine =
+    detail
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? detail;
+  const cleaned = firstLine
+    .replace(/^(?:(?:Unhandled|Rpc|Provider|Runtime)?Error)\s*:\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return {
+    summary: cleaned.length > 0 ? cleaned : detail,
+    detail,
+    matched: false,
+  };
+}
+
 function parseTimestampMs(raw: string | null | undefined): number {
   if (!raw) return 0;
   const parsed = Date.parse(raw);
@@ -302,7 +382,6 @@ function matchesQuery(
 
 function matchesBucket(status: BoardStatus, bucket: BoardBucket): boolean {
   if (bucket === "all") return true;
-  if (bucket === "needs_you") return status === "needs_you" || status === "error";
   return status === bucket;
 }
 
@@ -512,7 +591,6 @@ export function buildPanoramicBoard(input: BuildPanoramicBoardInput): PanoramicB
     if (item.status === "needs_you") {
       needsYou += 1;
     } else if (item.status === "error") {
-      needsYou += 1;
       error += 1;
     } else if (item.status === "running") {
       running += 1;

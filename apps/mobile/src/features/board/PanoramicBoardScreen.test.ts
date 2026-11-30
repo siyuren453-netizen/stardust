@@ -15,10 +15,19 @@ vi.mock("react-native", () => ({
   ScrollView: () => null,
   View: () => null,
 }));
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn(async () => undefined),
+}));
 vi.mock("react-native-reanimated", () => ({
   default: { View: () => null },
   cancelAnimation: vi.fn(),
   Easing: { ease: (value: number) => value, out: (fn: (value: number) => number) => fn },
+  FadeIn: {
+    duration: () => ({
+      reduceMotion: () => undefined,
+    }),
+  },
+  ReduceMotion: { System: "system" },
   useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
   useSharedValue: (initial: number) => ({ value: initial }),
   withRepeat: (animation: unknown) => animation,
@@ -45,6 +54,11 @@ vi.mock("../../components/ui/RefreshControl", () => ({
 }));
 vi.mock("../../components/ui/SegmentedControl", () => ({
   SegmentedControl: () => null,
+}));
+vi.mock("../../components/ui/Toolbar", () => ({
+  Toolbar: Object.assign(() => null, {
+    Button: () => null,
+  }),
 }));
 vi.mock("../../components/ui/useBarInset", () => ({
   useBarOverlap: () => 0,
@@ -111,7 +125,10 @@ import {
   createTaskBoardRefreshController,
   hasTaskShellRefreshSettled,
   selectTaskRefreshEnvironmentIds,
+  selectVisibleStatusBuckets,
   shouldRunPulseAnimation,
+  shouldShowProjectFilterRow,
+  shouldShowSearchInput,
   type SwarmSnapshotFetchResult,
   type TaskShellObservation,
 } from "./PanoramicBoardScreen";
@@ -178,6 +195,36 @@ describe("PanoramicBoardScreen helpers and controllers", () => {
     expect(shouldRunPulseAnimation({ isFocused: true, appActive: true, reduceMotion: true })).toBe(
       false,
     );
+  });
+
+  it("hides zero-count secondary status buckets unless selected and gates search/project rows", () => {
+    const counts = { total: 4, running: 3, needsYou: 0, error: 1, done: 0 };
+    expect(selectVisibleStatusBuckets(counts, "all").map((item) => item.bucket)).toEqual([
+      "all",
+      "running",
+      "error",
+    ]);
+    expect(selectVisibleStatusBuckets(counts, "done").map((item) => item.bucket)).toEqual([
+      "all",
+      "running",
+      "error",
+      "done",
+    ]);
+    expect(
+      selectVisibleStatusBuckets(
+        { total: 0, running: 0, needsYou: 0, error: 0, done: 0 },
+        "all",
+      ).map((item) => item.bucket),
+    ).toEqual(["all", "running"]);
+
+    expect(shouldShowProjectFilterRow(0, null)).toBe(false);
+    expect(shouldShowProjectFilterRow(1, null)).toBe(false);
+    expect(shouldShowProjectFilterRow(1, "proj-1")).toBe(true);
+    expect(shouldShowProjectFilterRow(2, null)).toBe(true);
+
+    expect(shouldShowSearchInput(false, "")).toBe(false);
+    expect(shouldShowSearchInput(true, "")).toBe(true);
+    expect(shouldShowSearchInput(false, "codex")).toBe(true);
   });
 
   it("selects only enabled and supported environments for task refresh", () => {

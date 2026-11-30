@@ -24,7 +24,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -43,9 +45,12 @@ export function SettingsRouteScreen() {
 /** The Settings list inside a workspace shell that draws its bar, title and search itself. */
 export function WorkspaceSettingsList() {
   const list = useSettingsListPlacement();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = !list.sidebar && themeId === "rainy-window";
   return (
     <SettingsSidebarContext value={list.sidebar ? { selected: list.selected } : null}>
-      <View className="flex-1 bg-screen">
+      <View className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
+        {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
         <SettingsListContent />
       </View>
     </SettingsSidebarContext>
@@ -76,14 +81,19 @@ export function SettingsListScreen(props: {
 }) {
   const gt = useGT();
   const workspace = useWorkspaceTabs();
+  const { themeId } = useAppearancePreferences();
+  const isRainyWindow = !props.sidebar && themeId === "rainy-window";
+  const { availableTargets, selectedIds, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const showEnvironmentFilter =
+    availableTargets.length > 1 || selectedIds !== null || selectedProjectKey !== null;
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
-      <View className="flex-1 bg-screen">
+      <View className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}>
         <SettingsScreen
           title={gt("Settings")}
           workspaceRoot={props.sidebar}
-          menus={[environmentMenu]}
+          menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={
             workspace
               ? {
@@ -199,10 +209,13 @@ function systemMetricsRow(label: string, onPress: () => void): SettingsListRow {
 function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
   const gt = useGT();
   const m = useMessages();
+  const isSidebar = use(SettingsSidebarContext) !== null;
+  const { themeId } = useAppearancePreferences();
+  const isRainyWindow = !isSidebar && themeId === "rainy-window";
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
-  const listSurface = use(SettingsSidebarContext) ? "bg-drawer" : "bg-screen";
+  const listSurface = isSidebar ? "bg-drawer" : isRainyWindow ? "bg-transparent" : "bg-screen";
   const insets = useSafeAreaInsets();
   // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
@@ -212,8 +225,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
     [
-      { rows: overflowRows },
       { title: gt("Connections"), rows: props.connections },
+      ...(overflowRows.length > 0 ? [{ title: gt("Workspace"), rows: overflowRows }] : []),
       ...indexSections,
     ],
     query,
@@ -227,14 +240,16 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName="gap-4 px-5 pt-4"
+        contentContainerClassName="gap-4 px-4 pt-4"
         contentContainerStyle={{
-          // The workspace's clearance keeps the last row above its search field and keyboard.
+          // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom:
             Platform.OS === "ios"
-              ? Math.max(Math.max(bottomSafeArea, 18) + 18, workspace?.bottomClearance ?? 0) -
-                bottomSafeArea
-              : Math.max(Math.max(insets.bottom, 18) + 18, workspace?.bottomClearance ?? 0),
+              ? Math.max(
+                  Math.max(bottomSafeArea, 18) + 56,
+                  (workspace?.bottomClearance ?? 0) + 48,
+                ) - bottomSafeArea
+              : Math.max(Math.max(insets.bottom, 18) + 48, (workspace?.bottomClearance ?? 0) + 48),
         }}
       >
         {sections.length ? (

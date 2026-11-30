@@ -19,6 +19,7 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
+import { themeColorWithContrast } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
   ThreadMarkdownImage,
@@ -46,6 +47,7 @@ import { SourceFileSurface } from "./SourceFileSurface";
 
 interface MarkdownPreviewStyles {
   readonly nativeTextStyle: NativeMarkdownTextStyle;
+  readonly userBubbleNativeTextStyle: NativeMarkdownTextStyle;
 }
 
 export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
@@ -59,28 +61,42 @@ export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
   const codeBackground = theme["--color-md-code-bg"];
   const codeText = theme["--color-md-code-text"];
   const horizontalRule = theme["--color-md-hr"];
+  const userBubble = theme["--color-user-bubble"];
+  const userBubbleForeground = theme["--color-user-bubble-foreground"];
+  const userBubbleMuted = theme["--color-user-bubble-foreground-muted"];
   const regularFontFamily = FONT_FAMILIES.regular;
   const boldFontFamily = FONT_FAMILIES.bold;
 
+  const nativeTextStyle: NativeMarkdownTextStyle = {
+    color: body,
+    strongColor: strong,
+    mutedColor: body,
+    linkColor: link,
+    inlineCodeColor: codeText,
+    codeColor: codeText,
+    codeBackgroundColor: codeBackground,
+    codeBlockBackgroundColor: codeBackground,
+    fileTextColor: codeText,
+    quoteMarkerColor: blockquoteBorder,
+    dividerColor: horizontalRule,
+    fontSize: nativeMarkdownTypography.fontSize,
+    lineHeight: nativeMarkdownTypography.lineHeight,
+    headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+    fontFamily: regularFontFamily,
+    headingFontFamily: boldFontFamily,
+    boldFontFamily,
+  };
+
   return {
-    nativeTextStyle: {
-      color: body,
-      strongColor: strong,
-      mutedColor: body,
-      linkColor: link,
-      inlineCodeColor: codeText,
-      codeColor: codeText,
-      codeBackgroundColor: codeBackground,
-      codeBlockBackgroundColor: codeBackground,
-      fileTextColor: codeText,
-      quoteMarkerColor: blockquoteBorder,
-      dividerColor: horizontalRule,
-      fontSize: nativeMarkdownTypography.fontSize,
-      lineHeight: nativeMarkdownTypography.lineHeight,
-      headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-      fontFamily: regularFontFamily,
-      headingFontFamily: boldFontFamily,
-      boldFontFamily,
+    nativeTextStyle,
+    userBubbleNativeTextStyle: {
+      ...nativeTextStyle,
+      color: userBubbleForeground,
+      strongColor: userBubbleForeground,
+      mutedColor: userBubbleMuted,
+      inlineCodeColor: userBubbleMuted,
+      fileTextColor: userBubbleForeground,
+      linkColor: themeColorWithContrast(link, userBubble),
     },
   };
 }

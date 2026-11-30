@@ -289,6 +289,11 @@ function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the native status bar style with the app theme as an iOS fallback alongside screen options
+  useEffect(() => {
+    StatusBar.setBarStyle(themeAppearance === "dark" ? "light-content" : "dark-content", true);
+  }, [themeAppearance]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
     if (Platform.OS !== "android") return;

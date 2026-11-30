@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import * as Haptics from "expo-haptics";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -268,12 +269,13 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
   const isDark = props.appearance === "dark";
   const slim = props.slim === true;
   const size = slim ? 28 : 36;
-  const borderRadius = slim ? 9 : 11;
+  const borderRadius = slim ? 9 : 12;
   const isWorking = props.status === "working";
   const assistantProfile = props.thread.assistantProfile;
   const isAssistantConversation = props.thread.assistantConversationOf !== undefined;
   const isDelegated = props.thread.delegatedFrom != null;
   const hasRealProject = !isScratchOrNoProject(props.project);
+  const workingAvatarBorderColor = isDark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)";
 
   let backgroundColor: string;
   let borderColor: string;
@@ -287,9 +289,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
       ? "rgba(255, 255, 255, 0.16)"
       : hexWithAlpha(primaryHex, isDark ? 0.2 : 0.14);
     borderColor = isWorking
-      ? isDark
-        ? "rgba(52, 211, 153, 0.52)"
-        : "rgba(16, 185, 129, 0.45)"
+      ? workingAvatarBorderColor
       : hexWithAlpha(primaryHex, isDark ? 0.3 : 0.22);
     content = (
       <AssistantAvatarSvg
@@ -307,9 +307,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
         ? "rgba(167, 139, 250, 0.2)"
         : "rgba(124, 58, 237, 0.12)";
     borderColor = isWorking
-      ? isDark
-        ? "rgba(52, 211, 153, 0.52)"
-        : "rgba(16, 185, 129, 0.45)"
+      ? workingAvatarBorderColor
       : isDark
         ? "rgba(167, 139, 250, 0.3)"
         : "rgba(124, 58, 237, 0.22)";
@@ -327,15 +325,13 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
       ? "rgba(255, 255, 255, 0.16)"
       : isWorking
         ? isDark
-          ? "rgba(16, 185, 129, 0.18)"
-          : "rgba(16, 185, 129, 0.12)"
+          ? "rgba(16, 185, 129, 0.15)"
+          : "rgba(16, 185, 129, 0.11)"
         : isDark
           ? tint.darkBg
           : tint.lightBg;
     borderColor = isWorking
-      ? isDark
-        ? "rgba(52, 211, 153, 0.48)"
-        : "rgba(16, 185, 129, 0.4)"
+      ? workingAvatarBorderColor
       : isDark
         ? tint.darkBorder
         : tint.lightBorder;
@@ -358,9 +354,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
         ? "rgba(251, 191, 36, 0.18)"
         : "rgba(217, 119, 6, 0.12)";
     borderColor = isWorking
-      ? isDark
-        ? "rgba(52, 211, 153, 0.5)"
-        : "rgba(16, 185, 129, 0.42)"
+      ? workingAvatarBorderColor
       : isDark
         ? "rgba(251, 191, 36, 0.3)"
         : "rgba(217, 119, 6, 0.22)";
@@ -378,15 +372,13 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
       ? "rgba(255, 255, 255, 0.16)"
       : isWorking
         ? isDark
-          ? "rgba(16, 185, 129, 0.2)"
-          : "rgba(16, 185, 129, 0.14)"
+          ? "rgba(16, 185, 129, 0.16)"
+          : "rgba(16, 185, 129, 0.12)"
         : isDark
           ? tint.darkBg
           : tint.lightBg;
     borderColor = isWorking
-      ? isDark
-        ? "rgba(52, 211, 153, 0.5)"
-        : "rgba(16, 185, 129, 0.42)"
+      ? workingAvatarBorderColor
       : isDark
         ? tint.darkBorder
         : tint.lightBorder;
@@ -589,16 +581,16 @@ function ThreadListV2Section(props: {
   const snoozed = props.tone === "snoozed";
   const className = cn(
     "mb-1.5 flex-row items-center gap-2",
-    working ? "mt-2" : "mt-3.5",
+    working ? "mt-2" : "mt-4",
     sidebarPane ? "px-3" : "px-4",
   );
   const dividerColor = working
     ? isDark
-      ? "rgba(52, 211, 153, 0.24)"
-      : "rgba(16, 185, 129, 0.22)"
+      ? "rgba(52, 211, 153, 0.22)"
+      : "rgba(16, 185, 129, 0.2)"
     : isRainyWindow
       ? isDark
-        ? "rgba(165, 178, 225, 0.16)"
+        ? "rgba(170, 184, 232, 0.17)"
         : "rgba(120, 108, 92, 0.16)"
       : undefined;
   const content = (
@@ -634,11 +626,11 @@ function ThreadListV2Section(props: {
           style={{
             backgroundColor: working
               ? isDark
-                ? "rgba(16, 185, 129, 0.2)"
+                ? "rgba(16, 185, 129, 0.18)"
                 : "rgba(16, 185, 129, 0.13)"
               : isRainyWindow
                 ? isDark
-                  ? "rgba(165, 178, 225, 0.14)"
+                  ? "rgba(170, 184, 232, 0.15)"
                   : "rgba(120, 108, 92, 0.11)"
                 : isDark
                   ? "rgba(255, 255, 255, 0.08)"
@@ -698,7 +690,10 @@ function ThreadListV2Section(props: {
       }}
       className={className}
       disabled={props.disclosure.disabled}
-      onPress={props.disclosure.onToggle}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.disclosure?.onToggle();
+      }}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       {content}
@@ -823,15 +818,15 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       disabled={props.state === "loading"}
       onPress={props.onPress}
       className={cn(
-        "mt-2 items-center rounded-2xl border border-dashed py-2.5",
-        props.pane === "sidebar" ? "mx-3 border-drawer-border" : "mx-3.5 border-border",
+        "mt-2 items-center rounded-[18px] border border-dashed py-2.5",
+        props.pane === "sidebar" ? "mx-3 border-drawer-border" : "mx-4 border-border",
       )}
       style={({ pressed }) => ({
         opacity: pressed ? 0.65 : 1,
         ...(isRainyWindow
           ? {
-              backgroundColor: isDark ? "rgba(24, 27, 51, 0.56)" : "rgba(246, 242, 234, 0.64)",
-              borderColor: isDark ? "rgba(165, 178, 225, 0.2)" : "rgba(120, 108, 92, 0.2)",
+              backgroundColor: isDark ? "rgba(22, 26, 52, 0.58)" : "rgba(250, 247, 241, 0.68)",
+              borderColor: isDark ? "rgba(170, 184, 232, 0.17)" : "rgba(120, 108, 92, 0.18)",
             }
           : {}),
       })}
@@ -960,7 +955,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         style={{
           width: 36,
           height: 36,
-          borderRadius: 11,
+          borderRadius: 12,
           backgroundColor: selected
             ? "rgba(255, 255, 255, 0.16)"
             : isDark
@@ -1037,7 +1032,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
             </Text>
           </View>
         </View>
-        <View className="mt-1 flex-row items-center gap-1.5">
+        <View className="mt-1.5 flex-row items-center gap-1.5">
           <Text
             className={cn(
               "shrink text-xs",
@@ -1845,8 +1840,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
     : isWorking
       ? {
-          bg: isDark ? "rgba(16, 185, 129, 0.2)" : "rgba(16, 185, 129, 0.14)",
-          border: isDark ? "rgba(52, 211, 153, 0.34)" : "rgba(16, 185, 129, 0.28)",
+          bg: isDark ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.12)",
+          border: isDark ? "rgba(52, 211, 153, 0.3)" : "rgba(16, 185, 129, 0.24)",
           textColor: isDark ? "#6EE7B7" : "#047857",
         }
       : status === "failed"
@@ -1885,18 +1880,58 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     textColor: undefined,
                   };
 
-  const tagPillBackground = selected
-    ? "rgba(255, 255, 255, 0.16)"
+  const tagPillSurface = selected
+    ? {
+        backgroundColor: "rgba(255, 255, 255, 0.16)",
+        borderColor: "rgba(255, 255, 255, 0.2)",
+      }
     : isRainyWindow
       ? isDark
-        ? "rgba(165, 178, 225, 0.12)"
-        : "rgba(120, 108, 92, 0.09)"
+        ? {
+            backgroundColor: "rgba(170, 184, 232, 0.11)",
+            borderColor: "rgba(170, 184, 232, 0.15)",
+          }
+        : {
+            backgroundColor: "rgba(120, 108, 92, 0.08)",
+            borderColor: "rgba(120, 108, 92, 0.12)",
+          }
       : isDark
-        ? "rgba(255, 255, 255, 0.08)"
-        : "rgba(15, 23, 42, 0.06)";
+        ? {
+            backgroundColor: "rgba(255, 255, 255, 0.07)",
+            borderColor: "rgba(255, 255, 255, 0.09)",
+          }
+        : {
+            backgroundColor: "rgba(15, 23, 42, 0.05)",
+            borderColor: "rgba(15, 23, 42, 0.08)",
+          };
 
-  const providerBadge = providerInstance ? (
-    <View className="shrink-0 flex-row items-center">
+  const providerBadgeSurface = selected
+    ? {
+        backgroundColor: "rgba(255, 255, 255, 0.14)",
+        borderColor: "rgba(255, 255, 255, 0.2)",
+      }
+    : isRainyWindow
+      ? isDark
+        ? {
+            backgroundColor: "rgba(170, 184, 232, 0.09)",
+            borderColor: "rgba(170, 184, 232, 0.14)",
+          }
+        : {
+            backgroundColor: "rgba(120, 108, 92, 0.07)",
+            borderColor: "rgba(120, 108, 92, 0.12)",
+          }
+      : isDark
+        ? {
+            backgroundColor: "rgba(255, 255, 255, 0.06)",
+            borderColor: "rgba(255, 255, 255, 0.08)",
+          }
+        : {
+            backgroundColor: "rgba(15, 23, 42, 0.04)",
+            borderColor: "rgba(15, 23, 42, 0.07)",
+          };
+
+  const providerBadgeContent = providerInstance ? (
+    <>
       {providerDrivers.slice(0, -1).map(
         (driver, index) => (
           /* oxlint-disable react/no-array-index-key -- Provider history can repeat a driver; these decorative icons have no local state. */ <View
@@ -1919,10 +1954,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       {providerNameLabel ? (
         <Text
           className={cn(
-            "ml-1 text-2xs",
+            "ml-1 text-2xs font-t3-medium",
             selected
               ? selectedThreadRowColors.mutedForegroundClassName
-              : rowAppearance.tertiaryForegroundClassName,
+              : rowAppearance.mutedForegroundClassName,
           )}
           ellipsizeMode="middle"
           numberOfLines={1}
@@ -1931,7 +1966,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           {providerNameLabel}
         </Text>
       ) : null}
+    </>
+  ) : null;
+
+  const cardProviderBadge = providerBadgeContent ? (
+    <View
+      className="shrink-0 flex-row items-center rounded-full border px-1.5 py-[2px]"
+      style={providerBadgeSurface}
+    >
+      {providerBadgeContent}
     </View>
+  ) : null;
+
+  const slimProviderBadge = providerBadgeContent ? (
+    <View className="shrink-0 flex-row items-center">{providerBadgeContent}</View>
   ) : null;
 
   const cardContent = (
@@ -1948,7 +1996,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View className="flex-row items-center gap-2">
           <Text
             className={cn(
-              "flex-1 text-[15px] font-t3-semibold",
+              "flex-1 text-[15px] leading-[21px] font-t3-semibold",
               selected
                 ? selectedThreadRowColors.foregroundClassName
                 : rowAppearance.foregroundClassName,
@@ -2022,7 +2070,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               </Pressable>
             ) : statusLabel ? (
               <View
-                className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
+                className="flex-row items-center gap-1 rounded-full px-2 py-[3px]"
                 style={{
                   backgroundColor: statusPillPalette.bg,
                   borderColor: statusPillPalette.border,
@@ -2108,7 +2156,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             />
           </View>
         ) : null}
-        <View className="mt-1 flex-row items-center gap-2">
+        <View className="mt-1.5 flex-row items-center gap-2">
           <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
             {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
               <Text
@@ -2127,13 +2175,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : isAssistantRow ? (
               <>
                 <View
-                  className="shrink-0 rounded-md px-1.5 py-0.5"
+                  className="shrink-0 rounded-md border px-1.5 py-[2px]"
                   style={{
                     backgroundColor: selected
                       ? "rgba(255, 255, 255, 0.16)"
                       : isDark
-                        ? "rgba(167, 139, 250, 0.18)"
-                        : "rgba(124, 58, 237, 0.11)",
+                        ? "rgba(167, 139, 250, 0.16)"
+                        : "rgba(124, 58, 237, 0.1)",
+                    borderColor: selected
+                      ? "rgba(255, 255, 255, 0.2)"
+                      : isDark
+                        ? "rgba(196, 181, 253, 0.22)"
+                        : "rgba(124, 58, 237, 0.16)",
                   }}
                 >
                   <Text
@@ -2175,14 +2228,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : (
               <>
                 <View
-                  className="max-w-[70%] shrink flex-row items-center gap-1 rounded-md px-1.5 py-0.5"
-                  style={{ backgroundColor: tagPillBackground }}
+                  className="max-w-[70%] shrink flex-row items-center gap-1 rounded-md border px-1.5 py-[2px]"
+                  style={tagPillSurface}
                 >
                   <Text
                     className={cn(
                       "shrink text-2xs font-t3-medium",
                       selected
-                        ? selectedThreadRowColors.mutedForegroundClassName
+                        ? selectedThreadRowColors.foregroundClassName
                         : rowAppearance.mutedForegroundClassName,
                     )}
                     numberOfLines={1}
@@ -2260,7 +2313,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 </Text>
               </Pressable>
             ) : null}
-            {providerBadge}
+            {cardProviderBadge}
           </View>
         </View>
       </View>
@@ -2373,7 +2426,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               >
                 {isAssistantRow ? assistantTagLabel : projectLabel}
               </Text>
-              {providerBadge}
+              {slimProviderBadge}
             </View>
             {props.searchMatch ? (
               <ThreadSearchMatchExcerpt

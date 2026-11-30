@@ -17,6 +17,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages, Var } from "gt-react-native";
+import * as Haptics from "expo-haptics";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,10 +48,48 @@ import {
 } from "../../custom/codexQuotaPool";
 import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { cn } from "../../lib/cn";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
+
+function resolveRainyQuotaSurfaces(isRainyWindow: boolean, appearance: MobileThemeAppearance) {
+  if (!isRainyWindow) return null;
+  const dark = appearance === "dark";
+  return {
+    card: dark
+      ? {
+          backgroundColor: "rgba(22, 26, 52, 0.74)",
+          borderColor: "rgba(170, 184, 232, 0.16)",
+          borderWidth: 1,
+        }
+      : {
+          backgroundColor: "rgba(250, 247, 241, 0.84)",
+          borderColor: "rgba(120, 108, 92, 0.14)",
+          borderWidth: 1,
+        },
+    windowsWell: {
+      backgroundColor: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(120, 108, 92, 0.06)",
+    },
+    barTrack: {
+      backgroundColor: dark ? "rgba(255, 255, 255, 0.09)" : "rgba(120, 108, 92, 0.14)",
+    },
+    badge: {
+      backgroundColor: dark ? "rgba(170, 184, 232, 0.12)" : "rgba(120, 108, 92, 0.09)",
+    },
+    accountRow: dark
+      ? {
+          backgroundColor: "rgba(255, 255, 255, 0.04)",
+          borderColor: "rgba(170, 184, 232, 0.14)",
+        }
+      : {
+          backgroundColor: "rgba(120, 108, 92, 0.05)",
+          borderColor: "rgba(120, 108, 92, 0.12)",
+        },
+  } as const;
+}
 
 function formatQuotaRefreshStatus(
   refreshing: boolean,
@@ -106,6 +145,7 @@ function QuotaSummaryWindowBar(props: {
   readonly percent: number | null;
   readonly resetsInMs: number | null;
   readonly description?: string | undefined;
+  readonly trackStyle?: { readonly backgroundColor: string } | undefined;
 }) {
   const t = useCodexQuotaPoolText();
   const tone = quotaRemainingTone(props.percent);
@@ -130,7 +170,13 @@ function QuotaSummaryWindowBar(props: {
           {props.percent === null ? "–" : `${props.percent}%`}
         </Text>
       </View>
-      <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
+      <View
+        className={cn(
+          "h-2 flex-row overflow-hidden rounded-full",
+          !props.trackStyle && "bg-subtle",
+        )}
+        style={props.trackStyle}
+      >
         <View
           className={cn("h-full rounded-full", QUOTA_BAR_TONE_CLASS[tone])}
           style={{ flex: clamped }}
@@ -148,6 +194,7 @@ function QuotaMiniWindowBar(props: {
   readonly label: string;
   readonly percent: number;
   readonly resetsInMs: number | null;
+  readonly trackStyle?: { readonly backgroundColor: string } | undefined;
 }) {
   const t = useCodexQuotaPoolText();
   const tone = quotaRemainingTone(props.percent);
@@ -157,7 +204,13 @@ function QuotaMiniWindowBar(props: {
       <Text numberOfLines={1} className="w-16 shrink-0 text-2xs text-foreground-muted">
         {props.label}
       </Text>
-      <View className="h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-subtle">
+      <View
+        className={cn(
+          "h-1.5 min-w-0 flex-1 flex-row overflow-hidden rounded-full",
+          !props.trackStyle && "bg-subtle",
+        )}
+        style={props.trackStyle}
+      >
         <View
           className={cn("h-full rounded-full", QUOTA_BAR_TONE_CLASS[tone])}
           style={{ flex: clamped }}
@@ -186,6 +239,8 @@ function UnifiedQuotaCard(props: {
 }) {
   const t = useCodexQuotaPoolText();
   const navigation = useNavigation();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
   const { card } = props;
   const collapsible = card.accounts.length >= 2;
   const [expanded, setExpanded] = useState(false);
@@ -257,7 +312,11 @@ function UnifiedQuotaCard(props: {
         {card.badges.map((badge) => (
           <View
             key={`${badge.icon ?? "plain"}:${badge.text}`}
-            className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5"
+            className={cn(
+              "flex-row items-center gap-1 rounded-full px-2 py-0.5",
+              !rainy && "bg-subtle",
+            )}
+            style={rainy?.badge}
           >
             {badge.icon === "pool" ? (
               <SymbolView
@@ -291,7 +350,10 @@ function UnifiedQuotaCard(props: {
   );
 
   return (
-    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+    <View
+      className={cn("gap-3 rounded-[20px] border-continuous p-4", !rainy && "bg-grouped-card")}
+      style={rainy?.card}
+    >
       {singleTarget ? (
         <Pressable
           accessibilityRole="button"
@@ -310,11 +372,13 @@ function UnifiedQuotaCard(props: {
         </View>
       ) : card.windows.length > 0 ? (
         <View
-          className={
+          className={cn(
             props.wide && card.windows.length === 2
-              ? "flex-row gap-4 rounded-2xl bg-subtle/50 p-3"
-              : "gap-2.5 rounded-2xl bg-subtle/50 p-3"
-          }
+              ? "flex-row gap-4 rounded-2xl p-3"
+              : "gap-2.5 rounded-2xl p-3",
+            !rainy && "bg-subtle/50",
+          )}
+          style={rainy?.windowsWell}
         >
           {card.windows.map((window) => (
             <View
@@ -326,6 +390,7 @@ function UnifiedQuotaCard(props: {
                 percent={window.percent}
                 resetsInMs={window.resetsInMs}
                 description={window.description}
+                trackStyle={rainy?.barTrack}
               />
             </View>
           ))}
@@ -338,7 +403,10 @@ function UnifiedQuotaCard(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded }}
-          onPress={() => setExpanded((value) => !value)}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setExpanded((value) => !value);
+          }}
           className="min-h-8 flex-row items-center gap-1.5 self-start rounded-lg px-1 py-1 active:opacity-70"
         >
           <SymbolView
@@ -367,10 +435,12 @@ function UnifiedQuotaCard(props: {
                 disabled={!canOpenDetail}
                 onPress={() => openDetail(account.detailTarget)}
                 className={cn(
-                  "gap-1.5 rounded-2xl border border-border-subtle bg-subtle/35 px-3 py-2.5",
+                  "gap-1.5 rounded-2xl border px-3 py-2.5",
+                  !rainy && "border-border-subtle bg-subtle/35",
                   canOpenDetail && "active:opacity-75",
                   unusable && "opacity-65",
                 )}
+                style={rainy?.accountRow}
               >
                 <View className="flex-row items-center gap-1.5">
                   <View
@@ -386,7 +456,10 @@ function UnifiedQuotaCard(props: {
                     {account.name}
                   </Text>
                   {account.plan ? (
-                    <View className="rounded bg-subtle px-1.5 py-0.5">
+                    <View
+                      className={cn("rounded px-1.5 py-0.5", !rainy && "bg-subtle")}
+                      style={rainy?.badge}
+                    >
                       <Text className="text-3xs font-t3-medium text-foreground-muted">
                         {account.plan}
                       </Text>
@@ -434,6 +507,7 @@ function UnifiedQuotaCard(props: {
                           label={window.label}
                           percent={window.percent}
                           resetsInMs={window.resetsInMs}
+                          trackStyle={rainy?.barTrack}
                         />
                       ) : null,
                     )}
@@ -484,6 +558,8 @@ export function UsageLimitsSection({
   const rawNotices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const gt = useGT();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
 
   const codexPoolEntries: Array<{
     readonly environmentId: EnvironmentId;
@@ -574,31 +650,9 @@ export function UsageLimitsSection({
           >
             {formatQuotaRefreshStatus(refreshing, lastRefreshedAt, now, t)}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("Refresh limits")}
-            disabled={refreshing}
-            onPress={onRefresh}
-            hitSlop={6}
-            className={cn(
-              "min-h-[32px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-grouped-card px-3 py-1 active:opacity-70",
-              refreshing && "opacity-60",
-            )}
-          >
-            {refreshing ? (
-              <AppActivityIndicator size="small" colorClassName="accent-primary" />
-            ) : (
-              <SymbolView
-                name="arrow.clockwise"
-                size={12}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            )}
-            <Text className="text-xs font-t3-medium text-foreground">
-              {refreshing ? t("Refreshing…") : t("Refresh limits")}
-            </Text>
-          </Pressable>
+          {refreshing ? (
+            <AppActivityIndicator size="small" colorClassName="accent-primary" />
+          ) : null}
         </View>
       ) : null}
       {orderedCards.length === 0 &&
@@ -622,7 +676,11 @@ export function UsageLimitsSection({
       {externalLinks.map((link) => (
         <View
           key={link.url}
-          className="gap-2.5 rounded-[24px] border-continuous bg-grouped-card p-4"
+          className={cn(
+            "gap-2.5 rounded-[20px] border-continuous p-4",
+            !rainy && "bg-grouped-card",
+          )}
+          style={rainy?.card}
         >
           <Text className="text-base font-t3-semibold text-foreground">{link.label}</Text>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
@@ -682,6 +740,8 @@ type AccountScreenProps = StaticScreenProps<{
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const insets = useSafeAreaInsets();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const rainy = resolveRainyQuotaSurfaces(themeId === "rainy-window", themeAppearance);
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const t = useCodexQuotaPoolText();
@@ -730,8 +790,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     <SettingsScreen title={gt("Account", { $context: "screen title" })} actions={headerActions}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-5 p-5"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        contentContainerClassName="gap-5 px-4 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 32 }}
         refreshControl={
           limits.hasConnectedEnvironments ? (
             <RefreshControl
@@ -776,15 +836,25 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+            <View
+              className={cn(
+                "gap-3 rounded-[20px] border-continuous p-4",
+                !rainy && "bg-grouped-card",
+              )}
+              style={rainy?.card}
+            >
               {orderedWindows.length > 0 ? (
-                <View className="gap-3 rounded-2xl bg-subtle/50 p-3">
+                <View
+                  className={cn("gap-3 rounded-2xl p-3", !rainy && "bg-subtle/50")}
+                  style={rainy?.windowsWell}
+                >
                   {orderedWindows.map((reading) => (
                     <QuotaSummaryWindowBar
                       key={`${reading.kind}:${reading.id}`}
                       label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
                       percent={reading.remainingPercent}
                       resetsInMs={reading.resetsInMs}
+                      trackStyle={rainy?.barTrack}
                     />
                   ))}
                 </View>
@@ -826,7 +896,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
+            <View
+              className={cn(
+                "gap-2 rounded-[20px] border-continuous p-4",
+                !rainy && "bg-grouped-card",
+              )}
+              style={rainy?.card}
+            >
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length
                   ? gt("Signed in", {
@@ -845,7 +921,13 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               )}
             </View>
             {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+              <View
+                className={cn(
+                  "gap-3 rounded-[20px] border-continuous p-4",
+                  !rainy && "bg-grouped-card",
+                )}
+                style={rainy?.card}
+              >
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>

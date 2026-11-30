@@ -531,7 +531,11 @@ export function parseWindowsProbeOutput(
   const totalTxBytes = nonNegativeInt(typeof root.tx === "number" ? root.tx : 0);
   const glimmerBytes = nonNegativeInt(typeof root.gMem === "number" ? root.gMem : 0);
   const glimmerProcessCount = nonNegativeInt(typeof root.gCnt === "number" ? root.gCnt : 0);
+  // Windows ACPI/Perf thermal zones frequently report hardcoded BIOS dummy constants (e.g. 301K = 27.85°C);
+  // only accept genuine hardware CPU sensors on Windows.
+  const hasRealCpuSensor = root.cTempSrc === "cpu_sensor";
   const cpuTemperatureC =
+    hasRealCpuSensor &&
     typeof root.cTemp === "number" &&
     Number.isFinite(root.cTemp) &&
     root.cTemp >= 15 &&
@@ -539,9 +543,7 @@ export function parseWindowsProbeOutput(
       ? Math.round(root.cTemp * 10) / 10
       : null;
   const cpuTemperatureSource: SystemCpuTemperatureSource | null =
-    cpuTemperatureC !== null && (root.cTempSrc === "cpu_sensor" || root.cTempSrc === "thermal_zone")
-      ? root.cTempSrc
-      : null;
+    cpuTemperatureC !== null ? "cpu_sensor" : null;
 
   const rawProcs = Array.isArray(root.procs)
     ? root.procs
@@ -747,58 +749,6 @@ function Read-HwMonitorTemp([string]$ns) {
   return $null
 }
 
-function Read-AcpiThermalTemp {
-  $searcher = $null
-  $results = $null
-  try {
-    $searcher = New-Object System.Management.ManagementObjectSearcher('root\\wmi', 'SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature')
-    $results = $searcher.Get()
-    $max = $null
-    foreach ($obj in $results) {
-      try {
-        $raw = $obj['CurrentTemperature']
-        if ($null -ne $raw) {
-          $v = ([double]$raw / 10.0) - 273.15
-          if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
-        }
-      } finally {
-        try { $obj.Dispose() } catch {}
-      }
-    }
-    if ($null -ne $max) { return [math]::Round($max, 1) }
-  } catch {} finally {
-    if ($null -ne $results) { try { $results.Dispose() } catch {} }
-    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
-  }
-  return $null
-}
-
-function Read-PerfThermalTemp {
-  $searcher = $null
-  $results = $null
-  try {
-    $searcher = New-Object System.Management.ManagementObjectSearcher('root\\cimv2', 'SELECT HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation')
-    $results = $searcher.Get()
-    $max = $null
-    foreach ($obj in $results) {
-      try {
-        $hpRaw = $obj['HighPrecisionTemperature']
-        $hp = if ($null -ne $hpRaw) { [double]$hpRaw } else { 0.0 }
-        $tRaw = $obj['Temperature']
-        $v = if ($hp -gt 0) { ($hp / 10.0) - 273.15 } elseif ($null -ne $tRaw) { [double]$tRaw - 273.15 } else { 0.0 }
-        if ($v -ge 15 -and $v -le 125 -and ($null -eq $max -or $v -gt $max)) { $max = $v }
-      } finally {
-        try { $obj.Dispose() } catch {}
-      }
-    }
-    if ($null -ne $max) { return [math]::Round($max, 1) }
-  } catch {} finally {
-    if ($null -ne $results) { try { $results.Dispose() } catch {} }
-    if ($null -ne $searcher) { try { $searcher.Dispose() } catch {} }
-  }
-  return $null
-}
-
 function Read-CachedCpuTemp {
   if ($script:tempSource -eq 'lhm') {
     $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
@@ -808,31 +758,10 @@ function Read-CachedCpuTemp {
     $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
     if ($null -ne $v) { return @($v, 'cpu_sensor') }
     $script:tempSource = $null
-  } elseif ($script:tempSource -eq 'acpi' -or $script:tempSource -eq 'perf' -or $script:tempSource -eq 'none') {
+  } elseif ($script:tempSource -eq 'none') {
     $elapsed = $script:tempClock.ElapsedMilliseconds
-    if (($elapsed - $script:lastTempDiscoveryMs) -ge $script:tempRediscoverMs) {
-      $script:lastTempDiscoveryMs = $elapsed
-      $v = Read-HwMonitorTemp 'root\\LibreHardwareMonitor'
-      if ($null -ne $v) { $script:tempSource = 'lhm'; return @($v, 'cpu_sensor') }
-      $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
-      if ($null -ne $v) { $script:tempSource = 'ohm'; return @($v, 'cpu_sensor') }
-      if ($script:tempSource -eq 'none') {
-        $v = Read-AcpiThermalTemp
-        if ($null -ne $v) { $script:tempSource = 'acpi'; return @($v, 'thermal_zone') }
-        $v = Read-PerfThermalTemp
-        if ($null -ne $v) { $script:tempSource = 'perf'; return @($v, 'thermal_zone') }
-        return @($null, $null)
-      }
-    }
-    if ($script:tempSource -eq 'none') { return @($null, $null) }
-    if ($script:tempSource -eq 'acpi') {
-      $v = Read-AcpiThermalTemp
-      if ($null -ne $v) { return @($v, 'thermal_zone') }
-      $script:tempSource = $null
-    } elseif ($script:tempSource -eq 'perf') {
-      $v = Read-PerfThermalTemp
-      if ($null -ne $v) { return @($v, 'thermal_zone') }
-      $script:tempSource = $null
+    if (($elapsed - $script:lastTempDiscoveryMs) -lt $script:tempRediscoverMs) {
+      return @($null, $null)
     }
   }
 
@@ -841,10 +770,6 @@ function Read-CachedCpuTemp {
   if ($null -ne $v) { $script:tempSource = 'lhm'; return @($v, 'cpu_sensor') }
   $v = Read-HwMonitorTemp 'root\\OpenHardwareMonitor'
   if ($null -ne $v) { $script:tempSource = 'ohm'; return @($v, 'cpu_sensor') }
-  $v = Read-AcpiThermalTemp
-  if ($null -ne $v) { $script:tempSource = 'acpi'; return @($v, 'thermal_zone') }
-  $v = Read-PerfThermalTemp
-  if ($null -ne $v) { $script:tempSource = 'perf'; return @($v, 'thermal_zone') }
   $script:tempSource = 'none'
   return @($null, $null)
 }

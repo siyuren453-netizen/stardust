@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -7,8 +8,13 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn(),
+}));
 vi.mock("react-native", () => ({
   AppState: { currentState: "active", addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
   BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
@@ -54,6 +60,11 @@ vi.mock("../../components/ui/Chip", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: vi.fn(),
 }));
+vi.mock("../../components/ui/Toolbar", () => ({
+  Toolbar: Object.assign(() => null, {
+    Button: () => null,
+  }),
+}));
 vi.mock("../../components/ui/useBarInset", () => ({
   useBarOverlap: () => 0,
 }));
@@ -95,7 +106,7 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn(),
 }));
 vi.mock("../files/FileMarkdownPreview", () => ({
-  useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
+  useMarkdownPreviewStyles: () => ({ nativeTextStyle: {}, userBubbleNativeTextStyle: {} }),
 }));
 vi.mock("../layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
@@ -107,7 +118,11 @@ vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => null,
 }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeId: "default", themeAppearance: "light" }),
+  useAppearancePreferences: () => ({
+    themeId: "default",
+    themeAppearance: "light",
+    themeVariables: { "--color-primary": "#5B3CE0" },
+  }),
 }));
 vi.mock("../settings/scheduledTaskDraft", () => ({
   scheduledTaskDefaultModel: () => null,
@@ -119,9 +134,11 @@ vi.mock("../threads/RainyWindowBackground", () => ({
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
+  formatAssistantUserMessageMarkdown,
   isAssistantScrollNearBottom,
   resolveAssistantRuntimeStatus,
   resolveAssistantStickToBottom,
+  resolveButlerHeroPresentation,
 } from "./AssistantHubWorkspaceView";
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
@@ -368,5 +385,137 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
       }),
     ).toBeNull();
+  });
+
+  it("derives semantic butler hero status capsules, friendly error copy, and compact activity time", () => {
+    const now = new Date(2026, 10, 30, 15, 30, 0);
+    const sameDayIso = new Date(2026, 10, 30, 9, 5, 0).toISOString();
+    const olderDayIso = new Date(2026, 10, 28, 18, 20, 0).toISOString();
+
+    expect(
+      resolveButlerHeroPresentation({
+        mood: "working",
+        subtitle: "正在整理本周各项目进展",
+        role: "跨项目统筹工作",
+        latestActivityAt: sameDayIso,
+        runningCount: 1,
+        waitingCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        connectionPhase: "connected",
+        now,
+      }),
+    ).toEqual({
+      statusLabel: "运行中",
+      statusTone: "running",
+      summaryText: "正在整理本周各项目进展",
+      timeLabel: "09:05",
+    });
+
+    expect(
+      resolveButlerHeroPresentation({
+        mood: "waiting",
+        subtitle: "请确认是否合并分支",
+        role: "跨项目统筹工作",
+        latestActivityAt: sameDayIso,
+        runningCount: 0,
+        waitingCount: 1,
+        errorCount: 0,
+        unreadCount: 0,
+        connectionPhase: "connected",
+        now,
+      }),
+    ).toEqual({
+      statusLabel: "待确认",
+      statusTone: "waiting",
+      summaryText: "请确认是否合并分支",
+      timeLabel: "09:05",
+    });
+
+    expect(
+      resolveButlerHeroPresentation({
+        mood: "error",
+        subtitle: "旧的回复摘要",
+        role: "跨项目统筹工作",
+        latestActivityAt: olderDayIso,
+        runningCount: 0,
+        waitingCount: 0,
+        errorCount: 1,
+        unreadCount: 0,
+        connectionPhase: "connected",
+        now,
+      }),
+    ).toEqual({
+      statusLabel: "会话异常",
+      statusTone: "error",
+      summaryText: "上次会话异常，轻点查看与恢复",
+      timeLabel: "11月28日",
+    });
+
+    expect(
+      resolveButlerHeroPresentation({
+        mood: "idle",
+        subtitle: "",
+        role: "跨项目统筹工作",
+        latestActivityAt: olderDayIso,
+        runningCount: 0,
+        waitingCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        connectionPhase: "offline",
+        now,
+      }),
+    ).toEqual({
+      statusLabel: "连接中断",
+      statusTone: "error",
+      summaryText: "主机连接中断，轻点查看与恢复",
+      timeLabel: "11月28日",
+    });
+
+    expect(
+      resolveButlerHeroPresentation({
+        mood: "idle",
+        subtitle: "",
+        role: "跨项目统筹工作、将具体任务派发到独立会话并汇总进度",
+        latestActivityAt: olderDayIso,
+        runningCount: 0,
+        waitingCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        connectionPhase: "connected",
+        now,
+      }),
+    ).toEqual({
+      statusLabel: "随时待命",
+      statusTone: "idle",
+      summaryText: "跨项目统筹工作、将具体任务派发到独立会话并汇总进度",
+      timeLabel: "11月28日",
+    });
+  });
+
+  it("preserves desktop assistant citation links and formats composer context chips for markdown rendering", () => {
+    const href = formatAssistantCitationHref({
+      version: 1,
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("message:provider:antigravity:turn:1:assistant:2"),
+      text: "优化 Intel Wi-Fi 6E AX211 网卡 + 3 项高级设置",
+      start: 0,
+      end: 27,
+      prefix: "",
+      suffix: "",
+    });
+    const fileRef = formatComposerContextReference({
+      kind: "file",
+      contextId: ComposerContextId.make("wifi_report"),
+      label: "wifi-report.md",
+    });
+
+    const formatted = formatAssistantUserMessageMarkdown(
+      `[Assistant quote](${href})\n请对照 ${fileRef} 帮我直接执行`,
+    );
+
+    expect(formatted).toContain(`[Assistant quote](${href})`);
+    expect(formatted).toContain("[wifi-report.md](t3-context://v1/file/wifi_report)");
   });
 });

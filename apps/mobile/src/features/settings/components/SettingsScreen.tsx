@@ -4,10 +4,13 @@ import { View } from "react-native";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
+import { usePaneRole } from "../../../components/ui/Pane";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
 import { useWorkspaceTabs } from "../../layout/workspace/WorkspaceTabsContext";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
+import { RainyWindowBackground } from "../../threads/RainyWindowBackground";
+import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { useSettingsPageBack } from "../useSettingsPageBack";
 import {
   ScreenScrollViewBottomInset,
@@ -30,14 +33,22 @@ export function SettingsScreen(
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isSidebar = usePaneRole() === "sidebar";
   const cover = deviceType === "duo-folded";
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
+  const isRainyWindow = workspaceRoot && !isSidebar && themeId === "rainy-window";
 
-  const surfaceClassName = workspaceRoot || cover ? "bg-screen" : "bg-sheet";
+  const surfaceClassName = isRainyWindow
+    ? "bg-transparent"
+    : workspaceRoot || cover
+      ? "bg-screen"
+      : "bg-sheet";
 
   return (
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
+      {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <AppBar
         title={props.title}
         actions={props.actions}
