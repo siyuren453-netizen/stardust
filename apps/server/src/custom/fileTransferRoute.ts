@@ -410,6 +410,7 @@ const handleDownloadItem = Effect.fnUntraced(function* () {
     const bodyStream = fileSystem.stream(resolved.filePath, {
       offset: start,
       bytesToRead: length,
+      chunkSize: 256 * 1024,
     });
     return HttpServerResponse.stream(bodyStream, { status, headers });
   }).pipe(

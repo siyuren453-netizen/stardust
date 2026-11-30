@@ -73,6 +73,7 @@ interface CachedDpopCredential {
   readonly accessToken: string;
   readonly expiresAtEpochMs?: number | undefined;
   readonly httpBaseUrl?: string | undefined;
+  readonly sourceHttpBaseUrls: ReadonlySet<string>;
   readonly refreshToken?: string | undefined;
   readonly supersededTokens: ReadonlySet<string>;
 }
@@ -102,6 +103,32 @@ function normalizeNonEmpty(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeHttpBaseUrlForCompare(value: string | null | undefined): string | null {
+  const cleaned = normalizeNonEmpty(value);
+  return cleaned !== null ? cleaned.replace(/\/+$/u, "") : null;
+}
+
+function resolveCachedHttpBaseUrlForConnection(
+  connectionHttpBaseUrl: string,
+  cached: Pick<CachedDpopCredential, "httpBaseUrl" | "sourceHttpBaseUrls"> | null | undefined,
+): string {
+  const cachedBaseUrl = normalizeNonEmpty(cached?.httpBaseUrl);
+  if (cachedBaseUrl === null) {
+    return connectionHttpBaseUrl;
+  }
+  const normalizedConnection = normalizeHttpBaseUrlForCompare(connectionHttpBaseUrl);
+  const normalizedCached = normalizeHttpBaseUrlForCompare(cachedBaseUrl);
+  if (normalizedConnection === null || normalizedConnection === normalizedCached) {
+    return cachedBaseUrl;
+  }
+  // Only honor a cached URL rotation for callers still holding the stale origin that triggered it;
+  // when the connection manager switches routes (e.g. Tailscale HTTPS -> LAN), always keep the new route.
+  if (cached?.sourceHttpBaseUrls.has(normalizedConnection)) {
+    return cachedBaseUrl;
+  }
+  return connectionHttpBaseUrl;
 }
 
 function normalizeFiniteEpochMs(value: number | undefined): number | undefined {
@@ -170,6 +197,7 @@ function recordRefreshedCredentialInCache(input: {
   readonly cacheKey: string;
   readonly initialAccessToken: string;
   readonly rejectedAccessToken: string;
+  readonly sourceHttpBaseUrl?: string | undefined;
   readonly result: CustomDpopRefreshResult;
 }): CustomDpopRefreshResult | null {
   const nextAccessToken = normalizeNonEmpty(input.result.accessToken);
@@ -201,11 +229,29 @@ function recordRefreshedCredentialInCache(input: {
   const boundedSuperseded = new Set(supersededList.slice(-MAX_SUPERSEDED_DPOP_TOKENS));
   const resolvedHttpBaseUrl = nextHttpBaseUrl ?? previous?.httpBaseUrl;
   const resolvedRefreshToken = nextRefreshToken ?? previous?.refreshToken;
+  const normalizedPreviousBase = normalizeHttpBaseUrlForCompare(previous?.httpBaseUrl);
+  const normalizedNextBase = normalizeHttpBaseUrlForCompare(resolvedHttpBaseUrl);
+  const normalizedSourceBase = normalizeHttpBaseUrlForCompare(input.sourceHttpBaseUrl);
+  const nextSourceHttpBaseUrls = new Set<string>();
+  if (
+    previous &&
+    (normalizedNextBase === null ||
+      normalizedPreviousBase === null ||
+      normalizedNextBase === normalizedPreviousBase)
+  ) {
+    for (const origin of previous.sourceHttpBaseUrls) {
+      nextSourceHttpBaseUrls.add(origin);
+    }
+  }
+  if (normalizedSourceBase !== null) {
+    nextSourceHttpBaseUrls.add(normalizedSourceBase);
+  }
 
   dpopCredentialCache.set(input.cacheKey, {
     accessToken: nextAccessToken,
     ...(nextExpiresAtEpochMs !== undefined ? { expiresAtEpochMs: nextExpiresAtEpochMs } : {}),
     ...(resolvedHttpBaseUrl !== undefined ? { httpBaseUrl: resolvedHttpBaseUrl } : {}),
+    sourceHttpBaseUrls: nextSourceHttpBaseUrls,
     ...(resolvedRefreshToken !== undefined ? { refreshToken: resolvedRefreshToken } : {}),
     supersededTokens: boundedSuperseded,
   });
@@ -603,14 +649,16 @@ export async function refreshCustomDpopConnection(
       currentCached.accessToken !== rejectedAccessToken &&
       !isExpiringWithinSkew(currentCached.expiresAtEpochMs, nowEpochMs)
     ) {
+      const resolvedCachedBaseUrl = resolveCachedHttpBaseUrlForConnection(
+        connection.httpBaseUrl,
+        currentCached,
+      );
       return {
         accessToken: currentCached.accessToken,
         ...(currentCached.expiresAtEpochMs !== undefined
           ? { expiresAtEpochMs: currentCached.expiresAtEpochMs }
           : {}),
-        ...(currentCached.httpBaseUrl !== undefined
-          ? { httpBaseUrl: currentCached.httpBaseUrl }
-          : {}),
+        ...(resolvedCachedBaseUrl.trim().length > 0 ? { httpBaseUrl: resolvedCachedBaseUrl } : {}),
         ...(currentCached.refreshToken !== undefined
           ? { refreshToken: currentCached.refreshToken }
           : {}),
@@ -652,6 +700,7 @@ export async function refreshCustomDpopConnection(
           cacheKey,
           initialAccessToken,
           rejectedAccessToken,
+          sourceHttpBaseUrl: connection.httpBaseUrl,
           result: renewed,
         });
       }
@@ -705,7 +754,7 @@ export async function resolveCustomDpopRequestTarget(
   const activeAccessToken = cached?.accessToken ?? normalizeNonEmpty(dpop.accessToken);
   const activeExpiresAtEpochMs =
     cached !== null ? cached.expiresAtEpochMs : normalizeFiniteEpochMs(dpop.expiresAtEpochMs);
-  const activeHttpBaseUrl = cached?.httpBaseUrl ?? connection.httpBaseUrl;
+  const activeHttpBaseUrl = resolveCachedHttpBaseUrlForConnection(connection.httpBaseUrl, cached);
 
   if (
     activeAccessToken !== null &&

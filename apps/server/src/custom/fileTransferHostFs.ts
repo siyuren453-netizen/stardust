@@ -1028,6 +1028,7 @@ function createHostFileReadStream(
         start,
         end,
         autoClose: true,
+        highWaterMark: 256 * 1024,
       }),
     closeOnDone: true,
   });
@@ -1103,7 +1104,10 @@ async function resolveDownloadableHostFile(
 
 function openPartWriteStream(partPath: string): Effect.Effect<NodeFS.WriteStream, HostFsError> {
   return Effect.callback<NodeFS.WriteStream, HostFsError>((resume) => {
-    const writeStream = NodeFS.createWriteStream(partPath, { flags: "wx" });
+    const writeStream = NodeFS.createWriteStream(partPath, {
+      flags: "wx",
+      highWaterMark: 256 * 1024,
+    });
     let settled = false;
     const onOpen = () => {
       if (settled) return;

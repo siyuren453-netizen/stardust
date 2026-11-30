@@ -496,4 +496,75 @@ describe("customHttp default mobile DPoP refresher", () => {
     expect(refresher).toHaveBeenCalledTimes(2);
     expect(usedTokens.at(-1)).toBe("recovered-token-3");
   });
+
+  it("honors a newer route httpBaseUrl after switching from remote to LAN instead of pinning stale cached base URLs", async () => {
+    const createDpopProof = createTestDpopProofGenerator();
+    const now = FIXED_EPOCH_MS;
+
+    const refresher = vi.fn(async () => ({
+      accessToken: "rotated-tailscale-token",
+      expiresAtEpochMs: now + 15 * 60_000,
+      httpBaseUrl: "https://desktop.tail.ts.net",
+    }));
+    __setDefaultDpopTokenRefresherForTests(refresher);
+
+    const remoteConnection: CustomServerConnection = {
+      ...resolveCustomServerConnectionFromPrepared({
+        environmentId: ENV_ID,
+        httpBaseUrl: "https://desktop.tail.ts.net",
+        httpAuthorization: {
+          _tag: "Dpop",
+          accessToken: "initial-dpop-token",
+          expiresAtEpochMs: now + 10_000,
+        },
+      })!,
+      createDpopProof,
+    };
+
+    const requestedUrls: string[] = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      const headers = init?.headers as Record<string, string>;
+      expect(headers.Authorization).toBe("DPoP rotated-tailscale-token");
+      return makeJsonResponse({ ok: true }, 200);
+    }) as unknown as typeof fetch;
+
+    const first = await fetchCustomApi({
+      connection: remoteConnection,
+      pathname: "/api/custom/file-transfer/items",
+      method: "GET",
+      fetchImpl,
+      nowMs: () => now,
+    });
+    expect(first.status).toBe(200);
+    expect(requestedUrls).toEqual(["https://desktop.tail.ts.net/api/custom/file-transfer/items"]);
+
+    // Connection manager switches active route from Tailscale HTTPS to direct LAN.
+    const lanConnection: CustomServerConnection = {
+      ...resolveCustomServerConnectionFromPrepared({
+        environmentId: ENV_ID,
+        httpBaseUrl: "http://10.68.209.53:3773",
+        httpAuthorization: {
+          _tag: "Dpop",
+          accessToken: "initial-dpop-token",
+          expiresAtEpochMs: now + 10_000,
+        },
+      })!,
+      createDpopProof,
+    };
+
+    const second = await fetchCustomApi({
+      connection: lanConnection,
+      pathname: "/api/custom/file-transfer/items",
+      method: "GET",
+      fetchImpl,
+      nowMs: () => now + 5_000,
+    });
+    expect(second.status).toBe(200);
+    expect(requestedUrls).toEqual([
+      "https://desktop.tail.ts.net/api/custom/file-transfer/items",
+      "http://10.68.209.53:3773/api/custom/file-transfer/items",
+    ]);
+  });
 });
