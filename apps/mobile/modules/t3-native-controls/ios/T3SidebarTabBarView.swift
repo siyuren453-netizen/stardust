@@ -139,7 +139,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       red: 10 / 255,
       green: 20 / 255,
       blue: 36 / 255,
-      alpha: 0.54,
+      alpha: 0.54
     )
     darkAppearance.selectionIndicatorTintColor = resolvedSelectionBg
     for itemAppearance in [
