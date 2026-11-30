@@ -1186,15 +1186,29 @@ export const make = Effect.gen(function* () {
 
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     if (yield* Ref.get(desktopState.quitting)) return;
+    const width = 360;
+    const height = 220;
+    const position = yield* Effect.sync(() => {
+      try {
+        const cursor = Electron.screen.getCursorScreenPoint();
+        const { workArea } = Electron.screen.getDisplayNearestPoint(cursor);
+        return {
+          x: workArea.x + Math.max(0, Math.round((workArea.width - width) / 2)),
+          y: workArea.y + Math.max(0, Math.round((workArea.height - height) / 2)),
+        };
+      } catch {
+        return { center: true };
+      }
+    });
     const splash = yield* electronWindow.create({
-      width: 360,
-      height: 220,
+      width,
+      height,
+      ...position,
       resizable: false,
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
       frame: false,
-      center: true,
       show: false,
       skipTaskbar: false,
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),

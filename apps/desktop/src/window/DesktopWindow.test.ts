@@ -26,6 +26,10 @@ vi.mock("electron", async (importOriginal) => ({
     })),
   },
   screen: {
+    getCursorScreenPoint: vi.fn<() => Electron.Point>(() => ({ x: 0, y: 0 })),
+    getDisplayNearestPoint: vi.fn<(point: Electron.Point) => Pick<Electron.Display, "workArea">>(
+      () => ({ workArea: { x: 0, y: 24, width: 1920, height: 1056 } }),
+    ),
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -1810,6 +1814,43 @@ describe("DesktopWindow", () => {
           assert.equal(onReveal.mock.calls.length, saved ? 0 : 1);
           assert.isEmpty(fake.loadURL.mock.calls);
         }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "centers the startup splash using the cursor display when available (%s)",
+    (available) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+        const layer = layerTest({
+          window: fake.window,
+          createCount,
+          mainWindow,
+          createdWindowOptions,
+        });
+        const cursor = { x: -500, y: 300 };
+        vi.mocked(Electron.screen.getCursorScreenPoint).mockReturnValueOnce(cursor);
+        vi.mocked(Electron.screen.getDisplayNearestPoint).mockImplementationOnce((point) => {
+          assert.deepEqual(point, cursor);
+          if (!available) throw new Error("screen position unavailable");
+          return { workArea: { x: -1600, y: 180, width: 1600, height: 860 } } as Electron.Display;
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.showConnectingSplash;
+          fake.windowListeners.get("closed")?.();
+        }).pipe(Effect.provide(layer));
+
+        const options = createdWindowOptions[0];
+        assert.equal(options?.width, 360);
+        assert.equal(options?.height, 220);
+        assert.equal(options?.x, available ? -980 : undefined);
+        assert.equal(options?.y, available ? 500 : undefined);
+        assert.equal(options?.center, available ? undefined : true);
       }),
   );
 
