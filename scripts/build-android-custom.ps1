@@ -214,11 +214,14 @@ try {
         Write-Host "[1/4] 复用已有 apps/mobile/android 工程 (-SkipPrebuild)。" -ForegroundColor Yellow
         $AppGradlePath = Join-Path $AndroidDir "app\build.gradle"
         if (Test-Path -LiteralPath $AppGradlePath -PathType Leaf) {
-            $AppGradle = Get-Content -LiteralPath $AppGradlePath -Raw
+            $RawBytes = [System.IO.File]::ReadAllBytes($AppGradlePath)
+            $HasBom = ($RawBytes.Length -ge 3 -and $RawBytes[0] -eq 0xEF -and $RawBytes[1] -eq 0xBB -and $RawBytes[2] -eq 0xBF)
+            $AppGradle = [System.IO.File]::ReadAllText($AppGradlePath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
             $UpdatedGradle = [regex]::Replace($AppGradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$ResolvedVersionCode")
             $UpdatedGradle = [regex]::Replace($UpdatedGradle, '(?m)^(\s*versionName\s+)(["''])[^"'']*\2', "`${1}`"$ResolvedVersion`"")
-            if ($UpdatedGradle -ne $AppGradle) {
-                Set-Content -LiteralPath $AppGradlePath -Value $UpdatedGradle -NoNewline -Encoding UTF8
+            if ($HasBom -or $UpdatedGradle -ne $AppGradle) {
+                $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($AppGradlePath, $UpdatedGradle, $Utf8NoBom)
                 Write-Host "  已同步 app/build.gradle 版本号：$ResolvedVersion (versionCode=$ResolvedVersionCode)" -ForegroundColor DarkGray
             }
         }
