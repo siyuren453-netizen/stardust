@@ -73,6 +73,7 @@ function makeFakeBrowserWindow() {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
+  let opacity = 1;
   const webContents = {
     id: 1,
     session: {
@@ -82,6 +83,7 @@ function makeFakeBrowserWindow() {
       },
     },
     copyImageAt: vi.fn(),
+    executeJavaScript: vi.fn(() => Promise.resolve(true)),
     focus: vi.fn(),
     isDestroyed: vi.fn(() => false),
     getURL: vi.fn(() => "t3code-dev://app/"),
@@ -117,6 +119,7 @@ function makeFakeBrowserWindow() {
     focus: vi.fn(),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    getOpacity: () => opacity,
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -134,7 +137,9 @@ function makeFakeBrowserWindow() {
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
-    setOpacity: vi.fn(),
+    setOpacity: vi.fn((value: number) => {
+      opacity = value;
+    }),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
@@ -146,6 +151,7 @@ function makeFakeBrowserWindow() {
     window: window as unknown as Electron.BrowserWindow,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    executeJavaScript: webContents.executeJavaScript,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
@@ -1781,6 +1787,29 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust("2 seconds");
           assert.equal(splash.loadURL.mock.calls.length, loadsAtClose);
         }).pipe(Effect.provide(scenario.layer));
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "restores a concealed quit window only if drafts need attention (%s saved)",
+    (saved) =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make(Option.some(fake.window));
+        const onReveal = vi.fn();
+        const layer = layerTest({ window: fake.window, createCount, mainWindow, onReveal });
+
+        fake.window.setOpacity(0);
+        fake.executeJavaScript.mockResolvedValue(saved);
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          assert.equal(yield* desktopWindow.prepareForShutdown, saved);
+          assert.lengthOf(fake.executeJavaScript.mock.calls, 1);
+          assert.equal(fake.window.getOpacity(), saved ? 0 : 1);
+          assert.equal(onReveal.mock.calls.length, saved ? 0 : 1);
+          assert.isEmpty(fake.loadURL.mock.calls);
+        }).pipe(Effect.provide(layer));
       }),
   );
 

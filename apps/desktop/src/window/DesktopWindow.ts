@@ -1353,8 +1353,9 @@ export const make = Effect.gen(function* () {
           .pipe(Effect.option);
         if (Option.isNone(choice) || choice.value.response !== 1) return false;
       }
+      // The hold-to-quit shortcut already concealed this window. Keep it that way during shutdown.
+      if (window.isDestroyed() || window.getOpacity() === 0) return true;
       const dark = yield* electronTheme.shouldUseDarkColors;
-      window.setOpacity(1);
       yield* Effect.tryPromise({
         try: () => window.loadURL(buildConnectingSplashDataUrl(dark, null, "closing")),
         catch: (cause) => new DesktopShutdownPreparationError({ cause }),
