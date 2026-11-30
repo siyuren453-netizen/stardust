@@ -12,7 +12,7 @@
       -Version         显式指定 versionName（默认自动递增为 2.4.<BuildNumber>）
       -VersionCode     显式指定 versionCode（默认 20400 + BuildNumber）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
-      -OutApk          输出 APK 路径（默认 $env:USERPROFILE\Downloads\Glimmer-Android.apk）
+      -OutApk          输出 APK 路径（默认 $env:USERPROFILE\Downloads\Glimmer-Android-v<版本号>.apk）
       -KeystorePath    固定签名 keystore 路径（可选；不传则使用临时正式证书签名）
       -KeyAlias        keystore 别名，默认 glimmer
       -SkipPrebuild    复用已有 apps/mobile/android 工程加速二次增量编译
@@ -42,6 +42,8 @@ param(
     [string]$KeyAlias = "glimmer",
 
     [switch]$SkipPrebuild,
+
+    [switch]$SkipGradle,
 
     [switch]$CleanAndroid
 )
@@ -144,7 +146,7 @@ $AndroidAbis = if ($Abi -eq "universal") { "armeabi-v7a,arm64-v8a" } else { "arm
 $ResolvedOutApk = if (-not [string]::IsNullOrWhiteSpace($OutApk)) {
     if ([System.IO.Path]::IsPathRooted($OutApk)) { $OutApk } else { [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutApk)) }
 } else {
-    Join-Path $env:USERPROFILE "Downloads\Glimmer-Android.apk"
+    Join-Path $env:USERPROFILE ("Downloads\Glimmer-Android-v{0}.apk" -f $ResolvedVersion)
 }
 
 $WorkDir = Join-Path (Split-Path -Path $RepoRoot -Parent) ("tmp-android-apk-" + $PID)
@@ -216,6 +218,15 @@ try {
     $EscapedSdkDir = $ResolvedAndroidSdk.Replace("\", "\\").Replace(":", "\:")
     Set-Content -LiteralPath (Join-Path $AndroidDir "local.properties") -Value "sdk.dir=$EscapedSdkDir" -Encoding ASCII
 
+    $WrapperPropsPath = Join-Path $AndroidDir "gradle\wrapper\gradle-wrapper.properties"
+    if (Test-Path -LiteralPath $WrapperPropsPath -PathType Leaf) {
+        $WrapperProps = Get-Content -LiteralPath $WrapperPropsPath -Raw
+        if ($WrapperProps -match 'networkTimeout=10000\b') {
+            $WrapperProps = $WrapperProps -replace 'networkTimeout=10000\b', 'networkTimeout=120000'
+            Set-Content -LiteralPath $WrapperPropsPath -Value $WrapperProps -NoNewline -Encoding ASCII
+        }
+    }
+
     $BuildGradle = Get-Content -LiteralPath (Join-Path $AndroidDir "build.gradle") -Raw
     $CompileSdk = if ($BuildGradle -match "compileSdkVersion\s*=\s*(?:Integer\.parseInt\([^)]*\?:\s*['""](\d+)['""]\)|(\d+))") {
         if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
@@ -253,11 +264,150 @@ try {
         }
     }
 
-    Write-Host "[3/4] 正在执行 Gradle :app:assembleRelease..." -ForegroundColor Cyan
+    if ($SkipGradle) {
+        Write-Host "[3/4] 跳过 Gradle 编译，复用已有 Release APK (-SkipGradle)。" -ForegroundColor Yellow
+    } else {
+        Write-Host "[3/4] 正在执行 Gradle :app:assembleRelease..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+    $DriveRoot = [System.IO.Path]::GetPathRoot($RepoRoot)
+    $ShortCxxRoot = Join-Path $DriveRoot "c"
+    New-Item -ItemType Directory -Path $ShortCxxRoot -Force | Out-Null
+    $ShortCxxRootGroovy = $ShortCxxRoot.Replace("\", "/")
+    $NodeExitGuardJs = Join-Path $WorkDir "node-win-exit-guard.cjs"
+    $NodeExitGuardContent = @'
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const childArgs = process.argv.slice(2);
+const res = spawnSync(process.execPath, childArgs, { stdio: "inherit" });
+const code = res.status;
+if (code === 0) process.exit(0);
+// Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing app.manifest completely.
+if (code === 3221225477 || code === -1073741819) {
+  const scriptArg = childArgs[0] || "";
+  const assetDir = childArgs[3] || "";
+  if (scriptArg.includes("createUpdatesResources") && assetDir) {
+    const manifestPath = path.join(assetDir, "app.manifest");
+    try {
+      const raw = fs.readFileSync(manifestPath, "utf8");
+      if (raw.length > 100 && JSON.parse(raw)?.id) {
+        process.exit(0);
+      }
+    } catch {}
+  }
+}
+process.exit(typeof code === "number" ? code : 1);
+'@
+    Set-Content -LiteralPath $NodeExitGuardJs -Value $NodeExitGuardContent -Encoding ASCII
+    $NodeExitGuardGroovy = $NodeExitGuardJs.Replace("\", "/")
+    $ShortCxxInitGradle = Join-Path $WorkDir "short-cxx.init.gradle"
+    $InitGradleContent = @'
+allprojects { proj ->
+    proj.plugins.withId("com.android.application") {
+        proj.androidComponents.finalizeDsl { dsl ->
+            dsl.externalNativeBuild.cmake.buildStagingDirectory = new File("__CXX_ROOT__/app")
+            dsl.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=160")
+        }
+    }
+    proj.plugins.withId("com.android.library") {
+        proj.androidComponents.finalizeDsl { dsl ->
+            if (dsl.externalNativeBuild.cmake.path != null && proj.projectDir.absolutePath.length() >= 110) {
+                def shortId = Integer.toHexString(proj.name.hashCode())
+                dsl.externalNativeBuild.cmake.buildStagingDirectory = new File("__CXX_ROOT__/" + shortId)
+                dsl.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=160")
+            }
+        }
+    }
+}
+gradle.projectsEvaluated { g ->
+    g.allprojects { proj ->
+        proj.tasks.matching { it.name == "createReleaseUpdatesResources" }.configureEach { t ->
+            if (t.hasProperty("nodeExecutableAndArgs")) {
+                t.nodeExecutableAndArgs.set(["node", "__NODE_GUARD__"])
+            }
+        }
+        if (proj.name == "app") {
+            def shortenAutolinking = {
+                def cmakeFile = new File(proj.buildDir, "generated/autolinking/src/main/jni/Android-autolinking.cmake")
+                if (!cmakeFile.exists()) return
+                def text = cmakeFile.getText("UTF-8")
+                def pattern = java.util.regex.Pattern.compile('([A-Za-z]:/[^"\\s]+?/node_modules/\\.pnpm/[^/"\\s]+/node_modules/(?:@[^/"\\s]+/)?[^/"\\s]+)')
+                def matcher = pattern.matcher(text)
+                def roots = new LinkedHashSet<String>()
+                while (matcher.find()) {
+                    roots.add(matcher.group(1))
+                }
+                if (roots.isEmpty()) return
+                def junctionParent = new File("__CXX_ROOT__/j")
+                junctionParent.mkdirs()
+                def updated = text
+                roots.each { posixRoot ->
+                    def hex = String.format("%08x", posixRoot.hashCode()).substring(0, 6)
+                    def linkDir = new File(junctionParent, hex)
+                    def winTarget = posixRoot.replace("/", "\\")
+                    if (!linkDir.exists()) {
+                        def pb = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.absolutePath, winTarget)
+                        pb.redirectErrorStream(true)
+                        def proc = pb.start()
+                        proc.inputStream.text
+                        proc.waitFor()
+                    }
+                    if (linkDir.exists()) {
+                        updated = updated.replace(posixRoot, linkDir.absolutePath.replace("\\", "/"))
+                    }
+                }
+                if (updated != text) {
+                    cmakeFile.setText(updated, "UTF-8")
+                }
+            }
+            proj.tasks.matching { it.name == "generateAutolinkingNewArchitectureFiles" }.configureEach { t ->
+                t.doLast { shortenAutolinking() }
+            }
+            proj.tasks.matching { it.name.startsWith("configureCMake") }.configureEach { t ->
+                t.doFirst { shortenAutolinking() }
+            }
+        }
+        proj.tasks.matching { it.name.startsWith("buildCMake") }.configureEach { t ->
+            t.doFirst {
+                def cxxRoot = new File("__CXX_ROOT__")
+                if (!cxxRoot.exists()) return
+                def pFwd = java.util.regex.Pattern.compile('(\\.dir/)([A-Za-z]_/[^/\\s":]+(?:/[^/\\s":]+)*?/node_modules/\\.pnpm/[^/\\s":]+/node_modules/(?:@[^/\\s":]+/)?[^/\\s":]+/)')
+                def pBak = java.util.regex.Pattern.compile('(\\.dir\\\\)([A-Za-z]_\\\\[^\\\\\\s":]+(?:\\\\[^\\\\\\s":]+)*?\\\\node_modules\\\\\\.pnpm\\\\[^\\\\\\s":]+\\\\node_modules\\\\(?:@[^\\\\\\s":]+\\\\)?[^\\\\\\s":]+\\\\)')
+                cxxRoot.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+                    if (f.name != "build.ninja") return
+                    def raw = f.getText("UTF-8")
+                    def next = raw
+                    def m1 = pFwd.matcher(raw)
+                    def seenFwd = new LinkedHashSet<String>()
+                    while (m1.find()) { seenFwd.add(m1.group(2)) }
+                    seenFwd.each { seg ->
+                        def hex = String.format("%08x", seg.replace("\\", "/").hashCode()).substring(0, 6)
+                        next = next.replace(".dir/" + seg, ".dir/s" + hex + "/")
+                    }
+                    def m2 = pBak.matcher(next)
+                    def seenBak = new LinkedHashSet<String>()
+                    while (m2.find()) { seenBak.add(m2.group(2)) }
+                    seenBak.each { seg ->
+                        def hex = String.format("%08x", seg.replace("\\", "/").hashCode()).substring(0, 6)
+                        next = next.replace(".dir\\" + seg, ".dir\\s" + hex + "\\")
+                    }
+                    if (next != raw) {
+                        f.setText(next, "UTF-8")
+                    }
+                }
+            }
+        }
+    }
+}
+'@.Replace("__CXX_ROOT__", $ShortCxxRootGroovy).Replace("__NODE_GUARD__", $NodeExitGuardGroovy)
+    Set-Content -LiteralPath $ShortCxxInitGradle -Value $InitGradleContent -Encoding ASCII
+
     [System.Environment]::SetEnvironmentVariable("NODE_ENV", "production", "Process")
     Push-Location $AndroidDir
     try {
         & ".\gradlew.bat" ":app:assembleRelease" `
+            "--init-script" $ShortCxxInitGradle `
             "-x" "lintVitalAnalyzeRelease" `
             "-x" "lintVitalRelease" `
             "-PreactNativeArchitectures=$AndroidAbis" `
@@ -266,8 +416,9 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "Gradle :app:assembleRelease 失败，退出码：$LASTEXITCODE"
         }
-    } finally {
-        Pop-Location
+        } finally {
+            Pop-Location
+        }
     }
 
     Write-Host "[4/4] 正在对齐、签名并校验 Release APK..." -ForegroundColor Cyan
@@ -304,6 +455,7 @@ try {
     $AlignedApk = Join-Path $WorkDir "glimmer-aligned.apk"
     $TempKeystore = Join-Path $WorkDir "glimmer-ephemeral.keystore"
 
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     Copy-Item -LiteralPath $RawApk -Destination $UnsignedApk -Force
     $ZipArchive = [System.IO.Compression.ZipFile]::Open($UnsignedApk, [System.IO.Compression.ZipArchiveMode]::Update)
@@ -342,17 +494,24 @@ try {
         [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $EphemeralPass, "Process")
         [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $EphemeralPass, "Process")
         $SigningKeystore = $TempKeystore
-        & $KeytoolBin -genkeypair `
-            -storetype PKCS12 `
-            -keystore $SigningKeystore `
-            -alias $SigningAlias `
-            -keyalg RSA `
-            -keysize 2048 `
-            -validity 10000 `
-            -storepass:env SIGN_KEYSTORE_PASSWORD `
-            -keypass:env SIGN_KEY_PASSWORD `
-            -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "生成临时签名证书失败，退出码：$LASTEXITCODE" }
+        $PrevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            & $KeytoolBin -genkeypair `
+                -storetype PKCS12 `
+                -keystore $SigningKeystore `
+                -alias $SigningAlias `
+                -keyalg RSA `
+                -keysize 2048 `
+                -validity 10000 `
+                -storepass:env SIGN_KEYSTORE_PASSWORD `
+                -keypass:env SIGN_KEY_PASSWORD `
+                -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
+            $KeytoolExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $PrevEap
+        }
+        if ($KeytoolExit -ne 0) { throw "生成临时签名证书失败，退出码：$KeytoolExit" }
         Write-Host "  签名模式：临时正式证书（v1/v2/v3）"
     }
 
@@ -376,8 +535,15 @@ try {
         $AlignedApk
     if ($LASTEXITCODE -ne 0) { throw "apksigner sign 失败，退出码：$LASTEXITCODE" }
 
-    $VerifyOut = (& $ApksignerBin verify --verbose --print-certs $ResolvedOutApk 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { throw "apksigner verify 失败：$VerifyOut" }
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $VerifyOut = (& $ApksignerBin verify --verbose --print-certs $ResolvedOutApk 2>&1 | Out-String)
+        $VerifyExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    if ($VerifyExit -ne 0) { throw "apksigner verify 失败：$VerifyOut" }
     if ($VerifyOut -notmatch 'Verified using v2 scheme \(APK Signature Scheme v2\): true' -or
         $VerifyOut -notmatch 'Verified using v3 scheme \(APK Signature Scheme v3\): true') {
         throw "APK v2/v3 签名校验未通过：$VerifyOut"
@@ -393,7 +559,13 @@ try {
         $CheckZip.Dispose()
     }
 
-    $Badging = (& $Aapt2Bin dump badging $ResolvedOutApk 2>&1 | Select-Object -First 3 | Out-String).Trim()
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $Badging = (& $Aapt2Bin dump badging $ResolvedOutApk 2>&1 | Select-Object -First 3 | Out-String).Trim()
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
     $TotalTimer.Stop()
     $FinalItem = Get-Item -LiteralPath $ResolvedOutApk
     Write-Host ""
