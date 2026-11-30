@@ -293,18 +293,38 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const childArgs = process.argv.slice(2);
+const startMs = Date.now() - 1000;
 const res = spawnSync(process.execPath, childArgs, { stdio: "inherit" });
 const code = res.status;
 if (code === 0) process.exit(0);
-// Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing app.manifest completely.
+// Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing outputs completely.
 if (code === 3221225477 || code === -1073741819) {
   const scriptArg = childArgs[0] || "";
   const assetDir = childArgs[3] || "";
   if (scriptArg.includes("createUpdatesResources") && assetDir) {
     const manifestPath = path.join(assetDir, "app.manifest");
     try {
+      const stat = fs.statSync(manifestPath);
       const raw = fs.readFileSync(manifestPath, "utf8");
-      if (raw.length > 100 && JSON.parse(raw)?.id) {
+      if (stat.mtimeMs >= startMs && raw.length > 100 && JSON.parse(raw)?.id) {
+        process.exit(0);
+      }
+    } catch {}
+  }
+  const bundleIdx = childArgs.indexOf("--bundle-output");
+  if (childArgs.includes("export:embed") && bundleIdx >= 0 && childArgs[bundleIdx + 1]) {
+    const bundlePath = childArgs[bundleIdx + 1];
+    const mapIdx = childArgs.indexOf("--sourcemap-output");
+    const mapPath = mapIdx >= 0 ? childArgs[mapIdx + 1] : "";
+    try {
+      const bStat = fs.statSync(bundlePath);
+      const mapOk =
+        !mapPath ||
+        (() => {
+          const mStat = fs.statSync(mapPath);
+          return mStat.mtimeMs >= startMs && mStat.size > 100000;
+        })();
+      if (bStat.mtimeMs >= startMs && bStat.size > 500000 && mapOk) {
         process.exit(0);
       }
     } catch {}
@@ -335,7 +355,7 @@ allprojects { proj ->
 }
 gradle.projectsEvaluated { g ->
     g.allprojects { proj ->
-        proj.tasks.matching { it.name == "createReleaseUpdatesResources" }.configureEach { t ->
+        proj.tasks.matching { it.name == "createReleaseUpdatesResources" || it.name == "createBundleReleaseJsAndAssets" }.configureEach { t ->
             if (t.hasProperty("nodeExecutableAndArgs")) {
                 t.nodeExecutableAndArgs.set(["node", "__NODE_GUARD__"])
             }
