@@ -16,6 +16,7 @@ import {
   buildSidebarQuotaSummaryRows,
   codexPoolAuthSummary,
   codexQuotaPool,
+  collectCustomApiBalanceProviders,
   mergeCodexQuotaPins,
   orderAccountQuotaWindows,
   quotaAccounts,
@@ -313,6 +314,136 @@ describe("quota topbar data", () => {
       now,
     )!;
     expect(codexPoolAuthSummary(allUnsigned)).toBe("Not signed in");
+  });
+
+  it("excludes custom-endpoint and apiKey Codex instances from codexQuotaPool while listing custom API balance providers", () => {
+    const official = provider({
+      instanceId: ProviderInstanceId.make("codex-official"),
+      displayName: "Codex Official",
+      auth: { status: "authenticated", email: "official@example.invalid" },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "5h",
+            usedPercent: 20,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Week",
+            usedPercent: 40,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const customCodex = provider({
+      instanceId: ProviderInstanceId.make("codex-bb"),
+      displayName: "ChatGPT - BB",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "https://bb.example.test/v1",
+      },
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "5h",
+            usedPercent: 90,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const apiKeyCodex = provider({
+      instanceId: ProviderInstanceId.make("codex-apikey"),
+      displayName: "Codex API Key",
+      auth: { status: "authenticated", type: "apiKey" },
+      usageLimits: undefined,
+    });
+    const customClaude = provider({
+      instanceId: ProviderInstanceId.make("bb-claude"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "BB Claude",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "https://bb.example.test",
+      },
+      usageLimits: undefined,
+    });
+    const disabledCustom = provider({
+      instanceId: ProviderInstanceId.make("bb-disabled"),
+      driver: ProviderDriverKind.make("customApi"),
+      displayName: "Disabled Relay",
+      enabled: false,
+      auth: { status: "authenticated" },
+      usageLimits: undefined,
+    });
+
+    const envId = EnvironmentId.make("env");
+    expect(
+      codexQuotaPool(present([customCodex, apiKeyCodex]), envId, customCodex.instanceId, now),
+    ).toBeNull();
+
+    const mixedPresentations = present([
+      official,
+      customCodex,
+      apiKeyCodex,
+      customClaude,
+      disabledCustom,
+    ]);
+    const pool = codexQuotaPool(mixedPresentations, envId, official.instanceId, now)!;
+    expect(pool.accounts.map(({ provider: p }) => p.instanceId)).toEqual([official.instanceId]);
+    expect(pool.account.instances).toEqual([
+      { environmentId: envId, instanceId: official.instanceId },
+    ]);
+    expect(pool.account.limits?.windows.map((window) => window.usedPercent)).toEqual([20, 40]);
+
+    const rawAccounts = quotaAccounts(mixedPresentations);
+    const officialAccount = rawAccounts.find((account) =>
+      account.instances.some((item) => item.instanceId === official.instanceId),
+    )!;
+    const customCodexAccount = rawAccounts.find((account) =>
+      account.instances.some((item) => item.instanceId === customCodex.instanceId),
+    )!;
+    const mergedPins = mergeCodexQuotaPins(
+      {
+        ...DEFAULT_QUOTA_PREFERENCES,
+        pinsEdited: true,
+        pins: [officialAccount.id, customCodexAccount.id],
+      },
+      rawAccounts,
+      pool,
+    );
+    expect(mergedPins.pins).toEqual([CODEX_QUOTA_POOL_ID, customCodexAccount.id]);
+
+    const cards = buildSidebarQuotaCards({ accounts: rawAccounts, codexPool: pool, now });
+    const codexPoolCard = cards.find((card) => card.isCodexPool);
+    expect(codexPoolCard?.totalCount).toBe(1);
+    expect(codexPoolCard?.usableCount).toBe(1);
+
+    expect(collectCustomApiBalanceProviders(mixedPresentations, envId)).toEqual([
+      {
+        environmentId: envId,
+        instanceId: customCodex.instanceId,
+        driver: customCodex.driver,
+        displayName: "ChatGPT - BB",
+      },
+      {
+        environmentId: envId,
+        instanceId: customClaude.instanceId,
+        driver: customClaude.driver,
+        displayName: "BB Claude",
+      },
+    ]);
   });
 
   it.each([true, false])(

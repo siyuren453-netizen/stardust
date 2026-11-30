@@ -13,6 +13,7 @@ import { verifyDpopProof } from "@t3tools/shared/dpop";
 import { normalizeDpopHtu } from "@t3tools/shared/dpopCommon";
 
 import {
+  CUSTOM_API_BALANCE_PATH,
   CUSTOM_API_DRIVER_KIND,
   CUSTOM_API_SCAN_MODELS_PATH,
   CUSTOM_API_SECRET_REDACTED,
@@ -22,14 +23,17 @@ import {
   clearCustomApiModels,
   createEmptyCustomApiDraft,
   filterScannedCustomApiModels,
+  formatCustomApiBalanceAmount,
   formatCustomApiProtocolLabel,
   hasCustomApiBaseUrlChangedFromSaved,
   listCustomApiInstanceSummaries,
   normalizeCustomApiBaseUrl,
+  parseCustomApiBalanceResponse,
   parseCustomApiScanResponse,
   planCustomApiInstanceRemove,
   planCustomApiInstanceSave,
   planCustomApiInstanceToggleEnabled,
+  queryCustomApiBalance,
   readCustomApiInstanceDraft,
   removeCustomApiModel,
   scanCustomApiModelsOnMobile,
@@ -582,5 +586,175 @@ describe("mobile customApiClient persistence planning & redaction preservation",
       ok: true,
       mutation: { operation: "remove", instanceId: existingId },
     });
+  });
+});
+
+describe("mobile customApiClient balance query & currency formatting", () => {
+  it("formats USD, CNY, bare numbers, tiny costs, negatives, and missing values", () => {
+    expect(formatCustomApiBalanceAmount(12.34, "USD")).toBe("$12.34");
+    expect(formatCustomApiBalanceAmount(88.5, "CNY")).toBe("¥88.50");
+    expect(formatCustomApiBalanceAmount(0, "USD")).toBe("$0.00");
+    expect(formatCustomApiBalanceAmount(12.34, "")).toBe("12.34");
+    expect(formatCustomApiBalanceAmount(0.0042, "USD")).toBe("$0.0042");
+    expect(formatCustomApiBalanceAmount(0.00001, "USD")).toBe("<$0.0001");
+    expect(formatCustomApiBalanceAmount(-5.2, "USD")).toBe("-$5.20");
+    expect(formatCustomApiBalanceAmount(undefined, "USD")).toBe("–");
+    expect(formatCustomApiBalanceAmount(null, "CNY")).toBe("–");
+  });
+
+  it("queries and validates a Sub2API balance response with windows and expiry", async () => {
+    const sub2apiBody = {
+      ok: true,
+      checkedAt: "2026-11-30T15:00:00.000Z",
+      providerType: "sub2api",
+      endpoint: "https://bb.relay.example/v1",
+      currency: "USD",
+      unlimited: false,
+      planName: "BB Pro 月卡",
+      remaining: 18.65,
+      used: 31.35,
+      total: 50,
+      todayCost: 2.15,
+      todayRequests: 42,
+      todayTokens: 125_000,
+      totalCost: 31.35,
+      expiresAt: "2026-12-30T00:00:00.000Z",
+      daysUntilExpiry: 30,
+      windows: [
+        {
+          label: "5H",
+          used: 1.5,
+          limit: 10,
+          remaining: 8.5,
+          resetAt: "2026-11-30T19:00:00.000Z",
+        },
+        {
+          label: "日",
+          used: 2.15,
+          limit: 20,
+          remaining: 17.85,
+        },
+      ],
+    } as const;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(makeJsonResponse(sub2apiBody));
+    const result = await queryCustomApiBalance(
+      bridgeConnection,
+      { instanceId: bridgeSourceId },
+      { fetchImpl },
+    );
+
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      `https://relay.t3.local${CUSTOM_API_BALANCE_PATH}`,
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          Authorization: "Bearer test-session",
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({ instanceId: bridgeSourceId }),
+      }),
+    );
+    expect(result).toEqual(sub2apiBody);
+  });
+
+  it("supports unlimited plans and draft baseUrl/protocol/apiKey balance queries", async () => {
+    const unlimitedBody = {
+      ok: true,
+      checkedAt: "2026-11-30T15:05:00.000Z",
+      providerType: "new-api",
+      endpoint: "https://unlimited.relay.example/v1",
+      currency: "CNY",
+      unlimited: true,
+      planName: "不限量套餐",
+      todayCost: 6.4,
+      totalCost: 128.9,
+    } as const;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(makeJsonResponse(unlimitedBody));
+    const result = await queryCustomApiBalance(
+      bridgeConnection,
+      {
+        protocol: "openai-compatible",
+        baseUrl: "https://unlimited.relay.example/v1/chat/completions",
+        apiKey: " sk-test-key ",
+      },
+      { fetchImpl },
+    );
+
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      `https://relay.t3.local${CUSTOM_API_BALANCE_PATH}`,
+      expect.objectContaining({
+        body: JSON.stringify({
+          protocol: "openai-compatible",
+          baseUrl: "https://unlimited.relay.example/v1",
+          apiKey: "sk-test-key",
+        }),
+      }),
+    );
+    expect(result).toEqual(unlimitedBody);
+  });
+
+  it("maps 401/403/404/502, schema errors, and disconnected state into clear Chinese messages", async () => {
+    expect(parseCustomApiBalanceResponse({ error: "expired" }, 401)).toMatchObject({
+      ok: false,
+      statusCode: 401,
+      code: "unauthorized",
+      error: expect.stringContaining("重新连接"),
+    });
+    expect(parseCustomApiBalanceResponse({}, 403)).toMatchObject({
+      ok: false,
+      statusCode: 403,
+      code: "forbidden",
+      error: expect.stringContaining("权限"),
+    });
+    expect(parseCustomApiBalanceResponse({ error: "Not Found" }, 404)).toMatchObject({
+      ok: false,
+      statusCode: 404,
+      code: "not_found",
+      error: expect.stringContaining("暂不支持查余额"),
+    });
+    expect(
+      parseCustomApiBalanceResponse({ error: "未找到对应的第三方接口实例。" }, 404),
+    ).toMatchObject({
+      ok: false,
+      statusCode: 404,
+      error: "未找到对应的第三方接口实例。",
+    });
+    expect(parseCustomApiBalanceResponse({}, 502)).toMatchObject({
+      ok: false,
+      statusCode: 502,
+      code: "upstream_error",
+      error: expect.stringContaining("HTTP 502"),
+    });
+    expect(
+      parseCustomApiBalanceResponse(
+        { error: "中转站未开放余额查询接口", upstreamStatus: 404 },
+        502,
+      ),
+    ).toMatchObject({
+      ok: false,
+      statusCode: 502,
+      upstreamStatus: 404,
+      error: "中转站未开放余额查询接口",
+    });
+    expect(parseCustomApiBalanceResponse({ ok: true, providerType: "unknown" }, 200)).toMatchObject(
+      {
+        ok: false,
+        code: "invalid_response",
+        error: expect.stringContaining("格式无法识别"),
+      },
+    );
+
+    const fetchImpl = vi.fn<typeof fetch>();
+    expect(
+      await queryCustomApiBalance(null, { instanceId: bridgeSourceId }, { fetchImpl }),
+    ).toMatchObject({
+      ok: false,
+      code: "disconnected",
+    });
+    expect(await queryCustomApiBalance(bridgeConnection, {}, { fetchImpl })).toMatchObject({
+      ok: false,
+      code: "invalid_request",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

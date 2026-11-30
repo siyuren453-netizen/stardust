@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, isCustomApiEndpointProvider } from "@t3tools/contracts";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
@@ -1045,7 +1045,10 @@ export function UsageLimitsSection({
     if (!isThreadWorking(thread)) continue;
     const providers = selected.get(thread.environmentId)?.serverConfig?.providers;
     if (!providers) continue;
-    for (const driver of resolveThreadListV2ProviderDrivers(thread, providers)) {
+    const subscriptionProviders = providers.filter(
+      (provider) => !isCustomApiEndpointProvider(provider),
+    );
+    for (const driver of resolveThreadListV2ProviderDrivers(thread, subscriptionProviders)) {
       activeDrivers.add(driver);
     }
   }

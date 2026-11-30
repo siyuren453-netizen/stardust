@@ -31,6 +31,11 @@ import { serverEnvironment } from "../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
+import {
+  CustomApiBalanceButton,
+  CustomApiBalanceResultPanel,
+  useCustomApiBalanceQuery,
+} from "./CustomApiBalanceCard";
 import { useCustomApiText, type CustomApiCopyKey } from "./i18n/customApiText";
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434";
@@ -607,34 +612,34 @@ function CustomApiBridgeActions({
     if (!canManage || pendingRef.current) return;
     pendingRef.current = true;
     setPending(true);
-    try {
-      const outcome = await createBridgedAgentViaServer({
-        environmentId,
-        sourceInstanceId: instanceId,
-        targetDriver,
-        t,
+    const outcome = await createBridgedAgentViaServer({
+      environmentId,
+      sourceInstanceId: instanceId,
+      targetDriver,
+      t,
+    }).catch(() => ({
+      ok: false as const,
+      error: t("Could not connect this API. Check its settings and try again."),
+    }));
+    pendingRef.current = false;
+    setPending(false);
+    if (outcome.ok) {
+      toastManager.add({
+        type: "success",
+        title: t("Created provider: {name}", { name: outcome.displayName }),
+        ...(outcome.modelCount > 0
+          ? { description: t("Synced {count} models", { count: outcome.modelCount }) }
+          : {}),
       });
-      if (outcome.ok) {
-        toastManager.add({
-          type: "success",
-          title: t("Created provider: {name}", { name: outcome.displayName }),
-          ...(outcome.modelCount > 0
-            ? { description: t("Synced {count} models", { count: outcome.modelCount }) }
-            : {}),
-        });
-        if (readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) {
-          void refreshProviders({
-            environmentId,
-            input: { instanceId: outcome.instanceId },
-          }).catch(() => undefined);
-        }
-        return;
+      if (readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) {
+        void refreshProviders({
+          environmentId,
+          input: { instanceId: outcome.instanceId },
+        }).catch(() => undefined);
       }
-      toastManager.add({ type: "error", title: outcome.error });
-    } finally {
-      pendingRef.current = false;
-      setPending(false);
+      return;
     }
+    toastManager.add({ type: "error", title: outcome.error });
   };
 
   return (
@@ -777,6 +782,15 @@ export function CustomApiInstanceEditor({
   const apiKeyInputId = `${idPrefix}-apiKey`;
   const apiKeyDescId = `${apiKeyInputId}-description`;
   const baseUrlPreview = normalizeCustomApiBaseUrlDraft(protocol, baseUrl);
+  const balance = useCustomApiBalanceQuery({
+    environmentId,
+    instanceId: resolvedInstanceId,
+    protocol,
+    baseUrl: baseUrlPreview.ok ? baseUrlPreview.normalizedUrl : baseUrl,
+    apiKey,
+  });
+  const canCheckBalance =
+    (baseUrlPreview.ok && !baseUrlPreview.isEmpty) || resolvedInstanceId !== undefined;
   const hasFilterQuery = scanFilter.trim().length > 0;
   const visibleScannedModels = filterScannedModelsList(
     scannedModels,
@@ -914,6 +928,31 @@ export function CustomApiInstanceEditor({
           />
         }
       />
+
+      <SettingsRow
+        title={t("Balance")}
+        status={
+          balance.error ? (
+            <span role="alert" className="text-destructive">
+              {balance.error}
+            </span>
+          ) : undefined
+        }
+        control={
+          <CustomApiBalanceButton
+            checking={balance.checking}
+            hasResult={balance.result !== null}
+            disabled={!canCheckBalance}
+            onClick={() => void balance.checkBalance()}
+          />
+        }
+      >
+        {balance.result ? (
+          <div className="mt-2 pb-1">
+            <CustomApiBalanceResultPanel result={balance.result} />
+          </div>
+        ) : null}
+      </SettingsRow>
 
       <SettingsRow
         title={t("Model catalog")}

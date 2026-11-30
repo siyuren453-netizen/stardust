@@ -513,11 +513,13 @@ function ThreadSettingsSessionProvider(
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
-    const pooledFavoriteInstances =
-      collapsedCodex.isPooled && option.providerDriver === "codex"
-        ? (collapsedCodex.favoriteInstanceIdsBySlug.get(option.selection.model) ?? [])
-        : [];
-    const isPooledCodexOption = collapsedCodex.isPooled && option.providerDriver === "codex";
+    const isPooledCodexOption =
+      collapsedCodex.isPooled &&
+      (option.providerKey === CODEX_QUOTA_POOL_GROUP_KEY ||
+        collapsedCodex.pooledCodexInstanceIds.has(option.selection.instanceId));
+    const pooledFavoriteInstances = isPooledCodexOption
+      ? (collapsedCodex.favoriteInstanceIdsBySlug.get(option.selection.model) ?? [])
+      : [];
     const key = isPooledCodexOption
       ? JSON.stringify([environmentId, CODEX_QUOTA_POOL_GROUP_KEY, option.selection.model])
       : JSON.stringify([environmentId, option.selection.instanceId, option.selection.model]);

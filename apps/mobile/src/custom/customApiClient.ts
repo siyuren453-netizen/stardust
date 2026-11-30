@@ -18,6 +18,7 @@ import {
   isSecretReference,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import * as Schema from "effect/Schema";
 
 import {
   buildCustomApiUrl,
@@ -31,6 +32,7 @@ import { attachMobileDpopRefresher } from "./fileTransfer";
 
 export const CUSTOM_API_DRIVER_KIND = ProviderDriverKind.make("customApi");
 export const CUSTOM_API_SCAN_MODELS_PATH = "/api/custom/scan-models";
+export const CUSTOM_API_BALANCE_PATH = "/api/custom/custom-api-balance";
 export const CUSTOM_API_SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 export const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
 
@@ -762,6 +764,252 @@ export async function bridgeCustomApiToAgent(input: {
     };
   } catch {
     return { ok: false, error: "无法连接到主机，请检查网络状态后重试。" };
+  }
+}
+
+export const CustomApiBalanceProviderTypeSchema = Schema.Literals([
+  "sub2api",
+  "new-api",
+  "openai-billing",
+  "openrouter",
+  "deepseek",
+  "moonshot",
+  "siliconflow",
+]);
+export type CustomApiBalanceProviderType = typeof CustomApiBalanceProviderTypeSchema.Type;
+
+export const CustomApiBalanceWindowSchema = Schema.Struct({
+  label: Schema.String,
+  used: Schema.Number,
+  limit: Schema.Number,
+  remaining: Schema.Number,
+  resetAt: Schema.optional(Schema.String),
+});
+export type CustomApiBalanceWindow = typeof CustomApiBalanceWindowSchema.Type;
+
+export const CustomApiBalanceResponseSchema = Schema.Struct({
+  ok: Schema.Literal(true),
+  checkedAt: Schema.String,
+  providerType: CustomApiBalanceProviderTypeSchema,
+  endpoint: Schema.String,
+  currency: Schema.String,
+  unlimited: Schema.Boolean,
+  planName: Schema.optional(Schema.String),
+  remaining: Schema.optional(Schema.Number),
+  used: Schema.optional(Schema.Number),
+  total: Schema.optional(Schema.Number),
+  todayCost: Schema.optional(Schema.Number),
+  todayRequests: Schema.optional(Schema.Number),
+  todayTokens: Schema.optional(Schema.Number),
+  totalCost: Schema.optional(Schema.Number),
+  expiresAt: Schema.optional(Schema.String),
+  daysUntilExpiry: Schema.optional(Schema.Number),
+  windows: Schema.optional(Schema.Array(CustomApiBalanceWindowSchema)),
+});
+export type CustomApiBalanceData = typeof CustomApiBalanceResponseSchema.Type;
+
+const decodeCustomApiBalanceResponse = Schema.decodeUnknownSync(CustomApiBalanceResponseSchema);
+
+export interface QueryCustomApiBalanceInput {
+  readonly instanceId?: ProviderInstanceId | undefined;
+  readonly protocol?: CustomApiProtocol | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly apiKey?: string | SecretReference | undefined;
+}
+
+export interface QueryCustomApiBalanceOptions {
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+export type QueryCustomApiBalanceResult =
+  | CustomApiBalanceData
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly code?: string | undefined;
+      readonly statusCode?: number | undefined;
+      readonly upstreamStatus?: number | undefined;
+    };
+
+export function formatCustomApiBalanceAmount(
+  amount: number | null | undefined,
+  currency?: string | null | undefined,
+): string {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
+    return "–";
+  }
+  const normalizedCurrency = (currency ?? "").trim().toUpperCase();
+  const sign = amount < 0 ? "-" : "";
+  const abs = Math.abs(amount);
+  const currencyPrefix =
+    normalizedCurrency === "USD"
+      ? "$"
+      : normalizedCurrency === "CNY" || normalizedCurrency === "RMB"
+        ? "¥"
+        : normalizedCurrency === "EUR"
+          ? "€"
+          : normalizedCurrency.length > 0
+            ? `${normalizedCurrency} `
+            : "";
+
+  if (abs > 0 && abs < 0.0001) {
+    return `${sign}<${currencyPrefix}0.0001`;
+  }
+  const formattedNumber =
+    abs > 0 && abs < 0.01 ? abs.toFixed(4).replace(/0+$/u, "") : abs.toFixed(2);
+  return `${sign}${currencyPrefix}${formattedNumber}`;
+}
+
+export function parseCustomApiBalanceResponse(
+  payload: unknown,
+  status: number,
+): QueryCustomApiBalanceResult {
+  const record = isRecord(payload) ? payload : null;
+  const code = typeof record?.code === "string" ? record.code : undefined;
+  const upstreamStatus =
+    typeof record?.upstreamStatus === "number" ? record.upstreamStatus : undefined;
+  const serverError =
+    typeof record?.error === "string" && record.error.trim().length > 0
+      ? record.error.trim()
+      : undefined;
+
+  if (status === 401) {
+    return {
+      ok: false,
+      error: "登录状态已失效，请重新连接主机后再试。",
+      code: code ?? "unauthorized",
+      statusCode: 401,
+    };
+  }
+  if (status === 403) {
+    return {
+      ok: false,
+      error: "当前连接没有查询第三方接口余额的权限。",
+      code: code ?? "forbidden",
+      statusCode: 403,
+    };
+  }
+  if (status === 404) {
+    const isGenericNotFound = serverError === undefined || /^not found$/iu.test(serverError);
+    return {
+      ok: false,
+      error: isGenericNotFound ? "这台主机暂不支持查余额，请更新主机端。" : serverError,
+      code: code ?? "not_found",
+      statusCode: 404,
+      ...(upstreamStatus !== undefined ? { upstreamStatus } : {}),
+    };
+  }
+  if (status === 502) {
+    return {
+      ok: false,
+      error:
+        serverError ?? "上游中转站查询余额失败（HTTP 502），请稍后再试或确认该站点支持余额接口。",
+      code: code ?? "upstream_error",
+      statusCode: 502,
+      ...(upstreamStatus !== undefined ? { upstreamStatus } : {}),
+    };
+  }
+  if (status < 200 || status >= 300) {
+    return {
+      ok: false,
+      error:
+        serverError ??
+        (status === 504
+          ? "查询余额超时，请检查主机网络或中转站状态。"
+          : `查询余额失败（HTTP ${status}）。`),
+      ...(code ? { code } : {}),
+      statusCode: status,
+      ...(upstreamStatus !== undefined ? { upstreamStatus } : {}),
+    };
+  }
+
+  try {
+    return decodeCustomApiBalanceResponse(payload);
+  } catch {
+    return {
+      ok: false,
+      error: "主机返回的余额数据格式无法识别，请更新客户端或主机端后再试。",
+      code: "invalid_response",
+      statusCode: status,
+    };
+  }
+}
+
+export async function queryCustomApiBalance(
+  connection: CustomServerConnection | null | undefined,
+  input: QueryCustomApiBalanceInput,
+  options?: QueryCustomApiBalanceOptions,
+): Promise<QueryCustomApiBalanceResult> {
+  if (!connection || !buildCustomApiUrl(connection.httpBaseUrl, CUSTOM_API_BALANCE_PATH)) {
+    return {
+      ok: false,
+      error: "当前未连接到主机，请重连后再试。",
+      code: "disconnected",
+    };
+  }
+
+  const payload: Record<string, unknown> = {};
+  if (input.instanceId !== undefined) {
+    payload.instanceId = input.instanceId;
+  }
+  if (input.protocol !== undefined) {
+    payload.protocol = input.protocol;
+  }
+  if (input.baseUrl !== undefined) {
+    const trimmedUrl = input.baseUrl.trim();
+    if (trimmedUrl.length > 0) {
+      if (input.protocol !== undefined) {
+        const normalized = normalizeCustomApiBaseUrl(input.protocol, trimmedUrl);
+        if (!normalized.ok) {
+          return { ok: false, error: normalized.error, code: "invalid_request" };
+        }
+        payload.baseUrl = normalized.normalizedUrl;
+      } else {
+        payload.baseUrl = trimmedUrl;
+      }
+    }
+  }
+  if (input.apiKey !== undefined) {
+    if (isSecretReference(input.apiKey)) {
+      payload.apiKey = input.apiKey;
+    } else if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+      payload.apiKey = input.apiKey.trim();
+    }
+  }
+
+  if (payload.instanceId === undefined && payload.baseUrl === undefined) {
+    return {
+      ok: false,
+      error: "缺少接口实例或接口地址，无法查询余额。",
+      code: "invalid_request",
+    };
+  }
+
+  try {
+    const response = await fetchCustomApi({
+      connection,
+      pathname: CUSTOM_API_BALANCE_PATH,
+      method: "POST",
+      includeJsonContentType: true,
+      body: JSON.stringify(payload),
+      fetchImpl: options?.fetchImpl,
+      signal: options?.signal,
+    });
+    const parsedJson = (await response.json().catch(() => null)) as unknown;
+    return parseCustomApiBalanceResponse(parsedJson, response.status);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return { ok: false, error: "查余额已取消。", code: "aborted" };
+    }
+    return {
+      ok: false,
+      error:
+        error instanceof Error && error.message.trim().length > 0
+          ? `查余额请求失败：${error.message.trim()}`
+          : "无法连接到主机，请检查网络状态后重试。",
+      code: "network_error",
+    };
   }
 }
 

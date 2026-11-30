@@ -14,6 +14,7 @@ import {
   buildModelOptions,
   describeUnavailableModelSelection,
   groupByProvider,
+  isCodexQuotaPoolActiveForConfig,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
@@ -919,6 +920,89 @@ describe("synchronized mobile model visibility", () => {
         title: "Provider not allowed",
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",
       });
+    });
+  });
+
+  describe("codex quota pool isolation for custom-endpoint Codex", () => {
+    it("excludes custom-endpoint Codex from pool activation and locked provider continuation", () => {
+      const officialA = {
+        instanceId: "codex-a",
+        driver: "codex",
+        displayName: "Codex · A",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol", isCustom: false, capabilities: null }],
+      };
+      const officialB = {
+        instanceId: "codex-b",
+        driver: "codex",
+        displayName: "Codex · B",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol", isCustom: false, capabilities: null }],
+      };
+      const bridgedBB = {
+        instanceId: "codex-bb",
+        driver: "codex",
+        displayName: "ChatGPT - BB",
+        enabled: true,
+        installed: true,
+        auth: {
+          status: "authenticated",
+          type: "customEndpoint",
+          endpoint: "https://bb.relay.example/v1",
+        },
+        models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol", isCustom: false, capabilities: null }],
+      };
+
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          ...DEFAULT_SERVER_SETTINGS.providerInstances,
+          [ProviderInstanceId.make("codex-a")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+          },
+          [ProviderInstanceId.make("codex-b")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+          },
+          [ProviderInstanceId.make("codex-bb")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+          },
+        },
+      };
+
+      const singleOfficialConfig = {
+        providers: [officialA, bridgedBB],
+        settings,
+      } as unknown as ServerConfig;
+      expect(isCodexQuotaPoolActiveForConfig(singleOfficialConfig, null)).toBe(false);
+
+      const twoOfficialConfig = {
+        providers: [officialA, officialB, bridgedBB],
+        settings,
+      } as unknown as ServerConfig;
+      expect(isCodexQuotaPoolActiveForConfig(twoOfficialConfig, null)).toBe(true);
+
+      const lockedToBB = buildModelOptions(
+        twoOfficialConfig,
+        null,
+        ProviderInstanceId.make("codex-bb"),
+        null,
+      );
+      expect(lockedToBB.map((option) => option.providerKey)).toEqual(["codex-bb"]);
+
+      const lockedToOfficial = buildModelOptions(
+        twoOfficialConfig,
+        null,
+        ProviderInstanceId.make("codex-a"),
+        null,
+      );
+      expect(lockedToOfficial.map((option) => option.providerKey)).toEqual(["codex-a", "codex-b"]);
     });
   });
 });

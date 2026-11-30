@@ -3,6 +3,7 @@ import { useUiText } from "~/i18n/useUiText";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  isCodexQuotaPoolEligibleProvider,
   type ProviderInstanceId,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -631,9 +632,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
   const codexEntries = props.groupCodexAccounts
     ? instanceEntries.filter(
-        (entry) => entry.driverKind === "codex" && isProviderInstancePickerVisible(entry),
+        (entry) =>
+          isCodexQuotaPoolEligibleProvider(entry.snapshot) &&
+          isProviderInstancePickerVisible(entry),
       )
     : [];
+  const codexEntryIds = new Set(codexEntries.map((entry) => entry.instanceId));
   const codexEntriesInContext = codexEntries.filter(matchesLockedProvider);
   const codexTabEntry =
     codexEntriesInContext.find(
@@ -730,7 +734,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         activeModel?.isLegacy &&
           !savedFavorites.has(providerModelKey(props.activeInstanceId, activeModelSlug))
           ? [
-              activeEntry?.driverKind === "codex" && codexTabId
+              activeEntry !== undefined && codexEntryIds.has(activeEntry.instanceId) && codexTabId
                 ? codexTabId
                 : props.activeInstanceId,
             ]
@@ -882,7 +886,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const { pickerModels, favoritesSet } = (() => {
     if (codexTabEntry === undefined)
       return { pickerModels: flatModels, favoritesSet: savedFavorites };
-    const pickerModels = flatModels.filter((item) => item.driverKind !== "codex");
+    const pickerModels = flatModels.filter((item) => !codexEntryIds.has(item.instanceId));
     const codexCandidatesBySlug = new Map<string, ModelPickerItem[]>();
     for (const item of flatModels) {
       if (!codexContextIds.has(item.instanceId)) continue;
@@ -923,15 +927,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ? new Set<EnvironmentId>([props.environmentId])
     : null;
   const { merged: usageSummary } = useUsage(usageWindow, usageEnvironmentIds);
-  const enabledCodexCount = instanceEntries.filter(
-    (entry) => entry.driverKind === "codex" && entry.enabled,
+  const enabledCodexCount = instanceEntries.filter((entry) =>
+    isCodexQuotaPoolEligibleProvider(entry.snapshot),
   ).length;
   const codexAutoSwitchEnabled = codexQuotaPoolEnabled && enabledCodexCount >= 2;
   const quotaByInstanceId = new Map(
     instanceEntries.map((entry) => [
       entry.instanceId,
       modelPickerQuotaInfo(entry.snapshot, nowMs, {
-        ...(entry.driverKind === "codex" ? { autoSwitchEnabled: codexAutoSwitchEnabled } : {}),
+        ...(isCodexQuotaPoolEligibleProvider(entry.snapshot)
+          ? { autoSwitchEnabled: codexAutoSwitchEnabled }
+          : {}),
         text: uiText,
         codexText,
       }),
@@ -964,7 +970,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const enabledEntries = instanceEntries
       .filter(isProviderInstancePickerVisible)
       .flatMap((entry) => {
-        if (!codexTabEntry || entry.driverKind !== "codex") return [entry];
+        if (!codexTabEntry || !codexEntryIds.has(entry.instanceId)) return [entry];
         return entry.instanceId === codexTabEntry.instanceId
           ? [{ ...entry, displayName: "Codex", accentColor: undefined }]
           : [];
@@ -1009,7 +1015,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     } else if (selectedInstanceId !== "all") {
       result = result.filter((m) =>
         selectedInstanceId === codexTabId
-          ? m.driverKind === "codex"
+          ? codexContextIds.has(m.instanceId)
           : m.instanceId === selectedInstanceId,
       );
     }
@@ -1200,7 +1206,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     instanceEntries
       .filter(
         (entry) =>
-          (!codexTabEntry || entry.driverKind !== "codex") &&
+          (!codexTabEntry || !codexEntryIds.has(entry.instanceId)) &&
           shouldShowInstanceBadge(entry, instanceEntries),
       )
       .map((entry) => entry.instanceId),

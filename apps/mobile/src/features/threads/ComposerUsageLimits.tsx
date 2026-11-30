@@ -1,10 +1,11 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import type {
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerSettings,
-  UsageLimitsReport,
+import {
+  isCodexQuotaPoolEligibleProvider,
+  type EnvironmentId,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerSettings,
+  type UsageLimitsReport,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -324,15 +325,20 @@ export function ComposerUsageLimits({
       <SymbolView name="xmark" size={14} tintColorClassName="accent-icon-muted" type="monochrome" />
     </Pressable>
   );
-  const activeProvider =
-    providers && activeInstanceId
-      ? providers.find((provider) => provider.instanceId === activeInstanceId)
-      : undefined;
+  const providerById = new Map(
+    (providers ?? []).map((provider) => [provider.instanceId, provider] as const),
+  );
+  const activeProvider = activeInstanceId ? providerById.get(activeInstanceId) : undefined;
   const isCodexContext =
-    activeProvider?.driver === "codex" ||
+    (activeProvider !== undefined && isCodexQuotaPoolEligibleProvider(activeProvider)) ||
     (activeProvider === undefined &&
       report.accounts.length > 0 &&
-      report.accounts.every((account) => account.driver === "codex"));
+      report.accounts.every((account) => {
+        const matched = account.instanceId ? providerById.get(account.instanceId) : undefined;
+        return matched !== undefined
+          ? isCodexQuotaPoolEligibleProvider(matched)
+          : account.driver === "codex";
+      }));
   const codexPoolSummary =
     isCodexContext && providers
       ? buildCodexQuotaPoolSummary({
@@ -343,8 +349,13 @@ export function ComposerUsageLimits({
         })
       : null;
   const showPooledCodex = codexPoolSummary !== null && codexPoolSummary.isPooled;
+  const pooledCodexIds = showPooledCodex
+    ? new Set(codexPoolSummary.accounts.map((account) => account.instanceId))
+    : null;
   const nonCodexAccounts = showPooledCodex
-    ? report.accounts.filter((account) => account.driver !== "codex")
+    ? report.accounts.filter((account) =>
+        account.instanceId ? !pooledCodexIds!.has(account.instanceId) : account.driver !== "codex",
+      )
     : report.accounts;
 
   return (

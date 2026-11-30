@@ -115,6 +115,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as BarkPushRoute from "./custom/barkPushRoute.ts";
 import * as BarkPushService from "./custom/barkPushService.ts";
+import * as CustomApiBalanceRoute from "./custom/customApiBalanceRoute.ts";
 import * as CustomApiBridgeRoute from "./custom/customApiBridgeRoute.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
@@ -956,6 +957,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
+    CustomApiBalanceRoute.layerCustomApiBalanceRoute,
     CustomApiBridgeRoute.layerCustomApiBridgeRoute,
     CustomApiScanRoute.layerCustomApiScanRoute,
     SessionDataRoute.layerSessionDataRoute,

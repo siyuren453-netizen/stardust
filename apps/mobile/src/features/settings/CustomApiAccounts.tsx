@@ -27,6 +27,8 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
+import type { CustomServerConnection } from "../../custom/customHttp";
 import {
   CUSTOM_API_PROTOCOL_OPTIONS,
   DEFAULT_OLLAMA_BASE_URL,
@@ -271,6 +273,7 @@ export function CustomApiAccountsSection({
             <CustomApiInstanceRow
               key={summary.instanceId}
               summary={summary}
+              connection={connection}
               divider={index > 0}
               busy={
                 (pending && busyInstanceId === summary.instanceId) ||
@@ -342,6 +345,7 @@ export function CustomApiAccountsSection({
 
 function CustomApiInstanceRow({
   summary,
+  connection,
   divider,
   busy,
   disabled,
@@ -352,6 +356,7 @@ function CustomApiInstanceRow({
   onDelete,
 }: {
   readonly summary: CustomApiInstanceSummary;
+  readonly connection: CustomServerConnection | null;
   readonly divider: boolean;
   readonly busy: boolean;
   readonly disabled: boolean;
@@ -461,6 +466,18 @@ function CustomApiInstanceRow({
             </AppText>
           </Pressable>
         ) : null}
+      </View>
+
+      <View
+        className="border-t border-border-subtle pt-2.5"
+        style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+      >
+        <CustomApiBalancePanel
+          connection={connection}
+          queryInput={{ instanceId: summary.instanceId }}
+          providerLabel={summary.displayName}
+          disabled={disabled}
+        />
       </View>
     </View>
   );

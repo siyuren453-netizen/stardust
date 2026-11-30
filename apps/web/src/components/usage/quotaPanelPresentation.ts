@@ -1,4 +1,5 @@
 import {
+  isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -268,6 +269,7 @@ export function collectUnavailablePoolAccounts(
   for (const [environmentId, presentation] of presentations) {
     for (const provider of presentation.serverConfig?.providers ?? []) {
       if (provider.driver !== pool.driver || !provider.enabled || !provider.installed) continue;
+      if (pool.driver === "codex" && !isCodexQuotaPoolEligibleProvider(provider)) continue;
       const instanceKey = `${environmentId}:${provider.instanceId}`;
       if (seenInstances.has(instanceKey) || seenKeys.has(instanceKey)) continue;
       if (provider.usageLimits?.unavailable?.reason === "unsupported") continue;

@@ -19,6 +19,12 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import {
+  CustomApiBalanceButton,
+  CustomApiBalanceResultPanel,
+  useCustomApiBalanceQuery,
+} from "./CustomApiBalanceCard";
+import { MASKED_CUSTOM_API_KEY } from "./customApiBalanceClient";
+import {
   filterScannedModelsList,
   normalizeCustomApiBaseUrlDraft,
   scanModelsViaServer,
@@ -142,6 +148,21 @@ export function AgentCustomApiSection({
           ? "Responses"
           : "Chat Completions";
   const prefix = `provider-instance-${instanceId}-third-party`;
+  const hasThirdPartyEndpoint = (parsed.ok && !parsed.isEmpty) || savedUrl.trim().length > 0;
+  const usingSavedEndpoint = url === savedUrl && savedUrl.trim().length > 0;
+  const balanceApiKey =
+    keyDraft !== null
+      ? keyDraft || undefined
+      : usingSavedEndpoint && hasSavedKey
+        ? MASKED_CUSTOM_API_KEY
+        : undefined;
+  const balance = useCustomApiBalanceQuery({
+    environmentId,
+    instanceId: usingSavedEndpoint ? instanceId : undefined,
+    protocol: api.protocol,
+    baseUrl: parsed.ok && !parsed.isEmpty ? parsed.normalizedUrl : savedUrl,
+    apiKey: balanceApiKey,
+  });
 
   const save = async (reset: boolean) => {
     if (
@@ -159,23 +180,20 @@ export function AgentCustomApiSection({
           ...(!keyLocked && keyDraft !== null ? { customApiKey: keyDraft } : {}),
           ...(!modeLocked && mode !== savedMode ? { [api.modeKey]: mode } : {}),
         };
-    try {
-      if (!(await onSave(patch))) {
-        setError(t("Could not save API settings. Try again."));
-        return;
-      }
-      setUrlDraft(null);
-      setKeyDraft(null);
-      setModeDraft(null);
-      setKeyValid(true);
-      setSecretInputVersion((version) => version + 1);
-      setScannedModels(null);
-      setQuery("");
-    } catch {
+    const saved = await onSave(patch).catch(() => false);
+    if (!saved) {
       setError(t("Could not save API settings. Try again."));
-    } finally {
       setBusy(null);
+      return;
     }
+    setUrlDraft(null);
+    setKeyDraft(null);
+    setModeDraft(null);
+    setKeyValid(true);
+    setSecretInputVersion((version) => version + 1);
+    setScannedModels(null);
+    setQuery("");
+    setBusy(null);
   };
 
   const scan = async () => {
@@ -184,22 +202,17 @@ export function AgentCustomApiSection({
     setError(null);
     setScannedModels(null);
     setQuery("");
-    try {
-      const result = await scanAgentCustomApi({
-        driver,
-        instanceId,
-        environmentId,
-        baseUrl: savedUrl,
-        hasKey: hasSavedKey,
-        t,
-      });
-      if (result.ok) setScannedModels(result.models);
-      else setError(result.error);
-    } catch {
-      setError(t("Scan failed"));
-    } finally {
-      setBusy(null);
-    }
+    const result = await scanAgentCustomApi({
+      driver,
+      instanceId,
+      environmentId,
+      baseUrl: savedUrl,
+      hasKey: hasSavedKey,
+      t,
+    }).catch(() => ({ ok: false as const, error: t("Scan failed") }));
+    if (result.ok) setScannedModels(result.models);
+    else setError(result.error);
+    setBusy(null);
   };
 
   return (
@@ -332,19 +345,40 @@ export function AgentCustomApiSection({
         description={changed ? t("Save API settings before scanning.") : undefined}
         managed={locked("customModels")}
         control={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={
-              disabled || Boolean(locked("customModels")) || changed || !keyValid || !parsed.ok
-            }
-            onClick={() => void scan()}
-          >
-            {t(busy === "scan" ? "Scanning..." : "Scan available models")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasThirdPartyEndpoint ? (
+              <CustomApiBalanceButton
+                checking={balance.checking}
+                hasResult={balance.result !== null}
+                disabled={busy !== null || !keyValid || !parsed.ok || parsed.isEmpty}
+                onClick={() => void balance.checkBalance()}
+              />
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={
+                disabled || Boolean(locked("customModels")) || changed || !keyValid || !parsed.ok
+              }
+              onClick={() => void scan()}
+            >
+              {t(busy === "scan" ? "Scanning..." : "Scan available models")}
+            </Button>
+          </div>
         }
       >
+        {hasThirdPartyEndpoint && (balance.error || balance.result) ? (
+          <div className="mt-2 pb-1">
+            {balance.error ? (
+              <p role="alert" className="text-xs text-destructive">
+                {balance.error}
+              </p>
+            ) : balance.result ? (
+              <CustomApiBalanceResultPanel result={balance.result} />
+            ) : null}
+          </div>
+        ) : null}
         {!changed && scannedModels ? (
           <div className="mt-3 space-y-2 pb-2">
             {scannedModels.length > 0 ? (

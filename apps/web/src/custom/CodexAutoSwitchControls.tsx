@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   type EnvironmentId,
   type ProviderInstanceId,
@@ -278,7 +279,7 @@ export function CodexAutoSwitchCapsule({
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const [open, setOpen] = useState(false);
-  const codexProviders = providers.filter(({ driver, enabled }) => driver === "codex" && enabled);
+  const codexProviders = providers.filter(isCodexQuotaPoolEligibleProvider);
   if (codexProviders.length < 2) return null;
 
   const active = codexProviders.find(({ instanceId }) => instanceId === activeInstanceId);
@@ -345,7 +346,7 @@ export function CodexAutoSwitchSettingsCard({
 }: QuotaPoolControls & { readonly providers: ReadonlyArray<ServerProvider> }) {
   const t = useCodexSwitchText();
   const { settings } = controls;
-  const codexProviders = providers.filter(({ driver, enabled }) => driver === "codex" && enabled);
+  const codexProviders = providers.filter(isCodexQuotaPoolEligibleProvider);
   return (
     <FoldedSettingsSection
       id="codex-smart-switch"

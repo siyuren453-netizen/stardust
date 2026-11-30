@@ -164,6 +164,97 @@ it("groups Codex accounts and keeps shared and account-only models selectable", 
     .not.toBeInTheDocument();
 });
 
+it("keeps custom-endpoint Codex outside the grouped Codex pool tab", async () => {
+  const [officialPrimary, officialBackup, thirdPartyCodex] = deriveProviderInstanceEntries([
+    {
+      instanceId: ProviderInstanceId.make("codex-official-1"),
+      displayName: "Codex Primary",
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: ProviderInstanceId.make("codex-official-2"),
+      displayName: "Codex Backup",
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: ProviderInstanceId.make("codex-bb"),
+      displayName: "ChatGPT - BB",
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "https://bb.example.test/v1",
+      },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+
+  const options = new Map([
+    [officialPrimary!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official" }]],
+    [officialBackup!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official" }]],
+    [thirdPartyCodex!.instanceId, [{ slug: "gpt-5.4-bb", name: "GPT-5.4 BB Relay" }]],
+  ]);
+
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      groupCodexAccounts
+      activeInstanceId={officialPrimary!.instanceId}
+      model="gpt-5.4"
+      lockedProvider={null}
+      instanceEntries={[officialPrimary!, officialBackup!, thirdPartyCodex!]}
+      modelOptionsByInstance={options}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const tabs = page.getByRole("toolbar", { name: "Providers" });
+  await expect.element(tabs.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await expect
+    .element(tabs.getByRole("button", { name: "ChatGPT - BB", exact: true }))
+    .toBeVisible();
+  expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(4);
+
+  await tabs.getByRole("button", { name: "Codex", exact: true }).click();
+  await expect.element(page.getByRole("option", { name: /GPT-5\.4 Official/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ }))
+    .not.toBeInTheDocument();
+
+  await tabs.getByRole("button", { name: "ChatGPT - BB", exact: true }).click();
+  await expect.element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: /GPT-5\.4 Official/ }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [
     "https://cdn.agentclientprotocol.com/registry/icons/picker-explicit.svg",

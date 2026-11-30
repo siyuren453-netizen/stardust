@@ -481,6 +481,42 @@ describe("Codex quota pool", () => {
     expect(codexQuotaPoolMembers(id("other-driver"), providers)).toEqual([]);
   });
 
+  it("excludes customEndpoint, endpoint-routed, and apiKey Codex instances from the official quota pool in both directions", () => {
+    const group = "codex-shared";
+    const officialA = makeCodexProvider({ instanceId: "official-a", continuationGroup: group });
+    const officialB = makeCodexProvider({ instanceId: "official-b", continuationGroup: group });
+    const customEndpointCodex: ServerProvider = {
+      ...makeCodexProvider({ instanceId: "codex-custom-endpoint", continuationGroup: group }),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        endpoint: "https://www.bb-api.com",
+      },
+    };
+    const endpointOnlyCodex: ServerProvider = {
+      ...makeCodexProvider({ instanceId: "codex-endpoint-only", continuationGroup: group }),
+      auth: {
+        status: "authenticated",
+        endpoint: "https://relay.example.com",
+      },
+    };
+    const apiKeyCodex: ServerProvider = {
+      ...makeCodexProvider({ instanceId: "codex-api-key", continuationGroup: group }),
+      auth: {
+        status: "authenticated",
+        type: "apiKey",
+        label: "OpenAI API Key",
+      },
+    };
+    const providers = [officialA, officialB, customEndpointCodex, endpointOnlyCodex, apiKeyCodex];
+
+    expect(codexQuotaPoolMembers(officialA.instanceId, providers)).toEqual([officialB.instanceId]);
+    expect(codexQuotaPoolMembers(customEndpointCodex.instanceId, providers)).toEqual([]);
+    expect(codexQuotaPoolMembers(endpointOnlyCodex.instanceId, providers)).toEqual([]);
+    expect(codexQuotaPoolMembers(apiKeyCodex.instanceId, providers)).toEqual([]);
+  });
+
   it("switches at the threshold only to accounts with better known quota", () => {
     const providers = [
       makeCodexProvider({ instanceId: "source", windows: [session(90)] }),

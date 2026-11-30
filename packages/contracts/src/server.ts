@@ -389,6 +389,21 @@ export type ServerProviders = typeof ServerProviders.Type;
 export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
   snapshot.availability !== "unavailable";
 
+export const isCustomApiEndpointProvider = (
+  snapshot: Pick<ServerProvider, "driver" | "auth">,
+): boolean =>
+  snapshot.driver === "customApi" ||
+  snapshot.auth.type === "customEndpoint" ||
+  (typeof snapshot.auth.endpoint === "string" && snapshot.auth.endpoint.trim().length > 0);
+
+export const isCodexQuotaPoolEligibleProvider = (
+  snapshot: Pick<ServerProvider, "driver" | "auth" | "enabled">,
+): boolean =>
+  snapshot.driver === "codex" &&
+  snapshot.enabled &&
+  !isCustomApiEndpointProvider(snapshot) &&
+  snapshot.auth.type !== "apiKey";
+
 /** Legacy producers omit this field and support text generation. */
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>
   snapshot.supportsTextGeneration !== false;

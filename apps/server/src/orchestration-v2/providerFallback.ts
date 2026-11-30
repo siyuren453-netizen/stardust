@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_FALLBACK_CHAINS,
+  isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   type ModelSelection,
   type OrchestrationV2ProviderFailure,
@@ -499,12 +500,14 @@ export function codexQuotaPoolMembers(
 ): ReadonlyArray<ProviderInstanceId> {
   const source = providers.find((provider) => provider.instanceId === sourceInstanceId);
   const groupKey = source?.continuation?.groupKey;
-  if (source?.driver !== "codex" || groupKey === undefined) return [];
+  if (source === undefined || !isCodexQuotaPoolEligibleProvider(source) || groupKey === undefined) {
+    return [];
+  }
   return providers
     .filter(
       (provider) =>
         provider.instanceId !== sourceInstanceId &&
-        provider.driver === "codex" &&
+        isCodexQuotaPoolEligibleProvider(provider) &&
         provider.continuation?.groupKey === groupKey &&
         provider.auth.status === "authenticated" &&
         isFallbackProviderAvailable(provider),

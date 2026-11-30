@@ -134,6 +134,8 @@ function makeCodexProvider(input: {
   readonly installed?: boolean;
   readonly status?: ServerProvider["status"];
   readonly authStatus?: ServerProvider["auth"]["status"];
+  readonly authType?: ServerProvider["auth"]["type"];
+  readonly authEndpoint?: string;
   readonly message?: string;
   readonly groupKey?: string;
   readonly sessionUsed?: number;
@@ -178,6 +180,8 @@ function makeCodexProvider(input: {
     status: input.status ?? "ready",
     auth: {
       status: input.authStatus ?? "authenticated",
+      ...(input.authType ? { type: input.authType } : {}),
+      ...(input.authEndpoint ? { endpoint: input.authEndpoint } : {}),
       ...(input.email ? { email: input.email } : {}),
       ...(input.plan ? { label: input.plan } : {}),
     },
@@ -517,6 +521,166 @@ describe("pickBestCodexPoolInstance & collapseCodexProviderGroups", () => {
     });
     expect(uncollapsed.isPooled).toBe(false);
     expect(uncollapsed.groups).toHaveLength(3);
+  });
+
+  it("excludes custom-endpoint and apiKey Codex instances from quota pool and keeps them as standalone picker groups", () => {
+    const officialA = makeCodexProvider({
+      id: "codex-a",
+      displayName: "Codex · Official A",
+      sessionUsed: 80,
+      weeklyUsed: 20,
+    });
+    const officialB = makeCodexProvider({
+      id: "codex-b",
+      displayName: "Codex · Official B",
+      sessionUsed: 15,
+      weeklyUsed: 10,
+    });
+    const bridgedBB = makeCodexProvider({
+      id: "codex-bb",
+      displayName: "ChatGPT - BB",
+      authType: "customEndpoint",
+      authEndpoint: "https://bb.relay.example/v1",
+      sessionUsed: 0,
+      weeklyUsed: 0,
+    });
+    const apiKeyCodex = makeCodexProvider({
+      id: "codex-api-key",
+      displayName: "Codex API Key",
+      authType: "apiKey",
+    });
+
+    // 1. Summary collects only official subscription Codex accounts.
+    const summaryWithTwoOfficial = buildCodexQuotaPoolSummary({
+      providers: [officialA, officialB, bridgedBB, apiKeyCodex],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeInstanceId: instanceId("codex-bb"),
+      now: NOW,
+    });
+    expect(summaryWithTwoOfficial).not.toBeNull();
+    expect(summaryWithTwoOfficial!.isPooled).toBe(true);
+    expect(summaryWithTwoOfficial!.totalCount).toBe(2);
+    expect(summaryWithTwoOfficial!.activeInstanceId).toBeNull();
+    expect(summaryWithTwoOfficial!.accounts.map((a) => a.instanceId)).toEqual([
+      instanceId("codex-b"),
+      instanceId("codex-a"),
+    ]);
+
+    // 1 official + 1 customEndpoint must NOT form a multi-account pool.
+    const summaryWithOneOfficial = buildCodexQuotaPoolSummary({
+      providers: [officialA, bridgedBB],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      now: NOW,
+    });
+    expect(summaryWithOneOfficial?.totalCount).toBe(1);
+    expect(summaryWithOneOfficial?.isPooled).toBe(false);
+
+    // 2. pickBestCodexPoolInstance ignores customEndpoint even when preferred or active.
+    const best = pickBestCodexPoolInstance({
+      providers: [officialA, officialB, bridgedBB],
+      candidateInstanceIds: [instanceId("codex-bb"), instanceId("codex-a"), instanceId("codex-b")],
+      activeInstanceId: instanceId("codex-bb"),
+      preferredInstanceId: instanceId("codex-bb"),
+      threshold: 90,
+      now: NOW,
+    });
+    expect(best).toBe(instanceId("codex-b"));
+    expect(
+      pickBestCodexPoolInstance({
+        providers: [bridgedBB],
+        candidateInstanceIds: [instanceId("codex-bb")],
+        now: NOW,
+      }),
+    ).toBeNull();
+
+    // 3. collapseCodexProviderGroups collapses only official accounts and preserves ChatGPT - BB standalone.
+    const makeOption = (
+      inst: string,
+      providerLabel: string,
+      model: string,
+    ): PooledModelOptionLike => ({
+      key: `${inst}:${model}`,
+      providerKey: inst,
+      providerLabel,
+      providerDriver: "codex",
+      selection: { instanceId: instanceId(inst), model },
+    });
+
+    const groups: ReadonlyArray<PooledProviderGroupLike<PooledModelOptionLike>> = [
+      {
+        providerKey: "codex-a",
+        providerLabel: "Codex · Official A",
+        models: [makeOption("codex-a", "Codex · Official A", "gpt-6.2-sol")],
+      },
+      {
+        providerKey: "codex-bb",
+        providerLabel: "ChatGPT - BB",
+        models: [makeOption("codex-bb", "ChatGPT - BB", "gpt-6.2-sol")],
+      },
+      {
+        providerKey: "codex-b",
+        providerLabel: "Codex · Official B",
+        models: [makeOption("codex-b", "Codex · Official B", "gpt-6.2-sol")],
+      },
+    ];
+
+    const collapsed = collapseCodexProviderGroups({
+      groups,
+      providers: [officialA, officialB, bridgedBB],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeSelection: { instanceId: instanceId("codex-bb"), model: "gpt-6.2-sol" },
+      favoriteKeys: new Set(["codex-bb:gpt-6.2-sol"]),
+      now: NOW,
+      poolLabel: "Codex（智能额度池 · 自动切号）",
+    });
+
+    expect(collapsed.isPooled).toBe(true);
+    expect(collapsed.groups).toHaveLength(2);
+    expect(collapsed.groups[0]?.providerKey).toBe(CODEX_QUOTA_POOL_GROUP_KEY);
+    expect(collapsed.groups[0]?.models[0]?.selection.instanceId).toBe(instanceId("codex-b"));
+    expect(collapsed.groups[1]?.providerKey).toBe("codex-bb");
+    expect(collapsed.groups[1]?.providerLabel).toBe("ChatGPT - BB");
+    expect(collapsed.groups[1]?.models[0]?.key).toBe("codex-bb:gpt-6.2-sol");
+    expect(collapsed.pooledCodexInstanceIds.has(instanceId("codex-bb"))).toBe(false);
+    expect(collapsed.favoriteInstanceIdsBySlug.size).toBe(0);
+
+    // With only 1 official + 1 customEndpoint, neither collapses.
+    const unpooledSingleOfficial = collapseCodexProviderGroups({
+      groups: [groups[0]!, groups[1]!],
+      providers: [officialA, bridgedBB],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      favoriteKeys: new Set(),
+      now: NOW,
+      poolLabel: "Codex（智能额度池 · 自动切号）",
+    });
+    expect(unpooledSingleOfficial.isPooled).toBe(false);
+    expect(unpooledSingleOfficial.groups.map((g) => g.providerKey)).toEqual([
+      "codex-a",
+      "codex-bb",
+    ]);
+
+    // 4. Auto-switch notice ignores fallback involving custom-endpoint Codex.
+    const fallbackNotice = extractLatestCodexQuotaSwitchNotice({
+      runs: [
+        {
+          id: runId("run:1"),
+          ordinal: 1,
+          status: "failed",
+          providerInstanceId: instanceId("codex-a"),
+          modelSelection: { instanceId: instanceId("codex-a"), model: "gpt-6.2-sol" },
+        },
+        {
+          id: runId("run:2"),
+          ordinal: 2,
+          status: "completed",
+          providerInstanceId: instanceId("codex-bb"),
+          modelSelection: { instanceId: instanceId("codex-bb"), model: "gpt-6.2-sol" },
+          providerFallbackOfRunId: runId("run:1"),
+        },
+      ],
+      providers: [officialA, bridgedBB],
+    });
+    expect(fallbackNotice).toBeNull();
   });
 });
 

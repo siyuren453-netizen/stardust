@@ -88,6 +88,34 @@ const CUSTOM_API_ZH_CN = {
   "Hover or select a model": "悬停或选择左侧模型",
   Remembered: "上次使用",
   Default: "默认",
+
+  // Balance check
+  Balance: "余额",
+  "Check balance": "查询余额",
+  "Refresh balance": "刷新余额",
+  "Checking...": "查询中...",
+  Unlimited: "不限量",
+  "Remaining balance": "剩余余额",
+  Plan: "套餐",
+  Used: "已用",
+  Total: "总额",
+  Today: "今日花费",
+  "Total spent": "累计花费",
+  "{count} reqs": "{count} 次",
+  Expires: "到期",
+  "Expires in {days}d": "{days} 天后到期",
+  "Expires today": "今日到期",
+  Expired: "已到期",
+  "Third-party API balances": "第三方接口余额",
+  "Could not query balance.": "查询余额失败。",
+  "Unexpected balance response from server.": "服务端返回的余额数据格式异常。",
+  "This connection does not have permission to check balance.": "当前连接没有查询余额的权限。",
+  "5H": "5 小时",
+  Daily: "今日",
+  Weekly: "本周",
+  Monthly: "本月",
+  "Resets {time}": "{time} 重置",
+  "{percent}% remaining": "剩余 {percent}%",
 } as const satisfies Record<string, string>;
 
 export type CustomApiCopyKey = keyof typeof CUSTOM_API_ZH_CN;
@@ -99,7 +127,7 @@ function interpolate(template: string, values?: Readonly<Record<string, unknown>
   );
 }
 
-function customApiText(
+export function customApiText(
   key: CustomApiCopyKey,
   values?: Readonly<Record<string, unknown>>,
   locale: UiLocale = readUiLocale(),

@@ -59,7 +59,11 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
-import { applyCodexCustomApiRuntime, usesCodexCustomApi } from "./CodexCustomApi.ts";
+import {
+  applyCodexCustomApiRuntime,
+  normalizeCodexCustomApiBaseUrl,
+  usesCodexCustomApi,
+} from "./CodexCustomApi.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
@@ -205,7 +209,23 @@ export const CodexDriver: ProviderDriver<
         ? { ...config, homePath: environmentHome }
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
-    const continuationIdentity = codexContinuationIdentity(homeLayout);
+    const customApi = usesCodexCustomApi(config);
+    const baseContinuationIdentity = codexContinuationIdentity(homeLayout);
+    const customApiContinuationKey = (() => {
+      if (!customApi) return undefined;
+      try {
+        return normalizeCodexCustomApiBaseUrl(config.customApiBaseUrl);
+      } catch {
+        return config.customApiBaseUrl.trim();
+      }
+    })();
+    const continuationIdentity =
+      customApiContinuationKey !== undefined
+        ? {
+            ...baseContinuationIdentity,
+            continuationKey: `${baseContinuationIdentity.continuationKey}:custom:${customApiContinuationKey}`,
+          }
+        : baseContinuationIdentity;
     const stampIdentity = withInstanceIdentity({
       instanceId,
       driverKind: DRIVER_KIND,
@@ -213,7 +233,6 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    const customApi = usesCodexCustomApi(config);
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,

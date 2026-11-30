@@ -1,6 +1,7 @@
 import {
   DEFAULT_MODEL_FALLBACK_CHAINS,
   DEFAULT_SERVER_SETTINGS,
+  isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   resolveProviderInstanceEnabled,
   type ModelFallbackChains,
@@ -568,8 +569,8 @@ export function buildCodexQuotaPoolSummary(input: {
   readonly now: number;
   readonly connected?: boolean | undefined;
 }): CodexQuotaPoolSummary | null {
-  const codexProviders = input.providers.filter(
-    (provider) => provider.driver === "codex" && provider.enabled,
+  const codexProviders = input.providers.filter((provider) =>
+    isCodexQuotaPoolEligibleProvider(provider),
   );
   if (codexProviders.length === 0) return null;
 
@@ -645,13 +646,18 @@ export function pickBestCodexPoolInstance(input: {
   readonly now: number;
 }): ProviderInstanceId | null {
   if (input.candidateInstanceIds.length === 0) return null;
-  const candidateSet = new Set(input.candidateInstanceIds);
-  const threshold = input.threshold ?? DEFAULT_SERVER_SETTINGS.codexQuotaPoolThreshold;
   const providerById = new Map(input.providers.map((provider) => [provider.instanceId, provider]));
+  const eligibleCandidateIds = input.candidateInstanceIds.filter((instanceId) => {
+    const provider = providerById.get(instanceId);
+    return provider === undefined || isCodexQuotaPoolEligibleProvider(provider);
+  });
+  if (eligibleCandidateIds.length === 0) return null;
+  const candidateSet = new Set(eligibleCandidateIds);
+  const threshold = input.threshold ?? DEFAULT_SERVER_SETTINGS.codexQuotaPoolThreshold;
 
   const evaluate = (instanceId: ProviderInstanceId): CodexPoolAccountStatus | null => {
     const provider = providerById.get(instanceId);
-    if (!provider) return null;
+    if (!provider || !isCodexQuotaPoolEligibleProvider(provider)) return null;
     return evaluateCodexAccountQuota(provider, input.now, {
       activeInstanceId: input.activeInstanceId,
     });
@@ -675,14 +681,14 @@ export function pickBestCodexPoolInstance(input: {
     }
   }
 
-  const statuses = input.candidateInstanceIds
+  const statuses = eligibleCandidateIds
     .map((instanceId, order) => ({ instanceId, order, status: evaluate(instanceId) }))
     .filter((entry) => entry.status !== null && entry.status.usable);
 
   if (statuses.length === 0) {
     return input.activeInstanceId && candidateSet.has(input.activeInstanceId)
       ? input.activeInstanceId
-      : (input.candidateInstanceIds[0] ?? null);
+      : (eligibleCandidateIds[0] ?? null);
   }
 
   const known = statuses.filter(
@@ -769,7 +775,20 @@ export function collapseCodexProviderGroups<
   readonly now: number;
   readonly poolLabel: string;
 }): CollapsedCodexGroupsResult<TModel, TGroup> {
-  const codexGroups = input.groups.filter((group) => group.models[0]?.providerDriver === "codex");
+  const eligibleCodexIds = new Set<ProviderInstanceId>(
+    input.providers
+      .filter((provider) => isCodexQuotaPoolEligibleProvider(provider))
+      .map((provider) => provider.instanceId),
+  );
+  const isEligibleCodexGroup = (group: TGroup): boolean => {
+    const firstModel = group.models[0];
+    return (
+      firstModel !== undefined &&
+      firstModel.providerDriver === "codex" &&
+      eligibleCodexIds.has(firstModel.selection.instanceId)
+    );
+  };
+  const codexGroups = input.groups.filter(isEligibleCodexGroup);
   const enabled = isCodexQuotaPoolEnabled(input.settings);
   if (!enabled || codexGroups.length < 2) {
     return {
@@ -891,7 +910,7 @@ export function collapseCodexProviderGroups<
   let inserted = false;
   const groups: TGroup[] = [];
   for (const group of input.groups) {
-    if (group.models[0]?.providerDriver === "codex") {
+    if (isEligibleCodexGroup(group)) {
       if (!inserted) {
         groups.push(unifiedGroup);
         inserted = true;
@@ -1092,8 +1111,12 @@ export function extractLatestCodexQuotaSwitchNotice(
         const toProvider = providerById.get(latestRun.providerInstanceId);
         const isCodexPair =
           latestRun.codexQuotaPoolFromInstanceId !== undefined
-            ? toProvider === undefined || toProvider.driver === "codex"
-            : fromProvider?.driver === "codex" && toProvider?.driver === "codex";
+            ? (fromProvider === undefined || isCodexQuotaPoolEligibleProvider(fromProvider)) &&
+              (toProvider === undefined || isCodexQuotaPoolEligibleProvider(toProvider))
+            : fromProvider !== undefined &&
+              toProvider !== undefined &&
+              isCodexQuotaPoolEligibleProvider(fromProvider) &&
+              isCodexQuotaPoolEligibleProvider(toProvider);
         const modelChanged =
           failedRun?.modelSelection?.model !== undefined &&
           latestRun.modelSelection?.model !== undefined &&
@@ -1132,6 +1155,14 @@ export function extractLatestCodexQuotaSwitchNotice(
       }
       return null;
     }
+  }
+
+  const currentProvider =
+    input.currentModelSelection?.instanceId !== undefined
+      ? providerById.get(input.currentModelSelection.instanceId)
+      : undefined;
+  if (currentProvider !== undefined && !isCodexQuotaPoolEligibleProvider(currentProvider)) {
+    return null;
   }
 
   if (turnItems && turnItems.length > 0) {

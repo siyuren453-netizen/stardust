@@ -39,7 +39,11 @@ import {
   formatCodexModelName,
 } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { applyCodexCustomApiRuntime, usesCodexCustomApi } from "./Drivers/CodexCustomApi.ts";
+import {
+  applyCodexCustomApiRuntime,
+  normalizeCodexCustomApiBaseUrl,
+  usesCodexCustomApi,
+} from "./Drivers/CodexCustomApi.ts";
 import { codexAppServerArgs, resolveCodexLaunchArgs } from "./codexLaunchArgs.ts";
 import {
   buildServerProvider,
@@ -1435,8 +1439,19 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
+  const customEndpointOrigin = customApi
+    ? URL.parse(normalizeCodexCustomApiBaseUrl(codexSettings.customApiBaseUrl))?.origin
+    : undefined;
   const authOverride =
-    managedAuth ?? (customApi ? { status: "authenticated" as const } : undefined);
+    managedAuth ??
+    (customApi
+      ? {
+          status: "authenticated" as const,
+          type: "customEndpoint",
+          label: "Custom API endpoint",
+          ...(customEndpointOrigin ? { endpoint: customEndpointOrigin } : {}),
+        }
+      : undefined);
   const accountStatus = authOverride
     ? { status: "ready" as const, auth: authOverride, message: undefined }
     : accountProbeStatus(

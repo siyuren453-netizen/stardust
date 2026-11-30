@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, UsageLimitsReport } from "@t3tools/contracts";
+import {
+  isCodexQuotaPoolEligibleProvider,
+  type EnvironmentId,
+  type UsageLimitsReport,
+} from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -146,13 +150,10 @@ function UsageLimitsBannerBody({
 }) {
   const messages = useMessages();
   const codexText = useCodexSwitchText();
-  const codexQuotaPoolEnabled = useEnvironmentSettings(
-    environmentId,
-    selectCodexQuotaPoolEnabled,
-  );
+  const codexQuotaPoolEnabled = useEnvironmentSettings(environmentId, selectCodexQuotaPoolEnabled);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const enabledCodexCount = (serverConfig?.providers ?? []).filter(
-    (provider) => provider.driver === "codex" && provider.enabled,
+    isCodexQuotaPoolEligibleProvider,
   ).length;
   const codexAutoSwitchEnabled = codexQuotaPoolEnabled && enabledCodexCount >= 2;
   const now = Date.parse(report.createdAt);
@@ -163,10 +164,15 @@ function UsageLimitsBannerBody({
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
-          const blockedHint =
-            account.driver === "codex"
-              ? codexQuotaAutoSwitchHint(account.limits, codexAutoSwitchEnabled, codexText)
-              : null;
+          const providerSnapshot = account.instanceId
+            ? serverConfig?.providers.find((provider) => provider.instanceId === account.instanceId)
+            : undefined;
+          const isEligibleCodexAccount =
+            account.driver === "codex" &&
+            (providerSnapshot === undefined || isCodexQuotaPoolEligibleProvider(providerSnapshot));
+          const blockedHint = isEligibleCodexAccount
+            ? codexQuotaAutoSwitchHint(account.limits, codexAutoSwitchEnabled, codexText)
+            : null;
           const blocked = blockedHint ? null : codexQuotaBlockCopy(account.limits);
           const notice = blockedHint
             ? (blockedHint.tooltip ?? blockedHint.label)

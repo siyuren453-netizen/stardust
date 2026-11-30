@@ -54,8 +54,10 @@ import {
   buildSidebarQuotaSummaryRows,
   codexPoolAuthSummary,
   codexQuotaPool,
+  collectCustomApiBalanceProviders,
   createQuotaTopbarSelector,
   hasQuotaDetails,
+  isCodexPoolMemberAccount,
   mergeCodexQuotaPins,
   orderAccountQuotaWindows,
   quotaBlockReason,
@@ -68,6 +70,7 @@ import {
   sidebarQuotaSummaryAlertHealth,
   sortQuotaAccounts,
   type CodexQuotaPool,
+  type CustomApiBalanceProviderEntry,
   type QuotaAccount,
   type QuotaPreferences,
   type SidebarHttpQuotaCardItem,
@@ -75,6 +78,7 @@ import {
   type SidebarQuotaHealthLevel,
   type SidebarQuotaSummaryRow,
 } from "./quotaTopbarModel";
+import { CustomApiBalanceList } from "../../custom/CustomApiBalanceCard";
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
@@ -723,6 +727,7 @@ export function QuotaTopbarView({
   onOpenChange,
   current = null,
   codexPool = null,
+  customApiBalanceProviders = [],
 }: {
   readonly accounts: readonly QuotaAccount[];
   readonly now: number;
@@ -735,6 +740,7 @@ export function QuotaTopbarView({
   /** The open thread's provider instance, whose login is shown first while following is on. */
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
   readonly codexPool?: CodexQuotaPool | null;
+  readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[];
 }) {
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
@@ -1336,12 +1342,18 @@ export function QuotaTopbarView({
                       </div>
                     );
                   })}
-                  {!displayAccounts.length ? (
+                  {!displayAccounts.length && customApiBalanceProviders.length === 0 ? (
                     <p className={styles["quota-empty"]}>
                       {accounts.length
                         ? copy("Choose pinned accounts in settings.")
                         : copy("No quota sources yet. Connect or refresh to check.")}
                     </p>
+                  ) : null}
+                  {customApiBalanceProviders.length > 0 ? (
+                    <CustomApiBalanceList
+                      providers={customApiBalanceProviders}
+                      bordered={displayAccounts.length > 0}
+                    />
                   ) : null}
                 </div>
                 {quotaStamp ? (
@@ -1420,11 +1432,11 @@ export function QuotaTopbar() {
         }
       : null;
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const codexPool = codexQuotaPool(
+  const preferredEnvironmentId = routeThread?.environmentId ?? primaryEnvironmentId;
+  const codexPool = codexQuotaPool(presentations, preferredEnvironmentId, current?.instanceId, now);
+  const customApiBalanceProviders = collectCustomApiBalanceProviders(
     presentations,
-    routeThread?.environmentId ?? primaryEnvironmentId,
-    current?.instanceId,
-    now,
+    preferredEnvironmentId,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
   useEffect(() => {
@@ -1447,7 +1459,7 @@ export function QuotaTopbar() {
     const expiries = accounts
       .flatMap((account) => [
         Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1,
-        ...(account.driver === "codex"
+        ...(isCodexPoolMemberAccount(account, codexPool)
           ? (account.limits?.windows ?? []).map((window) => Date.parse(window.resetsAt ?? ""))
           : []),
       ])
@@ -1455,7 +1467,7 @@ export function QuotaTopbar() {
     if (!expiries.length) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
     return () => window.clearTimeout(timer);
-  }, [accounts, panelOpen, now]);
+  }, [accounts, codexPool, panelOpen, now]);
   const refresh = async (automatic: boolean) => {
     if (refreshing) return;
     setRefreshing(true);
@@ -1506,7 +1518,10 @@ export function QuotaTopbar() {
   // an empty "Remaining quota" pill is only clutter.
   if (!codexPool && !accounts.some(hasQuotaDetails)) return null;
   const visibleAccounts = codexPool
-    ? [codexPool.account, ...accounts.filter((account) => account.driver !== "codex")]
+    ? [
+        codexPool.account,
+        ...accounts.filter((account) => !isCodexPoolMemberAccount(account, codexPool)),
+      ]
     : accounts;
   return (
     <div className={styles["quota-topbar-host"]}>
@@ -1517,9 +1532,12 @@ export function QuotaTopbar() {
         }}
         accounts={visibleAccounts}
         codexPool={codexPool}
+        customApiBalanceProviders={customApiBalanceProviders}
         current={current}
         now={now}
-        preferences={codexPool ? mergeCodexQuotaPins(preferences, accounts) : preferences}
+        preferences={
+          codexPool ? mergeCodexQuotaPins(preferences, accounts, codexPool) : preferences
+        }
         onPreferences={setPreferences}
         onRefresh={(automatic) => void refresh(automatic)}
         refreshing={refreshing}
@@ -1627,6 +1645,7 @@ interface SidebarQuotaSummaryCardViewProps {
   readonly rows: readonly SidebarQuotaSummaryRow[];
   readonly cards: readonly SidebarQuotaCardItem[];
   readonly httpCards?: readonly SidebarHttpQuotaCardItem[] | undefined;
+  readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[] | undefined;
   readonly now: number;
   readonly loading?: boolean | undefined;
   readonly active?: boolean | undefined;
@@ -1648,6 +1667,7 @@ export function SidebarQuotaSummaryCardView({
   rows,
   cards,
   httpCards = [],
+  customApiBalanceProviders = [],
   now,
   loading = false,
   active = false,
@@ -1721,7 +1741,8 @@ export function SidebarQuotaSummaryCardView({
 
   const alertHealth = sidebarQuotaSummaryAlertHealth(rows);
   const triggerAriaLabel = `${qt("Quota")} · ${rows.map((row) => row.tooltip).join(" · ")}`;
-  const hasPopoverCards = cards.length > 0 || httpCards.length > 0;
+  const hasPopoverCards =
+    cards.length > 0 || httpCards.length > 0 || customApiBalanceProviders.length > 0;
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setCodexAccountsExpanded(false);
@@ -2015,6 +2036,11 @@ export function SidebarQuotaSummaryCardView({
                     )}
                   </div>
                 ))}
+                {customApiBalanceProviders.length > 0 ? (
+                  <div className="py-2.5 first:pt-1 last:pb-1">
+                    <CustomApiBalanceList providers={customApiBalanceProviders} bordered={false} />
+                  </div>
+                ) : null}
               </>
             ) : (
               <p className="px-1 py-4 text-center text-xs text-muted-foreground">
@@ -2111,11 +2137,11 @@ export function SidebarQuotaSummaryCard({
   const activeInstanceId =
     routeThread && threadShell ? resolveThreadProviderStack(threadShell).at(-1) : undefined;
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const codexPool = codexQuotaPool(
+  const preferredEnvironmentId = routeThread?.environmentId ?? primaryEnvironmentId;
+  const codexPool = codexQuotaPool(presentations, preferredEnvironmentId, activeInstanceId, now);
+  const customApiBalanceProviders = collectCustomApiBalanceProviders(
     presentations,
-    routeThread?.environmentId ?? primaryEnvironmentId,
-    activeInstanceId,
-    now,
+    preferredEnvironmentId,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep reset countdowns fresh once per minute only while the sidebar quota popover is open.
@@ -2139,7 +2165,7 @@ export function SidebarQuotaSummaryCard({
     const expiries = accounts
       .flatMap((account) => [
         Date.parse(account.limits?.checkedAt ?? "") + QUOTA_TOPBAR_FRESH_MS + 1,
-        ...(account.driver === "codex"
+        ...(isCodexPoolMemberAccount(account, codexPool)
           ? (account.limits?.windows ?? []).map((window) => Date.parse(window.resetsAt ?? ""))
           : []),
       ])
@@ -2147,7 +2173,7 @@ export function SidebarQuotaSummaryCard({
     if (!expiries.length) return;
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...expiries) - time);
     return () => window.clearTimeout(timer);
-  }, [accounts, open, now]);
+  }, [accounts, codexPool, open, now]);
 
   const refresh = async (automatic: boolean) => {
     if (refreshing) return;
@@ -2209,6 +2235,7 @@ export function SidebarQuotaSummaryCard({
       rows={rows}
       cards={cards}
       httpCards={httpCards}
+      customApiBalanceProviders={customApiBalanceProviders}
       now={now}
       loading={loading}
       active={active}

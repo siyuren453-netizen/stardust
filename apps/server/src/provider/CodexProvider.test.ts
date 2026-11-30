@@ -868,3 +868,29 @@ it.effect(
       Effect.provide(NodeServices.layer),
     ),
 );
+
+it.effect("marks custom API Codex snapshots as customEndpoint with normalized origin", () =>
+  Effect.gen(function* () {
+    const provider = yield* checkCodexProviderStatus(
+      decodeCodexSettings({
+        customApiBaseUrl: "https://www.bb-api.com/v1/responses/",
+        customApiKey: "sk-custom-test",
+      }),
+      () =>
+        Effect.succeed({
+          account: { account: null, requiresOpenaiAuth: false },
+          version: "0.160.0",
+          models: [],
+          skills: [],
+        } satisfies CodexAppServerProviderSnapshot),
+      {},
+    );
+    assert.strictEqual(provider.status, "ready");
+    assert.deepStrictEqual(provider.auth, {
+      status: "authenticated",
+      type: "customEndpoint",
+      label: "Custom API endpoint",
+      endpoint: "https://www.bb-api.com",
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

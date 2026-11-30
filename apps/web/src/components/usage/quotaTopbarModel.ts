@@ -1,5 +1,7 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  isCodexQuotaPoolEligibleProvider,
+  isCustomApiEndpointProvider,
   isProviderAvailable,
   ProviderDriverKind,
   type EnvironmentId,
@@ -61,7 +63,7 @@ export function codexQuotaPool(
   now: number,
 ) {
   const hasCodex = (p: ReturnType<typeof presentations.get>) =>
-    p?.serverConfig?.providers.some((provider) => provider.driver === "codex" && provider.enabled);
+    p?.serverConfig?.providers.some(isCodexQuotaPoolEligibleProvider);
   const preferred = environmentId === null ? undefined : presentations.get(environmentId);
   const availablePools = [...presentations].filter(([, p]) => hasCodex(p));
   const pair =
@@ -73,9 +75,7 @@ export function codexQuotaPool(
   const serverConfig = presentation.serverConfig;
   if (!serverConfig) return null;
   const connected = presentation.connection.phase === "connected";
-  const providers = serverConfig.providers.filter(
-    (provider) => provider.driver === "codex" && provider.enabled,
-  );
+  const providers = serverConfig.providers.filter(isCodexQuotaPoolEligibleProvider);
   const active =
     id === environmentId
       ? providers.find((provider) => provider.instanceId === activeInstanceId)
@@ -175,6 +175,59 @@ export function codexQuotaPool(
 
 export type CodexQuotaPool = NonNullable<ReturnType<typeof codexQuotaPool>>;
 
+export interface CustomApiBalanceProviderEntry {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly displayName: string;
+  readonly accentColor?: string | undefined;
+}
+
+export function collectCustomApiBalanceProviders(
+  presentations: QuotaTopbarPresentations,
+  environmentId: EnvironmentId | null,
+): readonly CustomApiBalanceProviderEntry[] {
+  const preferred = environmentId === null ? undefined : presentations.get(environmentId);
+  const candidate =
+    preferred?.serverConfig && environmentId !== null
+      ? ([environmentId, preferred] as const)
+      : ([...presentations].find(
+          ([, p]) => p.connection.phase === "connected" && p.serverConfig !== null,
+        ) ?? [...presentations].find(([, p]) => p.serverConfig !== null));
+  if (!candidate) return [];
+  const [resolvedEnvironmentId, presentation] = candidate;
+  const providers = presentation.serverConfig?.providers ?? [];
+  return providers
+    .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
+    .map((provider) => ({
+      environmentId: resolvedEnvironmentId,
+      instanceId: provider.instanceId,
+      driver: provider.driver,
+      displayName: provider.displayName?.trim() || String(provider.instanceId),
+      ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
+    }));
+}
+
+export function isCodexPoolMemberAccount(
+  account: Pick<QuotaAccount, "id" | "driver" | "instances">,
+  codexPool: CodexQuotaPool | null | undefined,
+): boolean {
+  if (!codexPool || account.driver !== "codex" || account.id === CODEX_QUOTA_POOL_ID) {
+    return false;
+  }
+  if (account.instances.length === 0) {
+    return true;
+  }
+  const pooledKeys = new Set(
+    codexPool.account.instances.map(
+      ({ environmentId, instanceId }) => `${environmentId}:${instanceId}`,
+    ),
+  );
+  return account.instances.some(({ environmentId, instanceId }) =>
+    pooledKeys.has(`${environmentId}:${instanceId}`),
+  );
+}
+
 export function codexPoolAuthSummary(
   pool: Pick<CodexQuotaPool, "accounts"> | null | undefined,
 ): CodexAccountAuthIssueKey | undefined {
@@ -188,10 +241,15 @@ export function codexPoolAuthSummary(
 export function mergeCodexQuotaPins(
   preferences: QuotaPreferences,
   accounts: readonly QuotaAccount[],
+  codexPool?: CodexQuotaPool | null,
 ): QuotaPreferences {
   const codexIds = new Set(
     accounts
-      .filter((account) => account.driver === "codex" && account.id !== CODEX_QUOTA_POOL_ID)
+      .filter((account) =>
+        codexPool !== undefined
+          ? isCodexPoolMemberAccount(account, codexPool)
+          : account.driver === "codex" && account.id !== CODEX_QUOTA_POOL_ID,
+      )
       .map(({ id }) => id),
   );
   const pins = preferences.pins && [
@@ -489,7 +547,7 @@ export function createQuotaTopbarSelector() {
       serverConfig?.settings?.codexQuotaPoolEnabled,
       serverConfig?.settings?.codexQuotaPoolThreshold,
       ...(serverConfig?.providers ?? [])
-        .filter(({ driver }) => driver === "codex")
+        .filter(isCodexQuotaPoolEligibleProvider)
         .map(({ continuation }) => continuation?.groupKey),
     ]);
     if (
@@ -632,7 +690,7 @@ export function buildSidebarQuotaCards(input: {
     (account) =>
       hasQuotaDetails(account) &&
       account.id !== CODEX_QUOTA_POOL_ID &&
-      !(input.codexPool && account.driver === "codex"),
+      !isCodexPoolMemberAccount(account, input.codexPool),
   );
 
   for (const account of nonCodexAccounts) {
@@ -937,7 +995,7 @@ export function buildSidebarQuotaSummaryRows(input: {
   for (const account of input.accounts) {
     if (coveredAccountIds.has(account.id)) continue;
     if (account.id === CODEX_QUOTA_POOL_ID) continue;
-    if (input.codexPool && account.driver === "codex") continue;
+    if (isCodexPoolMemberAccount(account, input.codexPool)) continue;
     if (account.limits?.unavailable?.reason === "unsupported") continue;
     if (!account.failed && account.limits === undefined) continue;
 

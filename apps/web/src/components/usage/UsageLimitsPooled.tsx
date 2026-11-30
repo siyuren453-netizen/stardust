@@ -20,6 +20,8 @@ import { Link } from "@tanstack/react-router";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isCodexQuotaPoolEligibleProvider,
+  isCustomApiEndpointProvider,
   ProviderDriverKind,
   type ServerProviderUsageWindow,
   type ServerSettings,
@@ -1351,9 +1353,7 @@ function readCodexPoolSettings(
           >;
         })
       | null;
-    if (
-      !serverConfig?.providers.some((provider) => provider.driver === "codex" && provider.enabled)
-    ) {
+    if (!serverConfig?.providers.some(isCodexQuotaPoolEligibleProvider)) {
       continue;
     }
     if (serverConfig.settings) {
@@ -2177,8 +2177,10 @@ export function UsageLimitsPooled({
         (p.serverConfig?.providers ?? [])
           .filter(
             (provider) =>
-              ["codex", "claudeAgent", "grok", "antigravity", "cursor"].includes(provider.driver) ||
-              provider.status === "ready",
+              (provider.driver === "codex"
+                ? isCodexQuotaPoolEligibleProvider(provider)
+                : ["claudeAgent", "grok", "antigravity", "cursor"].includes(provider.driver)) ||
+              (provider.status === "ready" && !isCustomApiEndpointProvider(provider)),
           )
           .map((provider) => provider.driver),
       ),

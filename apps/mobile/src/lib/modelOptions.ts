@@ -14,6 +14,8 @@ import type {
   ServerConfig as T3ServerConfig,
 } from "@t3tools/contracts";
 import {
+  isCodexQuotaPoolEligibleProvider,
+  isCustomApiEndpointProvider,
   isManagedDriverAllowed,
   isProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
@@ -339,6 +341,9 @@ export function buildModelOptions(
   const matchesLockedProvider = (provider: T3ServerConfig["providers"][number]) => {
     if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
     if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
+    if (isCustomApiEndpointProvider(lockedProvider) || isCustomApiEndpointProvider(provider)) {
+      return false;
+    }
     const groupKey = lockedProvider.continuation?.groupKey;
     if (groupKey) return provider.continuation?.groupKey === groupKey;
     return provider.driver !== "antigravity";
@@ -521,7 +526,7 @@ export function isCodexQuotaPoolActiveForConfig(
   let enabledCodexCount = 0;
   for (const provider of config.providers) {
     if (
-      provider.driver === "codex" &&
+      isCodexQuotaPoolEligibleProvider(provider) &&
       !isDriverDisallowed(config, provider.driver) &&
       isProviderEnabledForProject(config, provider, projectId)
     ) {

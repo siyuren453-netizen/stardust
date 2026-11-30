@@ -213,7 +213,7 @@ export function validateCustomApiBaseUrl(
   };
 }
 
-async function verifyCustomApiDnsTarget(
+export async function verifyCustomApiDnsTarget(
   normalizedUrl: string,
   dnsLookup?: CustomApiDnsLookup,
 ): Promise<void> {
@@ -496,7 +496,7 @@ function describeFetchErrorMessage(cause: unknown): string {
   return String(cause);
 }
 
-function toClientErrorFromFetch(
+export function toClientErrorFromFetch(
   cause: unknown,
   externalSignal?: AbortSignal,
   apiKey?: string,

@@ -1,8 +1,23 @@
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+
+const sessionMocks = vi.hoisted(() => ({
+  readPreparedConnection: vi.fn(),
+}));
+
+vi.mock("../../state/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/session")>();
+  return {
+    ...actual,
+    readPreparedConnection: (environmentId: EnvironmentId) =>
+      sessionMocks.readPreparedConnection(environmentId) ??
+      actual.readPreparedConnection(environmentId),
+  };
+});
 import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -827,5 +842,81 @@ describe("sidebar flush minimal quota summary", () => {
     await expect.element(emptyButton).toBeVisible();
     await emptyButton.click();
     expect(onOpenUsage).toHaveBeenCalledOnce();
+  });
+
+  it("shows third-party API balance section inside the popover and renders checked balance inline", async () => {
+    using _theme = quotaTheme(null);
+    await page.viewport(1440, 900);
+    const envId = EnvironmentId.make("env");
+    sessionMocks.readPreparedConnection.mockReturnValue({
+      environmentId: envId,
+      label: "Test Host",
+      httpBaseUrl: window.location.origin,
+      socketUrl: "ws://127.0.0.1:3773/ws",
+      httpAuthorization: null,
+      target: new PrimaryConnectionTarget({
+        environmentId: envId,
+        label: "Test Host",
+        httpBaseUrl: window.location.origin,
+        wsBaseUrl: "ws://127.0.0.1:3773",
+      }),
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        checkedAt: new Date(now).toISOString(),
+        providerType: "sub2api",
+        endpoint: "https://bb.example.test",
+        currency: "USD",
+        unlimited: false,
+        planName: "BB Pro",
+        remaining: 12.34,
+        todayCost: 0.56,
+      }),
+    );
+    try {
+      const customProviders = [
+        {
+          environmentId: envId,
+          instanceId: ProviderInstanceId.make("bb-codex"),
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "ChatGPT - BB",
+        },
+      ] as const;
+
+      await using screen = await render(
+        <div style={{ containerType: "inline-size", containerName: "quota-header", width: "100%" }}>
+          <QuotaTopbarView
+            accounts={accounts}
+            customApiBalanceProviders={customProviders}
+            now={now}
+            preferences={DEFAULT_QUOTA_PREFERENCES}
+            onPreferences={noop}
+            onRefresh={noop}
+            onUsage={noop}
+          />
+        </div>,
+      );
+
+      // Outer topbar still shows only a single provider trigger with no extra permanent element.
+      expect(screen.container.querySelectorAll("[data-quota-id]")).toHaveLength(1);
+      expect(screen.container.querySelector("[data-custom-api-balance-section]")).toBeNull();
+
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+      await expect
+        .element(page.getByText("Third-party API balances", { exact: true }))
+        .toBeVisible();
+      await expect.element(page.getByText("ChatGPT - BB", { exact: true })).toBeVisible();
+
+      await page.getByRole("button", { name: "Check balance", exact: true }).click();
+      await expect.element(page.getByText("$12.34", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("BB Pro", { exact: true })).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Refresh balance", exact: true }))
+        .toBeVisible();
+    } finally {
+      fetchSpy.mockRestore();
+      sessionMocks.readPreparedConnection.mockReset();
+    }
   });
 });

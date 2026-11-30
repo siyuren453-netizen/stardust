@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  isCustomApiEndpointProvider,
   isProviderAvailable,
   type ModelSelection,
   type ProviderInstanceId,
@@ -172,7 +173,9 @@ function buildSingleProviderCard(input: {
   readonly t: CodexQuotaPoolTranslator;
 }): ThreadQuotaProviderCard | null {
   const { provider, isActive, activeModelSlug, now, t } = input;
-  if (!provider.enabled || !provider.installed) return null;
+  if (!provider.enabled || !provider.installed || isCustomApiEndpointProvider(provider)) {
+    return null;
+  }
   const limits = provider.usageLimits;
   const authIssue = codexAccountAuthIssue(provider);
   const blocked = authIssue ? undefined : codexAccountBlockReason(limits);
@@ -387,7 +390,7 @@ export function buildThreadQuotaOverview(input: {
   }
 
   for (const provider of input.providers) {
-    if (provider.driver === "codex" && handledCodexIds.has(provider.instanceId)) continue;
+    if (handledCodexIds.has(provider.instanceId)) continue;
     const card = buildSingleProviderCard({
       provider,
       isActive: activeInstanceId === provider.instanceId,

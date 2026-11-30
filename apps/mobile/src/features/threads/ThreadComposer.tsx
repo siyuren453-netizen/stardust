@@ -12,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  isCodexQuotaPoolEligibleProvider,
   type ChatAttachment,
   type EnvironmentId,
   type MessageId,
@@ -403,6 +404,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
+      // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
       Date.now(),
       currentModelSelection.model,
     );
@@ -688,11 +690,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   ) : null;
 
   const isCodexQuotaPooled =
-    selectedProviderStatus?.driver === "codex" &&
+    selectedProviderStatus !== null &&
+    selectedProviderStatus !== undefined &&
+    isCodexQuotaPoolEligibleProvider(selectedProviderStatus) &&
     isCodexQuotaPoolActiveForConfig(props.serverConfig, props.selectedThread.projectId);
   const pooledCodexAccountCount = isCodexQuotaPooled
-    ? (props.serverConfig?.providers.filter(
-        (provider) => provider.driver === "codex" && provider.enabled,
+    ? (props.serverConfig?.providers.filter((provider) =>
+        isCodexQuotaPoolEligibleProvider(provider),
       ).length ?? 0)
     : 0;
   const showWideCompactModelLabel =

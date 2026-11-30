@@ -236,4 +236,58 @@ describe("threadQuota", () => {
     expect(overview.hasAnyQuotaData).toBe(true);
     expect(overview.pillLabel).toBe("额度 Claude 60%");
   });
+
+  it("keeps custom-endpoint Codex out of the official Codex pool and subscription quota cards", () => {
+    const officialCodex = makeProvider({
+      instanceId: "codex-official",
+      driver: "codex",
+      displayName: "Codex · Official",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 20,
+            resetsAt: FUTURE_5H,
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 35,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+    const bridgedCodex = makeProvider({
+      instanceId: "codex-bb",
+      driver: "codex",
+      displayName: "ChatGPT - BB",
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "https://bb.relay.example/v1",
+      },
+    });
+
+    const overview = buildThreadQuotaOverview({
+      providers: [officialCodex, bridgedCodex],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeSelection: {
+        instanceId: ProviderInstanceId.make("codex-bb"),
+        model: "gpt-6.2-sol",
+      },
+      now: NOW,
+    });
+
+    expect(overview.cards).toHaveLength(1);
+    expect(overview.cards[0]?.isPooled).toBe(false);
+    expect(overview.cards[0]?.accountCount).toBe(1);
+    expect(overview.cards[0]?.instanceIds).toEqual([ProviderInstanceId.make("codex-official")]);
+    expect(overview.activeCard).toBeNull();
+    expect(overview.byProviderKey.has("codex-bb")).toBe(false);
+  });
 });

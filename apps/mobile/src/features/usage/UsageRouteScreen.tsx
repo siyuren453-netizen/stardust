@@ -1,7 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  USAGE_CONTRACT_VERSION,
+  isCustomApiEndpointProvider,
+  type ServerProvider,
+  type UsageProviderKind,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
@@ -31,6 +39,8 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -42,11 +52,15 @@ import {
   getGlimmerDepthTokens,
   getGlimmerLargeTitleStyle,
 } from "../../lib/glimmerDepthSurface";
+import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
 import { isChineseLocale } from "../../custom/codexQuotaPool";
+import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { environmentPresentations } from "../../state/presentation";
+import { usePreparedConnection } from "../../state/session";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -504,6 +518,7 @@ function UsageScreen(props: {
                 </>
               )}
             </Animated.View>
+            <CustomApiBalancesSection selectedEnvironmentIds={selectedEnvironmentIds} />
           </View>
         </ScrollView>
       )}
@@ -550,6 +565,227 @@ function UsageUpdating({
     </View>
   );
 }
+
+/* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party balance section intentionally renders concise Chinese copy */
+interface UsageCustomApiBalanceEntry {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly provider: ServerProvider;
+  readonly displayName: string;
+  readonly driverBadge: string;
+  readonly endpointHost: string | null;
+}
+
+function readCustomApiEndpointHost(
+  provider: ServerProvider,
+  configuredBaseUrl: unknown,
+): string | null {
+  const candidates = [provider.auth.endpoint, configuredBaseUrl];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.host) return parsed.host;
+    } catch {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+function formatCustomApiDriverBadge(driver: string): string {
+  if (driver === "codex") return "Codex";
+  if (driver === "claudeAgent") return "Claude";
+  if (driver === "customApi") return "自定义接口";
+  return driver;
+}
+
+function UsageCustomApiBalanceRow(props: {
+  readonly entry: UsageCustomApiBalanceEntry;
+  readonly showEnvironmentLabel: boolean;
+  readonly isFirst: boolean;
+  readonly isRainyWindow: boolean;
+  readonly rainyLineColor: string | null;
+  readonly rainyT1: string | null;
+  readonly rainyT3: string | null;
+}) {
+  const { entry, isRainyWindow } = props;
+  const preparedOption = usePreparedConnection(entry.environmentId);
+  const connection = resolveMobileCustomApiConnection(Option.getOrNull(preparedOption));
+  const subtitleParts = [
+    entry.driverBadge,
+    entry.endpointHost,
+    props.showEnvironmentLabel ? entry.environmentLabel : null,
+  ].filter((part): part is string => Boolean(part));
+
+  const header = (
+    <View className="min-w-0 gap-0.5">
+      <View className="flex-row items-center gap-2">
+        {entry.provider.driver === "customApi" ? (
+          <SymbolView
+            name="cable.connector"
+            size={14}
+            tintColor={props.rainyT3 ?? undefined}
+            tintColorClassName={isRainyWindow ? undefined : "accent-icon-muted"}
+            type="monochrome"
+          />
+        ) : (
+          <ProviderIcon
+            iconUrl={entry.provider.iconUrl}
+            provider={entry.provider.driver}
+            size={15}
+          />
+        )}
+        <Text
+          numberOfLines={1}
+          className={cn(
+            "min-w-0 flex-1 text-sm font-t3-semibold",
+            !isRainyWindow && "text-foreground",
+          )}
+          style={
+            props.rainyT1
+              ? { fontSize: 15, lineHeight: 20, fontWeight: "600", color: props.rainyT1 }
+              : undefined
+          }
+        >
+          {entry.displayName}
+        </Text>
+      </View>
+      {subtitleParts.length > 0 ? (
+        <Text
+          numberOfLines={1}
+          className={cn("pl-[23px] text-2xs", !isRainyWindow && "text-foreground-muted")}
+          style={props.rainyT3 ? { fontSize: 12, lineHeight: 16, color: props.rainyT3 } : undefined}
+        >
+          {subtitleParts.join(" · ")}
+        </Text>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View
+      className={cn(
+        !isRainyWindow && "px-4 py-3",
+        !isRainyWindow && !props.isFirst && "border-t border-border-subtle",
+      )}
+      style={
+        isRainyWindow
+          ? {
+              paddingHorizontal: 20,
+              paddingVertical: 12,
+              ...(!props.isFirst && props.rainyLineColor
+                ? { borderTopWidth: 1, borderTopColor: props.rainyLineColor }
+                : null),
+            }
+          : undefined
+      }
+    >
+      <CustomApiBalancePanel
+        connection={connection}
+        queryInput={{ instanceId: entry.provider.instanceId }}
+        providerLabel={entry.displayName}
+        header={header}
+        flatRainySurface={isRainyWindow}
+      />
+    </View>
+  );
+}
+
+function CustomApiBalancesSection(props: {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+}) {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+
+  const selected =
+    props.selectedEnvironmentIds === null
+      ? presentations
+      : new Map([...presentations].filter(([id]) => props.selectedEnvironmentIds!.has(id)));
+
+  const entries: UsageCustomApiBalanceEntry[] = [];
+  for (const [environmentId, presentation] of selected) {
+    const serverConfig = presentation.serverConfig;
+    if (!serverConfig) continue;
+    for (const provider of serverConfig.providers) {
+      if (!provider.enabled || !isCustomApiEndpointProvider(provider)) continue;
+      const instanceConfig = serverConfig.settings?.providerInstances[provider.instanceId]?.config;
+      const configuredBaseUrl =
+        instanceConfig !== null &&
+        typeof instanceConfig === "object" &&
+        !Array.isArray(instanceConfig) &&
+        "baseUrl" in instanceConfig
+          ? instanceConfig.baseUrl
+          : undefined;
+      entries.push({
+        environmentId,
+        environmentLabel: presentation.entry.target.label,
+        provider,
+        displayName: provider.displayName?.trim() || provider.instanceId,
+        driverBadge: formatCustomApiDriverBadge(provider.driver),
+        endpointHost: readCustomApiEndpointHost(provider, configuredBaseUrl),
+      });
+    }
+  }
+
+  if (entries.length === 0) return null;
+
+  // Hermes lacks Array#toSorted; copy before sorting.
+  const ordered = [...entries].sort((left, right) => {
+    const envDiff = left.environmentLabel.localeCompare(right.environmentLabel);
+    if (envDiff !== 0) return envDiff;
+    return left.displayName.localeCompare(right.displayName);
+  });
+  const showEnvironmentLabel = selected.size > 1;
+
+  const rows = ordered.map((entry, index) => (
+    <UsageCustomApiBalanceRow
+      key={`${entry.environmentId}:${entry.provider.instanceId}`}
+      entry={entry}
+      showEnvironmentLabel={showEnvironmentLabel}
+      isFirst={index === 0}
+      isRainyWindow={isRainyWindow}
+      rainyLineColor={rainyTokens?.line ?? null}
+      rainyT1={rainyTokens?.t1 ?? null}
+      rainyT3={rainyTokens?.t3 ?? null}
+    />
+  ));
+
+  if (rainyTokens) {
+    return (
+      <View style={{ marginTop: 16 }}>
+        <RainyUsageFlatSection
+          title="第三方接口余额"
+          lineColor={rainyTokens.line}
+          titleColor={rainyTokens.t2}
+        >
+          {rows}
+        </RainyUsageFlatSection>
+      </View>
+    );
+  }
+
+  return (
+    <SettingsSection
+      title="第三方接口余额"
+      titleIcon={
+        <SymbolView
+          name="cable.connector"
+          size={14}
+          tintColorClassName="accent-icon-muted"
+          type="monochrome"
+        />
+      }
+    >
+      {rows}
+    </SettingsSection>
+  );
+}
+/* oxlint-enable t3code/no-untranslated-copy */
 
 function RainyUsageFlatSection(props: {
   readonly title: string;
