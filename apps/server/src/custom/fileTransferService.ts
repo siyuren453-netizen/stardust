@@ -1437,7 +1437,10 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     const streamWrite = Effect.acquireUseRelease(
       Effect.try({
         try: () => {
-          const stream = NodeFS.createWriteStream(partPath, { flags: "wx" });
+          const stream = NodeFS.createWriteStream(partPath, {
+            flags: "wx",
+            highWaterMark: 256 * 1024,
+          });
           // Attach an error listener immediately so async open errors never surface as uncaught events.
           stream.on("error", () => undefined);
           return stream;
