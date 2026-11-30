@@ -30,6 +30,11 @@ import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView, ScreenScrollViewBottomInset } from "../components/ui/ScreenScrollView";
 import { cn } from "../lib/cn";
 import { beginForegroundHandoff } from "../lib/foreground-handoff";
+import {
+  getGlimmerDepthCardStyle,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
@@ -169,9 +174,14 @@ function mergeHostFsEntries(
 }
 
 interface SurfacePalette {
-  readonly cardStyle: ViewStyle | undefined;
+  readonly tokens: GlimmerDepthTokens | null;
+  readonly activeCardStyle: ViewStyle | undefined;
+  readonly groupCardStyle: ViewStyle | undefined;
+  readonly heroCardStyle: ViewStyle | undefined;
   readonly subtleStyle: ViewStyle | undefined;
+  readonly pillStyle: ViewStyle | undefined;
   readonly inputStyle: ViewStyle | undefined;
+  readonly trackBg: string | undefined;
 }
 
 function resolveSurfacePalette(
@@ -180,25 +190,35 @@ function resolveSurfacePalette(
 ): SurfacePalette {
   if (!isRainyWindow) {
     return {
-      cardStyle: undefined,
+      tokens: null,
+      activeCardStyle: undefined,
+      groupCardStyle: undefined,
+      heroCardStyle: undefined,
       subtleStyle: undefined,
+      pillStyle: undefined,
       inputStyle: undefined,
+      trackBg: undefined,
     };
   }
+  const tokens = getGlimmerDepthTokens(appearance);
   const isDark = appearance === "dark";
   return {
-    cardStyle: {
-      backgroundColor: isDark ? "#181B33D4" : "#F6F2EAD4",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.2)" : "rgba(120, 108, 92, 0.16)",
-    },
+    tokens,
+    activeCardStyle: getGlimmerDepthCardStyle(appearance, "active", 18),
+    groupCardStyle: getGlimmerDepthCardStyle(appearance, "group", 18),
+    heroCardStyle: getGlimmerDepthCardStyle(appearance, "hero", 18),
     subtleStyle: {
-      backgroundColor: isDark ? "#202444C4" : "#EFE8DBC8",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.16)" : "rgba(120, 108, 92, 0.14)",
+      backgroundColor: isDark ? "rgba(255, 255, 255, 0.055)" : "rgba(15, 23, 42, 0.045)",
+    },
+    pillStyle: {
+      backgroundColor: tokens.subtleChipBg,
     },
     inputStyle: {
-      backgroundColor: isDark ? "#181B33C8" : "#F6F2EAC8",
-      borderColor: isDark ? "rgba(165, 178, 225, 0.2)" : "rgba(120, 108, 92, 0.18)",
+      backgroundColor: isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(15, 23, 42, 0.045)",
+      borderColor: tokens.groupCardSubtleBorder,
+      borderWidth: 1,
     },
+    trackBg: isDark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.08)",
   };
 }
 
@@ -593,13 +613,19 @@ function TransferItemCard(props: {
     isText &&
     (needsFileTransferFullText(item) || previewBody.length > 120 || previewBody.includes("\n"));
 
+  const tokens = props.surface.tokens;
+
   return (
     <View
       className={cn(
-        "gap-3 rounded-2xl border border-border-subtle p-3.5",
-        !props.isRainyWindow && "bg-card",
+        "gap-3 p-3.5",
+        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, props.surface.cardStyle]}
+      style={
+        props.isRainyWindow
+          ? props.surface.activeCardStyle
+          : { borderWidth: StyleSheet.hairlineWidth }
+      }
     >
       <View className="flex-row items-start gap-3">
         {item.isImage ? (
@@ -609,7 +635,13 @@ function TransferItemCard(props: {
             itemId={item.id}
           />
         ) : (
-          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
+          <View
+            className={cn(
+              "h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl",
+              !props.isRainyWindow && "bg-subtle",
+            )}
+            style={props.surface.subtleStyle}
+          >
             <SymbolView
               name={isText ? "doc.text" : "doc"}
               size={20}
@@ -620,8 +652,15 @@ function TransferItemCard(props: {
 
         <View className="min-w-0 flex-1 gap-1.5">
           <View className="flex-row items-center gap-1.5">
-            <View className="rounded-md bg-subtle px-1.5 py-0.5">
-              <AppText textRole="micro" className="font-t3-semibold text-primary-text">
+            <View
+              className={cn("rounded-full px-2 py-0.5", !tokens && "rounded-md bg-subtle px-1.5")}
+              style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
+            >
+              <AppText
+                textRole="micro"
+                className={cn("font-t3-semibold", !tokens && "text-primary-text")}
+                style={tokens ? { color: tokens.statusAccentColor } : undefined}
+              >
                 {isText ? "文字" : item.isImage ? "图片" : "文件"}
               </AppText>
             </View>
@@ -686,7 +725,20 @@ function TransferItemCard(props: {
         </View>
       </View>
 
-      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
+      <View
+        className={cn(
+          "flex-row items-center justify-end gap-2 pt-2.5",
+          !tokens && "border-t border-border-subtle",
+        )}
+        style={
+          tokens
+            ? {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: tokens.insetDividerColor,
+              }
+            : undefined
+        }
+      >
         {isText ? (
           <>
             {canPreviewText ? (
@@ -697,17 +749,27 @@ function TransferItemCard(props: {
                 onPress={() => props.onPreviewText(item)}
                 hitSlop={4}
                 className={cn(
-                  "flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70",
+                  "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
+                  !tokens && "border border-border-subtle bg-subtle",
                   props.loadingText && "opacity-60",
                 )}
-                style={{ borderWidth: StyleSheet.hairlineWidth }}
+                style={tokens ? props.surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
               >
                 {props.loadingText ? (
                   <AppActivityIndicator size="small" colorClassName="accent-primary" />
                 ) : (
-                  <SymbolView name="doc.text" size={13} tintColorClassName="accent-primary" />
+                  <SymbolView
+                    name="doc.text"
+                    size={13}
+                    tintColor={tokens?.statusAccentColor}
+                    tintColorClassName={tokens ? undefined : "accent-primary"}
+                  />
                 )}
-                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                <AppText
+                  textRole="micro"
+                  className={cn("font-t3-medium", !tokens && "text-primary-text")}
+                  style={tokens ? { color: tokens.statusAccentColor } : undefined}
+                >
                   全文
                 </AppText>
               </Pressable>
@@ -779,15 +841,31 @@ function TransferItemCard(props: {
           disabled={props.deleting}
           onPress={() => props.onDelete(item)}
           hitSlop={6}
-          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
-          style={{ borderWidth: StyleSheet.hairlineWidth }}
+          className={cn(
+            "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
+            !tokens && "border border-border-subtle bg-subtle",
+          )}
+          style={
+            tokens
+              ? { backgroundColor: tokens.statusErrorBg }
+              : { borderWidth: StyleSheet.hairlineWidth }
+          }
         >
           {props.deleting ? (
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
-            <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
+            <SymbolView
+              name="trash"
+              size={13}
+              tintColor={tokens?.statusErrorColor}
+              tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
+            />
           )}
-          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+          <AppText
+            textRole="micro"
+            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
+            style={tokens ? { color: tokens.statusErrorColor } : undefined}
+          >
             删除
           </AppText>
         </Pressable>
@@ -812,6 +890,32 @@ function HostFsEntryRow(props: {
   const isDir = entry.kind === "directory";
   const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, props.nowMs);
   const iconName = hostEntryIconName(entry);
+  const tokens = props.surface.tokens;
+  const rainyRowStyle: ViewStyle | undefined = tokens
+    ? {
+        backgroundColor: tokens.groupCardBg,
+        borderLeftWidth: 1,
+        borderLeftColor: tokens.groupCardSubtleBorder,
+        borderRightWidth: 1,
+        borderRightColor: tokens.groupCardSubtleBorder,
+        ...(props.isFirst
+          ? {
+              borderTopLeftRadius: 18,
+              borderTopRightRadius: 18,
+              borderTopWidth: 1,
+              borderTopColor: tokens.groupCardTopHighlight,
+            }
+          : {}),
+        ...(props.isLast
+          ? {
+              borderBottomLeftRadius: 18,
+              borderBottomRightRadius: 18,
+              borderBottomWidth: 1,
+              borderBottomColor: tokens.groupCardSubtleBorder,
+            }
+          : {}),
+      }
+    : undefined;
 
   return (
     <Pressable
@@ -826,24 +930,29 @@ function HostFsEntryRow(props: {
         }
       }}
       className={cn(
-        "flex-row items-center gap-3 border-x border-border-subtle px-3.5 py-3 active:opacity-70",
-        !props.isRainyWindow && "bg-card",
-        props.isFirst && "rounded-t-2xl border-t",
-        props.isLast && "rounded-b-2xl border-b",
-        !props.isLast && "border-b",
+        "relative flex-row items-center gap-3 px-3.5 py-3 active:opacity-70",
+        !props.isRainyWindow && "border-x border-border-subtle bg-card",
+        !props.isRainyWindow && props.isFirst && "rounded-t-2xl border-t",
+        !props.isRainyWindow && props.isLast && "rounded-b-2xl border-b",
+        !props.isRainyWindow && !props.isLast && "border-b",
         !isDir && props.transferBusy && !props.downloading && "opacity-55",
       )}
-      style={[
-        {
+      style={
+        rainyRowStyle ?? {
           borderLeftWidth: StyleSheet.hairlineWidth,
           borderRightWidth: StyleSheet.hairlineWidth,
           ...(props.isFirst ? { borderTopWidth: StyleSheet.hairlineWidth } : {}),
           borderBottomWidth: StyleSheet.hairlineWidth,
-        },
-        props.surface.cardStyle,
-      ]}
+        }
+      }
     >
-      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle">
+      <View
+        className={cn(
+          "h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+          !props.isRainyWindow && "bg-subtle",
+        )}
+        style={props.surface.subtleStyle}
+      >
         <SymbolView
           name={iconName}
           size={19}
@@ -876,10 +985,29 @@ function HostFsEntryRow(props: {
       ) : props.downloading ? (
         <AppActivityIndicator size="small" colorClassName="accent-primary" />
       ) : (
-        <View className="h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle">
+        <View
+          className={cn(
+            "h-8 w-8 shrink-0 items-center justify-center rounded-full",
+            !props.isRainyWindow && "bg-subtle",
+          )}
+          style={props.surface.pillStyle}
+        >
           <SymbolView name="tray.and.arrow.down" size={14} tintColorClassName="accent-primary" />
         </View>
       )}
+      {tokens && !props.isLast ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 66,
+            right: 14,
+            bottom: 0,
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: tokens.insetDividerColor,
+          }}
+        />
+      ) : null}
     </Pressable>
   );
 }
@@ -932,20 +1060,31 @@ function DownloadedFileCard(props: {
   const sizeText = formatFileTransferSize(file.sizeBytes);
   const apkInstallable = isAndroidApkFile(file.fileName);
   const iconName = downloadedFileIconName(file);
+  const tokens = props.surface.tokens;
 
   return (
     <View
       className={cn(
-        "gap-3 rounded-2xl border border-border-subtle p-3.5",
-        !props.isRainyWindow && "bg-card",
+        "gap-3 p-3.5",
+        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, props.surface.cardStyle]}
+      style={
+        props.isRainyWindow
+          ? props.surface.activeCardStyle
+          : { borderWidth: StyleSheet.hairlineWidth }
+      }
     >
       <View className="flex-row items-start gap-3">
         {file.isImage ? (
           <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
         ) : (
-          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
+          <View
+            className={cn(
+              "h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl",
+              !props.isRainyWindow && "bg-subtle",
+            )}
+            style={props.surface.subtleStyle}
+          >
             <SymbolView
               name={iconName}
               size={20}
@@ -966,13 +1105,24 @@ function DownloadedFileCard(props: {
           </AppText>
 
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <View className="flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5">
+            <View
+              className={cn(
+                "flex-row items-center gap-1 rounded-full px-2 py-0.5",
+                !tokens && "rounded-md bg-subtle px-1.5",
+              )}
+              style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
+            >
               <SymbolView
                 name={file.source === "host-fs" ? "desktopcomputer" : "arrow.left.arrow.right"}
                 size={10}
-                tintColorClassName="accent-primary"
+                tintColor={tokens?.statusAccentColor}
+                tintColorClassName={tokens ? undefined : "accent-primary"}
               />
-              <AppText textRole="micro" className="font-t3-medium text-primary-text">
+              <AppText
+                textRole="micro"
+                className={cn("font-t3-medium", !tokens && "text-primary-text")}
+                style={tokens ? { color: tokens.statusAccentColor } : undefined}
+              >
                 {sourceLabel}
               </AppText>
             </View>
@@ -988,7 +1138,10 @@ function DownloadedFileCard(props: {
             ) : null}
 
             {file.storageLocation === "legacy-cache" ? (
-              <View className="rounded-md bg-subtle px-1.5 py-0.5">
+              <View
+                className={cn("rounded-full px-2 py-0.5", !tokens && "rounded-md bg-subtle px-1.5")}
+                style={props.surface.pillStyle}
+              >
                 <AppText textRole="micro" className="text-foreground-tertiary">
                   旧缓存
                 </AppText>
@@ -1009,7 +1162,20 @@ function DownloadedFileCard(props: {
         </View>
       </View>
 
-      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
+      <View
+        className={cn(
+          "flex-row items-center justify-end gap-2 pt-2.5",
+          !tokens && "border-t border-border-subtle",
+        )}
+        style={
+          tokens
+            ? {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: tokens.insetDividerColor,
+              }
+            : undefined
+        }
+      >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -1043,15 +1209,31 @@ function DownloadedFileCard(props: {
           disabled={props.busy || props.deleting}
           onPress={() => props.onDelete(file)}
           hitSlop={6}
-          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
-          style={{ borderWidth: StyleSheet.hairlineWidth }}
+          className={cn(
+            "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-70",
+            !tokens && "border border-border-subtle bg-subtle",
+          )}
+          style={
+            tokens
+              ? { backgroundColor: tokens.statusErrorBg }
+              : { borderWidth: StyleSheet.hairlineWidth }
+          }
         >
           {props.deleting ? (
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
-            <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
+            <SymbolView
+              name="trash"
+              size={13}
+              tintColor={tokens?.statusErrorColor}
+              tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
+            />
           )}
-          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+          <AppText
+            textRole="micro"
+            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
+            style={tokens ? { color: tokens.statusErrorColor } : undefined}
+          >
             删除
           </AppText>
         </Pressable>
@@ -1269,14 +1451,19 @@ function ActiveTransferProgressCard(props: {
     return null;
   }
   const progressPercent = activeTransfer.percent;
+  const tokens = props.surface.tokens;
 
   return (
     <View
       className={cn(
-        "gap-2.5 rounded-2xl border border-primary bg-card p-3.5",
-        props.isRainyWindow && "bg-transparent",
+        "gap-2.5 p-3.5",
+        !props.isRainyWindow && "rounded-2xl border border-primary bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, props.surface.cardStyle]}
+      style={
+        props.isRainyWindow
+          ? props.surface.heroCardStyle
+          : { borderWidth: StyleSheet.hairlineWidth }
+      }
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
@@ -1285,7 +1472,8 @@ function ActiveTransferProgressCard(props: {
               activeTransfer.direction === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
             }
             size={15}
-            tintColorClassName="accent-primary"
+            tintColor={tokens?.statusAccentColor}
+            tintColorClassName={tokens ? undefined : "accent-primary"}
           />
           <AppText
             textRole="footnote"
@@ -1305,15 +1493,23 @@ function ActiveTransferProgressCard(props: {
           accessibilityLabel="取消当前传输"
           onPress={props.onCancel}
           hitSlop={8}
-          className="rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
+          className={cn("rounded-full px-2.5 py-1 active:opacity-70", !tokens && "bg-subtle")}
+          style={tokens ? { backgroundColor: tokens.statusErrorBg } : undefined}
         >
-          <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+          <AppText
+            textRole="micro"
+            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
+            style={tokens ? { color: tokens.statusErrorColor } : undefined}
+          >
             取消
           </AppText>
         </Pressable>
       </View>
 
-      <View className="h-2 overflow-hidden rounded-full bg-subtle">
+      <View
+        className={cn("h-2 overflow-hidden rounded-full", !props.surface.trackBg && "bg-subtle")}
+        style={props.surface.trackBg ? { backgroundColor: props.surface.trackBg } : undefined}
+      >
         <View
           className="h-full rounded-full bg-primary"
           style={{
@@ -1329,7 +1525,11 @@ function ActiveTransferProgressCard(props: {
             ? ` / ${formatFileTransferSize(activeTransfer.totalBytes)}`
             : ""}
         </AppText>
-        <AppText textRole="micro" className="font-t3-semibold tabular-nums text-primary-text">
+        <AppText
+          textRole="micro"
+          className={cn("font-t3-semibold tabular-nums", !tokens && "text-primary-text")}
+          style={tokens ? { color: tokens.statusAccentColor } : undefined}
+        >
           {progressPercent !== null ? `${progressPercent}%` : "传输中…"}
         </AppText>
       </View>
@@ -1349,6 +1549,7 @@ function TransferListPaginationFooter(props: {
   if (!props.hasMore && !props.loadingMore) {
     return null;
   }
+  const tokens = props.surface.tokens;
   return (
     <View className="items-center pt-3">
       {props.loadingMore ? (
@@ -1364,13 +1565,26 @@ function TransferListPaginationFooter(props: {
           accessibilityLabel="加载更多文件"
           onPress={props.onLoadMore}
           className={cn(
-            "flex-row items-center gap-1.5 rounded-full border border-border-subtle px-4 py-2 active:opacity-75",
-            !props.isRainyWindow && "bg-card",
+            "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75",
+            !props.isRainyWindow && "border border-border-subtle bg-card",
           )}
-          style={[{ borderWidth: StyleSheet.hairlineWidth }, props.surface.cardStyle]}
+          style={
+            props.isRainyWindow
+              ? props.surface.pillStyle
+              : { borderWidth: StyleSheet.hairlineWidth }
+          }
         >
-          <SymbolView name="chevron.down" size={12} tintColorClassName="accent-primary" />
-          <AppText textRole="caption" className="font-t3-medium tabular-nums text-primary-text">
+          <SymbolView
+            name="chevron.down"
+            size={12}
+            tintColor={tokens?.statusAccentColor}
+            tintColorClassName={tokens ? undefined : "accent-primary"}
+          />
+          <AppText
+            textRole="caption"
+            className={cn("font-t3-medium tabular-nums", !tokens && "text-primary-text")}
+            style={tokens ? { color: tokens.statusAccentColor } : undefined}
+          >
             加载更多（已显示 {props.visibleCount}
             {props.totalCount > props.visibleCount ? ` / ${props.totalCount}` : ""}）
           </AppText>
@@ -2687,6 +2901,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     />
   );
 
+  const tokens = surface.tokens;
+
   const sharedTopHeader = (
     <View className="gap-3">
       {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
@@ -2709,10 +2925,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {/* Segmented three-tab switcher: 电脑文件 | 中转箱 | 已下载 (always available offline) */}
       <View
         className={cn(
-          "flex-row rounded-2xl border border-border-subtle p-1",
-          !isRainyWindow && "bg-subtle",
+          "flex-row p-1",
+          !isRainyWindow && "rounded-2xl border border-border-subtle bg-subtle",
         )}
-        style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
       >
         <Pressable
           accessibilityRole="tab"
@@ -2849,10 +3065,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {/* Overview card: total count, storage usage, refresh & clear all */}
       <View
         className={cn(
-          "gap-3 rounded-2xl border border-border-subtle p-4",
-          !isRainyWindow && "bg-card",
+          "gap-3 p-4",
+          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
         )}
-        style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
       >
         <View className="flex-row items-start justify-between gap-3">
           <View className="min-w-0 flex-1 gap-1">
@@ -2887,11 +3103,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               void refreshDownloadedFilesNow();
             }}
             className={cn(
-              "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
-              !isRainyWindow && "bg-subtle",
+              "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
+              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
               (downloadsLoading || clearingDownloads) && "opacity-50",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+            style={isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
             <SymbolView name="arrow.clockwise" size={13} tintColorClassName="accent-icon-muted" />
             <AppText textRole="micro" className="font-t3-medium text-foreground">
@@ -2907,19 +3123,32 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
             onPress={handleClearAllDownloads}
             className={cn(
-              "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
-              !isRainyWindow && "bg-subtle",
+              "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
+              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
               (downloadedFiles.length === 0 || clearingDownloads || deletingDownloadId !== null) &&
                 "opacity-45",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+            style={
+              tokens
+                ? { backgroundColor: tokens.statusErrorBg }
+                : { borderWidth: StyleSheet.hairlineWidth }
+            }
           >
             {clearingDownloads ? (
               <AppActivityIndicator size="small" colorClassName="accent-danger-foreground" />
             ) : (
-              <SymbolView name="trash" size={13} tintColorClassName="accent-danger-foreground" />
+              <SymbolView
+                name="trash"
+                size={13}
+                tintColor={tokens?.statusErrorColor}
+                tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
+              />
             )}
-            <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
+            <AppText
+              textRole="micro"
+              className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
+              style={tokens ? { color: tokens.statusErrorColor } : undefined}
+            >
               {clearingDownloads ? "清空中…" : "清空全部"}
             </AppText>
           </Pressable>
@@ -3022,12 +3251,18 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   ) : downloadedFiles.length === 0 ? (
     <View
       className={cn(
-        "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
-        !isRainyWindow && "bg-card",
+        "items-center gap-2 px-5 py-9",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
-      <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+      <View
+        className={cn(
+          "h-11 w-11 items-center justify-center rounded-2xl",
+          !isRainyWindow && "bg-subtle",
+        )}
+        style={surface.subtleStyle}
+      >
         <SymbolView name="tray.and.arrow.down" size={20} tintColorClassName="accent-icon-muted" />
       </View>
       <AppText textRole="footnote" className="font-t3-semibold text-foreground">
@@ -3040,12 +3275,18 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   ) : (
     <View
       className={cn(
-        "items-center gap-2.5 rounded-2xl border border-border-subtle px-5 py-9",
-        !isRainyWindow && "bg-card",
+        "items-center gap-2.5 px-5 py-9",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
-      <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+      <View
+        className={cn(
+          "h-11 w-11 items-center justify-center rounded-2xl",
+          !isRainyWindow && "bg-subtle",
+        )}
+        style={surface.subtleStyle}
+      >
         <SymbolView name="magnifyingglass" size={20} tintColorClassName="accent-icon-muted" />
       </View>
       <AppText textRole="footnote" className="font-t3-semibold text-foreground">
@@ -3102,10 +3343,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           {/* Breadcrumb, parent folder & upload to current dir */}
           <View
             className={cn(
-              "gap-2.5 rounded-2xl border border-border-subtle p-3",
-              !isRainyWindow && "bg-card",
+              "gap-2.5 p-3",
+              !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+            style={
+              isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
+            }
           >
             {hostBreadcrumbs.length > 0 ? (
               <ScrollView
@@ -3157,11 +3400,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   }
                 }}
                 className={cn(
-                  "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-3 py-1.5 active:opacity-70",
-                  !isRainyWindow && "bg-subtle",
+                  "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
+                  !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
                   (hostParentPath === null || hostListLoading) && "opacity-45",
                 )}
-                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                style={
+                  isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }
+                }
               >
                 <SymbolView
                   name="arrow.turn.left.up"
@@ -3180,7 +3425,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   disabled={transferBusy || !hostCurrentPath}
                   onPress={() => void handleHostUploadDocuments()}
                   className={cn(
-                    "flex-row items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 active:opacity-75",
+                    "flex-row items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 active:opacity-75",
+                    !isRainyWindow && "rounded-xl",
                     (transferBusy || !hostCurrentPath) && "opacity-50",
                   )}
                 >
@@ -3200,14 +3446,27 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   disabled={transferBusy || !hostCurrentPath}
                   onPress={() => void handleHostUploadMedia()}
                   className={cn(
-                    "flex-row items-center gap-1.5 rounded-xl border border-border-subtle px-2.5 py-1.5 active:opacity-70",
-                    !isRainyWindow && "bg-subtle",
+                    "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
+                    !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle px-2.5",
                     (transferBusy || !hostCurrentPath) && "opacity-50",
                   )}
-                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                  style={
+                    tokens
+                      ? { backgroundColor: tokens.statusAccentBg }
+                      : { borderWidth: StyleSheet.hairlineWidth }
+                  }
                 >
-                  <SymbolView name="photo" size={13} tintColorClassName="accent-primary" />
-                  <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                  <SymbolView
+                    name="photo"
+                    size={13}
+                    tintColor={tokens?.statusAccentColor}
+                    tintColorClassName={tokens ? undefined : "accent-primary"}
+                  />
+                  <AppText
+                    textRole="micro"
+                    className={cn("font-t3-medium", !tokens && "text-primary-text")}
+                    style={tokens ? { color: tokens.statusAccentColor } : undefined}
+                  >
                     传相册
                   </AppText>
                 </Pressable>
@@ -3269,10 +3528,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
               <View
                 className={cn(
-                  "flex-row rounded-xl border border-border-subtle p-0.5",
-                  !isRainyWindow && "bg-subtle",
+                  "flex-row rounded-xl p-0.5",
+                  !isRainyWindow && "border border-border-subtle bg-subtle",
                 )}
-                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+                style={
+                  isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }
+                }
               >
                 <Pressable
                   accessibilityRole="button"
@@ -3346,10 +3607,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     ) : hostCurrentPath.length > 0 ? (
       <View
         className={cn(
-          "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
-          !isRainyWindow && "bg-card",
+          "items-center gap-2 px-5 py-9",
+          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
         )}
-        style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+        style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
       >
         <SymbolView name="folder" size={24} tintColorClassName="accent-icon-muted" />
         <AppText textRole="footnote" className="font-t3-semibold text-foreground">
@@ -3365,10 +3626,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {/* Existing v1 Dropbox ("中转箱") */}
       <View
         className={cn(
-          "gap-3.5 rounded-2xl border border-border-subtle p-4",
-          !isRainyWindow && "bg-card",
+          "gap-3.5 p-4",
+          !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
         )}
-        style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+        style={isRainyWindow ? surface.activeCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
       >
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-row items-center gap-1.5">
@@ -3389,11 +3650,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             disabled={transferBusy}
             onPress={() => void handleTakePhoto()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "bg-subtle",
+              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
+              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
             <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
               <SymbolView name="camera" size={16} tintColorClassName="accent-primary-foreground" />
@@ -3413,11 +3674,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             disabled={transferBusy}
             onPress={() => void handlePickMedia()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "bg-subtle",
+              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
+              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
             <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
               <SymbolView name="photo" size={16} tintColorClassName="accent-primary-foreground" />
@@ -3437,11 +3698,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             disabled={transferBusy}
             onPress={() => void handlePickDocuments()}
             className={cn(
-              "flex-1 items-center gap-1.5 rounded-xl border border-border-subtle px-2 py-2.5 active:opacity-75",
-              !isRainyWindow && "bg-subtle",
+              "flex-1 items-center gap-1.5 rounded-2xl px-2 py-2.5 active:opacity-75",
+              !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
               transferBusy && "opacity-55",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.subtleStyle]}
+            style={isRainyWindow ? surface.subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
           >
             <View className="h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary">
               <SymbolView name="folder" size={16} tintColorClassName="accent-primary-foreground" />
@@ -3456,7 +3717,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           </Pressable>
         </View>
 
-        <View className="gap-2.5 border-t border-border-subtle pt-3">
+        <View
+          className={cn("gap-2.5 pt-3", !tokens && "border-t border-border-subtle")}
+          style={
+            tokens
+              ? {
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: tokens.insetDividerColor,
+                }
+              : undefined
+          }
+        >
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
               发文字 / 链接
@@ -3482,10 +3753,23 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 disabled={sendingText}
                 onPress={() => void handlePasteText()}
                 hitSlop={8}
-                className="flex-row items-center gap-1 rounded-lg bg-subtle px-2.5 py-1 active:opacity-70"
+                className={cn(
+                  "flex-row items-center gap-1 rounded-full px-2.5 py-1 active:opacity-70",
+                  !tokens && "rounded-lg bg-subtle",
+                )}
+                style={tokens ? { backgroundColor: tokens.statusAccentBg } : undefined}
               >
-                <SymbolView name="doc.on.doc" size={12} tintColorClassName="accent-primary" />
-                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                <SymbolView
+                  name="doc.on.doc"
+                  size={12}
+                  tintColor={tokens?.statusAccentColor}
+                  tintColorClassName={tokens ? undefined : "accent-primary"}
+                />
+                <AppText
+                  textRole="micro"
+                  className={cn("font-t3-medium", !tokens && "text-primary-text")}
+                  style={tokens ? { color: tokens.statusAccentColor } : undefined}
+                >
                   粘贴
                 </AppText>
               </Pressable>
@@ -3542,12 +3826,18 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   ) : (
     <View
       className={cn(
-        "items-center gap-2 rounded-2xl border border-border-subtle px-5 py-9",
-        !isRainyWindow && "bg-card",
+        "items-center gap-2 px-5 py-9",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+      style={isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
-      <View className="h-11 w-11 items-center justify-center rounded-2xl bg-subtle">
+      <View
+        className={cn(
+          "h-11 w-11 items-center justify-center rounded-2xl",
+          !isRainyWindow && "bg-subtle",
+        )}
+        style={surface.subtleStyle}
+      >
         <SymbolView
           name="arrow.left.arrow.right"
           size={20}
@@ -3718,12 +4008,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           {sharedTopHeader}
           <View
             className={cn(
-              "items-center gap-3 rounded-2xl border border-border-subtle px-5 py-8",
-              !isRainyWindow && "bg-card",
+              "items-center gap-3 px-5 py-8",
+              !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+            style={
+              isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
+            }
           >
-            <View className="h-12 w-12 items-center justify-center rounded-2xl bg-subtle">
+            <View
+              className={cn(
+                "h-12 w-12 items-center justify-center rounded-2xl",
+                !isRainyWindow && "bg-subtle",
+              )}
+              style={surface.subtleStyle}
+            >
               <SymbolView name="wifi.slash" size={24} tintColorClassName="accent-icon-muted" />
             </View>
             <AppText textRole="body" className="font-t3-semibold text-base text-foreground">

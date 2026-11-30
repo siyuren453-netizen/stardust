@@ -61,6 +61,8 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [showAssistants, setShowAssistants] = useState(false);
+  const toggleShowAssistants = () => setShowAssistants((current) => !current);
   const searchQuery =
     Platform.OS === "android"
       ? primarySidebarSearchQuery
@@ -179,15 +181,33 @@ export function HomeRouteScreen() {
     );
   }
 
+  const filterItems = [
+    ...buildHomeListFilterMenuItems(
+      {
+        environments,
+        projects: projectFilterOptions,
+        selectedEnvironmentId,
+        selectedProjectKey,
+        onEnvironmentChange: setSelectedEnvironmentId,
+        onProjectChange: setSelectedProjectKey,
+      },
+      m,
+    ),
+    {
+      id: "assistants:toggle",
+      title: gt("显示助手"),
+      selected: showAssistants,
+      onPress: toggleShowAssistants,
+    },
+  ];
+
   return (
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt("T3 Code, Threads")}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
-          onOpenAssistants={handleOpenAssistants}
           onOpenFileTransfer={handleOpenFileTransfer}
-          onOpenSystemMetrics={handleOpenSystemMetrics}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -195,18 +215,9 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-            items: buildHomeListFilterMenuItems(
-              {
-                environments,
-                projects: projectFilterOptions,
-                selectedEnvironmentId,
-                selectedProjectKey,
-                onEnvironmentChange: setSelectedEnvironmentId,
-                onProjectChange: setSelectedProjectKey,
-              },
-              m,
-            ),
+            customized:
+              selectedEnvironmentId !== null || selectedProjectKey !== null || showAssistants,
+            items: filterItems,
           }}
         />
 
@@ -215,6 +226,9 @@ export function HomeRouteScreen() {
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
           onOpenAssistants={handleOpenAssistants}
+          onOpenSystemMetrics={handleOpenSystemMetrics}
+          showAssistants={showAssistants}
+          onToggleShowAssistants={toggleShowAssistants}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

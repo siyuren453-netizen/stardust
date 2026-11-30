@@ -51,9 +51,11 @@ import {
 } from "../../lib/layout";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { MenuAction } from "@react-native-menu/menu";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
@@ -92,12 +94,14 @@ import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import {
+  resolveThreadListV2RowStatus,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
+import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
@@ -132,13 +136,16 @@ interface HomeScreenProps {
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly showAssistants?: boolean;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onToggleShowAssistants?: () => void;
   readonly onAddConnection: () => void;
   readonly onOpenAssistants?: () => void;
+  readonly onOpenSystemMetrics?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -176,79 +183,10 @@ const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 84;
 const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 
 function HomeTopContentSpacer() {
-  return <View className="h-2.5" />;
+  return <View className="h-2" />;
 }
 
-function resolveFilterPillSurface(options: {
-  readonly active: boolean;
-  readonly isRainyWindow: boolean;
-  readonly appearance: MobileThemeAppearance;
-}) {
-  if (options.active) return undefined;
-  if (options.isRainyWindow) {
-    return options.appearance === "dark"
-      ? {
-          backgroundColor: "rgba(22, 26, 52, 0.76)",
-          borderColor: "rgba(170, 184, 232, 0.18)",
-        }
-      : {
-          backgroundColor: "rgba(250, 247, 241, 0.84)",
-          borderColor: "rgba(120, 108, 92, 0.16)",
-        };
-  }
-  return undefined;
-}
-
-function HomeFilterPillLabel(props: {
-  readonly label: string;
-  readonly icon: AppSymbolName;
-  readonly trailingIcon?: AppSymbolName;
-  readonly active: boolean;
-  readonly isRainyWindow: boolean;
-  readonly appearance: MobileThemeAppearance;
-}) {
-  const pillSurface = resolveFilterPillSurface({
-    active: props.active,
-    isRainyWindow: props.isRainyWindow,
-    appearance: props.appearance,
-  });
-  const iconTint = props.active ? "accent-primary-foreground" : "accent-icon-muted";
-  return (
-    <View
-      className={cn(
-        "h-[34px] flex-row items-center gap-1.5 rounded-full border px-3",
-        props.active
-          ? "border-primary bg-primary"
-          : props.isRainyWindow
-            ? undefined
-            : "border-border bg-card",
-      )}
-      style={pillSurface}
-    >
-      <SymbolView name={props.icon} size={13} tintColorClassName={iconTint} type="monochrome" />
-      <AppText
-        textRole="caption"
-        numberOfLines={1}
-        className={cn(
-          "max-w-[140px] font-t3-medium",
-          props.active ? "text-primary-foreground" : "text-foreground",
-        )}
-      >
-        {props.label}
-      </AppText>
-      {props.trailingIcon ? (
-        <SymbolView
-          name={props.trailingIcon}
-          size={10}
-          tintColorClassName={iconTint}
-          type="monochrome"
-        />
-      ) : null}
-    </View>
-  );
-}
-
-function HomeGlassFilterBar(props: {
+function HomeIosFilterMenuButton(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -257,186 +195,215 @@ function HomeGlassFilterBar(props: {
   readonly onToggleShowAssistants: () => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
-  readonly gutter: number;
-  readonly showDropdownMenus: boolean;
-  readonly isRainyWindow: boolean;
   readonly appearance: MobileThemeAppearance;
 }) {
   const gt = useGT();
-  const selectedEnvironment = props.environments.find(
-    (environment) => environment.environmentId === props.selectedEnvironmentId,
-  );
-  const selectedProject = props.projects.find(
-    (project) => project.key === props.selectedProjectKey,
-  );
-  const showEnvironmentMenu =
-    props.showDropdownMenus &&
-    (props.environments.length > 1 || props.selectedEnvironmentId !== null);
+  const tokens = getGlimmerDepthTokens(props.appearance);
   const hasAnyFilter =
     props.selectedEnvironmentId !== null ||
     props.selectedProjectKey !== null ||
     props.showAssistants;
-  const resetPillSurface = resolveFilterPillSurface({
-    active: false,
-    isRainyWindow: props.isRainyWindow,
-    appearance: props.appearance,
-  });
+  const showEnvironmentMenu = props.environments.length > 1 || props.selectedEnvironmentId !== null;
+
+  const actions: MenuAction[] = [
+    ...(showEnvironmentMenu
+      ? [
+          {
+            id: "env",
+            title: gt("Environment", { $context: "filter menu heading" }),
+            subactions: [
+              {
+                id: "env:all",
+                title: gt("All environments"),
+                state: props.selectedEnvironmentId === null ? ("on" as const) : ("off" as const),
+              },
+              ...props.environments.map((environment) => ({
+                id: `env:${JSON.stringify(environment.environmentId)}`,
+                title: environment.label,
+                state:
+                  environment.environmentId === props.selectedEnvironmentId
+                    ? ("on" as const)
+                    : ("off" as const),
+              })),
+            ],
+          } satisfies MenuAction,
+        ]
+      : []),
+    ...(props.projects.length > 0
+      ? [
+          {
+            id: "project",
+            title: gt("Project", { $context: "filter menu heading" }),
+            subactions: [
+              {
+                id: "project:all",
+                title: gt("All projects"),
+                state: props.selectedProjectKey === null ? ("on" as const) : ("off" as const),
+              },
+              ...props.projects.map((project) => ({
+                id: `project:${JSON.stringify(project.key)}`,
+                title: project.label,
+                state:
+                  project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
+              })),
+            ],
+          } satisfies MenuAction,
+        ]
+      : []),
+    {
+      id: "assistants:toggle",
+      title: gt("显示助手"),
+      state: props.showAssistants ? "on" : "off",
+    },
+    ...(hasAnyFilter
+      ? [
+          {
+            id: "reset",
+            title: gt("Reset thread filters"),
+            attributes: { destructive: true },
+          } satisfies MenuAction,
+        ]
+      : []),
+  ];
 
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={{ marginHorizontal: -props.gutter, overflow: "visible" }}
-      contentContainerStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 4,
-        paddingBottom: 10,
-        gap: 8,
-        alignItems: "center",
-      }}
-    >
-      {showEnvironmentMenu ? (
-        <Menu
-          title={gt("Filter threads by environment")}
-          actions={[
-            {
-              id: "all",
-              title: gt("All environments"),
-              state: props.selectedEnvironmentId === null ? "on" : "off",
-            },
-            ...props.environments.map((environment) => ({
-              id: JSON.stringify(environment.environmentId),
-              title: environment.label,
-              state:
-                environment.environmentId === props.selectedEnvironmentId
-                  ? ("on" as const)
-                  : ("off" as const),
-            })),
-          ]}
-          onPressAction={({ nativeEvent }) => {
-            const id = nativeEvent.event;
-            if (id === "all") {
-              if (props.selectedEnvironmentId !== null) void Haptics.selectionAsync();
-              props.onEnvironmentChange(null);
-            } else {
-              const environment = props.environments.find(
-                (candidate) => JSON.stringify(candidate.environmentId) === id,
-              );
-              if (environment) {
-                if (environment.environmentId !== props.selectedEnvironmentId) {
-                  void Haptics.selectionAsync();
-                }
-                props.onEnvironmentChange(environment.environmentId);
-              }
-            }
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Filter threads by environment")}
-            accessibilityState={{ selected: selectedEnvironment !== undefined }}
-            hitSlop={4}
-            style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
-          >
-            <HomeFilterPillLabel
-              label={selectedEnvironment?.label ?? gt("All environments")}
-              icon="server.rack"
-              trailingIcon="chevron.down"
-              active={selectedEnvironment !== undefined}
-              isRainyWindow={props.isRainyWindow}
-              appearance={props.appearance}
-            />
-          </Pressable>
-        </Menu>
-      ) : null}
-      {props.showDropdownMenus ? (
-        <Menu
-          title={gt("Filter threads by project")}
-          actions={[
-            {
-              id: "all",
-              title: gt("All projects"),
-              state: props.selectedProjectKey === null ? "on" : "off",
-            },
-            ...props.projects.map((project) => ({
-              id: JSON.stringify(project.key),
-              title: project.label,
-              state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
-            })),
-          ]}
-          onPressAction={({ nativeEvent }) => {
-            const id = nativeEvent.event;
-            if (id === "all") {
-              if (props.selectedProjectKey !== null) void Haptics.selectionAsync();
-              props.onProjectChange(null);
-            } else {
-              const project = props.projects.find(
-                (candidate) => JSON.stringify(candidate.key) === id,
-              );
-              if (project) {
-                if (project.key !== props.selectedProjectKey) void Haptics.selectionAsync();
-                props.onProjectChange(project.key);
-              }
-            }
-          }}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Filter threads by project")}
-            accessibilityState={{ selected: selectedProject !== undefined }}
-            hitSlop={4}
-            style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
-          >
-            <HomeFilterPillLabel
-              label={selectedProject?.label ?? gt("All projects")}
-              icon="folder"
-              trailingIcon="chevron.down"
-              active={selectedProject !== undefined}
-              isRainyWindow={props.isRainyWindow}
-              appearance={props.appearance}
-            />
-          </Pressable>
-        </Menu>
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("显示助手")}
-        accessibilityState={{ selected: props.showAssistants }}
-        hitSlop={4}
-        onPress={() => {
+    <Menu
+      title={gt("Filter threads")}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        const id = nativeEvent.event;
+        if (id === "reset") {
+          void Haptics.selectionAsync();
+          props.onEnvironmentChange(null);
+          props.onProjectChange(null);
+          if (props.showAssistants) props.onToggleShowAssistants();
+          return;
+        }
+        if (id === "assistants:toggle") {
           void Haptics.selectionAsync();
           props.onToggleShowAssistants();
-        }}
-        style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+          return;
+        }
+        if (id === "env:all") {
+          if (props.selectedEnvironmentId !== null) void Haptics.selectionAsync();
+          props.onEnvironmentChange(null);
+          return;
+        }
+        if (id.startsWith("env:")) {
+          const encoded = id.slice("env:".length);
+          const environment = props.environments.find(
+            (candidate) => JSON.stringify(candidate.environmentId) === encoded,
+          );
+          if (environment) {
+            if (environment.environmentId !== props.selectedEnvironmentId) {
+              void Haptics.selectionAsync();
+            }
+            props.onEnvironmentChange(environment.environmentId);
+          }
+          return;
+        }
+        if (id === "project:all") {
+          if (props.selectedProjectKey !== null) void Haptics.selectionAsync();
+          props.onProjectChange(null);
+          return;
+        }
+        if (id.startsWith("project:")) {
+          const encoded = id.slice("project:".length);
+          const project = props.projects.find(
+            (candidate) => JSON.stringify(candidate.key) === encoded,
+          );
+          if (project) {
+            if (project.key !== props.selectedProjectKey) void Haptics.selectionAsync();
+            props.onProjectChange(project.key);
+          }
+        }
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Filter threads")}
+        accessibilityState={{ selected: hasAnyFilter }}
+        hitSlop={4}
+        style={({ pressed }) => ({
+          width: 34,
+          height: 34,
+          borderRadius: 12,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: hasAnyFilter ? tokens.statusAccentBg : tokens.iconButtonBg,
+          borderWidth: 1,
+          borderColor: tokens.groupCardSubtleBorder,
+          borderTopColor: tokens.iconButtonTopHighlight,
+          opacity: pressed ? 0.7 : 1,
+        })}
       >
-        <HomeFilterPillLabel
-          label={gt("显示助手")}
-          icon="robot"
-          active={props.showAssistants}
-          isRainyWindow={props.isRainyWindow}
-          appearance={props.appearance}
+        <SymbolView
+          name={
+            hasAnyFilter ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
+          }
+          size={15}
+          tintColor={hasAnyFilter ? tokens.statusAccentColor : undefined}
+          tintColorClassName={hasAnyFilter ? undefined : "accent-foreground-muted"}
+          type="monochrome"
         />
       </Pressable>
-      {hasAnyFilter ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Reset thread filters")}
-          className="h-[34px] w-[34px] items-center justify-center rounded-full border"
-          style={({ pressed }) => ({
-            opacity: pressed ? 0.65 : 1,
-            ...(resetPillSurface ?? { borderColor: "transparent" }),
-          })}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            props.onEnvironmentChange(null);
-            props.onProjectChange(null);
-            if (props.showAssistants) props.onToggleShowAssistants();
-          }}
+    </Menu>
+  );
+}
+
+function HomeActiveFilterNotice(props: {
+  readonly environmentLabel: string | null;
+  readonly projectLabel: string | null;
+  readonly showAssistants: boolean;
+  readonly onReset: () => void;
+  readonly appearance: MobileThemeAppearance;
+}) {
+  const gt = useGT();
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const parts = [
+    props.environmentLabel,
+    props.projectLabel,
+    props.showAssistants ? gt("显示助手") : null,
+  ].filter((part): part is string => Boolean(part));
+
+  if (parts.length === 0) return null;
+
+  return (
+    <View className="mx-4 mb-2 flex-row items-center justify-between gap-2 px-1">
+      <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <SymbolView
+          name="line.3.horizontal.decrease"
+          size={11}
+          tintColor={tokens.statusAccentColor}
+          type="monochrome"
+        />
+        <AppText
+          textRole="caption"
+          numberOfLines={1}
+          className="shrink text-xs text-foreground-muted"
         >
-          <SymbolView name="xmark.circle.fill" size={16} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-      ) : null}
-    </ScrollView>
+          {gt("已筛选：{summary}", { summary: parts.join(" · ") })}
+        </AppText>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Reset thread filters")}
+        hitSlop={8}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onReset();
+        }}
+        style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+      >
+        <AppText
+          textRole="caption"
+          className="text-xs font-t3-medium"
+          style={{ color: tokens.statusAccentColor }}
+        >
+          {gt("清除")}
+        </AppText>
+      </Pressable>
+    </View>
   );
 }
 
@@ -480,7 +447,10 @@ export function HomeScreen(props: HomeScreenProps) {
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabs();
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
-  const [showAssistants, setShowAssistants] = useState(false);
+  const [localShowAssistants, setLocalShowAssistants] = useState(false);
+  const showAssistants = props.showAssistants ?? localShowAssistants;
+  const toggleShowAssistants =
+    props.onToggleShowAssistants ?? (() => setLocalShowAssistants((current) => !current));
   const primaryColumn = use(NativePrimaryColumnContext);
   const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   const isRainyWindow = !sidebarSurface && themeId === "rainy-window";
@@ -608,6 +578,16 @@ export function HomeScreen(props: HomeScreenProps) {
   const visibleThreads = useMemo(
     () => filterHomeThreadsByAssistantVisibility(threads, showAssistants),
     [threads, showAssistants],
+  );
+  const workingThreadCount = useMemo(
+    () =>
+      visibleThreads.filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId) &&
+          resolveThreadListV2RowStatus(thread) === "working",
+      ).length,
+    [selectedEnvironmentId, visibleThreads],
   );
   const hiddenAssistantThreadCount = useMemo(
     () =>
@@ -993,7 +973,10 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
-  const showDropdownFilterMenus = Platform.OS === "ios" && workspace !== null;
+  const showIosFilterButton = Platform.OS === "ios" && workspace !== null && !sidebarSurface;
+  const hasConnectedEnvironment = props.environments.some(
+    (environment) => environment.connectionState === "connected",
+  );
   const filterProjects = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -1005,24 +988,69 @@ export function HomeScreen(props: HomeScreenProps) {
     key: scope.key,
     label: localizedScopeTitle(scope),
   }));
+  const selectedFilterEnvironmentLabel =
+    props.environments.find(
+      (environment) => environment.environmentId === props.selectedEnvironmentId,
+    )?.label ?? null;
+  const selectedFilterProjectLabel =
+    filterProjects.find((project) => project.key === props.selectedProjectKey)?.label ?? null;
+  const hasActiveFilters =
+    props.selectedEnvironmentId !== null || props.selectedProjectKey !== null || showAssistants;
+  const resetAllFilters = () => {
+    props.onEnvironmentChange(null);
+    props.onProjectChange(null);
+    if (showAssistants) toggleShowAssistants();
+  };
+
+  const activeFilterNotice = hasActiveFilters ? (
+    <HomeActiveFilterNotice
+      environmentLabel={selectedFilterEnvironmentLabel}
+      projectLabel={selectedFilterProjectLabel}
+      showAssistants={showAssistants}
+      onReset={resetAllFilters}
+      appearance={themeAppearance}
+    />
+  ) : null;
+
+  const statusBarRow = sidebarSurface ? null : showIosFilterButton ? (
+    hasConnectedEnvironment || hasActiveFilters ? (
+      <View className="mx-4 mt-1 mb-2.5 flex-row items-center justify-end gap-2">
+        <HomeGlimmerStatusBar
+          visible={props.visible}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          workingCount={workingThreadCount}
+          sidebar={sidebarSurface}
+          embeddedInRow
+          onOpenSystemMetrics={props.onOpenSystemMetrics}
+        />
+        <HomeIosFilterMenuButton
+          environments={props.environments}
+          projects={filterProjects}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          selectedProjectKey={props.selectedProjectKey}
+          showAssistants={showAssistants}
+          onToggleShowAssistants={toggleShowAssistants}
+          onEnvironmentChange={props.onEnvironmentChange}
+          onProjectChange={props.onProjectChange}
+          appearance={themeAppearance}
+        />
+      </View>
+    ) : null
+  ) : (
+    <HomeGlimmerStatusBar
+      visible={props.visible}
+      selectedEnvironmentId={props.selectedEnvironmentId}
+      workingCount={workingThreadCount}
+      sidebar={sidebarSurface}
+      onOpenSystemMetrics={props.onOpenSystemMetrics}
+    />
+  );
 
   const v2ListHeader = (
     <>
       {listHeader}
-      <HomeGlassFilterBar
-        gutter={sidebarSurface ? 8 : 0}
-        environments={props.environments}
-        projects={filterProjects}
-        selectedEnvironmentId={props.selectedEnvironmentId}
-        selectedProjectKey={props.selectedProjectKey}
-        showAssistants={showAssistants}
-        onToggleShowAssistants={() => setShowAssistants((current) => !current)}
-        onEnvironmentChange={props.onEnvironmentChange}
-        onProjectChange={props.onProjectChange}
-        showDropdownMenus={showDropdownFilterMenus}
-        isRainyWindow={isRainyWindow}
-        appearance={themeAppearance}
-      />
+      {statusBarRow}
+      {activeFilterNotice}
     </>
   );
 
@@ -1069,7 +1097,7 @@ export function HomeScreen(props: HomeScreenProps) {
         actionLabel={gt("显示助手")}
         onAction={() => {
           void Haptics.selectionAsync();
-          setShowAssistants(true);
+          toggleShowAssistants();
         }}
         variant={emptyVariant}
       />
@@ -1084,12 +1112,10 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
-        >
+        <View className="flex-1" style={{ paddingBottom: insets.bottom }}>
           {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
-          {v2ListEmpty}
+          {v2ListHeader}
+          <View className="flex-1 items-center justify-center px-4">{v2ListEmpty}</View>
         </View>
       </ScreenContent>
     );

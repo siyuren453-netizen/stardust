@@ -66,11 +66,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import {
-  ProviderIcon,
-  ProviderInstanceIcon,
-  providerInstanceNameLabel,
-} from "../../components/ProviderIcon";
+import { providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { AssistantAvatarSvg, resolveAssistantVisual } from "../../custom";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
@@ -78,6 +74,7 @@ import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
+import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -112,7 +109,6 @@ import {
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
-  resolveThreadListV2ProviderDrivers,
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
@@ -126,50 +122,38 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 const PROJECT_AVATAR_TINTS = [
   {
-    lightBg: "rgba(99, 102, 241, 0.12)",
-    darkBg: "rgba(129, 140, 248, 0.18)",
-    lightBorder: "rgba(99, 102, 241, 0.2)",
-    darkBorder: "rgba(129, 140, 248, 0.28)",
+    lightBg: "rgba(99, 102, 241, 0.13)",
+    darkBg: "rgba(129, 140, 248, 0.19)",
     lightIcon: "#4F46E5",
     darkIcon: "#A5B4FC",
   },
   {
-    lightBg: "rgba(14, 165, 233, 0.12)",
-    darkBg: "rgba(56, 189, 248, 0.18)",
-    lightBorder: "rgba(14, 165, 233, 0.2)",
-    darkBorder: "rgba(56, 189, 248, 0.28)",
+    lightBg: "rgba(14, 165, 233, 0.13)",
+    darkBg: "rgba(56, 189, 248, 0.19)",
     lightIcon: "#0284C7",
     darkIcon: "#7DD3FC",
   },
   {
-    lightBg: "rgba(20, 184, 166, 0.12)",
-    darkBg: "rgba(45, 212, 191, 0.18)",
-    lightBorder: "rgba(20, 184, 166, 0.2)",
-    darkBorder: "rgba(45, 212, 191, 0.28)",
+    lightBg: "rgba(20, 184, 166, 0.13)",
+    darkBg: "rgba(45, 212, 191, 0.19)",
     lightIcon: "#0D9488",
     darkIcon: "#5EEAD4",
   },
   {
-    lightBg: "rgba(245, 158, 11, 0.13)",
-    darkBg: "rgba(251, 191, 36, 0.18)",
-    lightBorder: "rgba(245, 158, 11, 0.22)",
-    darkBorder: "rgba(251, 191, 36, 0.28)",
+    lightBg: "rgba(245, 158, 11, 0.14)",
+    darkBg: "rgba(251, 191, 36, 0.19)",
     lightIcon: "#B45309",
     darkIcon: "#FCD34D",
   },
   {
-    lightBg: "rgba(236, 72, 153, 0.11)",
-    darkBg: "rgba(244, 114, 182, 0.18)",
-    lightBorder: "rgba(236, 72, 153, 0.2)",
-    darkBorder: "rgba(244, 114, 182, 0.28)",
+    lightBg: "rgba(236, 72, 153, 0.12)",
+    darkBg: "rgba(244, 114, 182, 0.19)",
     lightIcon: "#BE185D",
     darkIcon: "#F9A8D4",
   },
   {
-    lightBg: "rgba(139, 92, 246, 0.12)",
-    darkBg: "rgba(167, 139, 250, 0.18)",
-    lightBorder: "rgba(139, 92, 246, 0.2)",
-    darkBorder: "rgba(167, 139, 250, 0.28)",
+    lightBg: "rgba(139, 92, 246, 0.13)",
+    darkBg: "rgba(167, 139, 250, 0.19)",
     lightIcon: "#7C3AED",
     darkIcon: "#C4B5FD",
   },
@@ -318,17 +302,15 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
 }) {
   const isDark = props.appearance === "dark";
   const slim = props.slim === true;
-  const size = slim ? 28 : 36;
-  const borderRadius = slim ? 9 : 12;
+  const size = slim ? 28 : 34;
+  const borderRadius = slim ? 9 : 11;
   const isWorking = props.status === "working";
   const assistantProfile = props.thread.assistantProfile;
   const isAssistantConversation = props.thread.assistantConversationOf !== undefined;
   const isDelegated = props.thread.delegatedFrom != null;
   const hasRealProject = !isScratchOrNoProject(props.project);
-  const workingAvatarBorderColor = isDark ? "rgba(52, 211, 153, 0.36)" : "rgba(16, 185, 129, 0.34)";
 
   let backgroundColor: string;
-  let borderColor: string;
   let content: React.ReactNode;
 
   if (assistantProfile !== undefined) {
@@ -336,35 +318,27 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
     const visual = resolveAssistantVisual(preset, props.thread.id);
     const primaryHex = (isDark ? visual.palette.dark : visual.palette.light)[0];
     backgroundColor = props.selected
-      ? "rgba(255, 255, 255, 0.16)"
-      : hexWithAlpha(primaryHex, isDark ? 0.2 : 0.14);
-    borderColor = isWorking
-      ? workingAvatarBorderColor
-      : hexWithAlpha(primaryHex, isDark ? 0.3 : 0.22);
+      ? "rgba(255, 255, 255, 0.18)"
+      : hexWithAlpha(primaryHex, isDark ? 0.22 : 0.15);
     content = (
       <AssistantAvatarSvg
         preset={preset}
         seed={props.thread.id}
-        size={slim ? 20 : 25}
+        size={slim ? 19 : 24}
         mood={props.status === "failed" ? "error" : "idle"}
         appearance={props.appearance}
       />
     );
   } else if (isAssistantConversation) {
     backgroundColor = props.selected
-      ? "rgba(255, 255, 255, 0.16)"
+      ? "rgba(255, 255, 255, 0.18)"
       : isDark
         ? "rgba(167, 139, 250, 0.2)"
-        : "rgba(124, 58, 237, 0.12)";
-    borderColor = isWorking
-      ? workingAvatarBorderColor
-      : isDark
-        ? "rgba(167, 139, 250, 0.3)"
-        : "rgba(124, 58, 237, 0.22)";
+        : "rgba(124, 58, 237, 0.13)";
     content = (
       <SymbolView
         name="robot"
-        size={slim ? 14 : 18}
+        size={slim ? 14 : 17}
         tintColor={props.selected ? "#FFFFFF" : isDark ? "#C4B5FD" : "#7C3AED"}
         type="monochrome"
       />
@@ -372,26 +346,17 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
   } else if (hasRealProject && props.project !== null) {
     const tint = pickAvatarTint(props.project.title);
     backgroundColor = props.selected
-      ? "rgba(255, 255, 255, 0.16)"
-      : isWorking
-        ? isDark
-          ? "rgba(16, 185, 129, 0.15)"
-          : "rgba(16, 185, 129, 0.11)"
-        : isDark
-          ? tint.darkBg
-          : tint.lightBg;
-    borderColor = isWorking
-      ? workingAvatarBorderColor
+      ? "rgba(255, 255, 255, 0.18)"
       : isDark
-        ? tint.darkBorder
-        : tint.lightBorder;
+        ? tint.darkBg
+        : tint.lightBg;
     content = (
-      <View style={slim ? { opacity: 0.72 } : undefined}>
+      <View style={slim ? { opacity: 0.78 } : undefined}>
         <ProjectFavicon
           environmentId={props.thread.environmentId}
           faviconPath={props.project.faviconPath}
           projectIcon={props.project.projectIcon}
-          size={slim ? 16 : 20}
+          size={slim ? 15 : 19}
           projectTitle={props.project.title}
           workspaceRoot={props.project.workspaceRoot}
         />
@@ -399,19 +364,14 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
     );
   } else if (isDelegated) {
     backgroundColor = props.selected
-      ? "rgba(255, 255, 255, 0.16)"
+      ? "rgba(255, 255, 255, 0.18)"
       : isDark
-        ? "rgba(251, 191, 36, 0.18)"
-        : "rgba(217, 119, 6, 0.12)";
-    borderColor = isWorking
-      ? workingAvatarBorderColor
-      : isDark
-        ? "rgba(251, 191, 36, 0.3)"
-        : "rgba(217, 119, 6, 0.22)";
+        ? "rgba(251, 191, 36, 0.2)"
+        : "rgba(217, 119, 6, 0.13)";
     content = (
       <SymbolView
         name="bolt.circle"
-        size={slim ? 15 : 18}
+        size={slim ? 14 : 17}
         tintColor={props.selected ? "#FFFFFF" : isDark ? "#FCD34D" : "#D97706"}
         type="monochrome"
       />
@@ -419,29 +379,24 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
   } else {
     const tint = pickAvatarTint(props.thread.id);
     backgroundColor = props.selected
-      ? "rgba(255, 255, 255, 0.16)"
+      ? "rgba(255, 255, 255, 0.18)"
       : isWorking
         ? isDark
-          ? "rgba(16, 185, 129, 0.16)"
-          : "rgba(16, 185, 129, 0.12)"
+          ? "rgba(52, 211, 153, 0.18)"
+          : "rgba(16, 185, 129, 0.14)"
         : isDark
           ? tint.darkBg
           : tint.lightBg;
-    borderColor = isWorking
-      ? workingAvatarBorderColor
-      : isDark
-        ? tint.darkBorder
-        : tint.lightBorder;
     content = (
       <SymbolView
         name="text.bubble"
-        size={slim ? 14 : 17}
+        size={slim ? 14 : 16}
         tintColor={
           props.selected
             ? "#FFFFFF"
             : isWorking
               ? isDark
-                ? "#34D399"
+                ? "#6EE7B7"
                 : "#059669"
               : isDark
                 ? tint.darkIcon
@@ -459,8 +414,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
         height: size,
         borderRadius,
         backgroundColor,
-        borderColor,
-        borderWidth: 1,
+        borderWidth: 0,
         alignItems: "center",
         justifyContent: "center",
         position: "relative",
@@ -624,103 +578,66 @@ function ThreadListV2Section(props: {
   };
 }) {
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
   const sidebarPane = props.pane === "sidebar";
   const isRainyWindow = !sidebarPane && themeId === "rainy-window";
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const working = props.tone === "working";
   const snoozed = props.tone === "snoozed";
   const className = cn(
-    "mb-1.5 flex-row items-center gap-2",
-    working ? "mt-2" : "mt-4",
+    "mb-2 flex-row items-center justify-between gap-2",
+    working ? "mt-2" : "mt-5",
     sidebarPane ? "px-3" : "px-4",
   );
-  const dividerColor = working
-    ? isDark
-      ? "rgba(52, 211, 153, 0.22)"
-      : "rgba(16, 185, 129, 0.2)"
-    : isRainyWindow
-      ? isDark
-        ? "rgba(170, 184, 232, 0.17)"
-        : "rgba(120, 108, 92, 0.16)"
+  const titleText =
+    props.badgeCount !== undefined ? `${props.label} · ${props.badgeCount}` : props.label;
+  const titleColorStyle = working
+    ? { color: glimmerTokens.statusLiveColor }
+    : isRainyWindow && !snoozed
+      ? { color: glimmerTokens.sectionTitleColor }
       : undefined;
   const content = (
     <>
-      {working ? (
-        <View
-          style={{
-            width: 7,
-            height: 7,
-            borderRadius: 999,
-            backgroundColor: isDark ? "#34D399" : "#10B981",
-          }}
-        />
-      ) : null}
-      <Text
-        className={cn(
-          "text-xs",
-          working ? "font-t3-semibold" : "font-t3-medium",
-          working
-            ? "text-adaptive-emerald-700-300"
-            : sidebarPane
-              ? "text-drawer-foreground-muted"
-              : snoozed
-                ? "text-foreground-secondary"
-                : "text-foreground-muted",
-        )}
-      >
-        {props.label}
-      </Text>
-      {props.badgeCount !== undefined ? (
-        <View
-          className="rounded-full px-1.5 py-0.5"
-          style={{
-            backgroundColor: working
-              ? isDark
-                ? "rgba(16, 185, 129, 0.18)"
-                : "rgba(16, 185, 129, 0.13)"
-              : isRainyWindow
-                ? isDark
-                  ? "rgba(170, 184, 232, 0.15)"
-                  : "rgba(120, 108, 92, 0.11)"
-                : isDark
-                  ? "rgba(255, 255, 255, 0.08)"
-                  : "rgba(0, 0, 0, 0.06)",
-          }}
+      <View className="flex-row items-center gap-1.5">
+        {working ? (
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 999,
+              backgroundColor: glimmerTokens.statusLiveColor,
+            }}
+          />
+        ) : null}
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            working ? "font-t3-semibold" : "font-t3-medium",
+            titleColorStyle === undefined
+              ? sidebarPane
+                ? "text-drawer-foreground-muted"
+                : snoozed
+                  ? "text-foreground-secondary"
+                  : "text-foreground-muted"
+              : undefined,
+          )}
+          style={titleColorStyle}
         >
-          <Text
-            className={cn(
-              "text-2xs font-t3-semibold tabular-nums",
-              working
-                ? "text-adaptive-emerald-700-300"
-                : sidebarPane
-                  ? "text-drawer-foreground-muted"
-                  : "text-foreground-muted",
-            )}
-          >
-            {props.badgeCount}
-          </Text>
-        </View>
-      ) : null}
-      <View
-        className={cn(
-          "h-px flex-1",
-          dividerColor === undefined &&
-            (snoozed ? "bg-primary/20" : sidebarPane ? "bg-drawer-border" : "bg-border"),
-        )}
-        style={dividerColor !== undefined ? { backgroundColor: dividerColor } : undefined}
-      />
+          {titleText}
+        </Text>
+      </View>
       {props.disclosure ? (
         <SymbolView
           name="chevron.down"
-          size={10}
+          size={11}
+          tintColor={titleColorStyle?.color}
           tintColorClassName={
-            working
-              ? "accent-adaptive-emerald-700-300"
-              : sidebarPane
+            titleColorStyle === undefined
+              ? sidebarPane
                 ? "accent-drawer-foreground-muted"
                 : snoozed
                   ? "accent-icon-muted"
                   : "accent-foreground-muted"
+              : undefined
           }
           type="monochrome"
           style={{ transform: [{ rotate: props.disclosure.expanded ? "180deg" : "0deg" }] }}
@@ -842,7 +759,6 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
   const gt = useGT();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = props.pane !== "sidebar" && themeId === "rainy-window";
-  const isDark = themeAppearance === "dark";
   const label =
     props.state === "loading"
       ? gt("Loading", { $context: "older threads are loading" })
@@ -868,17 +784,13 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       disabled={props.state === "loading"}
       onPress={props.onPress}
       className={cn(
-        "mt-2 items-center rounded-[18px] border border-dashed py-2.5",
-        props.pane === "sidebar" ? "mx-3 border-drawer-border" : "mx-4 border-border",
+        "mt-2 items-center rounded-[15px] py-2.5",
+        props.pane === "sidebar" ? "mx-3 border border-drawer-border" : "mx-4",
+        !isRainyWindow && props.pane !== "sidebar" && "bg-card",
       )}
       style={({ pressed }) => ({
         opacity: pressed ? 0.65 : 1,
-        ...(isRainyWindow
-          ? {
-              backgroundColor: isDark ? "rgba(22, 26, 52, 0.58)" : "rgba(250, 247, 241, 0.68)",
-              borderColor: isDark ? "rgba(170, 184, 232, 0.17)" : "rgba(120, 108, 92, 0.18)",
-            }
-          : {}),
+        ...(isRainyWindow ? getGlimmerDepthCardStyle(themeAppearance, "group", 15) : {}),
       })}
     >
       <Text
@@ -996,6 +908,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [onDeletePendingTask, pendingTask],
   );
 
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const hasRealProject = !isScratchOrNoProject(props.project);
   const projectLabel =
     hasRealProject && props.project !== null ? props.project.title : gt("No project");
@@ -1003,16 +916,15 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     <View className="flex-row items-center gap-3">
       <View
         style={{
-          width: 36,
-          height: 36,
-          borderRadius: 12,
+          width: 34,
+          height: 34,
+          borderRadius: 11,
           backgroundColor: selected
-            ? "rgba(255, 255, 255, 0.16)"
+            ? "rgba(255, 255, 255, 0.18)"
             : isDark
               ? "rgba(251, 191, 36, 0.18)"
               : "rgba(245, 158, 11, 0.13)",
-          borderColor: isDark ? "rgba(251, 191, 36, 0.3)" : "rgba(245, 158, 11, 0.24)",
-          borderWidth: 1,
+          borderWidth: 0,
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
@@ -1023,15 +935,15 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
             environmentId={pendingTask.environmentId}
             faviconPath={props.project.faviconPath}
             projectIcon={props.project.projectIcon}
-            size={20}
+            size={19}
             projectTitle={props.project.title}
             workspaceRoot={props.project.workspaceRoot}
           />
         ) : (
           <SymbolView
             name={isDraft ? "square.and.pencil" : "clock"}
-            size={17}
-            tintColor={selected ? "#FFFFFF" : isDark ? "#FCD34D" : "#D97706"}
+            size={16}
+            tintColor={selected ? "#FFFFFF" : glimmerTokens.statusWarnColor}
             type="monochrome"
           />
         )}
@@ -1040,7 +952,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
         <View className="flex-row items-center gap-2">
           <Text
             className={cn(
-              "flex-1 text-[15px] font-t3-semibold",
+              "flex-1 text-[15px] leading-[21px] font-t3-semibold",
               selected
                 ? selectedThreadRowColors.foregroundClassName
                 : rowAppearance.foregroundClassName,
@@ -1049,40 +961,27 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           >
             {pendingTask.title}
           </Text>
-          <View
-            className="shrink-0 flex-row items-center gap-1 rounded-full px-2 py-0.5"
-            style={{
-              backgroundColor: selected
-                ? "rgba(255, 255, 255, 0.18)"
-                : isDark
-                  ? "rgba(251, 191, 36, 0.18)"
-                  : "rgba(245, 158, 11, 0.14)",
-            }}
-          >
+          <View className="shrink-0 flex-row items-center gap-1">
             <SymbolView
               name={isDraft ? "square.and.pencil" : "clock"}
               size={11}
-              tintColorClassName={
-                selected
-                  ? selectedThreadRowColors.iconTintClassName
-                  : "accent-adaptive-amber-700-300"
-              }
+              tintColor={selected ? undefined : glimmerTokens.statusWarnColor}
+              tintColorClassName={selected ? selectedThreadRowColors.iconTintClassName : undefined}
               type="monochrome"
               weight="semibold"
             />
             <Text
               className={cn(
                 "text-2xs font-t3-semibold",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : "text-adaptive-amber-700-300",
+                selected && selectedThreadRowColors.foregroundClassName,
               )}
+              style={selected ? undefined : { color: glimmerTokens.statusWarnColor }}
             >
               {isDraft ? <T>Draft</T> : <T>Sends on reconnect</T>}
             </Text>
           </View>
         </View>
-        <View className="mt-1.5 flex-row items-center gap-1.5">
+        <View className="mt-1 flex-row items-center gap-1.5">
           <Text
             className={cn(
               "shrink text-xs",
@@ -1291,9 +1190,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchQuery?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
 }) {
-  const { width: windowWidth, fontScale } = useWindowDimensions();
-  const metadataTypography = useScaledTextRole("label");
-  const machineIconSize = metadataTypography.fontSize * fontScale;
+  const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const m = useMessages();
   const {
@@ -1320,16 +1217,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
-  const { providerDrivers, providerIconUrl } = useMemo(() => {
+  const providerIconUrl = useMemo(() => {
     const provider = props.providers?.find(
       (candidate) =>
         candidate.instanceId ===
         (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
     );
-    return {
-      providerDrivers: resolveThreadListV2ProviderDrivers(thread, props.providers),
-      providerIconUrl: provider?.iconUrl,
-    };
+    return provider?.iconUrl;
   }, [thread, props.providers]);
 
   const providerInstance = props.providerInstance;
@@ -1349,9 +1243,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const theme = useUniwindTheme();
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const isDark = themeAppearance === "dark";
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
   const sidebarPane = props.pane === "sidebar";
-  const isRainyWindow = !sidebarPane && themeId === "rainy-window";
   const selected = props.selected === true;
 
   const rawStatus = resolveThreadListV2Status(thread);
@@ -1882,155 +1775,47 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : gt("助手");
   const assistantRoleLabel = thread.assistantProfile?.role?.trim() || null;
 
-  const statusPillPalette = selected
-    ? {
-        bg: "rgba(255, 255, 255, 0.18)",
-        border: "rgba(255, 255, 255, 0.24)",
-        textColor: undefined,
-      }
-    : isWorking
-      ? {
-          bg: isDark ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.12)",
-          border: isDark ? "rgba(52, 211, 153, 0.3)" : "rgba(16, 185, 129, 0.24)",
-          textColor: isDark ? "#6EE7B7" : "#047857",
-        }
-      : status === "failed"
-        ? {
-            bg: isDark ? "rgba(239, 68, 68, 0.2)" : "rgba(239, 68, 68, 0.12)",
-            border: isDark ? "rgba(248, 113, 113, 0.32)" : "rgba(239, 68, 68, 0.24)",
-            textColor: undefined,
-          }
-        : status === "approval" || status === "limited"
-          ? {
-              bg: isDark ? "rgba(245, 158, 11, 0.2)" : "rgba(245, 158, 11, 0.13)",
-              border: isDark ? "rgba(251, 191, 36, 0.3)" : "rgba(245, 158, 11, 0.24)",
-              textColor: undefined,
-            }
-          : status === "input"
-            ? {
-                bg: isDark ? "rgba(99, 102, 241, 0.2)" : "rgba(99, 102, 241, 0.12)",
-                border: isDark ? "rgba(129, 140, 248, 0.32)" : "rgba(99, 102, 241, 0.24)",
-                textColor: undefined,
-              }
-            : status === "request"
-              ? {
-                  bg: isDark ? "rgba(217, 70, 239, 0.2)" : "rgba(217, 70, 239, 0.12)",
-                  border: isDark ? "rgba(232, 121, 249, 0.32)" : "rgba(217, 70, 239, 0.24)",
-                  textColor: undefined,
-                }
-              : isUnread
-                ? {
-                    bg: isDark ? "rgba(16, 185, 129, 0.18)" : "rgba(16, 185, 129, 0.12)",
-                    border: isDark ? "rgba(52, 211, 153, 0.3)" : "rgba(16, 185, 129, 0.24)",
-                    textColor: undefined,
-                  }
-                : {
-                    bg: isDark ? "rgba(148, 163, 184, 0.18)" : "rgba(100, 116, 139, 0.12)",
-                    border: isDark ? "rgba(148, 163, 184, 0.28)" : "rgba(100, 116, 139, 0.2)",
-                    textColor: undefined,
-                  };
+  const isAttentionStatus =
+    status === "failed" ||
+    status === "limited" ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request";
+  const attentionToneColor =
+    status === "failed"
+      ? glimmerTokens.statusErrorColor
+      : status === "approval" || status === "limited"
+        ? glimmerTokens.statusWarnColor
+        : glimmerTokens.statusAccentColor;
 
-  const tagPillSurface = selected
-    ? {
-        backgroundColor: "rgba(255, 255, 255, 0.16)",
-        borderColor: "rgba(255, 255, 255, 0.2)",
-      }
-    : isRainyWindow
-      ? isDark
-        ? {
-            backgroundColor: "rgba(170, 184, 232, 0.11)",
-            borderColor: "rgba(170, 184, 232, 0.15)",
-          }
-        : {
-            backgroundColor: "rgba(120, 108, 92, 0.08)",
-            borderColor: "rgba(120, 108, 92, 0.12)",
-          }
-      : isDark
-        ? {
-            backgroundColor: "rgba(255, 255, 255, 0.07)",
-            borderColor: "rgba(255, 255, 255, 0.09)",
-          }
-        : {
-            backgroundColor: "rgba(15, 23, 42, 0.05)",
-            borderColor: "rgba(15, 23, 42, 0.08)",
-          };
+  const workingStatusText = statusLabel?.label ?? gt("Working", { $context: "thread status" });
+  const cardSubtitle = isAssistantRow
+    ? [
+        assistantTagLabel,
+        assistantRoleLabel ?? (isWorking ? workingStatusText : null),
+        props.environmentLabel,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ")
+    : [
+        projectLabel,
+        isWorking
+          ? workingStatusText
+          : isUnread
+            ? gt("Done", { $context: "thread status, turn finished" })
+            : null,
+        props.environmentLabel,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" · ");
 
-  const providerBadgeSurface = selected
-    ? {
-        backgroundColor: "rgba(255, 255, 255, 0.14)",
-        borderColor: "rgba(255, 255, 255, 0.2)",
-      }
-    : isRainyWindow
-      ? isDark
-        ? {
-            backgroundColor: "rgba(170, 184, 232, 0.09)",
-            borderColor: "rgba(170, 184, 232, 0.14)",
-          }
-        : {
-            backgroundColor: "rgba(120, 108, 92, 0.07)",
-            borderColor: "rgba(120, 108, 92, 0.12)",
-          }
-      : isDark
-        ? {
-            backgroundColor: "rgba(255, 255, 255, 0.06)",
-            borderColor: "rgba(255, 255, 255, 0.08)",
-          }
-        : {
-            backgroundColor: "rgba(15, 23, 42, 0.04)",
-            borderColor: "rgba(15, 23, 42, 0.07)",
-          };
-
-  const providerBadgeContent = providerInstance ? (
-    <>
-      {providerDrivers.slice(0, -1).map(
-        (driver, index) => (
-          /* oxlint-disable react/no-array-index-key -- Provider history can repeat a driver; these decorative icons have no local state. */ <View
-            key={`${driver}:${index}`}
-            className="-mr-1 opacity-35"
-          >
-            <ProviderIcon provider={driver} size={11} />
-          </View>
-        ) /* oxlint-enable react/no-array-index-key */,
-      )}
-      <ProviderInstanceIcon
-        iconUrl={providerIconUrl}
-        provider={providerInstance.driverKind}
-        size={13}
-        displayName={providerInstance.displayName}
-        accentColor={providerInstance.accentColor}
-        showBadge={providerInstance.showBadge}
-        surfaceColor={rowAppearance.providerIconSurfaceColor}
-      />
-      {providerNameLabel ? (
-        <Text
-          className={cn(
-            "ml-1 text-2xs font-t3-medium",
-            selected
-              ? selectedThreadRowColors.mutedForegroundClassName
-              : rowAppearance.mutedForegroundClassName,
-          )}
-          ellipsizeMode="middle"
-          numberOfLines={1}
-          style={{ maxWidth: 96 }}
-        >
-          {providerNameLabel}
-        </Text>
-      ) : null}
-    </>
-  ) : null;
-
-  const cardProviderBadge = providerBadgeContent ? (
-    <View
-      className="shrink-0 flex-row items-center rounded-full border px-1.5 py-[2px]"
-      style={providerBadgeSurface}
-    >
-      {providerBadgeContent}
-    </View>
-  ) : null;
-
-  const slimProviderBadge = providerBadgeContent ? (
-    <View className="shrink-0 flex-row items-center">{providerBadgeContent}</View>
-  ) : null;
+  const slimSubtitle = [
+    isAssistantRow ? assistantTagLabel : projectLabel,
+    snoozedRow ? null : gt("Settled", { $context: "thread list section" }),
+    props.environmentLabel,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
 
   const cardContent = (
     <View className="flex-row items-center gap-3">
@@ -2072,127 +1857,114 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : null}
             {showsWoke ? (
               <Pressable
-                className="-m-2 p-2"
+                className="-m-2 flex-row items-center gap-1 p-2"
                 accessibilityRole="button"
                 accessibilityLabel={gt("Dismiss Woke notification")}
                 onPress={handleAcknowledgeWoke}
                 onLongPress={() => undefined}
                 style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
               >
-                <View
-                  className="flex-row items-center gap-1 rounded-full px-2 py-0.5"
-                  style={{
-                    backgroundColor: selected
-                      ? "rgba(255, 255, 255, 0.18)"
-                      : isDark
-                        ? "rgba(245, 158, 11, 0.2)"
-                        : "rgba(245, 158, 11, 0.14)",
-                    borderColor: selected
-                      ? "rgba(255, 255, 255, 0.24)"
-                      : isDark
-                        ? "rgba(251, 191, 36, 0.32)"
-                        : "rgba(245, 158, 11, 0.26)",
-                    borderWidth: 1,
-                  }}
-                >
-                  <SymbolView
-                    name="bell.badge"
-                    size={11}
-                    tintColorClassName={
-                      selected
-                        ? selectedThreadRowColors.iconTintClassName
-                        : "accent-warning-foreground"
-                    }
-                    type="monochrome"
-                    weight="semibold"
-                  />
-                  <Text
-                    className={cn(
-                      "text-2xs font-t3-semibold",
-                      selected
-                        ? selectedThreadRowColors.foregroundClassName
-                        : "text-warning-foreground",
-                    )}
-                  >
-                    {gt("Woke", { $context: "thread came back from snooze" })}
-                  </Text>
-                </View>
-              </Pressable>
-            ) : statusLabel ? (
-              <View
-                className="flex-row items-center gap-1 rounded-full px-2 py-[3px]"
-                style={{
-                  backgroundColor: statusPillPalette.bg,
-                  borderColor: statusPillPalette.border,
-                  borderWidth: 1,
-                }}
-              >
-                {isWorking ? (
-                  <View
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: 999,
-                      backgroundColor: selected ? "#FFFFFF" : isDark ? "#34D399" : "#10B981",
-                    }}
-                  />
-                ) : (
-                  <SymbolView
-                    name={statusLabel.icon}
-                    size={11}
-                    tintColorClassName={
-                      selected
-                        ? selectedThreadRowColors.iconTintClassName
-                        : statusLabel.iconTintClassName
-                    }
-                    type="monochrome"
-                    weight="semibold"
-                  />
-                )}
+                <SymbolView
+                  name="bell.badge"
+                  size={11}
+                  tintColor={selected ? undefined : glimmerTokens.statusWarnColor}
+                  tintColorClassName={
+                    selected ? selectedThreadRowColors.iconTintClassName : undefined
+                  }
+                  type="monochrome"
+                  weight="semibold"
+                />
                 <Text
                   className={cn(
                     "text-2xs font-t3-semibold",
-                    selected
-                      ? selectedThreadRowColors.foregroundClassName
-                      : statusPillPalette.textColor === undefined
-                        ? statusLabel.className
-                        : undefined,
+                    selected && selectedThreadRowColors.foregroundClassName,
                   )}
-                  style={
-                    !selected && statusPillPalette.textColor !== undefined
-                      ? { color: statusPillPalette.textColor }
-                      : undefined
-                  }
+                  style={selected ? undefined : { color: glimmerTokens.statusWarnColor }}
                 >
-                  {isWorking
-                    ? (statusLabel.label ?? gt("Working", { $context: "thread status" }))
-                    : statusLabel.label}
-                  {isWorking ? (
+                  {gt("Woke", { $context: "thread came back from snooze" })}
+                </Text>
+              </Pressable>
+            ) : isWorking ? (
+              <Text
+                className={cn(
+                  "text-xs tabular-nums",
+                  selected && selectedThreadRowColors.foregroundClassName,
+                )}
+                style={selected ? undefined : { color: glimmerTokens.statusLiveColor }}
+              >
+                {workingStartedAt !== null ? (
+                  <>
+                    {statusLabel?.label ? `${statusLabel.label} · ` : null}
                     <ThreadListV2Duration
                       environmentId={thread.environmentId}
                       startedAt={workingStartedAt}
-                      leadingSpace
+                      leadingSpace={false}
                     />
-                  ) : status === "waiting" ? (
-                    <ThreadListV2Duration
-                      environmentId={thread.environmentId}
-                      startedAt={thread.latestRun?.completedAt ?? null}
-                      leadingSpace={statusLabel.label !== null}
-                    />
-                  ) : null}
-                </Text>
-              </View>
-            ) : (
+                  </>
+                ) : (
+                  workingStatusText
+                )}
+              </Text>
+            ) : status === "waiting" ? (
               <Text
                 className={cn(
                   "text-2xs tabular-nums",
                   selected
                     ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
+                    : rowAppearance.mutedForegroundClassName,
                 )}
               >
-                {timeLabel}
+                <ThreadListV2Duration
+                  environmentId={thread.environmentId}
+                  startedAt={thread.latestRun?.completedAt ?? null}
+                  leadingSpace={false}
+                />
               </Text>
+            ) : isAttentionStatus && statusLabel ? (
+              <View className="flex-row items-center gap-1">
+                <SymbolView
+                  name={statusLabel.icon}
+                  size={11}
+                  tintColor={selected ? undefined : attentionToneColor}
+                  tintColorClassName={
+                    selected ? selectedThreadRowColors.iconTintClassName : undefined
+                  }
+                  type="monochrome"
+                  weight="semibold"
+                />
+                <Text
+                  className={cn(
+                    "text-2xs font-t3-semibold",
+                    selected && selectedThreadRowColors.foregroundClassName,
+                  )}
+                  style={selected ? undefined : { color: attentionToneColor }}
+                >
+                  {statusLabel.label}
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row items-center gap-1.5">
+                {isUnread ? (
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 999,
+                      backgroundColor: selected ? "#FFFFFF" : glimmerTokens.statusLiveColor,
+                    }}
+                  />
+                ) : null}
+                <Text
+                  className={cn(
+                    "text-2xs tabular-nums",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : rowAppearance.tertiaryForegroundClassName,
+                  )}
+                >
+                  {timeLabel}
+                </Text>
+              </View>
             )}
           </View>
         </View>
@@ -2206,165 +1978,82 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             />
           </View>
         ) : null}
-        <View className="mt-1.5 flex-row items-center gap-2">
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+        <View className="mt-1 flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">
             {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
               <Text
                 className={cn(
-                  "flex-1 text-xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : status === "limited"
-                      ? "text-warning-foreground"
-                      : "text-danger-foreground",
+                  "text-xs",
+                  selected && selectedThreadRowColors.mutedForegroundClassName,
                 )}
+                style={
+                  selected
+                    ? undefined
+                    : {
+                        color:
+                          status === "limited"
+                            ? glimmerTokens.statusWarnColor
+                            : glimmerTokens.statusErrorColor,
+                      }
+                }
                 numberOfLines={1}
               >
                 {thread.runtime.lastError}
               </Text>
-            ) : isAssistantRow ? (
-              <>
-                <View
-                  className="shrink-0 rounded-md border px-1.5 py-[2px]"
-                  style={{
-                    backgroundColor: selected
-                      ? "rgba(255, 255, 255, 0.16)"
-                      : isDark
-                        ? "rgba(167, 139, 250, 0.16)"
-                        : "rgba(124, 58, 237, 0.1)",
-                    borderColor: selected
-                      ? "rgba(255, 255, 255, 0.2)"
-                      : isDark
-                        ? "rgba(196, 181, 253, 0.22)"
-                        : "rgba(124, 58, 237, 0.16)",
-                  }}
-                >
-                  <Text
-                    className={cn(
-                      "text-2xs font-t3-medium",
-                      selected && selectedThreadRowColors.foregroundClassName,
-                    )}
-                    style={selected ? undefined : { color: isDark ? "#C4B5FD" : "#6D28D9" }}
-                  >
-                    {assistantTagLabel}
-                  </Text>
-                </View>
-                {assistantRoleLabel ? (
-                  <Text
-                    className={cn(
-                      "min-w-0 flex-1 text-xs",
-                      selected
-                        ? selectedThreadRowColors.mutedForegroundClassName
-                        : rowAppearance.mutedForegroundClassName,
-                    )}
-                    numberOfLines={1}
-                  >
-                    {assistantRoleLabel}
-                  </Text>
-                ) : props.environmentLabel ? (
-                  <Text
-                    className={cn(
-                      "min-w-0 flex-1 text-xs",
-                      selected
-                        ? selectedThreadRowColors.mutedForegroundClassName
-                        : rowAppearance.tertiaryForegroundClassName,
-                    )}
-                    numberOfLines={1}
-                  >
-                    {props.environmentLabel}
-                  </Text>
-                ) : null}
-              </>
             ) : (
-              <>
-                <View
-                  className="max-w-[70%] shrink flex-row items-center gap-1 rounded-md border px-1.5 py-[2px]"
-                  style={tagPillSurface}
-                >
-                  <Text
-                    className={cn(
-                      "shrink text-2xs font-t3-medium",
-                      selected
-                        ? selectedThreadRowColors.foregroundClassName
-                        : rowAppearance.mutedForegroundClassName,
-                    )}
-                    numberOfLines={1}
-                  >
-                    {projectLabel}
-                  </Text>
-                </View>
-                {props.environmentLabel ? (
-                  <View className="min-w-0 flex-1 flex-row items-center gap-1">
-                    {props.environmentMachine ? (
-                      <EnvironmentMachineSymbol
-                        kind={props.environmentMachine}
-                        size={Math.min(machineIconSize, 12)}
-                        tintColorClassName={
-                          selected
-                            ? selectedThreadRowColors.mutedIconTintClassName
-                            : rowAppearance.tertiaryIconTintClassName
-                        }
-                      />
-                    ) : null}
-                    <Text
-                      className={cn(
-                        "shrink text-2xs",
-                        selected
-                          ? selectedThreadRowColors.mutedForegroundClassName
-                          : rowAppearance.tertiaryForegroundClassName,
-                      )}
-                      numberOfLines={1}
-                    >
-                      {props.environmentLabel}
-                    </Text>
-                  </View>
-                ) : null}
-              </>
+              <Text
+                className={cn(
+                  "text-xs",
+                  selected
+                    ? selectedThreadRowColors.mutedForegroundClassName
+                    : rowAppearance.mutedForegroundClassName,
+                )}
+                numberOfLines={1}
+              >
+                {cardSubtitle}
+              </Text>
             )}
           </View>
-          <View className="shrink-0 flex-row items-center gap-1.5">
-            {pr ? (
-              <Pressable
-                // Padding cancelled by negative margin grows the touch target into
-                // the row padding without moving the badge.
-                className="-m-2 flex-row items-center gap-1 p-2"
-                accessibilityRole="button"
-                accessibilityLabel={prBadgeLabel ?? undefined}
-                onPress={handleOpenPullRequests}
-                // Handle long-press so opening the iOS row menu cannot also open the PR on release.
-                onLongPress={() => undefined}
-                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          {pr ? (
+            <Pressable
+              // Padding cancelled by negative margin grows the touch target into
+              // the row padding without moving the badge.
+              className="-m-2 shrink-0 flex-row items-center gap-1 p-2"
+              accessibilityRole="button"
+              accessibilityLabel={prBadgeLabel ?? undefined}
+              onPress={handleOpenPullRequests}
+              // Handle long-press so opening the iOS row menu cannot also open the PR on release.
+              onLongPress={() => undefined}
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            >
+              <SymbolView
+                name={
+                  pr.kind === "stack"
+                    ? PullRequestGlyph.stack
+                    : pr.state === null
+                      ? PullRequestGlyph.pullRequest
+                      : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+                }
+                size={11}
+                tintColorClassName={
+                  pr.state === null || pr.isDraft
+                    ? rowAppearance.mutedIconTintClassName
+                    : pr.state === "open"
+                      ? "accent-adaptive-emerald-600-400"
+                      : pr.state === "closed"
+                        ? "accent-adaptive-rose-600-400"
+                        : "accent-adaptive-violet-600-400"
+                }
+              />
+              <Text
+                accessibilityLabel={pr.accessibilityLabel}
+                className={cn("text-2xs", pr.textClassName)}
+                style={{ fontFamily: MONO_FONT }}
               >
-                <SymbolView
-                  name={
-                    pr.kind === "stack"
-                      ? PullRequestGlyph.stack
-                      : pr.state === null
-                        ? PullRequestGlyph.pullRequest
-                        : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
-                  }
-                  size={11}
-                  tintColorClassName={
-                    pr.state === null || pr.isDraft
-                      ? rowAppearance.mutedIconTintClassName
-                      : pr.state === "open"
-                        ? "accent-adaptive-emerald-600-400"
-                        : pr.state === "closed"
-                          ? "accent-adaptive-rose-600-400"
-                          : "accent-adaptive-violet-600-400"
-                  }
-                />
-                <Text
-                  accessibilityLabel={pr.accessibilityLabel}
-                  className={cn("text-2xs", pr.textClassName)}
-                  style={{ fontFamily: MONO_FONT }}
-                >
-                  {pr.label}
-                </Text>
-              </Pressable>
-            ) : null}
-            {cardProviderBadge}
-          </View>
+                {pr.label}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </View>
@@ -2421,7 +2110,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       >
         <View
           className={cn(
-            "min-h-[48px] flex-row items-center gap-2.5 px-3 py-2",
+            "min-h-[48px] flex-row items-center gap-2.5 px-3.5 py-2.5",
             sidebarPane && "px-3",
           )}
         >
@@ -2464,20 +2153,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   : timeLabel}
               </Text>
             </View>
-            <View className="mt-0.5 flex-row items-center justify-between gap-2">
-              <Text
-                className={cn(
-                  "min-w-0 flex-1 text-2xs",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.tertiaryForegroundClassName,
-                )}
-                numberOfLines={1}
-              >
-                {isAssistantRow ? assistantTagLabel : projectLabel}
-              </Text>
-              {slimProviderBadge}
-            </View>
+            <Text
+              className={cn(
+                "mt-0.5 text-2xs",
+                selected
+                  ? selectedThreadRowColors.mutedForegroundClassName
+                  : rowAppearance.tertiaryForegroundClassName,
+              )}
+              numberOfLines={1}
+            >
+              {slimSubtitle}
+            </Text>
             {props.searchMatch ? (
               <ThreadSearchMatchExcerpt
                 sidebar={sidebarPane}

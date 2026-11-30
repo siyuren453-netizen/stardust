@@ -1,3 +1,4 @@
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import {
   flattenThemeColor,
   themeColorContrastRatio,
@@ -16,6 +17,7 @@ export interface SegmentedControlPalette {
   readonly mutedColor: string;
   readonly trackBorderColor?: string;
   readonly selectedBorderColor?: string;
+  readonly selectedTopHighlightColor?: string;
 }
 
 export function segmentedControlColors(
@@ -28,23 +30,24 @@ export function segmentedControlColors(
   const dark = appearance === "dark";
   const card = variant === "card";
   if (themeId === "rainy-window") {
+    const glimmer = getGlimmerDepthTokens(appearance);
     if (dark) {
       return {
-        trackColor: card ? "rgba(15, 18, 38, 0.78)" : "rgba(20, 24, 48, 0.74)",
-        selectedColor: "rgba(116, 134, 224, 0.34)",
-        selectedTextColor: "#F4F2EC",
-        mutedColor: "#B5BDD9",
-        trackBorderColor: "rgba(170, 184, 232, 0.18)",
-        selectedBorderColor: "rgba(186, 200, 255, 0.28)",
+        trackColor: card ? "rgba(6, 9, 20, 0.42)" : "rgba(8, 11, 24, 0.48)",
+        selectedColor: "rgba(129, 140, 248, 0.22)",
+        selectedTextColor: "#F5F7FF",
+        mutedColor: "#9BA6C4",
+        selectedBorderColor: glimmer.activeCardSubtleBorder,
+        selectedTopHighlightColor: glimmer.heroCardTopHighlight,
       };
     }
     return {
-      trackColor: card ? "rgba(232, 224, 212, 0.72)" : "rgba(245, 239, 230, 0.82)",
-      selectedColor: "#FFFFFF",
-      selectedTextColor: "#26262E",
-      mutedColor: "#6F6B66",
-      trackBorderColor: "rgba(120, 108, 92, 0.16)",
-      selectedBorderColor: "rgba(120, 108, 92, 0.12)",
+      trackColor: card ? "rgba(15, 23, 42, 0.055)" : "rgba(15, 23, 42, 0.065)",
+      selectedColor: "rgba(255, 255, 255, 0.96)",
+      selectedTextColor: "#1E2436",
+      mutedColor: "#646B7D",
+      selectedBorderColor: glimmer.groupCardSubtleBorder,
+      selectedTopHighlightColor: glimmer.activeCardTopHighlight,
     };
   }
   const accent =

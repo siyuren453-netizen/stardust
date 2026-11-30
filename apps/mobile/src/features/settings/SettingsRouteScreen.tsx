@@ -240,7 +240,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName="gap-4 px-4 pt-4"
+        contentContainerClassName="gap-5 px-4 pt-4"
         contentContainerStyle={{
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom:
@@ -254,7 +254,12 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
       >
         {sections.length ? (
           sections.map((section, index) => (
-            <SettingsSection key={section.title ?? `untitled-${index}`} title={section.title}>
+            <SettingsSection
+              key={section.title ?? `untitled-${index}`}
+              title={section.title}
+              showDividers
+              dividerInsetLeft={62}
+            >
               {section.rows.map(({ id, ...row }) => (
                 <SettingsRow key={id} {...row} />
               ))}

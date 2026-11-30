@@ -26,7 +26,7 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,6 +38,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
+import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -91,17 +92,7 @@ const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 function rainyWindowCardStyle(isRainyWindow: boolean, appearance: MobileThemeAppearance) {
   if (!isRainyWindow) return undefined;
-  return appearance === "dark"
-    ? {
-        backgroundColor: "rgba(22, 26, 52, 0.74)",
-        borderColor: "rgba(170, 184, 232, 0.16)",
-        borderWidth: 1,
-      }
-    : {
-        backgroundColor: "rgba(250, 247, 241, 0.84)",
-        borderColor: "rgba(120, 108, 92, 0.14)",
-        borderWidth: 1,
-      };
+  return getGlimmerDepthCardStyle(appearance, "active", 20);
 }
 
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
@@ -643,7 +634,7 @@ function ProviderSection(props: {
   );
 
   return (
-    <SettingsSection title={gt("Providers")}>
+    <SettingsSection title={gt("Providers")} showDividers={isRainyWindow} dividerInsetLeft={16}>
       {ordered.map((provider, index) => {
         const share = metric === "cost" ? provider.costShare : provider.tokenShare;
         return (
@@ -651,7 +642,7 @@ function ProviderSection(props: {
             key={provider.provider}
             className={cn(
               props.compact ? "gap-0.5 px-4 py-3" : "gap-2 p-4",
-              index > 0 && "border-t border-border-subtle",
+              index > 0 && !isRainyWindow && "border-t border-border-subtle",
             )}
           >
             <View className="flex-row items-baseline justify-between gap-3">
@@ -683,7 +674,7 @@ function ProviderSection(props: {
             {props.compact ? null : (
               <View
                 className={cn(
-                  "h-1 flex-row overflow-hidden rounded-full",
+                  "h-1.5 flex-row overflow-hidden rounded-full",
                   !isRainyWindow && "bg-subtle",
                 )}
                 style={
@@ -691,8 +682,8 @@ function ProviderSection(props: {
                     ? {
                         backgroundColor:
                           themeAppearance === "dark"
-                            ? "rgba(255, 255, 255, 0.05)"
-                            : "rgba(120, 108, 92, 0.12)",
+                            ? "rgba(255, 255, 255, 0.085)"
+                            : "rgba(15, 23, 42, 0.08)",
                       }
                     : undefined
                 }
@@ -799,6 +790,11 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const insetDividerColor = isRainyWindow
+    ? getGlimmerDepthTokens(themeAppearance).insetDividerColor
+    : undefined;
   const byType = [
     {
       label: gt("Input", { $context: "input tokens" }),
@@ -847,10 +843,20 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
         </View>
         {speedCost.fast + speedCost.ultrafast > 0 ? (
           <View
-            className={
-              props.wide
-                ? "min-w-0 flex-1 border-l border-border-subtle"
-                : "border-t border-border-subtle"
+            className={cn(
+              props.wide ? "min-w-0 flex-1" : undefined,
+              !isRainyWindow &&
+                (props.wide ? "border-l border-border-subtle" : "border-t border-border-subtle"),
+            )}
+            style={
+              insetDividerColor
+                ? props.wide
+                  ? {
+                      borderLeftWidth: StyleSheet.hairlineWidth,
+                      borderLeftColor: insetDividerColor,
+                    }
+                  : { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: insetDividerColor }
+                : undefined
             }
           >
             <ShareBar
@@ -926,6 +932,11 @@ function ModelsSection(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const gt = useGT();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const insetDividerColor = isRainyWindow
+    ? getGlimmerDepthTokens(themeAppearance).insetDividerColor
+    : undefined;
   if (merged.models.length === 0) return null;
 
   // Hermes lacks toSorted.
@@ -943,10 +954,18 @@ function ModelsSection(props: {
             key={`${model.provider}:${model.model}`}
             className={cn(
               "flex-row items-center gap-3 p-4",
-              index >= props.columns && "border-t border-border-subtle",
-              index % props.columns === 1 && "border-l border-border-subtle",
+              !isRainyWindow && index >= props.columns && "border-t border-border-subtle",
+              !isRainyWindow && index % props.columns === 1 && "border-l border-border-subtle",
             )}
-            style={{ width: `${100 / props.columns}%` }}
+            style={[
+              { width: `${100 / props.columns}%` },
+              insetDividerColor && index >= props.columns
+                ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: insetDividerColor }
+                : undefined,
+              insetDividerColor && index % props.columns === 1
+                ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: insetDividerColor }
+                : undefined,
+            ]}
           >
             <View
               className="size-2.5 shrink-0 rounded-full"

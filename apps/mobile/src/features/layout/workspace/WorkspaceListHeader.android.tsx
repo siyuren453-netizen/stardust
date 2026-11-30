@@ -58,35 +58,15 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
-  const actions = [
-    ...(props.onOpenFileTransfer
-      ? [
-          {
-            icon: "arrow.left.arrow.right" as const,
-            accessibilityLabel: gt("文件互传"),
-            onPress: props.onOpenFileTransfer,
-          },
-        ]
-      : []),
-    ...(props.onOpenAssistants
-      ? [
-          {
-            icon: "robot" as const,
-            accessibilityLabel: gt("助手"),
-            onPress: props.onOpenAssistants,
-          },
-        ]
-      : []),
-    ...(props.onOpenSystemMetrics
-      ? [
-          {
-            icon: "chart.bar.xaxis" as const,
-            accessibilityLabel: gt("电脑性能"),
-            onPress: props.onOpenSystemMetrics,
-          },
-        ]
-      : []),
-  ];
+  const actions = props.onOpenFileTransfer
+    ? [
+        {
+          icon: "arrow.left.arrow.right" as const,
+          accessibilityLabel: gt("文件互传"),
+          onPress: props.onOpenFileTransfer,
+        },
+      ]
+    : [];
 
   return (
     <AppBar

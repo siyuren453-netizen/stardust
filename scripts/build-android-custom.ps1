@@ -13,7 +13,7 @@
       -VersionCode     显式指定 versionCode（默认 20400 + BuildNumber）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
       -OutApk          输出 APK 路径（默认 $env:USERPROFILE\Downloads\Glimmer-Android-v<版本号>.apk）
-      -KeystorePath    固定签名 keystore 路径（可选；不传则使用临时正式证书签名）
+      -KeystorePath    固定签名 keystore 路径（可选；默认自动复用 $env:USERPROFILE\.stardust-custom\glimmer-android-release.keystore，首次自动生成并持久化以便以后无缝覆盖升级）
       -KeyAlias        keystore 别名，默认 glimmer
       -SkipPrebuild    复用已有 apps/mobile/android 工程加速二次增量编译
       -CleanAndroid    编译完成后删除 apps/mobile/android 生成目录（默认保留以便下次增量加速）
@@ -212,6 +212,16 @@ try {
         }
     } else {
         Write-Host "[1/4] 复用已有 apps/mobile/android 工程 (-SkipPrebuild)。" -ForegroundColor Yellow
+        $AppGradlePath = Join-Path $AndroidDir "app\build.gradle"
+        if (Test-Path -LiteralPath $AppGradlePath -PathType Leaf) {
+            $AppGradle = Get-Content -LiteralPath $AppGradlePath -Raw
+            $UpdatedGradle = [regex]::Replace($AppGradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$ResolvedVersionCode")
+            $UpdatedGradle = [regex]::Replace($UpdatedGradle, '(?m)^(\s*versionName\s+)(["''])[^"'']*\2', "`${1}`"$ResolvedVersion`"")
+            if ($UpdatedGradle -ne $AppGradle) {
+                Set-Content -LiteralPath $AppGradlePath -Value $UpdatedGradle -NoNewline -Encoding UTF8
+                Write-Host "  已同步 app/build.gradle 版本号：$ResolvedVersion (versionCode=$ResolvedVersionCode)" -ForegroundColor DarkGray
+            }
+        }
     }
 
     Write-Host "[2/4] 正在写入 local.properties 并核对 SDK/NDK/CMake 组件..." -ForegroundColor Cyan
@@ -475,6 +485,8 @@ gradle.projectsEvaluated { g ->
 
     $SigningKeystore = ""
     $SigningAlias = $KeyAlias
+    $DefaultLocalKeystore = Join-Path $CustomHomeDir "glimmer-android-release.keystore"
+    $DefaultLocalPassFile = Join-Path $CustomHomeDir "glimmer-android-release.pass"
     if (-not [string]::IsNullOrWhiteSpace($KeystorePath) -and (Test-Path -LiteralPath $KeystorePath -PathType Leaf)) {
         $SigningKeystore = (Resolve-Path -LiteralPath $KeystorePath).Path
         $KsPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEYSTORE_PASSWORD", "Process")
@@ -484,35 +496,52 @@ gradle.projectsEvaluated { g ->
         }
         [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $KsPass, "Process")
         [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $KPass, "Process")
-        Write-Host "  签名模式：本地固定证书 ($SigningKeystore)"
+        Write-Host "  签名模式：指定固定证书 ($SigningKeystore)"
     } else {
-        $RngBytes = New-Object byte[] 24
-        $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        $Rng.GetBytes($RngBytes)
-        $Rng.Dispose()
-        $EphemeralPass = -join ($RngBytes | ForEach-Object { $_.ToString("x2") })
-        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $EphemeralPass, "Process")
-        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $EphemeralPass, "Process")
-        $SigningKeystore = $TempKeystore
-        $PrevEap = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        try {
-            & $KeytoolBin -genkeypair `
-                -storetype PKCS12 `
-                -keystore $SigningKeystore `
-                -alias $SigningAlias `
-                -keyalg RSA `
-                -keysize 2048 `
-                -validity 10000 `
-                -storepass:env SIGN_KEYSTORE_PASSWORD `
-                -keypass:env SIGN_KEY_PASSWORD `
-                -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
-            $KeytoolExit = $LASTEXITCODE
-        } finally {
-            $ErrorActionPreference = $PrevEap
+        if (-not (Test-Path -LiteralPath $CustomHomeDir -PathType Container)) {
+            New-Item -ItemType Directory -Path $CustomHomeDir -Force | Out-Null
         }
-        if ($KeytoolExit -ne 0) { throw "生成临时签名证书失败，退出码：$KeytoolExit" }
-        Write-Host "  签名模式：临时正式证书（v1/v2/v3）"
+        $SigningKeystore = $DefaultLocalKeystore
+        if ((Test-Path -LiteralPath $SigningKeystore -PathType Leaf) -and (Test-Path -LiteralPath $DefaultLocalPassFile -PathType Leaf)) {
+            $SavedPass = (Get-Content -LiteralPath $DefaultLocalPassFile -Raw).Trim()
+            if ([string]::IsNullOrWhiteSpace($SavedPass)) {
+                throw "本地固定签名口令文件为空：$DefaultLocalPassFile"
+            }
+            [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $SavedPass, "Process")
+            [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $SavedPass, "Process")
+            Write-Host "  签名模式：复用本机持久化固定证书 ($SigningKeystore)"
+        } else {
+            $RngBytes = New-Object byte[] 24
+            $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+            $Rng.GetBytes($RngBytes)
+            $Rng.Dispose()
+            $FixedPass = -join ($RngBytes | ForEach-Object { $_.ToString("x2") })
+            [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $FixedPass, "Process")
+            [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $FixedPass, "Process")
+            if (Test-Path -LiteralPath $SigningKeystore -PathType Leaf) {
+                Remove-Item -LiteralPath $SigningKeystore -Force
+            }
+            $PrevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                & $KeytoolBin -genkeypair `
+                    -storetype PKCS12 `
+                    -keystore $SigningKeystore `
+                    -alias $SigningAlias `
+                    -keyalg RSA `
+                    -keysize 2048 `
+                    -validity 10000 `
+                    -storepass:env SIGN_KEYSTORE_PASSWORD `
+                    -keypass:env SIGN_KEY_PASSWORD `
+                    -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
+                $KeytoolExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $PrevEap
+            }
+            if ($KeytoolExit -ne 0) { throw "生成本机固定签名证书失败，退出码：$KeytoolExit" }
+            Set-Content -LiteralPath $DefaultLocalPassFile -Value $FixedPass -NoNewline -Encoding ASCII
+            Write-Host "  签名模式：首次生成并持久化本机固定证书 ($SigningKeystore)"
+        }
     }
 
     $OutDir = Split-Path -Path $ResolvedOutApk -Parent

@@ -19,7 +19,7 @@ import {
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -48,6 +48,11 @@ import {
 } from "../../custom/codexQuotaPool";
 import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { cn } from "../../lib/cn";
+import {
+  getGlimmerDepthCardStyle,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -55,40 +60,74 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 
-function resolveRainyQuotaSurfaces(isRainyWindow: boolean, appearance: MobileThemeAppearance) {
+interface RainyQuotaSurfaces {
+  readonly tokens: GlimmerDepthTokens;
+  readonly activeCard: ViewStyle;
+  readonly groupCard: ViewStyle;
+  readonly windowsWell: ViewStyle;
+  readonly barTrack: { readonly backgroundColor: string };
+  readonly accountRow: ViewStyle;
+  readonly subtlePill: ViewStyle;
+}
+
+function resolveRainyQuotaSurfaces(
+  isRainyWindow: boolean,
+  appearance: MobileThemeAppearance,
+): RainyQuotaSurfaces | null {
   if (!isRainyWindow) return null;
+  const tokens = getGlimmerDepthTokens(appearance);
   const dark = appearance === "dark";
   return {
-    card: dark
-      ? {
-          backgroundColor: "rgba(22, 26, 52, 0.74)",
-          borderColor: "rgba(170, 184, 232, 0.16)",
-          borderWidth: 1,
-        }
-      : {
-          backgroundColor: "rgba(250, 247, 241, 0.84)",
-          borderColor: "rgba(120, 108, 92, 0.14)",
-          borderWidth: 1,
-        },
+    tokens,
+    activeCard: getGlimmerDepthCardStyle(appearance, "active", 20),
+    groupCard: getGlimmerDepthCardStyle(appearance, "group", 18),
     windowsWell: {
-      backgroundColor: dark ? "rgba(255, 255, 255, 0.05)" : "rgba(120, 108, 92, 0.06)",
+      backgroundColor: dark ? "rgba(255, 255, 255, 0.042)" : "rgba(15, 23, 42, 0.036)",
     },
     barTrack: {
-      backgroundColor: dark ? "rgba(255, 255, 255, 0.09)" : "rgba(120, 108, 92, 0.14)",
+      backgroundColor: dark ? "rgba(255, 255, 255, 0.085)" : "rgba(15, 23, 42, 0.08)",
     },
-    badge: {
-      backgroundColor: dark ? "rgba(170, 184, 232, 0.12)" : "rgba(120, 108, 92, 0.09)",
+    accountRow: {
+      backgroundColor: dark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.038)",
     },
-    accountRow: dark
-      ? {
-          backgroundColor: "rgba(255, 255, 255, 0.04)",
-          borderColor: "rgba(170, 184, 232, 0.14)",
-        }
-      : {
-          backgroundColor: "rgba(120, 108, 92, 0.05)",
-          borderColor: "rgba(120, 108, 92, 0.12)",
-        },
-  } as const;
+    subtlePill: {
+      backgroundColor: tokens.subtleChipBg,
+    },
+  };
+}
+
+function resolveRainyBadgeTone(
+  tokens: GlimmerDepthTokens,
+  tone: UnifiedQuotaBadge["tone"],
+): { readonly bg: string; readonly textColor?: string } {
+  switch (tone) {
+    case "primary":
+      return { bg: tokens.statusAccentBg, textColor: tokens.statusAccentColor };
+    case "healthy":
+      return { bg: tokens.statusLiveBg, textColor: tokens.statusLiveColor };
+    case "warning":
+      return { bg: tokens.statusWarnBg, textColor: tokens.statusWarnColor };
+    case "critical":
+      return { bg: tokens.statusErrorBg, textColor: tokens.statusErrorColor };
+    default:
+      return { bg: tokens.subtleChipBg };
+  }
+}
+
+function resolveRainyHeadlineColor(
+  tokens: GlimmerDepthTokens,
+  tone: QuotaRemainingTone,
+): string | undefined {
+  switch (tone) {
+    case "critical":
+      return tokens.statusErrorColor;
+    case "warning":
+      return tokens.statusWarnColor;
+    case "healthy":
+      return tokens.statusLiveColor;
+    default:
+      return undefined;
+  }
 }
 
 function formatQuotaRefreshStatus(
@@ -269,8 +308,11 @@ function UnifiedQuotaCard(props: {
         : headlineTone === "healthy"
           ? "text-emerald-500"
           : "text-foreground-muted";
+  const rainyHeadlineColor = rainy
+    ? resolveRainyHeadlineColor(rainy.tokens, headlineTone)
+    : undefined;
   const headerContent = (
-    <View className="min-w-0 flex-1 gap-1.5">
+    <View className="min-w-0 flex-1 gap-2">
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-2">
           {card.driver ? (
@@ -294,7 +336,13 @@ function UnifiedQuotaCard(props: {
         </View>
         <View className="shrink-0 flex-row items-center gap-1.5">
           {headlinePercent !== null && !card.authIssue ? (
-            <Text className={cn("text-lg font-t3-bold tabular-nums", headlineToneClass)}>
+            <Text
+              className={cn(
+                "text-lg font-t3-bold tabular-nums",
+                !rainyHeadlineColor && headlineToneClass,
+              )}
+              style={rainyHeadlineColor ? { color: rainyHeadlineColor } : undefined}
+            >
               {headlinePercent}%
             </Text>
           ) : null}
@@ -309,37 +357,49 @@ function UnifiedQuotaCard(props: {
         </View>
       </View>
       <View className="flex-row flex-wrap items-center gap-1.5">
-        {card.badges.map((badge) => (
-          <View
-            key={`${badge.icon ?? "plain"}:${badge.text}`}
-            className={cn(
-              "flex-row items-center gap-1 rounded-full px-2 py-0.5",
-              !rainy && "bg-subtle",
-            )}
-            style={rainy?.badge}
-          >
-            {badge.icon === "pool" ? (
-              <SymbolView
-                name="arrow.left.arrow.right"
-                size={10}
-                tintColorClassName={
-                  badge.tone === "primary" ? "accent-primary" : "accent-icon-muted"
-                }
-                type="monochrome"
-              />
-            ) : null}
-            <Text
+        {card.badges.map((badge) => {
+          const rainyTone = rainy ? resolveRainyBadgeTone(rainy.tokens, badge.tone) : null;
+          return (
+            <View
+              key={`${badge.icon ?? "plain"}:${badge.text}`}
               className={cn(
-                "text-2xs font-t3-medium tabular-nums",
-                QUOTA_BADGE_TEXT_CLASS[badge.tone ?? "muted"],
+                "flex-row items-center gap-1 rounded-full px-2.5 py-0.5",
+                !rainyTone && "bg-subtle",
               )}
+              style={rainyTone ? { backgroundColor: rainyTone.bg } : undefined}
             >
-              {badge.text}
-            </Text>
-          </View>
-        ))}
+              {badge.icon === "pool" ? (
+                <SymbolView
+                  name="arrow.left.arrow.right"
+                  size={10}
+                  tintColor={rainyTone?.textColor}
+                  tintColorClassName={
+                    rainyTone?.textColor
+                      ? undefined
+                      : badge.tone === "primary"
+                        ? "accent-primary"
+                        : "accent-icon-muted"
+                  }
+                  type="monochrome"
+                />
+              ) : null}
+              <Text
+                className={cn(
+                  "text-2xs font-t3-medium tabular-nums",
+                  !rainyTone?.textColor && QUOTA_BADGE_TEXT_CLASS[badge.tone ?? "muted"],
+                )}
+                style={rainyTone?.textColor ? { color: rainyTone.textColor } : undefined}
+              >
+                {badge.text}
+              </Text>
+            </View>
+          );
+        })}
         {!collapsible && card.singleAccountResetCredits ? (
-          <View className="rounded-full bg-subtle-strong px-2 py-0.5">
+          <View
+            className={cn("rounded-full px-2.5 py-0.5", !rainy && "bg-subtle-strong")}
+            style={rainy?.subtlePill}
+          >
             <Text className="text-2xs font-t3-medium tabular-nums text-foreground">
               {t("Reset ×{count}", { count: card.singleAccountResetCredits })}
             </Text>
@@ -351,8 +411,8 @@ function UnifiedQuotaCard(props: {
 
   return (
     <View
-      className={cn("gap-3 rounded-[20px] border-continuous p-4", !rainy && "bg-grouped-card")}
-      style={rainy?.card}
+      className={cn("gap-3.5 rounded-[20px] border-continuous p-4", !rainy && "bg-grouped-card")}
+      style={rainy?.activeCard}
     >
       {singleTarget ? (
         <Pressable
@@ -367,15 +427,26 @@ function UnifiedQuotaCard(props: {
       )}
 
       {card.authIssue ? (
-        <View className="rounded-xl border border-danger-border bg-danger/10 px-3 py-2.5">
-          <Text className="text-sm font-t3-medium text-danger-foreground">{card.authIssue}</Text>
+        <View
+          className={cn(
+            "px-3.5 py-2.5",
+            rainy ? "rounded-2xl" : "rounded-xl border border-danger-border bg-danger/10",
+          )}
+          style={rainy ? { backgroundColor: rainy.tokens.statusErrorBg } : undefined}
+        >
+          <Text
+            className={cn("text-sm font-t3-medium", !rainy && "text-danger-foreground")}
+            style={rainy ? { color: rainy.tokens.statusErrorColor } : undefined}
+          >
+            {card.authIssue}
+          </Text>
         </View>
       ) : card.windows.length > 0 ? (
         <View
           className={cn(
             props.wide && card.windows.length === 2
-              ? "flex-row gap-4 rounded-2xl p-3"
-              : "gap-2.5 rounded-2xl p-3",
+              ? "flex-row gap-4 rounded-2xl p-3.5"
+              : "gap-3 rounded-2xl p-3.5",
             !rainy && "bg-subtle/50",
           )}
           style={rainy?.windowsWell}
@@ -428,6 +499,20 @@ function UnifiedQuotaCard(props: {
           {card.accounts.map((account) => {
             const unusable = !account.usable;
             const canOpenDetail = account.detailTarget !== undefined;
+            const statusBg = rainy
+              ? account.isErrorStatus
+                ? rainy.tokens.statusErrorBg
+                : account.usable
+                  ? rainy.tokens.statusLiveBg
+                  : rainy.tokens.subtleChipBg
+              : undefined;
+            const statusColor = rainy
+              ? account.isErrorStatus
+                ? rainy.tokens.statusErrorColor
+                : account.usable
+                  ? rainy.tokens.statusLiveColor
+                  : undefined
+              : undefined;
             return (
               <Pressable
                 key={account.key}
@@ -435,8 +520,8 @@ function UnifiedQuotaCard(props: {
                 disabled={!canOpenDetail}
                 onPress={() => openDetail(account.detailTarget)}
                 className={cn(
-                  "gap-1.5 rounded-2xl border px-3 py-2.5",
-                  !rainy && "border-border-subtle bg-subtle/35",
+                  "gap-2 rounded-2xl px-3.5 py-3",
+                  !rainy && "border border-border-subtle bg-subtle/35",
                   canOpenDetail && "active:opacity-75",
                   unusable && "opacity-65",
                 )}
@@ -457,8 +542,8 @@ function UnifiedQuotaCard(props: {
                   </Text>
                   {account.plan ? (
                     <View
-                      className={cn("rounded px-1.5 py-0.5", !rainy && "bg-subtle")}
-                      style={rainy?.badge}
+                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
+                      style={rainy?.subtlePill}
                     >
                       <Text className="text-3xs font-t3-medium text-foreground-muted">
                         {account.plan}
@@ -466,7 +551,10 @@ function UnifiedQuotaCard(props: {
                     </View>
                   ) : null}
                   {account.resetCredits && !unusable ? (
-                    <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                    <View
+                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle-strong")}
+                      style={rainy?.subtlePill}
+                    >
                       <Text className="text-3xs font-t3-medium tabular-nums text-foreground">
                         {t("Reset ×{count}", { count: account.resetCredits })}
                       </Text>
@@ -474,29 +562,45 @@ function UnifiedQuotaCard(props: {
                   ) : null}
                   <View className="flex-1" />
                   {account.active ? (
-                    <View className="rounded bg-subtle-strong px-1.5 py-0.5">
-                      <Text className="text-3xs font-t3-semibold text-foreground">
+                    <View
+                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle-strong")}
+                      style={rainy ? { backgroundColor: rainy.tokens.statusAccentBg } : undefined}
+                    >
+                      <Text
+                        className={cn("text-3xs font-t3-semibold", !rainy && "text-foreground")}
+                        style={rainy ? { color: rainy.tokens.statusAccentColor } : undefined}
+                      >
                         {t("Primary account")}
                       </Text>
                     </View>
                   ) : null}
                   {account.inPool === false ? (
-                    <View className="rounded border border-border-subtle px-1.5 py-0.5">
+                    <View
+                      className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
+                      style={rainy?.subtlePill}
+                    >
                       <Text className="text-3xs text-foreground-muted">{t("Outside pool")}</Text>
                     </View>
                   ) : null}
-                  <Text
-                    className={cn(
-                      "text-2xs font-t3-medium",
-                      account.isErrorStatus
-                        ? "text-danger-foreground"
-                        : account.usable
-                          ? "text-emerald-500"
-                          : "text-foreground-muted",
-                    )}
+                  <View
+                    className={cn("rounded-full px-2 py-0.5", !rainy && "bg-subtle")}
+                    style={statusBg ? { backgroundColor: statusBg } : undefined}
                   >
-                    {account.statusLabel}
-                  </Text>
+                    <Text
+                      className={cn(
+                        "text-2xs font-t3-medium",
+                        !statusColor &&
+                          (account.isErrorStatus
+                            ? "text-danger-foreground"
+                            : account.usable
+                              ? "text-emerald-500"
+                              : "text-foreground-muted"),
+                      )}
+                      style={statusColor ? { color: statusColor } : undefined}
+                    >
+                      {account.statusLabel}
+                    </Text>
+                  </View>
                 </View>
                 {!unusable && account.windows.length > 0 ? (
                   <View className="gap-1 pl-3.5">
@@ -677,10 +781,10 @@ export function UsageLimitsSection({
         <View
           key={link.url}
           className={cn(
-            "gap-2.5 rounded-[20px] border-continuous p-4",
-            !rainy && "bg-grouped-card",
+            "gap-2.5 border-continuous p-4",
+            !rainy && "rounded-[20px] bg-grouped-card",
           )}
-          style={rainy?.card}
+          style={rainy?.groupCard}
         >
           <Text className="text-base font-t3-semibold text-foreground">{link.label}</Text>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
@@ -703,21 +807,33 @@ export function UsageLimitsSection({
           accessible
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
-          className="flex-row items-start gap-2 rounded-2xl border border-warning-border bg-warning px-3.5 py-3"
+          className={cn(
+            "flex-row items-start gap-2.5 px-3.5 py-3",
+            rainy ? "rounded-[18px]" : "rounded-2xl border border-warning-border bg-warning",
+          )}
+          style={rainy ? { backgroundColor: rainy.tokens.statusWarnBg } : undefined}
         >
           <SymbolView
             name="exclamationmark.triangle"
             size={16}
-            tintColorClassName="accent-warning-foreground"
+            tintColor={rainy?.tokens.statusWarnColor}
+            tintColorClassName={rainy ? undefined : "accent-warning-foreground"}
           />
           <View className="min-w-0 flex-1 gap-0.5">
             {notices.map((notice) => (
-              <Text key={notice} className="text-sm font-t3-medium text-warning-foreground">
+              <Text
+                key={notice}
+                className={cn("text-sm font-t3-medium", !rainy && "text-warning-foreground")}
+                style={rainy ? { color: rainy.tokens.statusWarnColor } : undefined}
+              >
                 {notice}
               </Text>
             ))}
             {failedLabels.length > 0 ? (
-              <Text className="text-sm font-t3-medium text-warning-foreground">
+              <Text
+                className={cn("text-sm font-t3-medium", !rainy && "text-warning-foreground")}
+                style={rainy ? { color: rainy.tokens.statusWarnColor } : undefined}
+              >
                 <T>
                   <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
                   known values.
@@ -841,11 +957,11 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 "gap-3 rounded-[20px] border-continuous p-4",
                 !rainy && "bg-grouped-card",
               )}
-              style={rainy?.card}
+              style={rainy?.activeCard}
             >
               {orderedWindows.length > 0 ? (
                 <View
-                  className={cn("gap-3 rounded-2xl p-3", !rainy && "bg-subtle/50")}
+                  className={cn("gap-3 rounded-2xl p-3.5", !rainy && "bg-subtle/50")}
                   style={rainy?.windowsWell}
                 >
                   {orderedWindows.map((reading) => (
@@ -898,10 +1014,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             </View>
             <View
               className={cn(
-                "gap-2 rounded-[20px] border-continuous p-4",
-                !rainy && "bg-grouped-card",
+                "gap-2 border-continuous p-4",
+                !rainy && "rounded-[20px] bg-grouped-card",
               )}
-              style={rainy?.card}
+              style={rainy?.groupCard}
             >
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length
@@ -923,10 +1039,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
             {account.redeem && account.limits.resetCredits ? (
               <View
                 className={cn(
-                  "gap-3 rounded-[20px] border-continuous p-4",
-                  !rainy && "bg-grouped-card",
+                  "gap-3 border-continuous p-4",
+                  !rainy && "rounded-[20px] bg-grouped-card",
                 )}
-                style={rainy?.card}
+                style={rainy?.groupCard}
               >
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>

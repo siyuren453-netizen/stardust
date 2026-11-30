@@ -56,6 +56,12 @@ import {
 } from "../../custom/panoramicBoard";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
+import {
+  getGlimmerDepthCardStyle,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -126,6 +132,43 @@ export function selectVisibleStatusBuckets(
     items.push({ bucket: "done", label: "已完成", count: counts.done });
   }
   return items;
+}
+
+export type BoardKpiTone = "live" | "warn" | "error" | "done";
+
+export interface BoardKpiCardItem {
+  readonly bucket: Exclude<BoardBucket, "all">;
+  readonly label: string;
+  readonly count: number;
+  readonly tone: BoardKpiTone;
+}
+
+export function selectBoardKpiCards(
+  counts: BoardCounts,
+  activeBucket: BoardBucket,
+): readonly BoardKpiCardItem[] {
+  const items: BoardKpiCardItem[] = [
+    { bucket: "running", label: "运行中", count: counts.running, tone: "live" },
+    { bucket: "needs_you", label: "待确认", count: counts.needsYou, tone: "warn" },
+  ];
+  if (counts.error > 0 || activeBucket === "error") {
+    items.push({ bucket: "error", label: "异常", count: counts.error, tone: "error" });
+  }
+  items.push({ bucket: "done", label: "已完成", count: counts.done, tone: "done" });
+  return items;
+}
+
+export interface BoardTaskCardVariant {
+  readonly variant: "active" | "group";
+  readonly borderRadius: number;
+  readonly showAccentBar: boolean;
+}
+
+export function resolveBoardTaskCardVariant(status: BoardStatus): BoardTaskCardVariant {
+  if (status === "done") {
+    return { variant: "group", borderRadius: 16, showAccentBar: false };
+  }
+  return { variant: "active", borderRadius: 18, showAccentBar: true };
 }
 
 export function shouldShowProjectFilterRow(
@@ -428,102 +471,143 @@ function TaskCardSeparator() {
   return <View className="h-2.5" />;
 }
 
-interface BoardCardSurface {
+export interface BoardSurface {
+  readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow: boolean;
   readonly isDark: boolean;
-  readonly cardStyle: ViewStyle | undefined;
-  readonly subtleCardStyle: ViewStyle | undefined;
-  readonly inputStyle: ViewStyle | undefined;
-  readonly pillStyle: ViewStyle | undefined;
-  readonly selectedPillStyle: ViewStyle;
-  readonly selectedPillTextColor: string | undefined;
-  readonly selectedPillCountColor: string | undefined;
-  readonly modalCardStyle: ViewStyle | undefined;
+  readonly tokens: GlimmerDepthTokens;
+  readonly activeCardStyle: ViewStyle;
+  readonly doneCardStyle: ViewStyle;
+  readonly groupCardStyle: ViewStyle;
+  readonly subtleNestedStyle: ViewStyle;
+  readonly inputStyle: ViewStyle;
+  readonly chipStyle: ViewStyle;
+  readonly selectedChipStyle: ViewStyle;
+  readonly modalCardStyle: ViewStyle;
 }
 
-function resolveCardSurface(isRainyWindow: boolean, isDark: boolean): BoardCardSurface {
-  if (!isRainyWindow) {
-    return {
-      isRainyWindow: false,
-      isDark,
-      cardStyle: undefined,
-      subtleCardStyle: undefined,
-      inputStyle: undefined,
-      pillStyle: undefined,
-      selectedPillStyle: {
-        backgroundColor: isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(15, 23, 42, 0.08)",
-        borderColor: isDark ? "rgba(255, 255, 255, 0.28)" : "rgba(15, 23, 42, 0.24)",
-      },
-      selectedPillTextColor: undefined,
-      selectedPillCountColor: undefined,
-      modalCardStyle: undefined,
-    };
-  }
+export function resolveBoardSurface(
+  appearance: MobileThemeAppearance,
+  isRainyWindow: boolean,
+): BoardSurface {
+  const tokens = getGlimmerDepthTokens(appearance);
+  const isDark = tokens.isDark;
   return {
-    isRainyWindow: true,
+    appearance,
+    isRainyWindow,
     isDark,
-    cardStyle: {
-      backgroundColor: isDark ? "#161A34CC" : "rgba(250, 247, 241, 0.84)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.17)" : "rgba(120, 108, 92, 0.14)",
+    tokens,
+    activeCardStyle: getGlimmerDepthCardStyle(appearance, "active", 18),
+    doneCardStyle: getGlimmerDepthCardStyle(appearance, "group", 16),
+    groupCardStyle: getGlimmerDepthCardStyle(appearance, "group", 18),
+    subtleNestedStyle: {
+      borderRadius: 12,
+      backgroundColor: tokens.subtleChipBg,
     },
-    subtleCardStyle: {
-      backgroundColor: isDark ? "rgba(28, 33, 64, 0.72)" : "rgba(241, 235, 224, 0.78)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.15)" : "rgba(120, 108, 92, 0.13)",
+    inputStyle: getGlimmerDepthCardStyle(appearance, "group", 16),
+    chipStyle: {
+      backgroundColor: tokens.subtleChipBg,
     },
-    inputStyle: {
-      backgroundColor: isDark ? "rgba(22, 26, 52, 0.82)" : "rgba(250, 247, 241, 0.90)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.22)" : "rgba(120, 108, 92, 0.18)",
+    selectedChipStyle: {
+      backgroundColor: tokens.statusAccentBg,
     },
-    pillStyle: {
-      backgroundColor: isDark ? "rgba(22, 26, 52, 0.68)" : "rgba(250, 247, 241, 0.80)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.16)" : "rgba(120, 108, 92, 0.15)",
-    },
-    selectedPillStyle: {
-      backgroundColor: isDark ? "rgba(130, 152, 245, 0.24)" : "rgba(67, 83, 148, 0.14)",
-      borderColor: isDark ? "rgba(174, 190, 255, 0.44)" : "rgba(67, 83, 148, 0.34)",
-    },
-    selectedPillTextColor: isDark ? "#F3F6FF" : "#243163",
-    selectedPillCountColor: isDark ? "#FFFFFF" : "#1B2652",
     modalCardStyle: {
-      backgroundColor: isDark ? "#191E3BF2" : "#FAF7F1F5",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.22)" : "rgba(120, 108, 92, 0.16)",
+      borderRadius: 20,
+      backgroundColor: isDark ? "#171C36F5" : "#FAF8F4FA",
+      borderWidth: 1,
+      borderColor: tokens.activeCardSubtleBorder,
+      borderTopColor: tokens.activeCardTopHighlight,
+      ...tokens.cardShadow,
     },
   };
 }
 
-function statusColors(status: BoardStatus, isDark: boolean) {
+function statusColors(status: BoardStatus, tokens: GlimmerDepthTokens) {
   switch (status) {
     case "running":
       return {
-        dot: "#10B981",
-        accentBar: isDark ? "rgba(52, 211, 153, 0.82)" : "#10B981",
-        badgeBg: isDark ? "rgba(16, 185, 129, 0.16)" : "rgba(16, 185, 129, 0.11)",
-        badgeText: isDark ? "#6EE7B7" : "#047857",
-        activeBorder: isDark ? "rgba(110, 231, 183, 0.24)" : "rgba(16, 185, 129, 0.22)",
+        dot: tokens.statusLiveColor,
+        accentBar: tokens.isDark ? "rgba(110, 231, 183, 0.72)" : "rgba(5, 150, 105, 0.78)",
+        badgeBg: tokens.statusLiveBg,
+        badgeText: tokens.statusLiveColor,
       };
     case "needs_you":
       return {
-        dot: "#F59E0B",
-        accentBar: isDark ? "rgba(251, 191, 36, 0.86)" : "#F59E0B",
-        badgeBg: isDark ? "rgba(245, 158, 11, 0.16)" : "rgba(245, 158, 11, 0.12)",
-        badgeText: isDark ? "#FCD34D" : "#B45309",
-        activeBorder: isDark ? "rgba(251, 191, 36, 0.26)" : "rgba(217, 119, 6, 0.24)",
+        dot: tokens.isDark ? "#FBBF24" : "#D97706",
+        accentBar: tokens.isDark ? "rgba(253, 230, 138, 0.74)" : "rgba(217, 119, 6, 0.78)",
+        badgeBg: tokens.statusWarnBg,
+        badgeText: tokens.statusWarnColor,
       };
     case "error":
       return {
-        dot: "#EF4444",
-        accentBar: isDark ? "rgba(248, 113, 113, 0.86)" : "#EF4444",
-        badgeBg: isDark ? "rgba(239, 68, 68, 0.16)" : "rgba(239, 68, 68, 0.11)",
-        badgeText: isDark ? "#FCA5A5" : "#B91C1C",
-        activeBorder: isDark ? "rgba(248, 113, 113, 0.26)" : "rgba(220, 38, 38, 0.20)",
+        dot: tokens.statusErrorColor,
+        accentBar: tokens.isDark ? "rgba(252, 165, 165, 0.76)" : "rgba(220, 38, 38, 0.78)",
+        badgeBg: tokens.statusErrorBg,
+        badgeText: tokens.statusErrorColor,
       };
     case "done":
       return {
-        dot: isDark ? "#94A3B8" : "#64748B",
-        accentBar: isDark ? "rgba(148, 163, 184, 0.34)" : "rgba(100, 116, 139, 0.30)",
-        badgeBg: isDark ? "rgba(148, 163, 184, 0.13)" : "rgba(100, 116, 139, 0.09)",
-        badgeText: isDark ? "#CBD5E1" : "#475569",
-        activeBorder: undefined,
+        dot: tokens.isDark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.55)",
+        accentBar: undefined,
+        badgeBg: tokens.subtleChipBg,
+        badgeText: tokens.sectionTitleColor,
+      };
+  }
+}
+
+function resolveKpiToneStyle(tone: BoardKpiTone, tokens: GlimmerDepthTokens) {
+  switch (tone) {
+    case "live":
+      return {
+        bg: tokens.statusLiveBg,
+        selectedBg: tokens.isDark ? "rgba(52, 211, 153, 0.21)" : "rgba(16, 185, 129, 0.19)",
+        numberColor: tokens.statusLiveColor,
+        dotColor: tokens.statusLiveColor,
+        topHighlight: tokens.isDark ? "rgba(110, 231, 183, 0.24)" : "rgba(5, 150, 105, 0.18)",
+        selectedTopHighlight: tokens.isDark
+          ? "rgba(110, 231, 183, 0.78)"
+          : "rgba(5, 150, 105, 0.58)",
+        selectedLabelColor: tokens.statusLiveColor,
+        useSubtleBorder: false,
+      };
+    case "warn":
+      return {
+        bg: tokens.statusWarnBg,
+        selectedBg: tokens.isDark ? "rgba(251, 191, 36, 0.21)" : "rgba(245, 158, 11, 0.22)",
+        numberColor: tokens.statusWarnColor,
+        dotColor: tokens.isDark ? "#FBBF24" : "#D97706",
+        topHighlight: tokens.isDark ? "rgba(253, 230, 138, 0.22)" : "rgba(180, 83, 9, 0.16)",
+        selectedTopHighlight: tokens.isDark
+          ? "rgba(253, 230, 138, 0.78)"
+          : "rgba(180, 83, 9, 0.56)",
+        selectedLabelColor: tokens.statusWarnColor,
+        useSubtleBorder: false,
+      };
+    case "error":
+      return {
+        bg: tokens.statusErrorBg,
+        selectedBg: tokens.isDark ? "rgba(248, 113, 113, 0.22)" : "rgba(239, 68, 68, 0.19)",
+        numberColor: tokens.statusErrorColor,
+        dotColor: tokens.statusErrorColor,
+        topHighlight: tokens.isDark ? "rgba(252, 165, 165, 0.24)" : "rgba(220, 38, 38, 0.18)",
+        selectedTopHighlight: tokens.isDark
+          ? "rgba(252, 165, 165, 0.78)"
+          : "rgba(220, 38, 38, 0.58)",
+        selectedLabelColor: tokens.statusErrorColor,
+        useSubtleBorder: false,
+      };
+    case "done":
+      return {
+        bg: tokens.groupCardBg,
+        selectedBg: tokens.activeCardBg,
+        numberColor: undefined,
+        dotColor: tokens.isDark ? "rgba(148, 163, 184, 0.65)" : "rgba(100, 116, 139, 0.55)",
+        topHighlight: tokens.groupCardTopHighlight,
+        selectedTopHighlight: tokens.isDark
+          ? "rgba(165, 180, 252, 0.72)"
+          : "rgba(79, 70, 229, 0.48)",
+        selectedLabelColor: undefined,
+        useSubtleBorder: true,
       };
   }
 }
@@ -595,65 +679,111 @@ function PulseStatusDot(props: {
   );
 }
 
-function StatusFilterPill(props: {
-  readonly label: string;
-  readonly count: number;
-  readonly dotColor?: string | undefined;
+function BoardKpiCard(props: {
+  readonly item: BoardKpiCardItem;
   readonly selected: boolean;
-  readonly surface: BoardCardSurface;
+  readonly dimmed: boolean;
+  readonly compact: boolean;
+  readonly pulseActive: boolean;
+  readonly surface: BoardSurface;
   readonly onPress: () => void;
 }) {
+  const { item, selected, dimmed, compact, surface } = props;
+  const { tokens } = surface;
+  const toneStyle = resolveKpiToneStyle(item.tone, tokens);
+  const showPulseDot = item.bucket === "running" && item.count > 0;
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${props.label} ${props.count} 项`}
-      accessibilityState={{ selected: props.selected }}
+      accessibilityLabel={`${item.label} ${item.count} 项${selected ? "，已筛选，再次点击查看全部" : ""}`}
+      accessibilityState={{ selected }}
       onPress={() => {
         triggerLightSelectionHaptic();
         props.onPress();
       }}
       className={cn(
-        "h-[34px] flex-row items-center gap-1.5 rounded-full border px-3 active:opacity-75",
-        !props.selected && !props.surface.isRainyWindow && "border-border-subtle bg-card",
+        "min-w-0 flex-1 overflow-hidden rounded-[16px] py-2.5 active:opacity-80",
+        compact ? "px-2.5" : "px-3",
       )}
-      style={props.selected ? props.surface.selectedPillStyle : props.surface.pillStyle}
+      style={[
+        {
+          backgroundColor: selected ? toneStyle.selectedBg : toneStyle.bg,
+          borderWidth: toneStyle.useSubtleBorder ? 1 : 0,
+          borderColor: toneStyle.useSubtleBorder
+            ? selected
+              ? tokens.activeCardSubtleBorder
+              : tokens.groupCardSubtleBorder
+            : undefined,
+        },
+        selected ? tokens.cardShadow : undefined,
+        dimmed ? { opacity: 0.58 } : undefined,
+      ]}
     >
-      {props.dotColor ? (
-        <View
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: props.dotColor,
-          }}
-        />
-      ) : null}
-      <AppText
-        textRole="caption"
-        className={cn(
-          props.selected
-            ? "font-t3-semibold text-foreground"
-            : "font-t3-medium text-foreground-secondary",
-        )}
-        style={
-          props.selected && props.surface.selectedPillTextColor
-            ? { color: props.surface.selectedPillTextColor }
-            : undefined
-        }
-      >
-        {props.label}
-      </AppText>
-      <AppText
-        textRole="caption"
-        className="font-t3-semibold tabular-nums text-foreground"
-        style={
-          props.selected && props.surface.selectedPillCountColor
-            ? { color: props.surface.selectedPillCountColor }
-            : undefined
-        }
-      >
-        {props.count}
-      </AppText>
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          top: 0,
+          left: selected ? 10 : 14,
+          right: selected ? 10 : 14,
+          height: selected ? 2 : 1,
+          borderBottomLeftRadius: 2,
+          borderBottomRightRadius: 2,
+          backgroundColor: selected ? toneStyle.selectedTopHighlight : toneStyle.topHighlight,
+        }}
+      />
+
+      <View className="gap-0.5">
+        <View className="flex-row items-center justify-between gap-1">
+          <AppText
+            textRole="title"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            className="font-t3-bold tabular-nums text-foreground"
+            style={[
+              toneStyle.numberColor ? { color: toneStyle.numberColor } : undefined,
+              item.count === 0 && !selected ? { opacity: 0.55 } : undefined,
+            ]}
+          >
+            {item.count}
+          </AppText>
+          {showPulseDot ? (
+            <PulseStatusDot
+              color={toneStyle.dotColor}
+              pulsing
+              active={props.pulseActive}
+              size={6}
+            />
+          ) : (
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: toneStyle.dotColor,
+                opacity: item.count > 0 || selected ? 0.85 : 0.35,
+              }}
+            />
+          )}
+        </View>
+        <AppText
+          textRole="micro"
+          numberOfLines={1}
+          className={cn(
+            selected
+              ? "font-t3-semibold text-foreground"
+              : "font-t3-medium text-foreground-secondary",
+          )}
+          style={
+            selected && toneStyle.selectedLabelColor
+              ? { color: toneStyle.selectedLabelColor }
+              : undefined
+          }
+        >
+          {item.label}
+        </AppText>
+      </View>
     </Pressable>
   );
 }
@@ -662,9 +792,10 @@ function CompactFilterPill(props: {
   readonly label: string;
   readonly count?: number | undefined;
   readonly selected: boolean;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly onPress: () => void;
 }) {
+  const { tokens } = props.surface;
   return (
     <Pressable
       accessibilityRole="button"
@@ -674,26 +805,17 @@ function CompactFilterPill(props: {
         triggerLightSelectionHaptic();
         props.onPress();
       }}
-      className={cn(
-        "h-[30px] flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-75",
-        !props.selected && !props.surface.isRainyWindow && "border-border-subtle bg-subtle",
-      )}
-      style={props.selected ? props.surface.selectedPillStyle : props.surface.pillStyle}
+      className="h-[30px] flex-row items-center gap-1 rounded-full px-3 active:opacity-75"
+      style={props.selected ? props.surface.selectedChipStyle : props.surface.chipStyle}
     >
       <AppText
         textRole="micro"
         numberOfLines={1}
         className={cn(
           "max-w-[130px]",
-          props.selected
-            ? "font-t3-semibold text-foreground"
-            : "font-t3-medium text-foreground-muted",
+          props.selected ? "font-t3-semibold" : "font-t3-medium text-foreground-muted",
         )}
-        style={
-          props.selected && props.surface.selectedPillTextColor
-            ? { color: props.surface.selectedPillTextColor }
-            : undefined
-        }
+        style={props.selected ? { color: tokens.statusAccentColor } : undefined}
       >
         {props.label}
       </AppText>
@@ -702,13 +824,9 @@ function CompactFilterPill(props: {
           textRole="micro"
           className={cn(
             "tabular-nums",
-            props.selected ? "font-t3-medium text-foreground" : "text-foreground-tertiary",
+            props.selected ? "font-t3-medium" : "text-foreground-tertiary",
           )}
-          style={
-            props.selected && props.surface.selectedPillCountColor
-              ? { color: props.surface.selectedPillCountColor }
-              : undefined
-          }
+          style={props.selected ? { color: tokens.statusAccentColor } : undefined}
         >
           {props.count}
         </AppText>
@@ -720,14 +838,17 @@ function CompactFilterPill(props: {
 function BoardTaskCard(props: {
   readonly item: BoardItem;
   readonly nowMs: number;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly pulseActive: boolean;
   readonly errorExpanded: boolean;
   readonly onToggleErrorDetail: (threadKey: string) => void;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { item, surface } = props;
-  const palette = statusColors(item.status, surface.isDark);
+  const { tokens } = surface;
+  const cardVariant = resolveBoardTaskCardVariant(item.status);
+  const isActiveCard = cardVariant.variant === "active";
+  const palette = statusColors(item.status, tokens);
   const relativeTime = formatBoardRelativeTime(
     new Date(item.effectiveUpdatedAtMs).toISOString(),
     props.nowMs,
@@ -753,10 +874,9 @@ function BoardTaskCard(props: {
   const metaLine = metaParts.join(" · ");
 
   const errorBannerStyle: ViewStyle = {
-    backgroundColor: surface.isDark ? "rgba(239, 68, 68, 0.12)" : "rgba(239, 68, 68, 0.08)",
-    borderColor: surface.isDark ? "rgba(248, 113, 113, 0.24)" : "rgba(220, 38, 38, 0.18)",
+    backgroundColor: tokens.statusErrorBg,
   };
-  const errorIconColor = surface.isDark ? "#FCA5A5" : "#DC2626";
+  const errorIconColor = tokens.statusErrorColor;
   const errorSummaryColor = surface.isDark ? "#FECACA" : "#B91C1C";
   const errorActionColor = surface.isDark ? "rgba(252, 165, 165, 0.88)" : "rgba(185, 28, 28, 0.78)";
   const errorDetailBg = surface.isDark ? "rgba(15, 18, 36, 0.48)" : "rgba(127, 29, 29, 0.06)";
@@ -771,26 +891,25 @@ function BoardTaskCard(props: {
         props.onOpenThread(item.thread.environmentId, item.thread.id);
       }}
       className={cn(
-        "relative overflow-hidden rounded-[18px] border py-3 pl-[18px] pr-3.5 active:opacity-80",
-        !surface.isRainyWindow && "border-border-subtle bg-card",
+        "relative overflow-hidden active:opacity-80",
+        isActiveCard ? "py-3 pl-[18px] pr-3.5" : "px-3.5 py-2.5",
       )}
-      style={[
-        surface.cardStyle,
-        palette.activeBorder ? { borderColor: palette.activeBorder } : undefined,
-      ]}
+      style={isActiveCard ? surface.activeCardStyle : surface.doneCardStyle}
     >
-      <View
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          left: 6,
-          top: 10,
-          bottom: 10,
-          width: 3,
-          borderRadius: 999,
-          backgroundColor: palette.accentBar,
-        }}
-      />
+      {cardVariant.showAccentBar && palette.accentBar ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 6,
+            top: 11,
+            bottom: 11,
+            width: 3,
+            borderRadius: 999,
+            backgroundColor: palette.accentBar,
+          }}
+        />
+      ) : null}
 
       <View className="flex-row items-center gap-2.5">
         <View className="min-w-0 flex-1 gap-1.5">
@@ -799,30 +918,46 @@ function BoardTaskCard(props: {
               color={palette.dot}
               pulsing={item.status === "running"}
               active={props.pulseActive}
-              size={7}
+              size={isActiveCard ? 7 : 6}
             />
             <AppText
-              textRole="body"
+              textRole={isActiveCard ? "body" : "footnote"}
               numberOfLines={1}
-              className="min-w-0 flex-1 font-t3-semibold text-foreground"
+              className={cn(
+                "min-w-0 flex-1",
+                isActiveCard
+                  ? "font-t3-semibold text-foreground"
+                  : "font-t3-medium text-foreground-secondary",
+              )}
             >
               {item.thread.title}
             </AppText>
-            <View
-              className="shrink-0 rounded-full px-2 py-0.5"
-              style={{ backgroundColor: palette.badgeBg }}
-            >
-              <AppText
-                textRole="micro"
-                className="font-t3-medium"
-                style={{ color: palette.badgeText }}
+            {isActiveCard ? (
+              <View
+                className="shrink-0 rounded-full px-2 py-0.5"
+                style={{ backgroundColor: palette.badgeBg }}
               >
+                <AppText
+                  textRole="micro"
+                  className="font-t3-medium"
+                  style={{ color: palette.badgeText }}
+                >
+                  {item.statusLabel}
+                </AppText>
+              </View>
+            ) : (
+              <AppText textRole="micro" className="shrink-0 text-foreground-tertiary">
                 {item.statusLabel}
               </AppText>
-            </View>
+            )}
           </View>
 
-          <View className="flex-row items-center justify-between gap-2 pl-[19px]">
+          <View
+            className={cn(
+              "flex-row items-center justify-between gap-2",
+              isActiveCard ? "pl-[19px]" : "pl-[18px]",
+            )}
+          >
             <AppText
               textRole="micro"
               numberOfLines={1}
@@ -852,7 +987,7 @@ function BoardTaskCard(props: {
               triggerLightSelectionHaptic();
               props.onToggleErrorDetail(item.threadKey);
             }}
-            className="mt-2.5 rounded-xl border px-2.5 py-2 active:opacity-80"
+            className="mt-2.5 rounded-xl px-2.5 py-2 active:opacity-80"
             style={errorBannerStyle}
           >
             <View className="flex-row items-center gap-2">
@@ -894,7 +1029,7 @@ function BoardTaskCard(props: {
           </Pressable>
         ) : (
           <View
-            className="mt-2.5 flex-row items-center gap-2 rounded-xl border px-2.5 py-2"
+            className="mt-2.5 flex-row items-center gap-2 rounded-xl px-2.5 py-2"
             style={errorBannerStyle}
           >
             <SymbolView name="exclamationmark.triangle" size={13} tintColor={errorIconColor} />
@@ -916,12 +1051,12 @@ function BoardTaskCard(props: {
 function DelegationChildRow(props: {
   readonly child: BoardChildItem;
   readonly nowMs: number;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { child, surface } = props;
-  const palette = statusColors(child.status, surface.isDark);
+  const palette = statusColors(child.status, surface.tokens);
   const indent = Math.min(child.depth - 1, 2) * 12;
   const relativeTime = formatBoardRelativeTime(
     new Date(child.updatedAtMs).toISOString(),
@@ -936,11 +1071,8 @@ function DelegationChildRow(props: {
       accessibilityRole="button"
       accessibilityLabel={`打开子任务 ${child.thread.title}，状态${child.statusLabel}`}
       onPress={() => props.onOpenThread(child.thread.environmentId, child.thread.id)}
-      className={cn(
-        "flex-row items-center gap-2 rounded-xl border px-3 py-2 active:opacity-80",
-        !surface.isRainyWindow && "border-border-subtle bg-subtle",
-      )}
-      style={[surface.subtleCardStyle, indent > 0 ? { marginLeft: indent } : undefined]}
+      className="flex-row items-center gap-2 px-3 py-2 active:opacity-80"
+      style={[surface.subtleNestedStyle, indent > 0 ? { marginLeft: indent } : undefined]}
     >
       <PulseStatusDot
         color={palette.dot}
@@ -956,11 +1088,17 @@ function DelegationChildRow(props: {
           {metaParts.join(" · ")}
         </AppText>
       </View>
-      <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: palette.badgeBg }}>
-        <AppText textRole="micro" className="font-t3-medium" style={{ color: palette.badgeText }}>
+      {child.status === "done" ? (
+        <AppText textRole="micro" className="text-foreground-tertiary">
           {child.statusLabel}
         </AppText>
-      </View>
+      ) : (
+        <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: palette.badgeBg }}>
+          <AppText textRole="micro" className="font-t3-medium" style={{ color: palette.badgeText }}>
+            {child.statusLabel}
+          </AppText>
+        </View>
+      )}
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
     </Pressable>
   );
@@ -969,29 +1107,26 @@ function DelegationChildRow(props: {
 function DelegationTreeCard(props: {
   readonly tree: BoardDelegationTree;
   readonly nowMs: number;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly pulseActive: boolean;
   readonly onOpenThread: (environmentId: EnvironmentId, threadId: string) => void;
 }) {
   const { tree, surface } = props;
   const [expandedAll, setExpandedAll] = useState(false);
-  const rootPalette = statusColors(tree.root.status, surface.isDark);
+  const rootPalette = statusColors(tree.root.status, surface.tokens);
+  const isTreeActive =
+    tree.root.status !== "done" ||
+    tree.runningChildren > 0 ||
+    tree.needsYouChildren > 0 ||
+    tree.errorChildren > 0;
   const visibleChildren =
     expandedAll || tree.children.length <= 3 ? tree.children : tree.children.slice(0, 3);
   const hiddenCount = tree.children.length - visibleChildren.length;
 
   return (
     <View
-      className={cn(
-        "gap-2 rounded-[18px] border p-3.5",
-        !surface.isRainyWindow && "border-border-subtle bg-card",
-      )}
-      style={[
-        surface.cardStyle,
-        tree.runningChildren > 0 && rootPalette.activeBorder
-          ? { borderColor: rootPalette.activeBorder }
-          : undefined,
-      ]}
+      className="gap-2 p-3.5"
+      style={isTreeActive ? surface.activeCardStyle : surface.groupCardStyle}
     >
       <Pressable
         accessibilityRole="button"
@@ -1015,19 +1150,31 @@ function DelegationTreeCard(props: {
             {tree.needsYouChildren > 0 ? ` · ${tree.needsYouChildren} 待确认` : ""}
           </AppText>
         </View>
-        <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: rootPalette.badgeBg }}>
-          <AppText
-            textRole="micro"
-            className="font-t3-medium"
-            style={{ color: rootPalette.badgeText }}
-          >
+        {tree.root.status === "done" ? (
+          <AppText textRole="micro" className="text-foreground-tertiary">
             {tree.root.statusLabel}
           </AppText>
-        </View>
+        ) : (
+          <View
+            className="rounded-full px-2 py-0.5"
+            style={{ backgroundColor: rootPalette.badgeBg }}
+          >
+            <AppText
+              textRole="micro"
+              className="font-t3-medium"
+              style={{ color: rootPalette.badgeText }}
+            >
+              {tree.root.statusLabel}
+            </AppText>
+          </View>
+        )}
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-chevron" />
       </Pressable>
 
-      <View className="gap-1.5 border-l-2 border-border pl-2.5">
+      <View
+        className="gap-1.5 pl-2.5"
+        style={{ borderLeftWidth: 2, borderLeftColor: surface.tokens.insetDividerColor }}
+      >
         {visibleChildren.map((child) => (
           <DelegationChildRow
             key={child.threadKey}
@@ -1047,7 +1194,11 @@ function DelegationTreeCard(props: {
             }}
             className="self-start py-0.5 active:opacity-65"
           >
-            <AppText textRole="micro" className="font-t3-medium text-primary-text">
+            <AppText
+              textRole="micro"
+              className="font-t3-medium"
+              style={{ color: surface.tokens.statusAccentColor }}
+            >
               {expandedAll ? "收起部分子任务" : `展开其余 ${hiddenCount} 个子任务`}
             </AppText>
           </Pressable>
@@ -1059,27 +1210,21 @@ function DelegationTreeCard(props: {
 
 function SwarmMemberBadge(props: {
   readonly member: BoardSwarmMember;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
 }) {
   const { member, surface } = props;
   const memberStatus: BoardStatus =
     member.state === "running" ? "running" : member.state === "waiting" ? "needs_you" : "done";
-  const palette = statusColors(memberStatus, surface.isDark);
+  const palette = statusColors(memberStatus, surface.tokens);
   const ended = member.state === "killed" || member.state === "stopped";
 
   return (
     <View
-      className={cn(
-        "flex-row items-center gap-1 rounded-full border px-2 py-0.5",
-        !surface.isRainyWindow && "border-border-subtle bg-subtle",
-        ended && "opacity-65",
-      )}
-      style={[
-        surface.subtleCardStyle,
-        member.state === "running" && palette.activeBorder
-          ? { borderColor: palette.activeBorder }
-          : undefined,
-      ]}
+      className={cn("flex-row items-center gap-1 rounded-full px-2 py-0.5", ended && "opacity-65")}
+      style={{
+        backgroundColor:
+          member.state === "running" ? surface.tokens.statusLiveBg : surface.tokens.subtleChipBg,
+      }}
     >
       <View
         style={{
@@ -1106,14 +1251,14 @@ function SwarmMemberBadge(props: {
 function ActiveSwarmCard(props: {
   readonly swarm: BoardSwarmSummary;
   readonly nowMs: number;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly pulseActive: boolean;
 }) {
   const { swarm, surface } = props;
   const [showAllMembers, setShowAllMembers] = useState(false);
   const hasRunning = swarm.runningMembers > 0;
-  const runningPalette = statusColors("running", surface.isDark);
-  const waitingPalette = statusColors("needs_you", surface.isDark);
+  const runningPalette = statusColors("running", surface.tokens);
+  const waitingPalette = statusColors("needs_you", surface.tokens);
   const headerPalette = hasRunning ? runningPalette : waitingPalette;
   const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
   const summaryText = formatSwarmMemberSummary(swarm);
@@ -1128,17 +1273,23 @@ function ActiveSwarmCard(props: {
 
   return (
     <View
-      className={cn(
-        "gap-2 rounded-[18px] border p-3.5",
-        !surface.isRainyWindow && "border-border-subtle bg-card",
-      )}
-      style={[
-        surface.cardStyle,
-        hasRunning && runningPalette.activeBorder
-          ? { borderColor: runningPalette.activeBorder }
-          : undefined,
-      ]}
+      className="relative gap-2 overflow-hidden py-3.5 pl-[18px] pr-3.5"
+      style={surface.activeCardStyle}
     >
+      {headerPalette.accentBar ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: 6,
+            top: 12,
+            bottom: 12,
+            width: 3,
+            borderRadius: 999,
+            backgroundColor: headerPalette.accentBar,
+          }}
+        />
+      ) : null}
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
           <PulseStatusDot
@@ -1189,7 +1340,11 @@ function ActiveSwarmCard(props: {
             hitSlop={6}
             className="active:opacity-65"
           >
-            <AppText textRole="micro" className="font-t3-medium text-primary-text">
+            <AppText
+              textRole="micro"
+              className="font-t3-medium"
+              style={{ color: surface.tokens.statusAccentColor }}
+            >
               {showAllMembers ? "收起已结束" : `查看全部成员 (${swarm.members.length})`}
             </AppText>
           </Pressable>
@@ -1209,13 +1364,7 @@ function ActiveSwarmCard(props: {
       ) : null}
 
       {swarm.latestMessage ? (
-        <View
-          className={cn(
-            "gap-0.5 rounded-lg border px-2.5 py-2",
-            !surface.isRainyWindow && "border-border-subtle bg-subtle",
-          )}
-          style={surface.subtleCardStyle}
-        >
+        <View className="gap-0.5 px-2.5 py-2" style={surface.subtleNestedStyle}>
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
               @{swarm.latestMessage.agent}
@@ -1238,18 +1387,24 @@ function ActiveSwarmCard(props: {
 function CompletedSwarmRow(props: {
   readonly swarm: BoardSwarmSummary;
   readonly nowMs: number;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly isLast: boolean;
 }) {
   const { swarm, surface } = props;
   const [expanded, setExpanded] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
-  const donePalette = statusColors("done", surface.isDark);
+  const donePalette = statusColors("done", surface.tokens);
   const updatedLabel = formatBoardRelativeTime(swarm.updatedAt, props.nowMs);
   const summaryText = formatSwarmMemberSummary(swarm);
 
   return (
-    <View className={cn(!props.isLast && "border-b border-border-subtle")}>
+    <View
+      style={
+        props.isLast
+          ? undefined
+          : { borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }
+      }
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
@@ -1304,7 +1459,11 @@ function CompletedSwarmRow(props: {
                 hitSlop={6}
                 className="active:opacity-65"
               >
-                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                <AppText
+                  textRole="micro"
+                  className="font-t3-medium"
+                  style={{ color: surface.tokens.statusAccentColor }}
+                >
                   {showMembers ? "收起成员" : `查看全部成员 (${swarm.members.length})`}
                 </AppText>
               </Pressable>
@@ -1324,13 +1483,7 @@ function CompletedSwarmRow(props: {
           ) : null}
 
           {swarm.latestMessage ? (
-            <View
-              className={cn(
-                "gap-0.5 rounded-lg border px-2.5 py-2",
-                !surface.isRainyWindow && "border-border-subtle bg-subtle",
-              )}
-              style={surface.subtleCardStyle}
-            >
+            <View className="gap-0.5 px-2.5 py-2" style={surface.subtleNestedStyle}>
               <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
                 最后动态 · @{swarm.latestMessage.agent}
               </AppText>
@@ -1355,101 +1508,103 @@ function TasksListHeader(props: {
   readonly autoFocusSearch: boolean;
   readonly range: BoardRange;
   readonly currentRangeOption: (typeof RANGE_OPTIONS)[number];
-  readonly surface: BoardCardSurface;
-  readonly isRainyWindow: boolean;
-  readonly runningDotColor: string;
-  readonly needsYouDotColor: string;
-  readonly errorDotColor: string;
-  readonly doneDotColor: string;
+  readonly surface: BoardSurface;
+  readonly pulseActive: boolean;
   readonly onSelectBucket: (target: BoardBucket) => void;
   readonly onChangeQuery: (value: string) => void;
   readonly onSelectProjectKey: (projectKey: string | null) => void;
   readonly onClearRange: () => void;
 }) {
   const { surface } = props;
+  const { tokens } = surface;
   const isCustomRange = props.range !== "all";
-  const visibleBuckets = selectVisibleStatusBuckets(props.counts, props.bucket);
+  const kpiCards = selectBoardKpiCards(props.counts, props.bucket);
+  const compactKpi = kpiCards.length > 3;
+  const hasBucketFilter = props.bucket !== "all";
+  const activeKpiCard = hasBucketFilter
+    ? kpiCards.find((card) => card.bucket === props.bucket)
+    : undefined;
   const showProjectRow = shouldShowProjectFilterRow(
     props.projectOptions.length,
     props.selectedProjectKey,
   );
-  const dotColorForBucket = (target: BoardBucket): string | undefined => {
-    switch (target) {
-      case "running":
-        return props.runningDotColor;
-      case "needs_you":
-        return props.needsYouDotColor;
-      case "error":
-        return props.errorDotColor;
-      case "done":
-        return props.doneDotColor;
-      case "all":
-        return undefined;
-    }
-  };
 
   return (
-    <View className="gap-2 pb-2.5">
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerClassName="flex-row items-center gap-1.5"
-      >
-        {visibleBuckets.map((item) => (
-          <StatusFilterPill
-            key={item.bucket}
-            label={item.label}
-            count={item.count}
-            dotColor={dotColorForBucket(item.bucket)}
-            selected={props.bucket === item.bucket}
-            surface={surface}
-            onPress={() => props.onSelectBucket(item.bucket)}
-          />
-        ))}
-      </ScrollView>
+    <View className="gap-2.5 pb-3">
+      <View className="flex-row gap-2">
+        {kpiCards.map((item) => {
+          const selected = props.bucket === item.bucket;
+          return (
+            <BoardKpiCard
+              key={item.bucket}
+              item={item}
+              selected={selected}
+              dimmed={hasBucketFilter && !selected}
+              compact={compactKpi}
+              pulseActive={props.pulseActive}
+              surface={surface}
+              onPress={() => props.onSelectBucket(item.bucket)}
+            />
+          );
+        })}
+      </View>
 
-      {isCustomRange ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`清除时间范围筛选：${props.currentRangeOption.label}`}
-          onPress={() => {
-            triggerLightSelectionHaptic();
-            props.onClearRange();
-          }}
-          className="h-[28px] self-start flex-row items-center gap-1.5 rounded-full border px-2.5 active:opacity-75"
-          style={surface.selectedPillStyle}
-        >
-          <SymbolView
-            name="calendar.badge.clock"
-            size={12}
-            tintColor={surface.selectedPillTextColor}
-            tintColorClassName={surface.selectedPillTextColor ? undefined : "accent-foreground"}
-          />
-          <AppText
-            textRole="micro"
-            className="font-t3-medium text-foreground"
-            style={
-              surface.selectedPillTextColor ? { color: surface.selectedPillTextColor } : undefined
-            }
-          >
-            时间：{props.currentRangeOption.label}
-          </AppText>
-          <SymbolView
-            name="xmark.circle.fill"
-            size={13}
-            tintColor={surface.selectedPillTextColor}
-            tintColorClassName={surface.selectedPillTextColor ? undefined : "accent-icon-muted"}
-          />
-        </Pressable>
+      {activeKpiCard || isCustomRange ? (
+        <View className="flex-row flex-wrap items-center gap-1.5">
+          {activeKpiCard ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`清除状态筛选：${activeKpiCard.label}，查看全部 ${props.counts.total} 项`}
+              onPress={() => {
+                triggerLightSelectionHaptic();
+                props.onSelectBucket("all");
+              }}
+              className="h-[28px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
+              style={surface.selectedChipStyle}
+            >
+              <AppText
+                textRole="micro"
+                className="font-t3-medium tabular-nums"
+                style={{ color: tokens.statusAccentColor }}
+              >
+                筛选：{activeKpiCard.label} · 全部 {props.counts.total}
+              </AppText>
+              <SymbolView name="xmark.circle.fill" size={13} tintColor={tokens.statusAccentColor} />
+            </Pressable>
+          ) : null}
+          {isCustomRange ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`清除时间范围筛选：${props.currentRangeOption.label}`}
+              onPress={() => {
+                triggerLightSelectionHaptic();
+                props.onClearRange();
+              }}
+              className="h-[28px] flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
+              style={surface.selectedChipStyle}
+            >
+              <SymbolView
+                name="calendar.badge.clock"
+                size={12}
+                tintColor={tokens.statusAccentColor}
+              />
+              <AppText
+                textRole="micro"
+                className="font-t3-medium"
+                style={{ color: tokens.statusAccentColor }}
+              >
+                时间：{props.currentRangeOption.label}
+              </AppText>
+              <SymbolView name="xmark.circle.fill" size={13} tintColor={tokens.statusAccentColor} />
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       {props.searchExpanded ? (
         <Animated.View
           entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
-          className={cn(
-            "flex-row items-center gap-2 rounded-2xl border px-3",
-            !props.isRainyWindow && "border-input-border bg-input",
-          )}
+          className="flex-row items-center gap-2 px-3"
           style={surface.inputStyle}
         >
           <SymbolView name="magnifyingglass" size={14} tintColorClassName="accent-icon-muted" />
@@ -1517,17 +1672,13 @@ function TasksListHeader(props: {
 
 function TasksEmptyState(props: {
   readonly hasActiveFilter: boolean;
-  readonly isRainyWindow: boolean;
-  readonly surface: BoardCardSurface;
+  readonly surface: BoardSurface;
   readonly onResetFilters: () => void;
 }) {
   return (
     <View
-      className={cn(
-        "items-center justify-center gap-2 rounded-[18px] border px-5 py-8",
-        !props.isRainyWindow && "border-border-subtle bg-card",
-      )}
-      style={props.surface.cardStyle}
+      className="items-center justify-center gap-2 px-5 py-8"
+      style={props.surface.groupCardStyle}
     >
       <SymbolView name="square.grid.2x2" size={22} tintColorClassName="accent-icon-muted" />
       <AppText textRole="footnote" className="font-t3-medium text-foreground">
@@ -1545,17 +1696,13 @@ function TasksEmptyState(props: {
             triggerLightSelectionHaptic();
             props.onResetFilters();
           }}
-          className="mt-1 rounded-full border px-3.5 py-1.5 active:opacity-75"
-          style={props.surface.selectedPillStyle}
+          className="mt-1 rounded-full px-3.5 py-1.5 active:opacity-75"
+          style={props.surface.selectedChipStyle}
         >
           <AppText
             textRole="micro"
-            className="font-t3-semibold text-foreground"
-            style={
-              props.surface.selectedPillTextColor
-                ? { color: props.surface.selectedPillTextColor }
-                : undefined
-            }
+            className="font-t3-semibold"
+            style={{ color: props.surface.tokens.statusAccentColor }}
           >
             重置筛选
           </AppText>
@@ -1667,7 +1814,10 @@ export function PanoramicBoardScreen() {
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
-  const surface = useMemo(() => resolveCardSurface(isRainyWindow, isDark), [isDark, isRainyWindow]);
+  const surface = useMemo(
+    () => resolveBoardSurface(themeAppearance, isRainyWindow),
+    [isRainyWindow, themeAppearance],
+  );
 
   const activeEnvironment = useMemo(
     () =>
@@ -1815,7 +1965,7 @@ export function PanoramicBoardScreen() {
 
   const searchExpanded = shouldShowSearchInput(searchOpen, query);
   const isCustomRange = range !== "all";
-  const activeToolbarTint = isDark ? "#A5B4FC" : "#4353A4";
+  const activeToolbarTint = surface.tokens.statusAccentColor;
 
   const handleToggleSearch = () => {
     triggerLightSelectionHaptic();
@@ -1875,10 +2025,7 @@ export function PanoramicBoardScreen() {
     });
   };
 
-  const runningPalette = statusColors("running", isDark);
-  const needsYouPalette = statusColors("needs_you", isDark);
-  const errorPalette = statusColors("error", isDark);
-  const donePalette = statusColors("done", isDark);
+  const runningPalette = statusColors("running", surface.tokens);
   const expandedErrorKeySet = useMemo(() => new Set(expandedErrorKeys), [expandedErrorKeys]);
   const taskListExtraData = `${nowMs}:${pulseActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}:${expandedErrorKeys.join("|")}`;
   const headerTopPadding = Platform.OS === "ios" ? barOverlap + 10 : isRainyWindow ? 16 : 10;
@@ -1992,11 +2139,7 @@ export function PanoramicBoardScreen() {
               range={range}
               currentRangeOption={currentRangeOption}
               surface={surface}
-              isRainyWindow={isRainyWindow}
-              runningDotColor={runningPalette.dot}
-              needsYouDotColor={needsYouPalette.dot}
-              errorDotColor={errorPalette.dot}
-              doneDotColor={donePalette.dot}
+              pulseActive={pulseActive}
               onSelectBucket={selectBucket}
               onChangeQuery={setQuery}
               onSelectProjectKey={setSelectedProjectKey}
@@ -2009,7 +2152,6 @@ export function PanoramicBoardScreen() {
           ListEmptyComponent={
             <TasksEmptyState
               hasActiveFilter={hasActiveFilter}
-              isRainyWindow={isRainyWindow}
               surface={surface}
               onResetFilters={resetAllFilters}
             />
@@ -2041,7 +2183,11 @@ export function PanoramicBoardScreen() {
           <View className="gap-2">
             <View className="flex-row items-center justify-between">
               <View className="flex-row items-center gap-1.5">
-                <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+                <AppText
+                  textRole="caption"
+                  className="font-t3-semibold"
+                  style={{ color: surface.tokens.sectionTitleColor }}
+                >
                   进行中的协作
                 </AppText>
                 {activeSwarms.length > 0 ? (
@@ -2095,11 +2241,8 @@ export function PanoramicBoardScreen() {
               </View>
             ) : (
               <View
-                className={cn(
-                  "items-center justify-center gap-1 rounded-[18px] border px-4 py-6",
-                  !isRainyWindow && "border-border-subtle bg-card",
-                )}
-                style={surface.cardStyle}
+                className="items-center justify-center gap-1 px-4 py-6"
+                style={surface.groupCardStyle}
               >
                 <SymbolView name="person.2" size={20} tintColorClassName="accent-icon-muted" />
                 <AppText textRole="footnote" className="font-t3-medium text-foreground">
@@ -2115,7 +2258,11 @@ export function PanoramicBoardScreen() {
           {board.delegationTrees.length > 0 ? (
             <View className="gap-2">
               <View className="flex-row items-center justify-between">
-                <AppText textRole="footnote" className="font-t3-semibold text-foreground">
+                <AppText
+                  textRole="caption"
+                  className="font-t3-semibold"
+                  style={{ color: surface.tokens.sectionTitleColor }}
+                >
                   会话委派树
                 </AppText>
                 <AppText textRole="micro" className="tabular-nums text-foreground-muted">
@@ -2139,13 +2286,7 @@ export function PanoramicBoardScreen() {
           ) : null}
 
           {completedSwarms.length > 0 ? (
-            <View
-              className={cn(
-                "overflow-hidden rounded-[18px] border",
-                !isRainyWindow && "border-border-subtle bg-card",
-              )}
-              style={surface.cardStyle}
-            >
+            <View className="overflow-hidden" style={surface.groupCardStyle}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: historyExpanded }}
@@ -2154,10 +2295,12 @@ export function PanoramicBoardScreen() {
                   triggerLightSelectionHaptic();
                   setHistoryExpanded((current) => !current);
                 }}
-                className={cn(
-                  "flex-row items-center justify-between px-3.5 py-2.5 active:opacity-75",
-                  historyExpanded && "border-b border-border-subtle",
-                )}
+                className="flex-row items-center justify-between px-3.5 py-2.5 active:opacity-75"
+                style={
+                  historyExpanded
+                    ? { borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }
+                    : undefined
+                }
               >
                 <View className="flex-row items-center gap-1.5">
                   <SymbolView
@@ -2204,13 +2347,13 @@ export function PanoramicBoardScreen() {
         >
           <Pressable
             onPress={() => undefined}
-            className={cn(
-              "w-full max-w-xs overflow-hidden rounded-[20px] border",
-              !isRainyWindow && "border-border-subtle bg-card",
-            )}
+            className="w-full max-w-xs overflow-hidden"
             style={surface.modalCardStyle}
           >
-            <View className="border-b border-border-subtle px-4 py-3">
+            <View
+              className="px-4 py-3"
+              style={{ borderBottomWidth: 1, borderBottomColor: surface.tokens.insetDividerColor }}
+            >
               <AppText textRole="footnote" className="font-t3-semibold text-foreground">
                 筛选时间范围
               </AppText>
@@ -2228,10 +2371,15 @@ export function PanoramicBoardScreen() {
                     setNowMs(Date.now());
                     setRangeMenuOpen(false);
                   }}
-                  className={cn(
-                    "flex-row items-center justify-between px-4 py-3 active:opacity-70",
-                    index < RANGE_OPTIONS.length - 1 && "border-b border-border-subtle",
-                  )}
+                  className="flex-row items-center justify-between px-4 py-3 active:opacity-70"
+                  style={
+                    index < RANGE_OPTIONS.length - 1
+                      ? {
+                          borderBottomWidth: 1,
+                          borderBottomColor: surface.tokens.insetDividerColor,
+                        }
+                      : undefined
+                  }
                 >
                   <AppText
                     textRole="body"

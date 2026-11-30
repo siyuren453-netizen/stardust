@@ -54,6 +54,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
+  AssistantAvatarBadge,
   AssistantAvatarSvg,
   AssistantHubPanel,
   type CreateAssistantPayload,
@@ -76,6 +77,8 @@ import {
 } from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
+import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -214,111 +217,44 @@ export function resolveButlerHeroPresentation(
   };
 }
 
-interface ButlerHeroTonePalette {
-  readonly dot: string;
-  readonly pillBg: string;
-  readonly pillBorder: string;
-  readonly pillText: string;
+export interface ButlerHeroTonePalette {
+  readonly dotColor: string;
+  readonly textColor: string;
   readonly haloBg: string;
-  readonly haloBorder: string;
 }
 
-function getButlerHeroTonePalette(
+export function getButlerHeroTonePalette(
   tone: ButlerHeroStatusTone,
-  isDark: boolean,
+  appearance: MobileThemeAppearance,
 ): ButlerHeroTonePalette {
+  const tokens = getGlimmerDepthTokens(appearance);
   switch (tone) {
     case "running":
-      return isDark
-        ? {
-            dot: "#34D399",
-            pillBg: "rgba(16, 185, 129, 0.16)",
-            pillBorder: "rgba(52, 211, 153, 0.28)",
-            pillText: "#6EE7B7",
-            haloBg: "rgba(52, 211, 153, 0.14)",
-            haloBorder: "rgba(52, 211, 153, 0.28)",
-          }
-        : {
-            dot: "#10B981",
-            pillBg: "rgba(16, 185, 129, 0.12)",
-            pillBorder: "rgba(16, 185, 129, 0.24)",
-            pillText: "#047857",
-            haloBg: "rgba(16, 185, 129, 0.10)",
-            haloBorder: "rgba(16, 185, 129, 0.22)",
-          };
+      return {
+        dotColor: tokens.statusLiveColor,
+        textColor: tokens.statusLiveColor,
+        haloBg: tokens.statusLiveBg,
+      };
     case "waiting":
-      return isDark
-        ? {
-            dot: "#FBBF24",
-            pillBg: "rgba(245, 158, 11, 0.16)",
-            pillBorder: "rgba(251, 191, 36, 0.28)",
-            pillText: "#FCD34D",
-            haloBg: "rgba(251, 191, 36, 0.14)",
-            haloBorder: "rgba(251, 191, 36, 0.28)",
-          }
-        : {
-            dot: "#F59E0B",
-            pillBg: "rgba(245, 158, 11, 0.12)",
-            pillBorder: "rgba(217, 119, 6, 0.24)",
-            pillText: "#B45309",
-            haloBg: "rgba(245, 158, 11, 0.10)",
-            haloBorder: "rgba(217, 119, 6, 0.22)",
-          };
+      return {
+        dotColor: tokens.statusWarnColor,
+        textColor: tokens.statusWarnColor,
+        haloBg: tokens.statusWarnBg,
+      };
     case "error":
-      return isDark
-        ? {
-            dot: "#F87171",
-            pillBg: "rgba(248, 113, 113, 0.16)",
-            pillBorder: "rgba(248, 113, 113, 0.28)",
-            pillText: "#FCA5A5",
-            haloBg: "rgba(248, 113, 113, 0.14)",
-            haloBorder: "rgba(248, 113, 113, 0.28)",
-          }
-        : {
-            dot: "#EF4444",
-            pillBg: "rgba(239, 68, 68, 0.10)",
-            pillBorder: "rgba(239, 68, 68, 0.22)",
-            pillText: "#B91C1C",
-            haloBg: "rgba(239, 68, 68, 0.09)",
-            haloBorder: "rgba(239, 68, 68, 0.20)",
-          };
+      return {
+        dotColor: tokens.statusErrorColor,
+        textColor: tokens.statusErrorColor,
+        haloBg: tokens.statusErrorBg,
+      };
     case "unread":
-      return isDark
-        ? {
-            dot: "#818CF8",
-            pillBg: "rgba(129, 140, 248, 0.18)",
-            pillBorder: "rgba(129, 140, 248, 0.30)",
-            pillText: "#C7D2FE",
-            haloBg: "rgba(139, 148, 255, 0.16)",
-            haloBorder: "rgba(167, 178, 255, 0.26)",
-          }
-        : {
-            dot: "#6366F1",
-            pillBg: "rgba(99, 102, 241, 0.11)",
-            pillBorder: "rgba(99, 102, 241, 0.24)",
-            pillText: "#4338CA",
-            haloBg: "rgba(112, 64, 246, 0.10)",
-            haloBorder: "rgba(112, 64, 246, 0.18)",
-          };
     case "idle":
     default:
-      return isDark
-        ? {
-            dot: "#94A3C8",
-            pillBg: "rgba(148, 163, 200, 0.14)",
-            pillBorder: "rgba(148, 163, 200, 0.22)",
-            pillText: "#CBD5E1",
-            haloBg: "rgba(139, 148, 255, 0.15)",
-            haloBorder: "rgba(167, 178, 255, 0.24)",
-          }
-        : {
-            dot: "#64748B",
-            pillBg: "rgba(100, 116, 139, 0.10)",
-            pillBorder: "rgba(100, 116, 139, 0.18)",
-            pillText: "#475569",
-            haloBg: "rgba(112, 64, 246, 0.09)",
-            haloBorder: "rgba(112, 64, 246, 0.16)",
-          };
+      return {
+        dotColor: tokens.statusAccentColor,
+        textColor: tokens.statusAccentColor,
+        haloBg: tokens.statusAccentBg,
+      };
   }
 }
 
@@ -1136,39 +1072,22 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
-
-  const surfaceStyles: {
-    readonly cardStyle: ViewStyle | undefined;
-    readonly butlerCardStyle: ViewStyle | undefined;
-    readonly inputStyle: ViewStyle | undefined;
-    readonly sheetStyle: ViewStyle | undefined;
-  } = !isRainyWindow
+  const depthTokens = getGlimmerDepthTokens(themeAppearance);
+  const heroCardStyle = getGlimmerDepthCardStyle(themeAppearance, "hero", 20);
+  const groupCardStyle = getGlimmerDepthCardStyle(themeAppearance, "group", 18);
+  const chatSurfaceStyle: ViewStyle | undefined = isRainyWindow
     ? {
-        cardStyle: undefined,
-        butlerCardStyle: {
-          borderColor: isDark ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 42, 0.08)",
-        },
-        inputStyle: undefined,
-        sheetStyle: undefined,
+        backgroundColor: depthTokens.groupCardBg,
+        borderColor: depthTokens.groupCardSubtleBorder,
+        borderTopColor: depthTokens.groupCardTopHighlight,
       }
-    : {
-        cardStyle: {
-          backgroundColor: isDark ? "rgba(22, 26, 52, 0.74)" : "rgba(250, 247, 241, 0.84)",
-          borderColor: isDark ? "rgba(170, 184, 232, 0.16)" : "rgba(120, 108, 92, 0.14)",
-        },
-        butlerCardStyle: {
-          backgroundColor: isDark ? "rgba(30, 35, 70, 0.82)" : "rgba(253, 250, 244, 0.90)",
-          borderColor: isDark ? "rgba(178, 192, 244, 0.24)" : "rgba(120, 108, 92, 0.18)",
-        },
-        inputStyle: {
-          backgroundColor: isDark ? "rgba(22, 26, 52, 0.78)" : "rgba(250, 247, 241, 0.88)",
-          borderColor: isDark ? "rgba(170, 184, 232, 0.20)" : "rgba(120, 108, 92, 0.16)",
-        },
-        sheetStyle: {
-          backgroundColor: isDark ? "rgba(20, 23, 46, 0.96)" : "rgba(251, 248, 242, 0.97)",
-          borderColor: isDark ? "rgba(170, 184, 232, 0.22)" : "rgba(120, 108, 92, 0.16)",
-        },
-      };
+    : undefined;
+  const presetSheetStyle: ViewStyle = {
+    backgroundColor: isDark ? "rgba(18, 21, 40, 0.96)" : "rgba(250, 247, 241, 0.98)",
+    borderTopWidth: 1,
+    borderTopColor: depthTokens.activeCardTopHighlight,
+    ...depthTokens.cardShadow,
+  };
 
   const activeEnvironment =
     (selectedEnvironmentId !== null
@@ -1419,8 +1338,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         connectionPhase={activeChatEnvironment?.connection.phase ?? null}
         isRainyWindow={isRainyWindow}
         themeAppearance={themeAppearance}
-        cardStyle={surfaceStyles.cardStyle}
-        inputStyle={surfaceStyles.inputStyle}
+        cardStyle={chatSurfaceStyle}
+        inputStyle={chatSurfaceStyle}
         bottomClearance={workspace?.bottomClearance ?? 24}
         topOverlap={barOverlap}
         onBack={() => setActiveChat(null)}
@@ -1446,17 +1365,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         connectionPhase: activeEnvironment?.connection.phase ?? null,
       })
     : null;
-  const butlerPalette = getButlerHeroTonePalette(butlerPresentation?.statusTone ?? "idle", isDark);
-  const butlerTagStyle: ViewStyle = isDark
-    ? {
-        backgroundColor: "rgba(139, 148, 255, 0.16)",
-        borderColor: "rgba(167, 178, 255, 0.24)",
-      }
-    : {
-        backgroundColor: "rgba(112, 64, 246, 0.09)",
-        borderColor: "rgba(112, 64, 246, 0.18)",
-      };
-  const butlerTagTextColor = isDark ? "#C7D2FE" : "#5B3CE0";
+  const butlerPalette = getButlerHeroTonePalette(
+    butlerPresentation?.statusTone ?? "idle",
+    themeAppearance,
+  );
 
   const toggleSearch = () => {
     void Haptics.selectionAsync();
@@ -1491,7 +1403,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   ];
 
   const butlerHero = (
-    <View className="px-4 pb-3 pt-1">
+    <View className="px-4 pb-3.5 pt-1">
       {existingButler && butlerPresentation ? (
         <Pressable
           accessibilityRole="button"
@@ -1509,75 +1421,39 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               isButler: true,
             });
           }}
-          className={cn(
-            "flex-row items-center gap-3 rounded-[20px] border px-3.5 py-3.5 active:opacity-80",
-            !isRainyWindow && "bg-card",
-          )}
-          style={surfaceStyles.butlerCardStyle}
+          className="flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-80"
+          style={heroCardStyle}
         >
           <View
-            className="h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full border"
-            style={{
-              backgroundColor: butlerPalette.haloBg,
-              borderColor: butlerPalette.haloBorder,
-            }}
+            className="h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full"
+            style={{ backgroundColor: butlerPalette.haloBg }}
           >
             <AssistantAvatarSvg
               preset="butler"
               seed={existingButler.thread.id}
               mood={existingButler.mood}
               appearance={themeAppearance}
-              size={50}
+              size={44}
               hideStatusDot
             />
           </View>
 
-          <View className="min-w-0 flex-1 gap-1.5">
-            <View className="flex-row items-center gap-1.5">
-              <AppText
-                textRole="body"
-                numberOfLines={1}
-                className="shrink font-t3-semibold text-[16px] text-foreground"
-              >
-                {existingButler.name}
-              </AppText>
-              <View className="shrink-0 rounded-md border px-1.5 py-[1px]" style={butlerTagStyle}>
-                <AppText
-                  textRole="micro"
-                  className="text-[10px] font-t3-medium"
-                  style={{ color: butlerTagTextColor }}
-                >
-                  常驻
-                </AppText>
-              </View>
-              <View
-                className="shrink-0 flex-row items-center gap-1 rounded-full border px-2 py-[2px]"
-                style={{
-                  backgroundColor: butlerPalette.pillBg,
-                  borderColor: butlerPalette.pillBorder,
-                }}
-              >
-                <View
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: butlerPalette.dot }}
-                />
-                <AppText
-                  textRole="micro"
-                  className="text-[11px] font-t3-medium"
-                  style={{ color: butlerPalette.pillText }}
-                >
-                  {butlerPresentation.statusLabel}
-                </AppText>
-              </View>
-            </View>
+          <View className="min-w-0 flex-1 gap-1">
+            <AppText
+              textRole="body"
+              numberOfLines={1}
+              className="font-t3-semibold text-[16px] text-foreground"
+            >
+              {existingButler.name}
+            </AppText>
 
             <AppText
               textRole="caption"
-              numberOfLines={2}
+              numberOfLines={1}
               className="text-[13px] leading-[18px] text-foreground-muted"
               style={
                 butlerPresentation.statusTone === "error"
-                  ? { color: butlerPalette.pillText }
+                  ? { color: butlerPalette.textColor }
                   : undefined
               }
             >
@@ -1585,15 +1461,30 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             </AppText>
           </View>
 
-          <View className="shrink-0 flex-row items-center gap-1.5">
-            {butlerPresentation.timeLabel ? (
-              <AppText
-                textRole="micro"
-                className="tabular-nums text-[11px] text-foreground-tertiary"
-              >
-                {butlerPresentation.timeLabel}
-              </AppText>
-            ) : null}
+          <View className="shrink-0 flex-row items-center gap-2">
+            <View className="items-end gap-0.5">
+              <View className="flex-row items-center gap-1.5">
+                <View
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: butlerPalette.dotColor }}
+                />
+                <AppText
+                  textRole="micro"
+                  className="text-[12px] font-t3-medium"
+                  style={{ color: butlerPalette.textColor }}
+                >
+                  {butlerPresentation.statusLabel}
+                </AppText>
+              </View>
+              {butlerPresentation.timeLabel ? (
+                <AppText
+                  textRole="micro"
+                  className="tabular-nums text-[11px] text-foreground-tertiary"
+                >
+                  {butlerPresentation.timeLabel}
+                </AppText>
+              ) : null}
+            </View>
             <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
           </View>
         </Pressable>
@@ -1611,62 +1502,51 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             });
           }}
           className={cn(
-            "flex-row items-center gap-3 rounded-[20px] border px-3.5 py-3.5 active:opacity-80",
-            !isRainyWindow && "bg-card",
+            "flex-row items-center gap-3.5 px-4 py-3.5 active:opacity-80",
             creatingPreset !== null && !butlerCreating && "opacity-60",
           )}
-          style={surfaceStyles.butlerCardStyle}
+          style={heroCardStyle}
         >
           <View
-            className="h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full border"
-            style={{
-              backgroundColor: butlerPalette.haloBg,
-              borderColor: butlerPalette.haloBorder,
-            }}
+            className="h-[54px] w-[54px] shrink-0 items-center justify-center rounded-full"
+            style={{ backgroundColor: depthTokens.statusAccentBg }}
           >
             <AssistantAvatarSvg
               preset="butler"
               appearance={themeAppearance}
-              size={50}
+              size={44}
               hideStatusDot
             />
           </View>
 
-          <View className="min-w-0 flex-1 gap-1.5">
-            <View className="flex-row items-center gap-1.5">
-              <AppText
-                textRole="body"
-                numberOfLines={1}
-                className="shrink font-t3-semibold text-[16px] text-foreground"
-              >
-                {butlerDraft.name}
-              </AppText>
-              <View className="shrink-0 rounded-md border px-1.5 py-[1px]" style={butlerTagStyle}>
-                <AppText
-                  textRole="micro"
-                  className="text-[10px] font-t3-medium"
-                  style={{ color: butlerTagTextColor }}
-                >
-                  常驻
-                </AppText>
-              </View>
-            </View>
+          <View className="min-w-0 flex-1 gap-1">
+            <AppText
+              textRole="body"
+              numberOfLines={1}
+              className="font-t3-semibold text-[16px] text-foreground"
+            >
+              {butlerDraft.name}
+            </AppText>
             <AppText
               textRole="caption"
-              numberOfLines={2}
+              numberOfLines={1}
               className="text-[13px] leading-[18px] text-foreground-muted"
             >
               {butlerDraft.profile.role}
             </AppText>
           </View>
 
-          <View className="shrink-0 items-center justify-center rounded-full bg-primary px-3.5 py-1.5">
+          <View
+            className="shrink-0 flex-row items-center justify-center rounded-full px-3 py-1.5"
+            style={{ backgroundColor: depthTokens.statusAccentBg }}
+          >
             {butlerCreating ? (
-              <AppActivityIndicator colorClassName="accent-primary-foreground" />
+              <AppActivityIndicator colorClassName="accent-primary" />
             ) : (
               <AppText
                 textRole="micro"
-                className="text-[12px] font-t3-semibold text-primary-foreground"
+                className="text-[12px] font-t3-semibold"
+                style={{ color: depthTokens.statusAccentColor }}
               >
                 启用
               </AppText>
@@ -1765,8 +1645,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           creatingPreset={creatingPreset}
           header={butlerHero}
           excludeButler
-          cardStyle={surfaceStyles.cardStyle}
-          inputStyle={surfaceStyles.inputStyle}
+          cardStyle={groupCardStyle}
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
@@ -1789,11 +1668,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             className="flex-1"
           />
           <View
-            className={cn(
-              "max-h-[76%] rounded-t-[26px] border-t px-4 pt-2",
-              !surfaceStyles.sheetStyle && "border-border-subtle bg-sheet",
-            )}
-            style={[surfaceStyles.sheetStyle, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
+            className="max-h-[76%] rounded-t-[26px] px-4 pt-2"
+            style={[presetSheetStyle, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
           >
             <View className="items-center pb-3 pt-1">
               <View
@@ -1805,78 +1681,111 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             </View>
 
             <View className="mb-3 flex-row items-center justify-between px-1">
-              <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
-                添置专长助手
-              </AppText>
+              <View className="flex-row items-center gap-2">
+                <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
+                  添置专长助手
+                </AppText>
+                {hubSnapshot.presets.length > 0 ? (
+                  <AppText
+                    textRole="micro"
+                    className="tabular-nums text-[12px] font-t3-medium"
+                    style={{ color: depthTokens.sectionTitleColor }}
+                  >
+                    {hubSnapshot.presets.length}
+                  </AppText>
+                ) : null}
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="关闭"
                 onPress={closePresetPicker}
                 hitSlop={8}
-                className="h-8 w-8 items-center justify-center rounded-full bg-subtle active:opacity-70"
+                className="h-8 w-8 items-center justify-center rounded-full active:opacity-70"
+                style={{
+                  backgroundColor: depthTokens.iconButtonBg,
+                  borderTopWidth: 1,
+                  borderTopColor: depthTokens.iconButtonTopHighlight,
+                }}
               >
                 <SymbolView name="xmark" size={14} tintColorClassName="accent-foreground" />
               </Pressable>
             </View>
 
             {hubSnapshot.presets.length === 0 ? (
-              <View className="items-center py-8">
+              <View className="items-center px-4 py-8" style={groupCardStyle}>
                 <AppText textRole="footnote" className="text-foreground-muted">
                   内置专长助手均已添置完毕
                 </AppText>
               </View>
             ) : (
               <ScrollView showsVerticalScrollIndicator={false}>
-                <View className="gap-1">
-                  {hubSnapshot.presets.map((card) => {
+                <View className="overflow-hidden" style={groupCardStyle}>
+                  {hubSnapshot.presets.map((card, index) => {
                     const isCreating = creatingPreset === card.preset;
                     return (
-                      <Pressable
-                        key={card.key}
-                        accessibilityRole="button"
-                        accessibilityLabel={`新建并打开${card.name}`}
-                        disabled={creatingPreset !== null}
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          void handleCreateAssistant({
-                            preset: card.preset,
-                            name: card.name,
-                            profile: card.profile,
-                          });
-                        }}
-                        className={cn(
-                          "flex-row items-center gap-3 rounded-2xl px-3 py-3 active:bg-subtle active:opacity-80",
-                          creatingPreset !== null && !isCreating && "opacity-55",
-                        )}
-                      >
-                        <AssistantAvatarSvg
-                          preset={card.preset}
-                          appearance={themeAppearance}
-                          size={38}
-                          hideStatusDot
-                        />
-                        <View className="min-w-0 flex-1 gap-0.5">
-                          <AppText
-                            textRole="body"
-                            numberOfLines={1}
-                            className="font-t3-medium text-sm text-foreground"
+                      <View key={card.key}>
+                        {index > 0 ? (
+                          <View
+                            className="ml-[64px] h-px"
+                            style={{ backgroundColor: depthTokens.insetDividerColor }}
+                          />
+                        ) : null}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`新建并打开${card.name}`}
+                          disabled={creatingPreset !== null}
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            void handleCreateAssistant({
+                              preset: card.preset,
+                              name: card.name,
+                              profile: card.profile,
+                            });
+                          }}
+                          className={cn(
+                            "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
+                            creatingPreset !== null && !isCreating && "opacity-55",
+                          )}
+                        >
+                          <AssistantAvatarBadge
+                            preset={card.preset}
+                            appearance={themeAppearance}
+                            boxSize={38}
+                            avatarSize={26}
+                            borderRadius={11}
+                          />
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <AppText
+                              textRole="body"
+                              numberOfLines={1}
+                              className="font-t3-semibold text-[15px] text-foreground"
+                            >
+                              {card.name}
+                            </AppText>
+                            <AppText
+                              textRole="caption"
+                              numberOfLines={1}
+                              className="text-[13px] leading-[18px] text-foreground-muted"
+                            >
+                              {card.role}
+                            </AppText>
+                          </View>
+                          <View
+                            className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                            style={{ backgroundColor: depthTokens.statusAccentBg }}
                           >
-                            {card.name}
-                          </AppText>
-                          <AppText
-                            textRole="caption"
-                            numberOfLines={1}
-                            className="text-foreground-muted"
-                          >
-                            {card.role}
-                          </AppText>
-                        </View>
-                        {isCreating ? (
-                          <AppActivityIndicator colorClassName="accent-primary" />
-                        ) : (
-                          <SymbolView name="plus" size={15} tintColorClassName="accent-primary" />
-                        )}
-                      </Pressable>
+                            {isCreating ? (
+                              <AppActivityIndicator colorClassName="accent-primary" />
+                            ) : (
+                              <SymbolView
+                                name="plus"
+                                size={13}
+                                tintColorClassName="accent-primary"
+                              />
+                            )}
+                          </View>
+                        </Pressable>
+                      </View>
                     );
                   })}
                 </View>

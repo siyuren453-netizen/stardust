@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { I18nManager, Platform, Pressable, View } from "react-native";
+import { I18nManager, Platform, Pressable, View, type ViewStyle } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
@@ -9,10 +9,10 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
-import { useControlTheme } from "./useControlTheme";
+import { segmentedControlColors } from "./segmentedControlColors";
 import type { SegmentedControlProps } from "./SegmentedControl.types";
+import { useControlTheme } from "./useControlTheme";
 
 export type { SegmentedControlProps } from "./SegmentedControl.types";
 
@@ -21,6 +21,22 @@ const GLASS_SPRING_CONFIG = {
   stiffness: 320,
   mass: 0.75,
 } as const;
+
+const DARK_THUMB_SHADOW: ViewStyle = {
+  shadowColor: "#040610",
+  shadowOpacity: 0.3,
+  shadowRadius: 8,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 2,
+};
+
+const LIGHT_THUMB_SHADOW: ViewStyle = {
+  shadowColor: "#1E293B",
+  shadowOpacity: 0.08,
+  shadowRadius: 7,
+  shadowOffset: { width: 0, height: 2 },
+  elevation: 2,
+};
 
 export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
@@ -38,6 +54,7 @@ export function SegmentedControl<Value extends string | number>(
     mutedColor,
     trackBorderColor,
     selectedBorderColor,
+    selectedTopHighlightColor,
   } = segmentedControlColors(colors, colorScheme, props.variant, Platform.OS, themeId);
   const trackBorderWidth = trackBorderColor ? 1 : 0;
   const horizontalInset = 3 + trackBorderWidth;
@@ -56,6 +73,11 @@ export function SegmentedControl<Value extends string | number>(
     transform: [{ translateX: selectedPosition.value * segmentWidth * direction }],
   }));
   const minHeight = props.size === "compact" ? 32 : Platform.OS === "android" ? 40 : 36;
+  const thumbShadow = isRainyWindow
+    ? colorScheme === "dark"
+      ? DARK_THUMB_SHADOW
+      : LIGHT_THUMB_SHADOW
+    : undefined;
   const handleSelect = (value: Value) => {
     if (value !== props.selected && (Platform.OS === "ios" || Platform.OS === "android")) {
       void Haptics.selectionAsync().catch(() => {});
@@ -81,19 +103,17 @@ export function SegmentedControl<Value extends string | number>(
             style={[
               {
                 backgroundColor: selectedColor,
-                ...(selectedBorderColor
-                  ? { borderWidth: 1, borderColor: selectedBorderColor }
-                  : {}),
-                ...(isRainyWindow && colorScheme === "light"
+                ...(selectedBorderColor || selectedTopHighlightColor
                   ? {
-                      shadowColor: "#1E1B16",
-                      shadowOpacity: 0.08,
-                      shadowRadius: 6,
-                      shadowOffset: { width: 0, height: 2 },
-                      elevation: 1,
+                      borderWidth: 1,
+                      borderColor: selectedBorderColor ?? "transparent",
+                      ...(selectedTopHighlightColor
+                        ? { borderTopColor: selectedTopHighlightColor }
+                        : {}),
                     }
                   : {}),
               },
+              thumbShadow,
               selectionStyle,
             ]}
           />

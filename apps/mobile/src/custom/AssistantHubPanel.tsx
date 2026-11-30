@@ -9,6 +9,11 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { cn } from "../lib/cn";
+import {
+  getGlimmerDepthCardStyle,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
   buildMobileAssistantCards,
@@ -157,6 +162,77 @@ export const AssistantAvatarSvg = memo(function AssistantAvatarSvg({
   );
 });
 
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.replace("#", "");
+  if (cleaned.length !== 6) return hex;
+  const r = Number.parseInt(cleaned.slice(0, 2), 16);
+  const g = Number.parseInt(cleaned.slice(2, 4), 16);
+  const b = Number.parseInt(cleaned.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function getAssistantAvatarTrayColor(
+  preset: AssistantPreset | undefined,
+  seed: string | undefined,
+  appearance: MobileThemeAppearance,
+): string {
+  const visual = resolveAssistantVisual(preset, seed);
+  const paletteOverride = BOT_AVATAR_GRADIENTS[visual.palette.id];
+  const [primaryHex] =
+    appearance === "dark"
+      ? (paletteOverride?.dark ?? visual.palette.dark)
+      : (paletteOverride?.light ?? visual.palette.light);
+  return hexToRgba(primaryHex, appearance === "dark" ? 0.18 : 0.12);
+}
+
+export interface AssistantAvatarBadgeProps {
+  readonly preset?: AssistantPreset | undefined;
+  readonly seed?: string | undefined;
+  readonly mood?: AssistantMood | undefined;
+  readonly appearance?: MobileThemeAppearance | undefined;
+  readonly boxSize?: number | undefined;
+  readonly avatarSize?: number | undefined;
+  readonly borderRadius?: number | undefined;
+  readonly hideStatusDot?: boolean | undefined;
+}
+
+export const AssistantAvatarBadge = memo(function AssistantAvatarBadge({
+  preset,
+  seed,
+  mood = "idle",
+  appearance,
+  boxSize = 40,
+  avatarSize = 28,
+  borderRadius = 12,
+  hideStatusDot = true,
+}: AssistantAvatarBadgeProps) {
+  const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
+  const resolvedAppearance = appearance ?? systemScheme;
+  const trayColor = getAssistantAvatarTrayColor(preset, seed, resolvedAppearance);
+
+  return (
+    <View
+      style={{
+        width: boxSize,
+        height: boxSize,
+        borderRadius,
+        backgroundColor: trayColor,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <AssistantAvatarSvg
+        preset={preset}
+        seed={seed}
+        mood={mood}
+        appearance={resolvedAppearance}
+        size={avatarSize}
+        hideStatusDot={hideStatusDot}
+      />
+    </View>
+  );
+});
+
 export interface OpenAssistantPayload<T extends MobileAssistantThread = MobileAssistantThread> {
   readonly threadId: string;
   readonly environmentId: EnvironmentId;
@@ -218,17 +294,22 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly bottomPadding?: number | undefined;
 }
 
-const DELEGATED_STATUS_META: Readonly<
-  Record<
-    DelegatedAssistantTaskItem["status"],
-    { readonly label: string; readonly dotColor: string }
-  >
-> = {
-  running: { label: "运行中", dotColor: "#10B981" },
-  waiting: { label: "待确认", dotColor: "#F59E0B" },
-  error: { label: "报错", dotColor: "#EF4444" },
-  done: { label: "已完成", dotColor: "#9CA3AF" },
-};
+function getDelegatedStatusMeta(
+  status: DelegatedAssistantTaskItem["status"],
+  tokens: GlimmerDepthTokens,
+): { readonly label: string; readonly dotColor: string } {
+  switch (status) {
+    case "running":
+      return { label: "运行中", dotColor: tokens.statusLiveColor };
+    case "waiting":
+      return { label: "待确认", dotColor: tokens.statusWarnColor };
+    case "error":
+      return { label: "报错", dotColor: tokens.statusErrorColor };
+    case "done":
+    default:
+      return { label: "已完成", dotColor: tokens.sectionTitleColor };
+  }
+}
 
 function formatCompactMobileDate(iso: string): string {
   const parsed = new Date(iso);
@@ -251,13 +332,14 @@ function CompactStatusDot(props: {
   readonly errorCount: number;
   readonly runningCount: number;
   readonly unreadCount: number;
+  readonly tokens: GlimmerDepthTokens;
 }) {
   if (props.waitingCount > 0) {
     return (
       <View
         accessibilityLabel="待确认"
         className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: "#F59E0B" }}
+        style={{ backgroundColor: props.tokens.statusWarnColor }}
       />
     );
   }
@@ -266,7 +348,7 @@ function CompactStatusDot(props: {
       <View
         accessibilityLabel="报错"
         className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: "#EF4444" }}
+        style={{ backgroundColor: props.tokens.statusErrorColor }}
       />
     );
   }
@@ -275,14 +357,21 @@ function CompactStatusDot(props: {
       <View
         accessibilityLabel="运行中"
         className="h-2 w-2 rounded-full"
-        style={{ backgroundColor: "#10B981" }}
+        style={{ backgroundColor: props.tokens.statusLiveColor }}
       />
     );
   }
   if (props.unreadCount > 0) {
     return (
-      <View className="min-w-[16px] items-center justify-center rounded-full bg-primary px-1 py-px">
-        <AppText textRole="micro" className="text-[10px] font-t3-semibold text-primary-foreground">
+      <View
+        className="min-w-[18px] items-center justify-center rounded-full px-1.5 py-[1px]"
+        style={{ backgroundColor: props.tokens.statusAccentBg }}
+      >
+        <AppText
+          textRole="micro"
+          className="tabular-nums text-[10px] font-t3-semibold"
+          style={{ color: props.tokens.statusAccentColor }}
+        >
           {props.unreadCount > 99 ? "99+" : String(props.unreadCount)}
         </AppText>
       </View>
@@ -294,6 +383,19 @@ function CompactStatusDot(props: {
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
   props: AssistantHubPanelProps<T>,
 ) {
+  const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
+  const resolvedAppearance: MobileThemeAppearance = props.appearance ?? systemScheme;
+  const depthTokens = getGlimmerDepthTokens(resolvedAppearance);
+  const groupCardStyle =
+    props.cardStyle ?? getGlimmerDepthCardStyle(resolvedAppearance, "group", 18);
+  const searchSurfaceStyle: ViewStyle = props.inputStyle ?? {
+    borderRadius: 16,
+    backgroundColor: depthTokens.groupCardBg,
+    borderWidth: 1,
+    borderColor: depthTokens.groupCardSubtleBorder,
+    borderTopColor: depthTokens.groupCardTopHighlight,
+  };
+
   const [internalQuery, setInternalQuery] = useState("");
   const [delegatedExpanded, setDelegatedExpanded] = useState(false);
   const [presetsExpanded, setPresetsExpanded] = useState(false);
@@ -345,19 +447,13 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   let delegatedDotColor: string | null = null;
   for (const task of idleDelegatedTasks) {
     if (task.status === "error") {
-      delegatedDotColor = "#EF4444";
+      delegatedDotColor = depthTokens.statusErrorColor;
       break;
     }
     if (task.unread && delegatedDotColor === null) {
-      delegatedDotColor = "#6366F1";
+      delegatedDotColor = depthTokens.statusAccentColor;
     }
   }
-
-  const glassSeparatorColor = props.cardStyle
-    ? props.appearance === "dark"
-      ? "rgba(170, 184, 232, 0.12)"
-      : "rgba(120, 108, 92, 0.12)"
-    : undefined;
 
   return (
     <ScrollView
@@ -370,13 +466,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     >
       {showSearch ? (
         <View className="px-4 pb-2.5 pt-1">
-          <View
-            className={cn(
-              "flex-row items-center gap-2 rounded-full border px-3.5",
-              !props.inputStyle && "border-border-subtle bg-subtle/75",
-            )}
-            style={props.inputStyle}
-          >
+          <View className="flex-row items-center gap-2 px-3.5" style={searchSurfaceStyle}>
             <SymbolView name="magnifyingglass" size={15} tintColorClassName="accent-icon-muted" />
             <AppTextInput
               autoFocus
@@ -413,21 +503,23 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 
       {filtered.configured.length > 0 ? (
         <View className="mt-1">
-          <View className="mb-1.5 flex-row items-center justify-between px-5">
+          <View className="mb-2 flex-row items-center justify-between px-5">
             <AppText
-              textRole="footnote"
-              className="font-t3-medium tracking-wide text-foreground-muted"
+              textRole="caption"
+              className="text-[12px] font-t3-medium tracking-wide"
+              style={{ color: depthTokens.sectionTitleColor }}
             >
               {hasQuery ? "匹配的助手" : "专长助手"}
             </AppText>
+            <AppText
+              textRole="micro"
+              className="tabular-nums text-[12px] font-t3-medium"
+              style={{ color: depthTokens.sectionTitleColor }}
+            >
+              {filtered.configured.length}
+            </AppText>
           </View>
-          <View
-            className={cn(
-              "mx-4 overflow-hidden rounded-[20px] border",
-              !props.cardStyle && "border-border-subtle/70 bg-card",
-            )}
-            style={props.cardStyle}
-          >
+          <View className="mx-4 overflow-hidden" style={groupCardStyle}>
             {filtered.configured.map((card, index) => {
               const isSelected = card.thread.id === props.selectedThreadId;
               const latestConversationId = card.history[0]?.id ?? card.thread.id;
@@ -436,13 +528,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 <View key={card.key}>
                   {index > 0 ? (
                     <View
-                      className={cn(
-                        "ml-[68px] h-px",
-                        !glassSeparatorColor && "bg-border-subtle/55",
-                      )}
-                      style={
-                        glassSeparatorColor ? { backgroundColor: glassSeparatorColor } : undefined
-                      }
+                      className="ml-[68px] h-px"
+                      style={{ backgroundColor: depthTokens.insetDividerColor }}
                     />
                   ) : null}
                   <Pressable
@@ -457,19 +544,18 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         latestConversationId,
                       });
                     }}
-                    className={cn(
-                      "flex-row items-center px-3.5 py-3 active:opacity-75",
-                      isSelected && "bg-subtle/75",
-                    )}
+                    className="flex-row items-center px-3.5 py-3 active:opacity-75"
+                    style={isSelected ? { backgroundColor: depthTokens.subtleChipBg } : undefined}
                   >
                     <View className="mr-3.5 shrink-0">
-                      <AssistantAvatarSvg
+                      <AssistantAvatarBadge
                         preset={card.preset}
                         seed={card.thread.id}
                         mood={card.mood}
-                        appearance={props.appearance}
-                        size={40}
-                        hideStatusDot
+                        appearance={resolvedAppearance}
+                        boxSize={40}
+                        avatarSize={28}
+                        borderRadius={12}
                       />
                     </View>
 
@@ -483,43 +569,46 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           {card.name}
                         </AppText>
                         {card.isButler ? (
-                          <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                          <View
+                            className="rounded-md px-1.5 py-[1px]"
+                            style={{ backgroundColor: depthTokens.statusAccentBg }}
+                          >
                             <AppText
                               textRole="micro"
-                              className="text-[10px] font-t3-medium text-foreground-muted"
+                              className="text-[10px] font-t3-medium"
+                              style={{ color: depthTokens.statusAccentColor }}
                             >
                               常驻
                             </AppText>
                           </View>
                         ) : null}
-                        <View className="ml-auto flex-row items-center gap-1.5">
-                          <CompactStatusDot
-                            waitingCount={card.waitingCount}
-                            errorCount={card.errorCount}
-                            runningCount={card.runningCount}
-                            unreadCount={card.unreadCount}
-                          />
-                          {dateLabel ? (
-                            <AppText
-                              textRole="micro"
-                              className="tabular-nums text-foreground-tertiary"
-                            >
-                              {dateLabel}
-                            </AppText>
-                          ) : null}
-                        </View>
                       </View>
 
                       <AppText
                         textRole="caption"
                         numberOfLines={1}
-                        className="text-[13px] text-foreground-muted"
+                        className="text-[13px] leading-[18px] text-foreground-muted"
                       >
                         {card.subtitle || "轻点开始对话"}
                       </AppText>
                     </View>
 
-                    <View className="ml-2 shrink-0">
+                    <View className="ml-3 shrink-0 flex-row items-center gap-1.5">
+                      <CompactStatusDot
+                        waitingCount={card.waitingCount}
+                        errorCount={card.errorCount}
+                        runningCount={card.runningCount}
+                        unreadCount={card.unreadCount}
+                        tokens={depthTokens}
+                      />
+                      {dateLabel ? (
+                        <AppText
+                          textRole="micro"
+                          className="tabular-nums text-[12px] text-foreground-tertiary"
+                        >
+                          {dateLabel}
+                        </AppText>
+                      ) : null}
                       <SymbolView
                         name="chevron.right"
                         size={11}
@@ -536,120 +625,40 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 
       {activeDelegatedTasks.length > 0 ? (
         <View className="mt-4 px-4">
-          <View className="flex-row items-center gap-2 px-1 py-2">
-            <View className="h-2 w-2 rounded-full" style={{ backgroundColor: "#10B981" }} />
-            <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-              进行中的交办任务 · {activeDelegatedTasks.length}
+          <View className="mb-2 flex-row items-center justify-between px-1">
+            <View className="flex-row items-center gap-2">
+              <View
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: depthTokens.statusLiveColor }}
+              />
+              <AppText
+                textRole="caption"
+                className="text-[12px] font-t3-semibold tracking-wide"
+                style={{ color: depthTokens.statusLiveColor }}
+              >
+                进行中的交办任务
+              </AppText>
+            </View>
+            <AppText
+              textRole="micro"
+              className="tabular-nums text-[12px] font-t3-medium"
+              style={{ color: depthTokens.statusLiveColor }}
+            >
+              {activeDelegatedTasks.length}
             </AppText>
           </View>
-          <View
-            className={cn(
-              "mt-1 overflow-hidden rounded-[20px] border",
-              !props.cardStyle && "border-border-subtle/70 bg-card/75",
-            )}
-            style={props.cardStyle}
-          >
+          <View className="overflow-hidden" style={groupCardStyle}>
             {activeDelegatedTasks.map((task, index) => {
-              const statusMeta = DELEGATED_STATUS_META[task.status];
+              const statusMeta = getDelegatedStatusMeta(task.status, depthTokens);
               return (
-                <Pressable
-                  key={task.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={`打开交办任务 ${task.thread.title}`}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onOpenDelegatedTask?.({
-                      threadId: task.thread.id,
-                      environmentId: task.thread.environmentId,
-                      thread: task.thread,
-                      assistant: task.assistant,
-                    });
-                  }}
-                  className={cn(
-                    "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75",
-                    index > 0 && "border-t border-border-subtle/60",
-                  )}
-                  style={
-                    index > 0 && glassSeparatorColor
-                      ? { borderTopColor: glassSeparatorColor }
-                      : undefined
-                  }
-                >
-                  <View
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: statusMeta.dotColor }}
-                  />
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <AppText
-                      textRole="footnote"
-                      numberOfLines={1}
-                      className="font-t3-medium text-foreground"
-                    >
-                      {task.thread.title}
-                    </AppText>
-                    <AppText textRole="micro" numberOfLines={1} className="text-foreground-muted">
-                      {task.assistant.title} · {statusMeta.label}
-                    </AppText>
-                  </View>
-                  {task.unread ? (
+                <View key={task.key}>
+                  {index > 0 ? (
                     <View
-                      accessibilityLabel="未读交办更新"
-                      className="h-2 w-2 rounded-full bg-primary"
+                      className="ml-[34px] h-px"
+                      style={{ backgroundColor: depthTokens.insetDividerColor }}
                     />
                   ) : null}
-                  <SymbolView name="chevron.right" size={11} tintColorClassName="accent-chevron" />
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      ) : null}
-
-      {idleDelegatedTasks.length > 0 ? (
-        <View className="mt-4 px-4">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showDelegatedList }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setDelegatedExpanded((current) => !current);
-            }}
-            className="flex-row items-center justify-between px-1 py-2 active:opacity-70"
-          >
-            <View className="flex-row items-center gap-2">
-              <SymbolView name="list.number" size={14} tintColorClassName="accent-icon-muted" />
-              <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {activeDelegatedTasks.length > 0
-                  ? `历史交办任务 · ${idleDelegatedTasks.length}`
-                  : `交办任务 · ${idleDelegatedTasks.length}`}
-              </AppText>
-              {delegatedDotColor ? (
-                <View
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: delegatedDotColor }}
-                />
-              ) : null}
-            </View>
-            <SymbolView
-              name={showDelegatedList ? "chevron.down" : "chevron.right"}
-              size={11}
-              tintColorClassName="accent-icon-muted"
-            />
-          </Pressable>
-
-          {showDelegatedList ? (
-            <View
-              className={cn(
-                "mt-1 overflow-hidden rounded-[20px] border",
-                !props.cardStyle && "border-border-subtle/70 bg-card/75",
-              )}
-              style={props.cardStyle}
-            >
-              {idleDelegatedTasks.map((task, index) => {
-                const statusMeta = DELEGATED_STATUS_META[task.status];
-                return (
                   <Pressable
-                    key={task.key}
                     accessibilityRole="button"
                     accessibilityLabel={`打开交办任务 ${task.thread.title}`}
                     onPress={() => {
@@ -661,15 +670,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         assistant: task.assistant,
                       });
                     }}
-                    className={cn(
-                      "flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75",
-                      index > 0 && "border-t border-border-subtle/60",
-                    )}
-                    style={
-                      index > 0 && glassSeparatorColor
-                        ? { borderTopColor: glassSeparatorColor }
-                        : undefined
-                    }
+                    className="flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75"
                   >
                     <View
                       className="h-2 w-2 shrink-0 rounded-full"
@@ -690,7 +691,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     {task.unread ? (
                       <View
                         accessibilityLabel="未读交办更新"
-                        className="h-2 w-2 rounded-full bg-primary"
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: depthTokens.statusAccentColor }}
                       />
                     ) : null}
                     <SymbolView
@@ -699,6 +701,116 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       tintColorClassName="accent-chevron"
                     />
                   </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
+      {idleDelegatedTasks.length > 0 ? (
+        <View className="mt-4 px-4">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showDelegatedList }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setDelegatedExpanded((current) => !current);
+            }}
+            className="mb-1.5 flex-row items-center justify-between px-1 py-1 active:opacity-70"
+          >
+            <View className="flex-row items-center gap-2">
+              <SymbolView name="list.number" size={13} tintColorClassName="accent-icon-muted" />
+              <AppText
+                textRole="caption"
+                className="text-[12px] font-t3-medium tracking-wide"
+                style={{ color: depthTokens.sectionTitleColor }}
+              >
+                {activeDelegatedTasks.length > 0 ? "历史交办任务" : "交办任务"}
+              </AppText>
+              {delegatedDotColor ? (
+                <View
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: delegatedDotColor }}
+                />
+              ) : null}
+            </View>
+            <View className="flex-row items-center gap-1.5">
+              <AppText
+                textRole="micro"
+                className="tabular-nums text-[12px] font-t3-medium"
+                style={{ color: depthTokens.sectionTitleColor }}
+              >
+                {idleDelegatedTasks.length}
+              </AppText>
+              <SymbolView
+                name={showDelegatedList ? "chevron.down" : "chevron.right"}
+                size={11}
+                tintColorClassName="accent-chevron"
+              />
+            </View>
+          </Pressable>
+
+          {showDelegatedList ? (
+            <View className="mt-0.5 overflow-hidden" style={groupCardStyle}>
+              {idleDelegatedTasks.map((task, index) => {
+                const statusMeta = getDelegatedStatusMeta(task.status, depthTokens);
+                return (
+                  <View key={task.key}>
+                    {index > 0 ? (
+                      <View
+                        className="ml-[34px] h-px"
+                        style={{ backgroundColor: depthTokens.insetDividerColor }}
+                      />
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`打开交办任务 ${task.thread.title}`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onOpenDelegatedTask?.({
+                          threadId: task.thread.id,
+                          environmentId: task.thread.environmentId,
+                          thread: task.thread,
+                          assistant: task.assistant,
+                        });
+                      }}
+                      className="flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-75"
+                    >
+                      <View
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: statusMeta.dotColor }}
+                      />
+                      <View className="min-w-0 flex-1 gap-0.5">
+                        <AppText
+                          textRole="footnote"
+                          numberOfLines={1}
+                          className="font-t3-medium text-foreground"
+                        >
+                          {task.thread.title}
+                        </AppText>
+                        <AppText
+                          textRole="micro"
+                          numberOfLines={1}
+                          className="text-foreground-muted"
+                        >
+                          {task.assistant.title} · {statusMeta.label}
+                        </AppText>
+                      </View>
+                      {task.unread ? (
+                        <View
+                          accessibilityLabel="未读交办更新"
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: depthTokens.statusAccentColor }}
+                        />
+                      ) : null}
+                      <SymbolView
+                        name="chevron.right"
+                        size={11}
+                        tintColorClassName="accent-chevron"
+                      />
+                    </Pressable>
+                  </View>
                 );
               })}
             </View>
@@ -717,92 +829,116 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 if (props.onOpenPresets) props.onOpenPresets();
                 else setPresetsExpanded((current) => !current);
               }}
-              className="flex-row items-center justify-between rounded-2xl px-1 py-2.5 active:opacity-70"
+              className="mb-1.5 flex-row items-center justify-between px-1 py-1.5 active:opacity-70"
             >
               <View className="flex-row items-center gap-2">
-                <SymbolView name="plus" size={14} tintColorClassName="accent-icon-muted" />
-                <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  添加专长助手 ({filtered.presets.length})
+                <SymbolView name="plus" size={13} tintColorClassName="accent-icon-muted" />
+                <AppText
+                  textRole="caption"
+                  className="text-[12px] font-t3-medium tracking-wide"
+                  style={{ color: depthTokens.sectionTitleColor }}
+                >
+                  添加专长助手
                 </AppText>
               </View>
-              <SymbolView
-                name={showInlinePresets ? "chevron.down" : "chevron.right"}
-                size={11}
-                tintColorClassName="accent-icon-muted"
-              />
+              <View className="flex-row items-center gap-1.5">
+                <AppText
+                  textRole="micro"
+                  className="tabular-nums text-[12px] font-t3-medium"
+                  style={{ color: depthTokens.sectionTitleColor }}
+                >
+                  {filtered.presets.length}
+                </AppText>
+                <SymbolView
+                  name={showInlinePresets ? "chevron.down" : "chevron.right"}
+                  size={11}
+                  tintColorClassName="accent-chevron"
+                />
+              </View>
             </Pressable>
           ) : (
-            <AppText
-              textRole="footnote"
-              className="mb-1.5 px-1 font-t3-medium text-foreground-muted"
-            >
-              添加专长助手开始对话
-            </AppText>
+            <View className="mb-2 flex-row items-center justify-between px-1">
+              <AppText
+                textRole="caption"
+                className="text-[12px] font-t3-medium tracking-wide"
+                style={{ color: depthTokens.sectionTitleColor }}
+              >
+                添加专长助手开始对话
+              </AppText>
+              <AppText
+                textRole="micro"
+                className="tabular-nums text-[12px] font-t3-medium"
+                style={{ color: depthTokens.sectionTitleColor }}
+              >
+                {filtered.presets.length}
+              </AppText>
+            </View>
           )}
 
           {showInlinePresets ? (
-            <View
-              className={cn(
-                "mt-1 overflow-hidden rounded-[20px] border",
-                !props.cardStyle && "border-border-subtle/70 bg-card/75",
-              )}
-              style={props.cardStyle}
-            >
+            <View className="mt-0.5 overflow-hidden" style={groupCardStyle}>
               {filtered.presets.map((card, index) => {
                 const isCreating = props.creatingPreset === card.preset;
                 return (
-                  <Pressable
-                    key={card.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`新建并打开${card.name}`}
-                    disabled={props.creatingPreset != null}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      props.onCreateAssistant?.({
-                        preset: card.preset,
-                        name: card.name,
-                        profile: card.profile,
-                      });
-                    }}
-                    className={cn(
-                      "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
-                      index > 0 && "border-t border-border-subtle/60",
-                      props.creatingPreset != null && !isCreating && "opacity-55",
-                    )}
-                    style={
-                      index > 0 && glassSeparatorColor
-                        ? { borderTopColor: glassSeparatorColor }
-                        : undefined
-                    }
-                  >
-                    <AssistantAvatarSvg
-                      preset={card.preset}
-                      appearance={props.appearance}
-                      size={36}
-                      hideStatusDot
-                    />
-                    <View className="min-w-0 flex-1 gap-0.5">
-                      <AppText
-                        textRole="footnote"
-                        numberOfLines={1}
-                        className="font-t3-medium text-foreground"
+                  <View key={card.key}>
+                    {index > 0 ? (
+                      <View
+                        className="ml-[64px] h-px"
+                        style={{ backgroundColor: depthTokens.insetDividerColor }}
+                      />
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`新建并打开${card.name}`}
+                      disabled={props.creatingPreset != null}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onCreateAssistant?.({
+                          preset: card.preset,
+                          name: card.name,
+                          profile: card.profile,
+                        });
+                      }}
+                      className={cn(
+                        "flex-row items-center gap-3 px-3.5 py-3 active:opacity-75",
+                        props.creatingPreset != null && !isCreating && "opacity-55",
+                      )}
+                    >
+                      <AssistantAvatarBadge
+                        preset={card.preset}
+                        appearance={resolvedAppearance}
+                        boxSize={38}
+                        avatarSize={26}
+                        borderRadius={11}
+                      />
+                      <View className="min-w-0 flex-1 gap-0.5">
+                        <AppText
+                          textRole="body"
+                          numberOfLines={1}
+                          className="font-t3-semibold text-[15px] text-foreground"
+                        >
+                          {card.name}
+                        </AppText>
+                        <AppText
+                          textRole="caption"
+                          numberOfLines={1}
+                          className="text-[13px] leading-[18px] text-foreground-muted"
+                        >
+                          {card.role}
+                        </AppText>
+                      </View>
+                      <View
+                        className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                        style={{ backgroundColor: depthTokens.statusAccentBg }}
                       >
-                        {card.name}
-                      </AppText>
-                      <AppText
-                        textRole="caption"
-                        numberOfLines={1}
-                        className="text-foreground-muted"
-                      >
-                        {card.role}
-                      </AppText>
-                    </View>
-                    {isCreating ? (
-                      <AppActivityIndicator colorClassName="accent-primary" />
-                    ) : (
-                      <SymbolView name="plus" size={14} tintColorClassName="accent-icon-muted" />
-                    )}
-                  </Pressable>
+                        {isCreating ? (
+                          <AppActivityIndicator colorClassName="accent-primary" />
+                        ) : (
+                          <SymbolView name="plus" size={13} tintColorClassName="accent-primary" />
+                        )}
+                      </View>
+                    </Pressable>
+                  </View>
                 );
               })}
             </View>

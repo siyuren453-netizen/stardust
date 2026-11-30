@@ -25,7 +25,7 @@ export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
   const { colors, colorScheme, themeId } = useControlTheme();
-  // UIKit adds a gray fill over sunken card tracks and clashes with rainy-window frosted glass.
+  // UIKit adds an opaque gray fill that clashes with sunken card tracks and rainy-window glimmer depth.
   if (props.variant === "card" || themeId === "rainy-window") {
     return <FlatSegmentedControl {...props} />;
   }

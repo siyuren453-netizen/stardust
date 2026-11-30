@@ -16,6 +16,11 @@ import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RainyWindowBackground } from "../features/threads/RainyWindowBackground";
 import { cn } from "../lib/cn";
+import {
+  getGlimmerDepthCardStyle,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { HeavyLoadQueueSettingsCard } from "./HeavyLoadQueueSettingsCard";
 import type { CustomServerConnection } from "./customHttp";
@@ -60,8 +65,11 @@ export interface SystemMetricsScreenProps {
 }
 
 interface SurfacePalette {
-  readonly cardStyle: ViewStyle | undefined;
+  readonly tokens: GlimmerDepthTokens | null;
+  readonly activeCardStyle: ViewStyle | undefined;
+  readonly groupCardStyle: ViewStyle | undefined;
   readonly subtleStyle: ViewStyle | undefined;
+  readonly pillStyle: ViewStyle | undefined;
 }
 
 interface ChartColors {
@@ -122,22 +130,33 @@ function resolveSurfacePalette(
   appearance: MobileThemeAppearance,
 ): SurfacePalette {
   if (!isRainyWindow) {
-    return { cardStyle: undefined, subtleStyle: undefined };
+    return {
+      tokens: null,
+      activeCardStyle: undefined,
+      groupCardStyle: undefined,
+      subtleStyle: undefined,
+      pillStyle: undefined,
+    };
   }
+  const tokens = getGlimmerDepthTokens(appearance);
   const isDark = appearance === "dark";
   return {
-    cardStyle: {
-      backgroundColor: isDark ? "rgba(22, 26, 52, 0.74)" : "rgba(250, 247, 241, 0.84)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.16)" : "rgba(120, 108, 92, 0.14)",
-    },
+    tokens,
+    activeCardStyle: getGlimmerDepthCardStyle(appearance, "active", 18),
+    groupCardStyle: getGlimmerDepthCardStyle(appearance, "group", 18),
     subtleStyle: {
-      backgroundColor: isDark ? "rgba(30, 35, 68, 0.68)" : "rgba(239, 232, 219, 0.76)",
-      borderColor: isDark ? "rgba(170, 184, 232, 0.14)" : "rgba(120, 108, 92, 0.13)",
+      backgroundColor: isDark ? "rgba(255, 255, 255, 0.045)" : "rgba(15, 23, 42, 0.038)",
+    },
+    pillStyle: {
+      backgroundColor: tokens.iconButtonBg,
     },
   };
 }
 
-function resolveChartColors(appearance: MobileThemeAppearance): ChartColors {
+function resolveChartColors(
+  appearance: MobileThemeAppearance,
+  isRainyWindow: boolean,
+): ChartColors {
   if (appearance === "dark") {
     return {
       grid: "rgba(148, 163, 184, 0.22)",
@@ -153,7 +172,7 @@ function resolveChartColors(appearance: MobileThemeAppearance): ChartColors {
       netTxFill: "rgba(56, 189, 248, 0.14)",
       warn: "#F59E0B",
       crit: "#F87171",
-      trackBg: "rgba(148, 163, 184, 0.18)",
+      trackBg: isRainyWindow ? "rgba(255, 255, 255, 0.085)" : "rgba(148, 163, 184, 0.18)",
     };
   }
   return {
@@ -170,7 +189,7 @@ function resolveChartColors(appearance: MobileThemeAppearance): ChartColors {
     netTxFill: "rgba(2, 132, 199, 0.12)",
     warn: "#D97706",
     crit: "#DC2626",
-    trackBg: "rgba(100, 116, 139, 0.16)",
+    trackBg: isRainyWindow ? "rgba(15, 23, 42, 0.08)" : "rgba(100, 116, 139, 0.16)",
   };
 }
 
@@ -203,12 +222,14 @@ function ComputeTrendCard({
   colors,
   isRainyWindow,
   cardStyle,
+  subtleStyle,
 }: {
   readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
   readonly hasGpu: boolean;
   readonly colors: ChartColors;
   readonly isRainyWindow: boolean;
   readonly cardStyle: ViewStyle | undefined;
+  readonly subtleStyle: ViewStyle | undefined;
 }) {
   const cpuSeries = buildSparklinePaths({
     values: history.map((point) => point.cpuPercent),
@@ -238,10 +259,10 @@ function ComputeTrendCard({
   return (
     <View
       className={cn(
-        "gap-3 rounded-2xl border border-border-subtle p-4",
-        !isRainyWindow && "bg-card",
+        "gap-3 p-4",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, cardStyle]}
+      style={isRainyWindow ? cardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <View className="flex-row items-center gap-1.5">
@@ -275,7 +296,13 @@ function ComputeTrendCard({
       </View>
 
       {history.length === 0 ? (
-        <View className="h-28 items-center justify-center rounded-xl bg-subtle">
+        <View
+          className={cn(
+            "h-28 items-center justify-center rounded-xl",
+            !isRainyWindow && "bg-subtle",
+          )}
+          style={subtleStyle}
+        >
           <AppText textRole="micro" className="text-foreground-muted">
             正在收集实时曲线...
           </AppText>
@@ -359,11 +386,13 @@ function NetworkTrendCard({
   colors,
   isRainyWindow,
   cardStyle,
+  subtleStyle,
 }: {
   readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
   readonly colors: ChartColors;
   readonly isRainyWindow: boolean;
   readonly cardStyle: ViewStyle | undefined;
+  readonly subtleStyle: ViewStyle | undefined;
 }) {
   let maxSpeed = 1024;
   for (const point of history) {
@@ -390,10 +419,10 @@ function NetworkTrendCard({
   return (
     <View
       className={cn(
-        "gap-3 rounded-2xl border border-border-subtle p-4",
-        !isRainyWindow && "bg-card",
+        "gap-3 p-4",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, cardStyle]}
+      style={isRainyWindow ? cardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <View className="flex-row items-center gap-1.5">
@@ -408,7 +437,13 @@ function NetworkTrendCard({
       </View>
 
       {history.length === 0 ? (
-        <View className="h-24 items-center justify-center rounded-xl bg-subtle">
+        <View
+          className={cn(
+            "h-24 items-center justify-center rounded-xl",
+            !isRainyWindow && "bg-subtle",
+          )}
+          style={subtleStyle}
+        >
           <AppText textRole="micro" className="text-foreground-muted">
             正在收集实时曲线...
           </AppText>
@@ -474,6 +509,7 @@ function TemperatureTrendCard({
   colors,
   isRainyWindow,
   cardStyle,
+  subtleStyle,
 }: {
   readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
   readonly hasCpuTemp: boolean;
@@ -481,6 +517,7 @@ function TemperatureTrendCard({
   readonly colors: ChartColors;
   readonly isRainyWindow: boolean;
   readonly cardStyle: ViewStyle | undefined;
+  readonly subtleStyle: ViewStyle | undefined;
 }) {
   let peakTemp = 100;
   for (const point of history) {
@@ -512,10 +549,10 @@ function TemperatureTrendCard({
   return (
     <View
       className={cn(
-        "gap-3 rounded-2xl border border-border-subtle p-4",
-        !isRainyWindow && "bg-card",
+        "gap-3 p-4",
+        !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, cardStyle]}
+      style={isRainyWindow ? cardStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row flex-wrap items-center justify-between gap-2">
         <View className="flex-row items-center gap-1.5">
@@ -548,7 +585,13 @@ function TemperatureTrendCard({
       </View>
 
       {history.length === 0 ? (
-        <View className="h-24 items-center justify-center rounded-xl bg-subtle">
+        <View
+          className={cn(
+            "h-24 items-center justify-center rounded-xl",
+            !isRainyWindow && "bg-subtle",
+          )}
+          style={subtleStyle}
+        >
           <AppText textRole="micro" className="text-foreground-muted">
             正在收集实时曲线...
           </AppText>
@@ -634,10 +677,10 @@ function DiskItemRow({
   return (
     <View
       className={cn(
-        "gap-2 rounded-xl border border-border-subtle px-3 py-2.5",
-        !isRainyWindow && "bg-subtle",
+        "gap-2 rounded-2xl px-3.5 py-2.5",
+        !isRainyWindow && "rounded-xl border border-border-subtle bg-subtle",
       )}
-      style={[{ borderWidth: StyleSheet.hairlineWidth }, subtleStyle]}
+      style={isRainyWindow ? subtleStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
@@ -675,18 +718,27 @@ function ProcessItemRow({
   proc,
   isLast,
   accentColor,
+  tokens,
 }: {
   readonly proc: SystemProcessMetrics;
   readonly isLast: boolean;
   readonly accentColor: string;
+  readonly tokens: GlimmerDepthTokens | null;
 }) {
   return (
     <View
       className={cn(
         "flex-row items-center justify-between gap-2 py-2.5",
-        !isLast && "border-b border-border-subtle",
+        !isLast && !tokens && "border-b border-border-subtle",
       )}
-      style={!isLast ? { borderBottomWidth: StyleSheet.hairlineWidth } : undefined}
+      style={
+        !isLast
+          ? {
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              ...(tokens ? { borderBottomColor: tokens.insetDividerColor } : {}),
+            }
+          : undefined
+      }
     >
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-center gap-1.5">
@@ -699,10 +751,14 @@ function ProcessItemRow({
           </AppText>
           {proc.isGlimmer ? (
             <View
-              className="rounded-full px-1.5 py-0.5"
-              style={{ backgroundColor: `${accentColor}22` }}
+              className="rounded-full px-2 py-0.5"
+              style={{ backgroundColor: tokens ? tokens.statusAccentBg : `${accentColor}22` }}
             >
-              <AppText textRole="micro" className="font-t3-semibold" style={{ color: accentColor }}>
+              <AppText
+                textRole="micro"
+                className="font-t3-semibold"
+                style={{ color: tokens ? tokens.statusAccentColor : accentColor }}
+              >
                 微光
               </AppText>
             </View>
@@ -729,7 +785,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const isFocused = useIsFocused();
   const isRainyWindow = props.isRainyWindow === true;
   const surface = resolveSurfacePalette(isRainyWindow, props.appearance);
-  const colors = resolveChartColors(props.appearance);
+  const colors = resolveChartColors(props.appearance, isRainyWindow);
 
   const [paused, setPaused] = useState(false);
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
@@ -918,12 +974,20 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
         {!isConnected ? (
           <View
             className={cn(
-              "items-center gap-2.5 rounded-2xl border border-border-subtle px-5 py-8",
-              !isRainyWindow && "bg-card",
+              "items-center gap-2.5 px-5 py-8",
+              !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
             )}
-            style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+            style={
+              isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
+            }
           >
-            <View className="h-12 w-12 items-center justify-center rounded-2xl bg-subtle">
+            <View
+              className={cn(
+                "h-12 w-12 items-center justify-center rounded-2xl",
+                !isRainyWindow && "bg-subtle",
+              )}
+              style={surface.subtleStyle}
+            >
               <SymbolView name="wifi.slash" size={24} tintColorClassName="accent-icon-muted" />
             </View>
             <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
@@ -966,10 +1030,12 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   accessibilityLabel={paused ? "继续监控" : "暂停监控"}
                   onPress={handleTogglePause}
                   className={cn(
-                    "flex-row items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 active:opacity-70",
-                    !isRainyWindow && "bg-card",
+                    "flex-row items-center gap-1 rounded-full px-3 py-1 active:opacity-70",
+                    !isRainyWindow && "border border-border-subtle bg-card",
                   )}
-                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                  style={
+                    isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }
+                  }
                 >
                   <SymbolView
                     name={paused ? "play" : "pause"}
@@ -986,11 +1052,13 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   disabled={manualRefreshing}
                   onPress={() => void handleManualRefresh()}
                   className={cn(
-                    "flex-row items-center gap-1 rounded-full border border-border-subtle px-2.5 py-1 active:opacity-70",
-                    !isRainyWindow && "bg-card",
+                    "flex-row items-center gap-1 rounded-full px-3 py-1 active:opacity-70",
+                    !isRainyWindow && "border border-border-subtle bg-card",
                     manualRefreshing && "opacity-55",
                   )}
-                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                  style={
+                    isRainyWindow ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }
+                  }
                 >
                   <SymbolView
                     name="arrow.clockwise"
@@ -1011,10 +1079,12 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
             {initialLoading ? (
               <View
                 className={cn(
-                  "items-center gap-3 rounded-2xl border border-border-subtle px-5 py-10",
-                  !isRainyWindow && "bg-card",
+                  "items-center gap-3 px-5 py-10",
+                  !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                 )}
-                style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                style={
+                  isRainyWindow ? surface.groupCardStyle : { borderWidth: StyleSheet.hairlineWidth }
+                }
               >
                 <AppActivityIndicator colorClassName="accent-primary" />
                 <AppText textRole="caption" className="text-foreground-muted">
@@ -1047,10 +1117,14 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                 <View className="flex-row gap-3">
                   <View
                     className={cn(
-                      "flex-1 justify-between gap-2 rounded-2xl border border-border-subtle p-3.5",
-                      !isRainyWindow && "bg-card",
+                      "flex-1 justify-between gap-2 p-3.5",
+                      !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                     )}
-                    style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                    style={
+                      isRainyWindow
+                        ? surface.activeCardStyle
+                        : { borderWidth: StyleSheet.hairlineWidth }
+                    }
                   >
                     <View className="flex-row items-center justify-between gap-1">
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
@@ -1104,10 +1178,14 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
 
                   <View
                     className={cn(
-                      "flex-1 justify-between gap-2 rounded-2xl border border-border-subtle p-3.5",
-                      !isRainyWindow && "bg-card",
+                      "flex-1 justify-between gap-2 p-3.5",
+                      !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                     )}
-                    style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                    style={
+                      isRainyWindow
+                        ? surface.activeCardStyle
+                        : { borderWidth: StyleSheet.hairlineWidth }
+                    }
                   >
                     <View className="flex-row items-center justify-between gap-1">
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
@@ -1152,10 +1230,14 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                 <View className="flex-row gap-3">
                   <View
                     className={cn(
-                      "flex-1 justify-between gap-2 rounded-2xl border border-border-subtle p-3.5",
-                      !isRainyWindow && "bg-card",
+                      "flex-1 justify-between gap-2 p-3.5",
+                      !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                     )}
-                    style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                    style={
+                      isRainyWindow
+                        ? surface.activeCardStyle
+                        : { borderWidth: StyleSheet.hairlineWidth }
+                    }
                   >
                     <View className="flex-row items-center justify-between gap-1">
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
@@ -1216,10 +1298,14 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
 
                   <View
                     className={cn(
-                      "flex-1 justify-between gap-2 rounded-2xl border border-border-subtle p-3.5",
-                      !isRainyWindow && "bg-card",
+                      "flex-1 justify-between gap-2 p-3.5",
+                      !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                     )}
-                    style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                    style={
+                      isRainyWindow
+                        ? surface.activeCardStyle
+                        : { borderWidth: StyleSheet.hairlineWidth }
+                    }
                   >
                     <View className="flex-row items-center justify-between gap-1">
                       <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
@@ -1279,13 +1365,15 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                   hasGpu={hasGpuHistory}
                   colors={colors}
                   isRainyWindow={isRainyWindow}
-                  cardStyle={surface.cardStyle}
+                  cardStyle={surface.groupCardStyle}
+                  subtleStyle={surface.subtleStyle}
                 />
                 <NetworkTrendCard
                   history={history}
                   colors={colors}
                   isRainyWindow={isRainyWindow}
-                  cardStyle={surface.cardStyle}
+                  cardStyle={surface.groupCardStyle}
+                  subtleStyle={surface.subtleStyle}
                 />
                 {hasTemperatureData ? (
                   <TemperatureTrendCard
@@ -1294,17 +1382,22 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                     hasGpuTemp={hasGpuTemp}
                     colors={colors}
                     isRainyWindow={isRainyWindow}
-                    cardStyle={surface.cardStyle}
+                    cardStyle={surface.groupCardStyle}
+                    subtleStyle={surface.subtleStyle}
                   />
                 ) : null}
 
                 {/* Local Disks */}
                 <View
                   className={cn(
-                    "gap-2.5 rounded-2xl border border-border-subtle p-4",
-                    !isRainyWindow && "bg-card",
+                    "gap-2.5 p-4",
+                    !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                   )}
-                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                  style={
+                    isRainyWindow
+                      ? surface.groupCardStyle
+                      : { borderWidth: StyleSheet.hairlineWidth }
+                  }
                 >
                   <View className="flex-row items-center justify-between gap-2">
                     <View className="flex-row items-center gap-1.5">
@@ -1343,10 +1436,14 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                 {/* Top 8 Processes */}
                 <View
                   className={cn(
-                    "gap-1 rounded-2xl border border-border-subtle p-4",
-                    !isRainyWindow && "bg-card",
+                    "gap-1 p-4",
+                    !isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
                   )}
-                  style={[{ borderWidth: StyleSheet.hairlineWidth }, surface.cardStyle]}
+                  style={
+                    isRainyWindow
+                      ? surface.groupCardStyle
+                      : { borderWidth: StyleSheet.hairlineWidth }
+                  }
                 >
                   <View className="mb-1 flex-row items-center justify-between gap-2">
                     <View className="flex-row items-center gap-1.5">
@@ -1374,6 +1471,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
                         proc={proc}
                         isLast={index === snapshot.topProcesses.length - 1}
                         accentColor={colors.cpu}
+                        tokens={surface.tokens}
                       />
                     ))
                   )}

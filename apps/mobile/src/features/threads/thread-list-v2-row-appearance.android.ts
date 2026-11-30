@@ -2,6 +2,7 @@ import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type {
   MobileThemeAppearance,
   MobileThemeId,
@@ -24,16 +25,16 @@ export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
 } satisfies ViewStyle;
 
 const CARD_ROW_CONTAINER_STYLE = {
-  borderRadius: 16,
+  borderRadius: 18,
   overflow: "hidden",
-  marginHorizontal: 14,
-  marginVertical: 4.5,
+  marginHorizontal: 16,
+  marginVertical: 5,
 } satisfies ViewStyle;
 
 const SLIM_ROW_CONTAINER_STYLE = {
-  borderRadius: 14,
+  borderRadius: 15,
   overflow: "hidden",
-  marginHorizontal: 14,
+  marginHorizontal: 16,
   marginVertical: 3.5,
 } satisfies ViewStyle;
 
@@ -62,18 +63,29 @@ export function getThreadListV2RowAppearance(
   options?: ThreadListV2RowAppearanceOptions,
 ) {
   const isRainyWindow = !sidebarPane && options?.themeId === "rainy-window";
-  const isDark = options?.themeAppearance === "dark";
+  const appearance: MobileThemeAppearance = options?.themeAppearance ?? "light";
+  const isDark = appearance === "dark";
   const isWorking = options?.isWorking === true;
   const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const workingBorderColor = isDark ? "rgba(52, 211, 153, 0.46)" : "rgba(16, 185, 129, 0.42)";
+  const glimmerTokens = getGlimmerDepthTokens(appearance);
 
   if (sidebarPane) {
     const backgroundColor = theme["--color-drawer"];
     const style: ViewStyle = {
-      backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
+      backgroundColor: selected
+        ? selectedBackgroundColor
+        : isWorking
+          ? glimmerTokens.activeCardBg
+          : backgroundColor,
       borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
-      ...(isWorking && !selected ? { borderWidth: 1, borderColor: workingBorderColor } : {}),
+      ...(isWorking && !selected
+        ? {
+            borderWidth: 1,
+            borderColor: glimmerTokens.activeCardSubtleBorder,
+            borderTopColor: glimmerTokens.activeCardTopHighlight,
+          }
+        : {}),
     };
     return {
       className: undefined,
@@ -92,47 +104,28 @@ export function getThreadListV2RowAppearance(
     };
   }
 
-  const cardBackgroundColor = selected
-    ? selectedBackgroundColor
+  const borderRadius = isSlim ? 15 : 18;
+  const surfaceStyle: ViewStyle = selected
+    ? {
+        backgroundColor: selectedBackgroundColor,
+        borderColor: "transparent",
+        borderWidth: 1,
+        borderRadius,
+      }
     : isRainyWindow
-      ? isDark
-        ? isWorking
-          ? "#152336D8"
-          : isSlim
-            ? "#181B3399"
-            : "#181B33CC"
-        : isWorking
-          ? "#F5FAF6E2"
-          : isSlim
-            ? "#F6F2EAA8"
-            : "#F6F2EAD4"
-      : isSlim
-        ? theme["--color-card-translucent"]
-        : theme["--color-card"];
-
-  const cardBorderColor = selected
-    ? "transparent"
-    : isWorking
-      ? workingBorderColor
-      : isRainyWindow
-        ? isDark
-          ? isSlim
-            ? "rgba(165, 178, 225, 0.12)"
-            : "rgba(165, 178, 225, 0.16)"
-          : isSlim
-            ? "rgba(120, 108, 92, 0.11)"
-            : "rgba(120, 108, 92, 0.14)"
-        : isSlim
-          ? theme["--color-separator"]
-          : theme["--color-border-subtle"];
-
-  const borderRadius = isSlim ? 14 : 16;
-  const surfaceStyle: ViewStyle = {
-    backgroundColor: cardBackgroundColor,
-    borderColor: cardBorderColor,
-    borderWidth: 1,
-    borderRadius,
-  };
+      ? getGlimmerDepthCardStyle(appearance, isWorking ? "active" : "group", borderRadius)
+      : {
+          backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
+          borderColor: isWorking
+            ? glimmerTokens.activeCardSubtleBorder
+            : glimmerTokens.groupCardSubtleBorder,
+          borderTopColor: isWorking
+            ? glimmerTokens.activeCardTopHighlight
+            : glimmerTokens.groupCardTopHighlight,
+          borderWidth: 1,
+          borderRadius,
+          ...(isWorking ? glimmerTokens.cardShadow : {}),
+        };
 
   return {
     className: undefined,
@@ -151,8 +144,12 @@ export function getThreadListV2RowAppearance(
       ? selectedBackgroundColor
       : isRainyWindow
         ? isDark
-          ? "#181B33"
-          : "#F6F2EA"
+          ? isWorking
+            ? "#202334"
+            : "#181B2B"
+          : isWorking
+            ? "#FDFCFA"
+            : "#F9F7F2"
         : theme["--color-card"],
   };
 }

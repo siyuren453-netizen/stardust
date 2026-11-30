@@ -2,7 +2,6 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
 import {
-  CommonActions,
   useFocusEffect,
   useIsFocused,
   useNavigation,
@@ -217,12 +216,6 @@ export function WorkspaceToolbar(props: {
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
-          <Toolbar.Button
-            identifier="workspace-system-metrics"
-            accessibilityLabel={gt("电脑性能")}
-            icon="cpu"
-            onPress={() => navigation.dispatch(CommonActions.navigate({ name: "SystemMetrics" }))}
-          />
           <Toolbar.Button
             identifier="workspace-file-transfer"
             accessibilityLabel={gt("文件互传")}

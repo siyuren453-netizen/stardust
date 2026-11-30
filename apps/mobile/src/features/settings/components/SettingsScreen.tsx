@@ -38,7 +38,7 @@ export function SettingsScreen(
   const cover = deviceType === "duo-folded";
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
-  const isRainyWindow = workspaceRoot && !isSidebar && themeId === "rainy-window";
+  const isRainyWindow = !isSidebar && themeId === "rainy-window";
 
   const surfaceClassName = isRainyWindow
     ? "bg-transparent"

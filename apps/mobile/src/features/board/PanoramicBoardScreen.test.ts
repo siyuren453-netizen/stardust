@@ -125,11 +125,15 @@ vi.mock("../threads/RainyWindowBackground", () => ({
 
 import type { CustomServerConnection } from "../../custom/customHttp";
 import type { BoardSwarmSummary } from "../../custom/panoramicBoard";
+import { getGlimmerDepthCardStyle, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import {
   TASK_REFRESH_TIMEOUT_MS,
   createSwarmSnapshotController,
   createTaskBoardRefreshController,
   hasTaskShellRefreshSettled,
+  resolveBoardSurface,
+  resolveBoardTaskCardVariant,
+  selectBoardKpiCards,
   selectTaskRefreshEnvironmentIds,
   selectVisibleStatusBuckets,
   shouldRunPulseAnimation,
@@ -255,6 +259,73 @@ describe("PanoramicBoardScreen helpers and controllers", () => {
     expect(shouldShowSearchInput(false, "")).toBe(false);
     expect(shouldShowSearchInput(true, "")).toBe(true);
     expect(shouldShowSearchInput(false, "codex")).toBe(true);
+  });
+
+  it("renders 3 Glimmer Depth KPI cards by default, expands to 4 with errors, and conserves total counts", () => {
+    const healthyCounts = { total: 9, running: 2, needsYou: 1, error: 0, done: 6 };
+    const healthyCards = selectBoardKpiCards(healthyCounts, "all");
+    expect(healthyCards).toEqual([
+      { bucket: "running", label: "运行中", count: 2, tone: "live" },
+      { bucket: "needs_you", label: "待确认", count: 1, tone: "warn" },
+      { bucket: "done", label: "已完成", count: 6, tone: "done" },
+    ]);
+    expect(healthyCards.reduce((sum, item) => sum + item.count, 0)).toBe(healthyCounts.total);
+
+    const errorCounts = { total: 11, running: 3, needsYou: 2, error: 1, done: 5 };
+    const errorCards = selectBoardKpiCards(errorCounts, "all");
+    expect(errorCards).toEqual([
+      { bucket: "running", label: "运行中", count: 3, tone: "live" },
+      { bucket: "needs_you", label: "待确认", count: 2, tone: "warn" },
+      { bucket: "error", label: "异常", count: 1, tone: "error" },
+      { bucket: "done", label: "已完成", count: 5, tone: "done" },
+    ]);
+    expect(errorCards.reduce((sum, item) => sum + item.count, 0)).toBe(errorCounts.total);
+
+    // Keeps the error KPI card visible while filtered on error even after error count clears to 0.
+    expect(selectBoardKpiCards(healthyCounts, "error").map((item) => item.bucket)).toEqual([
+      "running",
+      "needs_you",
+      "error",
+      "done",
+    ]);
+
+    const emptyCounts = { total: 0, running: 0, needsYou: 0, error: 0, done: 0 };
+    expect(selectBoardKpiCards(emptyCounts, "all").map((item) => item.bucket)).toEqual([
+      "running",
+      "needs_you",
+      "done",
+    ]);
+  });
+
+  it("separates active and done task cards using Glimmer Depth variants in both dark and light modes", () => {
+    expect(resolveBoardTaskCardVariant("running")).toEqual({
+      variant: "active",
+      borderRadius: 18,
+      showAccentBar: true,
+    });
+    expect(resolveBoardTaskCardVariant("needs_you")).toEqual({
+      variant: "active",
+      borderRadius: 18,
+      showAccentBar: true,
+    });
+    expect(resolveBoardTaskCardVariant("error")).toEqual({
+      variant: "active",
+      borderRadius: 18,
+      showAccentBar: true,
+    });
+    expect(resolveBoardTaskCardVariant("done")).toEqual({
+      variant: "group",
+      borderRadius: 16,
+      showAccentBar: false,
+    });
+
+    for (const appearance of ["dark", "light"] as const) {
+      const surface = resolveBoardSurface(appearance, true);
+      expect(surface.tokens).toEqual(getGlimmerDepthTokens(appearance));
+      expect(surface.activeCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "active", 18));
+      expect(surface.doneCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "group", 16));
+      expect(surface.groupCardStyle).toEqual(getGlimmerDepthCardStyle(appearance, "group", 18));
+    }
   });
 
   it("selects only enabled and supported environments for task refresh", () => {

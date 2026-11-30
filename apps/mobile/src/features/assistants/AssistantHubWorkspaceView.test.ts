@@ -69,6 +69,7 @@ vi.mock("../../components/ui/useBarInset", () => ({
   useBarOverlap: () => 0,
 }));
 vi.mock("../../custom/AssistantHubPanel", () => ({
+  AssistantAvatarBadge: () => null,
   AssistantAvatarSvg: () => null,
   AssistantHubPanel: () => null,
 }));
@@ -137,10 +138,12 @@ vi.mock("../threads/RainyWindowBackground", () => ({
   RainyWindowBackground: () => null,
 }));
 
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   formatAssistantUserMessageMarkdown,
+  getButlerHeroTonePalette,
   isAssistantScrollNearBottom,
   resolveAssistantRuntimeStatus,
   resolveAssistantStickToBottom,
@@ -523,5 +526,31 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
 
     expect(formatted).toContain(`[Assistant quote](${href})`);
     expect(formatted).toContain("[wifi-report.md](t3-context://v1/file/wifi_report)");
+  });
+
+  it("maps butler hero status tones to frameless glimmer depth tokens across dark and light themes", () => {
+    const darkTokens = getGlimmerDepthTokens("dark");
+    const lightTokens = getGlimmerDepthTokens("light");
+
+    expect(getButlerHeroTonePalette("running", "dark")).toEqual({
+      dotColor: darkTokens.statusLiveColor,
+      textColor: darkTokens.statusLiveColor,
+      haloBg: darkTokens.statusLiveBg,
+    });
+    expect(getButlerHeroTonePalette("waiting", "dark")).toEqual({
+      dotColor: darkTokens.statusWarnColor,
+      textColor: darkTokens.statusWarnColor,
+      haloBg: darkTokens.statusWarnBg,
+    });
+    expect(getButlerHeroTonePalette("error", "light")).toEqual({
+      dotColor: lightTokens.statusErrorColor,
+      textColor: lightTokens.statusErrorColor,
+      haloBg: lightTokens.statusErrorBg,
+    });
+    expect(getButlerHeroTonePalette("idle", "light")).toEqual({
+      dotColor: lightTokens.statusAccentColor,
+      textColor: lightTokens.statusAccentColor,
+      haloBg: lightTokens.statusAccentBg,
+    });
   });
 });

@@ -18,13 +18,8 @@ vi.mock("react-native-svg", () => {
       createElement(tag, rest, children);
   return {
     default: leaf("svg"),
-    Circle: leaf("circle"),
     Defs: leaf("defs"),
-    G: leaf("g"),
-    Line: leaf("line"),
     LinearGradient: leaf("linearGradient"),
-    Path: leaf("path"),
-    Pattern: leaf("pattern"),
     RadialGradient: leaf("radialGradient"),
     Rect: leaf("rect"),
     Stop: leaf("stop"),
@@ -44,34 +39,34 @@ describe("RainyWindowBackground", () => {
     expect(source).not.toContain("useColorScheme");
   });
 
-  it("keeps touch pass-through enabled and defines refined dark and light rainy-window palettes", () => {
+  it("keeps touch pass-through enabled and defines glimmer depth dark and light palettes", () => {
     expect(source).toContain('pointerEvents="none"');
-    for (const darkColor of [
-      "#13152E",
-      "#181A35",
-      "#221A35",
-      "#0D1024",
-      "#FFD38A",
-      "#F7A1B5",
-      "#BFD3FF",
-    ]) {
+    for (const darkColor of ["#121528", "#0D1020", "#0A0C18", "#6366F1", "#38BDF8"]) {
       expect(source).toContain(darkColor);
     }
-    for (const lightColor of ["#F2ECE2", "#EFE7DB", "#EEDFCA", "#BCC8EE", "#5E6BAE"]) {
+    for (const lightColor of ["#F6F3EC", "#F1ECE3", "#EBE5D9", "#FAF7F1"]) {
       expect(source).toContain(lightColor);
     }
   });
 
-  it("keeps top header legible without crossing string lights or muddy brown bottom glow", () => {
-    expect(source).toContain("stopOpacity={isDark ? 0.68 : 0.78}");
-    expect(source).toContain("fillOpacity={isDark ? 0.34 : 0.3}");
-    expect(source).not.toContain("STRING_LIGHT_BULBS");
-    expect(source).not.toContain("M0 68");
-    expect(source).not.toContain("#C9704A");
-    expect(source).not.toContain("#F2A25C");
+  it("omits noisy patterns, star fields, rain streaks, and droplets while keeping a readable top vignette", () => {
+    expect(source).toContain("stopOpacity={isDark ? 0.56 : 0.62}");
+    expect(source).toContain("stopOpacity={isDark ? 0.24 : 0.08}");
+    expect(source).toContain("stopOpacity={isDark ? 0.11 : 0.08}");
+    for (const forbidden of [
+      "Pattern",
+      "STAR_POINTS",
+      "DARK_RAIN_STREAKS",
+      "AMBIENT_EDGE_GLOWS",
+      "LIGHT_RAIN_DROPLETS",
+      "dotMatrixId",
+      "rainPatternId",
+    ]) {
+      expect(source).not.toContain(forbidden);
+    }
   });
 
-  it("exports a React.memo-wrapped component with hoisted static SVG layers for dark and light modes", () => {
+  it("exports a React.memo-wrapped minimal gradient canvas for dark and light modes", () => {
     expect(RainyWindowBackground).toBe(DefaultRainyWindowBackground);
     const memoComponent = RainyWindowBackground as unknown as {
       $$typeof?: symbol;
@@ -82,21 +77,27 @@ describe("RainyWindowBackground", () => {
     expect(memoComponent.compare).toBeNull();
     expect(typeof memoComponent.type).toBe("function");
     expect(source).toContain("const CONTAINER_STYLE = StyleSheet.absoluteFill");
-    expect(source).toContain("const DARK_AMBIENT_LAYER");
-    expect(source).toContain("const LIGHT_AMBIENT_LAYER");
 
     const darkMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "dark" }),
     );
-    expect(darkMarkup).toContain("#13152E");
-    expect(darkMarkup).toContain("#FFD38A");
-    expect(darkMarkup).not.toContain("#F2ECE2");
+    expect(darkMarkup).toContain("#121528");
+    expect(darkMarkup).toContain("#0D1020");
+    expect(darkMarkup).toContain("#0A0C18");
+    expect(darkMarkup).toContain("#6366F1");
+    expect(darkMarkup).toContain("#38BDF8");
+    expect(darkMarkup).not.toContain("#F6F3EC");
+    expect(darkMarkup).not.toContain("<pattern");
 
     const lightMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "light" }),
     );
-    expect(lightMarkup).toContain("#F2ECE2");
-    expect(lightMarkup).toContain("#5E6BAE");
-    expect(lightMarkup).not.toContain("#FFD38A");
+    expect(lightMarkup).toContain("#F6F3EC");
+    expect(lightMarkup).toContain("#F1ECE3");
+    expect(lightMarkup).toContain("#EBE5D9");
+    expect(lightMarkup).toContain("#6366F1");
+    expect(lightMarkup).toContain("#38BDF8");
+    expect(lightMarkup).not.toContain("#121528");
+    expect(lightMarkup).not.toContain("<pattern");
   });
 });
