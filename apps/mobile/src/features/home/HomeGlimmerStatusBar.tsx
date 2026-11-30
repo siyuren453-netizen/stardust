@@ -17,11 +17,7 @@ import {
 } from "../../custom/systemMetrics";
 import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  getGlimmerLargeTitleStyle,
-} from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -165,10 +161,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
       : gt("电脑在线");
 
     return (
-      <View style={{ paddingHorizontal: 20, paddingTop: 2 }}>
-        <RNText accessibilityRole="header" style={getGlimmerLargeTitleStyle(themeAppearance)}>
-          {gt("微光")}
-        </RNText>
+      <View style={{ paddingHorizontal: 20, paddingTop: 0 }}>
         {activeEnvironment !== null ? (
           <Pressable
             accessibilityRole="button"
@@ -182,7 +175,6 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               props.onOpenSystemMetrics();
             }}
             style={({ pressed }) => ({
-              marginTop: 3,
               minHeight: 28,
               alignSelf: "flex-start",
               flexDirection: "row",
@@ -290,7 +282,6 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               props.onOpenEnvironments();
             }}
             style={({ pressed }) => ({
-              marginTop: 3,
               minHeight: 28,
               alignSelf: "flex-start",
               flexDirection: "row",

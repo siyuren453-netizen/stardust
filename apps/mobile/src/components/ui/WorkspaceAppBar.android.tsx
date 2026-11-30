@@ -14,6 +14,8 @@ import { Pressable, View } from "react-native";
 
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
+import { AppActivityIndicator } from "./AppActivityIndicator";
+import type { AppBarAction } from "./AppBar.types";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { useControlTheme } from "./useControlTheme";
@@ -29,6 +31,8 @@ const ACTION_END_INSET = 4;
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
+  /** Shown in the right-edge action slots on tabs without native search. */
+  readonly actions?: ReadonlyArray<AppBarAction>;
   readonly search?: {
     readonly accessibilityLabel: string;
     readonly active: boolean;
@@ -134,6 +138,10 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { colors } = useControlTheme();
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const trailingActions =
+    !searching && !search && props.actions?.length
+      ? props.actions.filter((action) => !action.overflowOnly).slice(0, filter ? 1 : 2)
+      : [];
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -228,6 +236,37 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
               {filterMenu}
+            </View>
+          ) : null}
+          {trailingActions.length > 0 ? (
+            <View
+              className="absolute flex-row items-center"
+              style={{
+                right: ACTION_END_INSET + (filter ? ACTION_SIZE : 0),
+                top: (height - ACTION_SIZE) / 2,
+              }}
+            >
+              {trailingActions.map((action) =>
+                action.loading ? (
+                  <View
+                    key={action.accessibilityLabel}
+                    accessibilityLabel={action.accessibilityLabel}
+                    className="size-12 items-center justify-center"
+                  >
+                    <AppActivityIndicator colorClassName="accent-header-foreground" />
+                  </View>
+                ) : (
+                  <AndroidHeaderIconButton
+                    key={action.accessibilityLabel}
+                    accessibilityLabel={action.accessibilityLabel}
+                    disabled={action.disabled}
+                    selected={action.selected}
+                    icon={action.icon}
+                    iconScale={action.iconScale}
+                    onPress={action.onPress}
+                  />
+                ),
+              )}
             </View>
           ) : null}
         </View>

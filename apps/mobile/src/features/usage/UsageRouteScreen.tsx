@@ -47,11 +47,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  getGlimmerLargeTitleStyle,
-} from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
 import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
@@ -338,12 +334,7 @@ function UsageScreen(props: {
             className={cn("w-full self-center", !isRainyWindow && "gap-6")}
             style={{ maxWidth: MAX_CONTENT_WIDTH }}
           >
-            {isRainyWindow ? (
-              <View style={{ paddingHorizontal: 20 }}>
-                <Text style={getGlimmerLargeTitleStyle(themeAppearance)}>{largeTitle}</Text>
-              </View>
-            ) : null}
-            <View style={isRainyWindow ? { marginHorizontal: 16, marginTop: 14 } : undefined}>
+            <View style={isRainyWindow ? { marginHorizontal: 16, marginTop: 6 } : undefined}>
               {wide ? (
                 <View className="flex-row items-center gap-3">
                   {showingLimits ? (

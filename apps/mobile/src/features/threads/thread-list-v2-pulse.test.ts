@@ -23,6 +23,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(homeDir, "./HomeScreen.tsx"),
     "utf8",
   );
+  const iosRootSource = NodeFS.readFileSync(
+    NodePath.resolve(workspaceLayoutDir, "./WorkspaceRootScreen.tsx"),
+    "utf8",
+  );
   const androidHeaderSource = NodeFS.readFileSync(
     NodePath.resolve(workspaceLayoutDir, "./WorkspaceListHeader.android.tsx"),
     "utf8",
@@ -48,8 +52,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("uses large title + inline metrics readout and 10s visibility/foreground-gated polling in HomeGlimmerStatusBar", () => {
-    expect(statusBarSource).toContain("getGlimmerLargeTitleStyle");
+  it("renders single-row GlimmerHeaderTitle in top bar without blank spacer and keeps 10s gated metrics readout in HomeGlimmerStatusBar", () => {
+    expect(iosRootSource).toContain("GlimmerHeaderTitle");
+    expect(iosRootSource).not.toContain("width: 1, height: 1");
+    expect(androidHeaderSource).toContain("GlimmerHeaderTitle");
+    expect(androidHeaderSource).not.toContain("width: 1, height: 1");
+    expect(statusBarSource).not.toContain("getGlimmerLargeTitleStyle");
     expect(statusBarSource).toContain("GLIMMER_TABULAR_NUM_STYLE");
     expect(statusBarSource).toContain("10_000");
     expect(statusBarSource).toContain("resolveMobileSystemMetricsConnection");

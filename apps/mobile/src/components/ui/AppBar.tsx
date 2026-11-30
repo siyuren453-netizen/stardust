@@ -4,13 +4,14 @@ import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { use, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { View, useWindowDimensions } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
+import { HeaderItemsWidthContext } from "../../native/header-items-width";
 import { NativeStackScreenOptions, useScreenOptionsWriter } from "../../native/StackHeader";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
-import { useDeviceType } from "../../native/native-layout-metrics";
+import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
 import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
@@ -44,12 +45,27 @@ function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] 
   );
 }
 
+function IosAlignedHeaderTitle(props: {
+  readonly columnWidth: number;
+  readonly children: ReactNode;
+}) {
+  const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
+  return (
+    <View style={{ width: maxWidth, minHeight: 38, justifyContent: "center" }}>
+      {props.children}
+    </View>
+  );
+}
+
 export function AppBar(props: AppBarProps) {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
+  const columnMetrics = useNativeColumnLayoutMetrics();
+  const { width: windowWidth } = useWindowDimensions();
+  const headerWidth = columnMetrics?.width ?? windowWidth;
   const headerId = useId();
   const { layout } = useAdaptiveWorkspaceLayout();
   const sidebarToggle = useSidebarToggle();
@@ -89,7 +105,7 @@ export function AppBar(props: AppBarProps) {
     layout.usesSplitView && !(usesNativeWorkspaceColumns && isDuoDevice(deviceType))
       ? props.onCompose
       : undefined;
-  const { themeVariables } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
   const { search, menus } = props;
@@ -153,11 +169,21 @@ export function AppBar(props: AppBarProps) {
     !compactSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
+  const renderIosHeaderTitle = () => (
+    <IosAlignedHeaderTitle columnWidth={headerWidth}>{props.iosTitleContent}</IosAlignedHeaderTitle>
+  );
   if (props.embedded || props.sheet) return null;
   return (
     <>
       <NativeStackScreenOptions
-        optionsVersion={[props.optionsVersion, compactSearch ? menu : undefined, locale]}
+        optionsVersion={[
+          props.optionsVersion,
+          compactSearch ? menu : undefined,
+          locale,
+          props.iosTitleContent ? headerWidth : undefined,
+          props.iosTitleContent ? themeAppearance : undefined,
+          props.iosTitleContent !== undefined ? props.title : undefined,
+        ]}
         options={{
           headerShown: true,
           headerBackVisible:
@@ -167,6 +193,7 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
+          ...(props.iosTitleContent ? { headerTitle: renderIosHeaderTitle } : undefined),
           unstable_headerSubtitle: props.subtitle || undefined,
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }

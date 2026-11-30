@@ -210,6 +210,7 @@ describe("PanoramicBoardScreen Fable 5.2 Teal Glimmer helpers and controllers", 
     expect(source).not.toContain("getGlimmerDepthCardStyle");
 
     // Required Teal Glimmer primitives and layout tokens.
+    expect(source).toContain("GlimmerHeaderTitle");
     expect(source).toContain("GlimmerLampDot");
     expect(source).toContain("getGlimmerLargeTitleStyle");
     expect(source).toContain("GLIMMER_TABULAR_NUM_STYLE");

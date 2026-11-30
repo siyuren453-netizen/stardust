@@ -11,6 +11,7 @@ import { AppBar } from "../components/ui/AppBar";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Chip } from "../components/ui/Chip";
+import { GlimmerHeaderTitle } from "../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
@@ -20,7 +21,6 @@ import { cn } from "../lib/cn";
 import {
   GLIMMER_TABULAR_NUM_STYLE,
   getGlimmerDepthTokens,
-  getGlimmerLargeTitleStyle,
   type GlimmerDepthTokens,
 } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
@@ -1291,12 +1291,19 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     const gpuTempCritical =
       resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu") === "critical";
 
+    const rainyHeaderTitleNode =
+      props.onBack === undefined ? (
+        <GlimmerHeaderTitle title="电脑性能" appearance={props.appearance} fit />
+      ) : undefined;
+
     return (
       <View collapsable={false} className="flex-1 bg-transparent">
         <RainyWindowBackground appearance={props.appearance} />
 
         <AppBar
-          title=""
+          title="电脑性能"
+          titleContent={rainyHeaderTitleNode}
+          iosTitleContent={rainyHeaderTitleNode}
           onBack={props.onBack}
           hideBottomBorder
           actions={
@@ -1337,12 +1344,10 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
             paddingBottom: Math.max(insets.bottom + 28, 36),
           }}
         >
-          {/* Fable 5.2 Large Title + Live Status Subtitle */}
+          {/* Live Status Subtitle (title sits in top navigation bar) */}
           <View style={{ paddingHorizontal: 20 }}>
-            <AppText style={getGlimmerLargeTitleStyle(props.appearance)}>电脑性能</AppText>
             <View
               style={{
-                marginTop: 5,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",

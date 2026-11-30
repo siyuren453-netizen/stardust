@@ -25,6 +25,7 @@ import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
 import * as Dialog from "../components/ui/Dialog";
+import { GlimmerHeaderTitle } from "../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
@@ -35,7 +36,6 @@ import {
   GLIMMER_TABULAR_NUM_STYLE,
   getGlimmerDepthCardStyle,
   getGlimmerDepthTokens,
-  getGlimmerLargeTitleStyle,
   type GlimmerDepthTokens,
 } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
@@ -3413,13 +3413,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const tokens = surface.tokens;
 
   const sharedTopHeader = (
-    <View style={{ gap: tokens ? 14 : 12 }}>
+    <View style={{ gap: tokens ? 12 : 12 }}>
       {tokens ? (
         <View style={{ paddingHorizontal: 20 }}>
-          <AppText style={getGlimmerLargeTitleStyle(props.appearance)}>文件互传</AppText>
           <View
             style={{
-              marginTop: 4,
               flexDirection: "row",
               alignItems: "center",
               gap: 8,
@@ -4843,6 +4841,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     count: visibleDownloadedFiles.length,
   };
 
+  const rainyHeaderTitleNode =
+    isRainyWindow && props.onBack === undefined ? (
+      <GlimmerHeaderTitle title="文件互传" appearance={props.appearance} fit />
+    ) : undefined;
+
   return (
     <View
       collapsable={false}
@@ -4851,7 +4854,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       {isRainyWindow ? <RainyWindowBackground appearance={props.appearance} /> : null}
 
       <AppBar
-        title={isRainyWindow ? "" : "文件互传"}
+        title="文件互传"
+        titleContent={rainyHeaderTitleNode}
+        iosTitleContent={rainyHeaderTitleNode}
         subtitle={isRainyWindow ? undefined : (props.environmentLabel ?? undefined)}
         onBack={props.onBack}
         hideBottomBorder

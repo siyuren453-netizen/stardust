@@ -4,6 +4,7 @@ import { View } from "react-native";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
+import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
 import { useWorkspaceTabs } from "../../layout/workspace/WorkspaceTabsContext";
@@ -39,6 +40,10 @@ export function SettingsScreen(
   // Opened as a workspace tab, the Settings list has nothing to go back to.
   const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
+  const useRainyHeaderTitle = isRainyWindow && workspaceRoot && props.title.length > 0;
+  const rainyHeaderTitleNode = useRainyHeaderTitle ? (
+    <GlimmerHeaderTitle title={props.title} appearance={themeAppearance} fit />
+  ) : undefined;
 
   const surfaceClassName = isRainyWindow
     ? "bg-transparent"
@@ -50,7 +55,9 @@ export function SettingsScreen(
     <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <AppBar
-        title={isRainyWindow && workspaceRoot ? "" : props.title}
+        title={props.title}
+        titleContent={rainyHeaderTitleNode}
+        iosTitleContent={rainyHeaderTitleNode}
         actions={props.actions}
         refresh={props.refresh}
         search={props.search}

@@ -12,7 +12,6 @@ import { currentWorkspaceSelections } from "../layout/workspace/workspace-select
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { AppText } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
@@ -24,7 +23,6 @@ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isChineseLocale } from "../../custom/codexQuotaPool";
-import { getGlimmerLargeTitleStyle } from "../../lib/glimmerDepthSurface";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
@@ -247,7 +245,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const gt = useGT();
   const m = useMessages();
   const isSidebar = use(SettingsSidebarContext) !== null;
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId } = useAppearancePreferences();
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
   // UIKit's scroll-edge material takes the scroll view's own color; like the chat list, match
   // the sidebar's surface so the bar doesn't darken over content at rest.
@@ -279,7 +277,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         className={`flex-1 ${listSurface}`}
         contentContainerClassName={isRainyWindow ? undefined : "gap-5 px-4 pt-4"}
         contentContainerStyle={{
-          ...(isRainyWindow ? { paddingTop: 2 } : null),
+          ...(isRainyWindow ? { paddingTop: 6 } : null),
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom:
             Platform.OS === "ios"
@@ -290,11 +288,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
               : Math.max(Math.max(insets.bottom, 18) + 48, (workspace?.bottomClearance ?? 0) + 48),
         }}
       >
-        {isRainyWindow ? (
-          <View style={{ paddingHorizontal: 20 }}>
-            <AppText style={getGlimmerLargeTitleStyle(themeAppearance)}>{gt("Settings")}</AppText>
-          </View>
-        ) : null}
         {sections.length ? (
           sections.map((section, index) => (
             <SettingsSection

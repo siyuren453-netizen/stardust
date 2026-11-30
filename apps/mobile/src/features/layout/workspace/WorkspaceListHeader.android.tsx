@@ -1,9 +1,10 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard, View } from "react-native";
+import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -81,7 +82,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           <WorkspaceConnectionTitle
             grow
             onPress={props.onOpenEnvironments}
-            brand={<View style={{ width: 1, height: 1 }} />}
+            brand={<GlimmerHeaderTitle title={gt("微光")} appearance={themeAppearance} fit />}
           />
         ) : (
           <WorkspaceBrandTitle

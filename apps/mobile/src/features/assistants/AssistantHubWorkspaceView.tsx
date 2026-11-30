@@ -51,6 +51,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
+import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarOverlap } from "../../components/ui/useBarInset";
@@ -83,7 +84,6 @@ import { cn } from "../../lib/cn";
 import {
   formatGlimmerClockDuration,
   getGlimmerDepthTokens,
-  getGlimmerLargeTitleStyle,
   GLIMMER_TABULAR_NUM_STYLE,
 } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
@@ -1653,65 +1653,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     },
   ];
 
-  const pageTitleHeader = (
-    <View
-      style={{
-        paddingHorizontal: 20,
-        paddingTop: 2,
-        paddingBottom: 0,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}
-    >
-      <AppText accessibilityRole="header" style={getGlimmerLargeTitleStyle(themeAppearance)}>
-        助手
-      </AppText>
-      {props.mode === "workspace" && Platform.OS === "android" ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={searchOpen ? "关闭搜索" : "搜索助手或交办任务"}
-            onPress={toggleSearch}
-            hitSlop={6}
-            style={({ pressed }) => ({
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              backgroundColor: searchOpen ? depthTokens.inv : depthTokens.seg,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.6 : 1,
-            })}
-          >
-            <SymbolView
-              name={searchOpen ? "xmark" : "magnifyingglass"}
-              size={17}
-              tintColor={searchOpen ? depthTokens.invInk : depthTokens.t1}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="添置专长助手"
-            onPress={openPresetPicker}
-            hitSlop={6}
-            style={({ pressed }) => ({
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              backgroundColor: depthTokens.seg,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.6 : 1,
-            })}
-          >
-            <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
-          </Pressable>
-        </View>
-      ) : null}
-    </View>
-  );
-
   const butlerHero =
     existingButler && butlerPresentation ? (
       <Pressable
@@ -2087,7 +2028,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
       {props.mode === "route" ? (
         <AppBar
-          title=""
+          title="助手"
           subtitle={
             environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
           }
@@ -2097,7 +2038,12 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         />
       ) : Platform.OS === "android" ? (
         <AppBar
-          title=""
+          title="助手"
+          titleContent={
+            isRainyWindow ? (
+              <GlimmerHeaderTitle title="助手" appearance={themeAppearance} fit />
+            ) : undefined
+          }
           subtitle={
             environments.length > 1 && activeEnvironment ? activeEnvironment.label : undefined
           }
@@ -2150,7 +2096,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           query={searchQuery}
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
-          titleHeader={pageTitleHeader}
           header={butlerHero}
           excludeButler
           bottomPadding={bottomPadding}

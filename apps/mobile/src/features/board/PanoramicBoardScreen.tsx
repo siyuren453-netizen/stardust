@@ -29,6 +29,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { Toolbar } from "../../components/ui/Toolbar";
@@ -571,7 +572,7 @@ export function resolveBoardSurface(
     largeTitleStyle: getGlimmerLargeTitleStyle(appearance),
     segmentedTrackStyle: {
       marginHorizontal: 16,
-      marginTop: 14,
+      marginTop: 6,
       height: 36,
       padding: 3,
       borderRadius: 18,
@@ -701,94 +702,15 @@ function BoardSegmentedControl(props: {
 function BoardPageHeader(props: {
   readonly segment: BoardSegment;
   readonly segmentOptions: readonly { readonly value: BoardSegment; readonly label: string }[];
-  readonly searchExpanded: boolean;
-  readonly hasSearchQuery: boolean;
-  readonly isCustomRange: boolean;
-  readonly currentRangeLabel: string;
   readonly surface: BoardSurface;
   readonly onSelectSegment: (next: BoardSegment) => void;
-  readonly onToggleSearch: () => void;
-  readonly onOpenRangeMenu: () => void;
 }) {
-  const { surface } = props;
-  const { tokens } = surface;
-  const showAndroidInlineActions = Platform.OS !== "ios" && props.segment === "tasks";
-  const searchHighlighted = props.searchExpanded || props.hasSearchQuery;
-
   return (
     <View>
-      <View
-        style={{
-          paddingHorizontal: 20,
-          paddingTop: 2,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <AppText accessibilityRole="header" style={surface.largeTitleStyle}>
-          看板
-        </AppText>
-        {showAndroidInlineActions ? (
-          <View
-            style={{
-              height: 36,
-              borderRadius: 18,
-              paddingHorizontal: 3,
-              backgroundColor: tokens.seg,
-              flexDirection: "row",
-              alignItems: "center",
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={props.searchExpanded ? "收起搜索" : "搜索任务"}
-              accessibilityState={{ selected: searchHighlighted }}
-              onPress={props.onToggleSearch}
-              style={{
-                width: 34,
-                height: 30,
-                borderRadius: 15,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-              className="active:opacity-60"
-            >
-              <SymbolView
-                name={props.searchExpanded ? "xmark" : "magnifyingglass"}
-                size={17}
-                tintColor={searchHighlighted ? tokens.lampText : tokens.t2}
-              />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`筛选时间范围，当前${props.currentRangeLabel}`}
-              accessibilityState={{ selected: props.isCustomRange }}
-              onPress={props.onOpenRangeMenu}
-              style={{
-                width: 34,
-                height: 30,
-                borderRadius: 15,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-              className="active:opacity-60"
-            >
-              <SymbolView
-                name="clock"
-                size={17}
-                tintColor={props.isCustomRange ? tokens.lampText : tokens.t2}
-              />
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-
       <BoardSegmentedControl
         options={props.segmentOptions}
         selected={props.segment}
-        surface={surface}
+        surface={props.surface}
         onSelect={props.onSelectSegment}
       />
     </View>
@@ -1968,7 +1890,6 @@ function TasksListHeader(props: {
   readonly currentRangeOption: (typeof RANGE_OPTIONS)[number];
   readonly surface: BoardSurface;
   readonly onSelectSegment: (next: BoardSegment) => void;
-  readonly onToggleSearch: () => void;
   readonly onOpenRangeMenu: () => void;
   readonly onSelectBucket: (target: BoardBucket) => void;
   readonly onChangeQuery: (value: string) => void;
@@ -1991,14 +1912,8 @@ function TasksListHeader(props: {
       <BoardPageHeader
         segment={props.segment}
         segmentOptions={props.segmentOptions}
-        searchExpanded={props.searchExpanded}
-        hasSearchQuery={props.query.trim().length > 0}
-        isCustomRange={isCustomRange}
-        currentRangeLabel={props.currentRangeOption.label}
         surface={surface}
         onSelectSegment={props.onSelectSegment}
-        onToggleSearch={props.onToggleSearch}
-        onOpenRangeMenu={props.onOpenRangeMenu}
       />
 
       <BoardTallyBar
@@ -2611,7 +2526,7 @@ export function PanoramicBoardScreen() {
   const expandedErrorKeySet = useMemo(() => new Set(expandedErrorKeys), [expandedErrorKeys]);
   const expandedTreeKeySet = useMemo(() => new Set(expandedTreeKeys), [expandedTreeKeys]);
   const taskListExtraData = `${nowMs}:${timerActive ? 1 : 0}:${isRainyWindow ? 1 : 0}:${isDark ? 1 : 0}:${expandedErrorKeys.join("|")}:${expandedTreeKeys.join("|")}`;
-  const headerTopPadding = Platform.OS === "ios" ? barOverlap + 2 : 4;
+  const headerTopPadding = Platform.OS === "ios" ? barOverlap : 0;
 
   const emptySwarmTitle = swarmError
     ? "暂时无法读取协作状态"
@@ -2657,7 +2572,33 @@ export function PanoramicBoardScreen() {
           </Toolbar>
         </>
       ) : (
-        <AppBar title="" hideBottomBorder />
+        <AppBar
+          title="看板"
+          titleContent={
+            isRainyWindow ? (
+              <GlimmerHeaderTitle title="看板" appearance={themeAppearance} fit />
+            ) : undefined
+          }
+          actions={
+            segment === "tasks"
+              ? [
+                  {
+                    accessibilityLabel: searchExpanded ? "收起搜索" : "搜索任务",
+                    icon: searchExpanded ? "xmark" : "magnifyingglass",
+                    selected: searchExpanded || query.trim().length > 0,
+                    onPress: handleToggleSearch,
+                  },
+                  {
+                    accessibilityLabel: `筛选时间范围，当前${currentRangeOption.label}`,
+                    icon: "clock",
+                    selected: isCustomRange,
+                    onPress: handleOpenRangeMenu,
+                  },
+                ]
+              : undefined
+          }
+          hideBottomBorder
+        />
       )}
 
       <View className="flex-1" style={{ paddingTop: headerTopPadding }}>
@@ -2695,7 +2636,6 @@ export function PanoramicBoardScreen() {
                 currentRangeOption={currentRangeOption}
                 surface={surface}
                 onSelectSegment={handleSelectSegment}
-                onToggleSearch={handleToggleSearch}
                 onOpenRangeMenu={handleOpenRangeMenu}
                 onSelectBucket={selectBucket}
                 onChangeQuery={setQuery}
@@ -2742,14 +2682,8 @@ export function PanoramicBoardScreen() {
             <BoardPageHeader
               segment={segment}
               segmentOptions={segmentOptions}
-              searchExpanded={searchExpanded}
-              hasSearchQuery={query.trim().length > 0}
-              isCustomRange={isCustomRange}
-              currentRangeLabel={currentRangeOption.label}
               surface={surface}
               onSelectSegment={handleSelectSegment}
-              onToggleSearch={handleToggleSearch}
-              onOpenRangeMenu={handleOpenRangeMenu}
             />
 
             <View>
