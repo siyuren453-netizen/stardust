@@ -1,0 +1,714 @@
+// @effect-diagnostics nodeBuiltinImport:off - real temp directory and symlink/mtime fixtures.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  DEFAULT_SERVER_SETTINGS,
+  ThreadId,
+  type AuthEnvironmentScope,
+  type OrchestrationV2ServerCommand,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
+import { describe, expect, vi } from "vite-plus/test";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { ServerConfig } from "../config.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import { StorageCleanup } from "../storageCleanup.ts";
+import {
+  SESSION_DATA_CLEAN_PROVIDER_PATH,
+  SESSION_DATA_COMPACT_DB_PATH,
+  SESSION_DATA_DELETE_THREADS_PATH,
+  SESSION_DATA_OVERVIEW_PATH,
+  cleanProviderSessionData,
+  layerSessionDataRoute,
+  sessionDataCutoff,
+  sessionDataProtectedName,
+} from "./sessionDataRoute.ts";
+import type { SessionDataConfig } from "./sessionDataService.ts";
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
+function makeAuthLayer(
+  mode: "unauthenticated" | "read-only" | "operate",
+): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
+  const scopes: ReadonlyArray<AuthEnvironmentScope> =
+    mode === "operate"
+      ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+      : [AuthOrchestrationReadScope];
+
+  return Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+    authenticateHttpRequest: () =>
+      mode === "unauthenticated"
+        ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError())
+        : Effect.succeed({
+            sessionId: AuthSessionId.make("sess-session-data-test"),
+            subject: "test-user",
+            method: "bearer-access-token" as const,
+            scopes,
+          }),
+  } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]);
+}
+
+function makeFileSqliteLayer(dbPath: string) {
+  return Layer.provideMerge(
+    Layer.effectDiscard(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA foreign_keys = ON;`;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* runMigrations();
+      }),
+    ),
+    NodeSqliteClient.layer({ filename: dbPath }),
+  );
+}
+
+async function createFileWithMtime(filePath: string, content: string, mtimeMs: number) {
+  await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
+  await NodeFSP.writeFile(filePath, content, "utf8");
+  const mtimeSec = mtimeMs / 1000;
+  await NodeFSP.utimes(filePath, mtimeSec, mtimeSec);
+}
+
+const isoAt = (epochMs: number) => DateTime.formatIso(DateTime.makeUnsafe(epochMs));
+
+async function exists(target: string): Promise<boolean> {
+  return NodeFSP.lstat(target)
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function makeTempFixtureDir() {
+  const rawRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-session-data-test-"));
+  const root = await NodeFSP.realpath(rawRoot);
+  const stateDir = NodePath.join(root, "userdata");
+  const outsideDir = NodePath.join(root, "outside-target");
+  await NodeFSP.mkdir(stateDir, { recursive: true });
+  await NodeFSP.mkdir(outsideDir, { recursive: true });
+  const config: SessionDataConfig = {
+    stateDir,
+    attachmentsDir: NodePath.join(stateDir, "attachments"),
+    logsDir: NodePath.join(stateDir, "logs"),
+    dbPath: NodePath.join(stateDir, "statev2.sqlite"),
+  };
+  return {
+    root,
+    stateDir,
+    outsideDir,
+    config,
+    cleanup: () => NodeFSP.rm(root, { recursive: true, force: true }).catch(() => undefined),
+  };
+}
+
+describe("sessionDataService helpers", () => {
+  it("protects critical files and directories case-insensitively", () => {
+    for (const protectedName of [
+      "file-transfer",
+      "FILE-TRANSFER",
+      "statev2.sqlite",
+      "statev2.sqlite-wal",
+      "statev2.sqlite-shm",
+      "STATEV2.SQLITE-journal",
+      "secrets",
+      "SECRETS",
+      "settings.json",
+      "Settings.JSON",
+      "auth.json",
+      "config.toml",
+      "skills",
+      "SKILLS",
+      "acp_token.json",
+    ]) {
+      expect(sessionDataProtectedName(protectedName), protectedName).toBe(true);
+    }
+
+    for (const normalName of [
+      "conv-123",
+      "cache.bin",
+      "server.log.1",
+      "thread-1-00000000-0000-4000-8000-000000000001.png",
+      "notes.txt",
+    ]) {
+      expect(sessionDataProtectedName(normalName), normalName).toBe(false);
+    }
+  });
+
+  it("enforces the 6-hour recent-file protection floor even when olderThanDays is 0", () => {
+    const now = Date.parse("2026-11-30T12:00:00.000Z");
+    expect(sessionDataCutoff(now, 0)).toBe(now - 6 * HOUR_MS);
+    expect(sessionDataCutoff(now, 1)).toBe(now - DAY_MS);
+    expect(sessionDataCutoff(now, 7)).toBe(now - 7 * DAY_MS);
+  });
+});
+
+describe("cleanProviderSessionData safety guards", () => {
+  it.live(
+    "never deletes protected files, symlinks/junctions, active native threads, or files modified within 6 hours while cleaning expired items",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* Effect.promise(() => makeTempFixtureDir());
+        const now = yield* Clock.currentTimeMillis;
+        const isWin = yield* HostProcess.isWindows;
+        const linkType = isWin ? "junction" : "dir";
+        const oldTime = now - 10 * DAY_MS;
+        const recentTime = now - 2 * HOUR_MS;
+        const oldTimeSec = oldTime / 1000;
+        const recentTimeSec = recentTime / 1000;
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const { stateDir, outsideDir, config } = fixture;
+
+            const transferFile = NodePath.join(stateDir, "file-transfer", "shared.zip");
+            const secretsFile = NodePath.join(stateDir, "secrets", "vault.key");
+            const settingsFile = NodePath.join(stateDir, "settings.json");
+            const codexRoot = NodePath.join(stateDir, "providers", "codex", "inst-1");
+            const codexAuth = NodePath.join(codexRoot, "auth.json");
+            const codexConfig = NodePath.join(codexRoot, "config.toml");
+            const codexSkill = NodePath.join(codexRoot, "skills", "my-skill", "SKILL.md");
+            const codexCacheDir = NodePath.join(codexRoot, "cache");
+            const cacheProtectedAuth = NodePath.join(codexCacheDir, "auth.json");
+            const cacheProtectedConfig = NodePath.join(codexCacheDir, "config.toml");
+            const cacheProtectedSettings = NodePath.join(codexCacheDir, "settings.json");
+            const cacheProtectedSkills = NodePath.join(codexCacheDir, "skills", "keep.md");
+            const cacheProtectedSecrets = NodePath.join(codexCacheDir, "secrets", "nested.key");
+            const cacheProtectedDb = NodePath.join(codexCacheDir, "statev2.sqlite-wal");
+            const cacheRecent = NodePath.join(codexCacheDir, "recent.bin");
+            const cacheExpired = NodePath.join(codexCacheDir, "expired.bin");
+            const outsideImportantFile = NodePath.join(outsideDir, "important.txt");
+            const linkedCacheDir = NodePath.join(codexCacheDir, "linked-outside");
+
+            const agAcp = NodePath.join(
+              stateDir,
+              "providers",
+              "antigravity",
+              "inst-a",
+              "antigravity-acp",
+            );
+            const agConvOldDir = NodePath.join(agAcp, "conversations", "conv-expired");
+            const agConvOldFile = NodePath.join(agConvOldDir, "state.pb");
+            const agConvRecentDir = NodePath.join(agAcp, "conversations", "conv-recent");
+            const agConvRecentFile = NodePath.join(agConvRecentDir, "state.pb");
+            const agBrainActiveDir = NodePath.join(agAcp, "brain", "native-active-123");
+            const agBrainActiveFile = NodePath.join(agBrainActiveDir, "artifact.md");
+            const agBrainOldDir = NodePath.join(agAcp, "brain", "native-old-999");
+            const agBrainOldFile = NodePath.join(agBrainOldDir, "artifact.md");
+            const agTmpOldDir = NodePath.join(agAcp, "tmp", "tmp-expired");
+            const agTmpOldFile = NodePath.join(agTmpOldDir, "scratch.tmp");
+            const agTmpLink = NodePath.join(agAcp, "tmp", "linked-tmp");
+
+            const keptAttachment = NodePath.join(
+              config.attachmentsDir,
+              "thread-keep-11111111-2222-4333-8444-555555555555.png",
+            );
+            const orphanAttachment = NodePath.join(
+              config.attachmentsDir,
+              "thread-gone-11111111-2222-4333-8444-555555555556.png",
+            );
+            const pendingAttachment = NodePath.join(
+              config.attachmentsDir,
+              "pending-11111111-2222-4333-8444-555555555557.png",
+            );
+            const activeLog = NodePath.join(config.logsDir, "server.log");
+            const rotatedOldLog = NodePath.join(config.logsDir, "server.log.1");
+            const rotatedRecentLog = NodePath.join(config.logsDir, "server.log.2");
+
+            yield* Effect.promise(async () => {
+              await createFileWithMtime(transferFile, "transfer-data", oldTime);
+              await createFileWithMtime(secretsFile, "secret-data", oldTime);
+              await createFileWithMtime(settingsFile, "{}", oldTime);
+              await createFileWithMtime(codexAuth, '{"token":"keep"}', oldTime);
+              await createFileWithMtime(codexConfig, "model = 'gpt-5'", oldTime);
+              await createFileWithMtime(codexSkill, "# Skill", oldTime);
+              await createFileWithMtime(cacheProtectedAuth, "keep", oldTime);
+              await createFileWithMtime(cacheProtectedConfig, "keep", oldTime);
+              await createFileWithMtime(cacheProtectedSettings, "keep", oldTime);
+              await createFileWithMtime(cacheProtectedSkills, "keep", oldTime);
+              await createFileWithMtime(cacheProtectedSecrets, "keep", oldTime);
+              await createFileWithMtime(cacheProtectedDb, "keep", oldTime);
+              await createFileWithMtime(cacheRecent, "recent-cache", recentTime);
+              await createFileWithMtime(cacheExpired, "expired-cache-payload", oldTime);
+              await createFileWithMtime(outsideImportantFile, "do-not-delete", oldTime);
+              await NodeFSP.symlink(outsideDir, linkedCacheDir, linkType);
+
+              await createFileWithMtime(agConvOldFile, "old-conv-bytes", oldTime);
+              await NodeFSP.utimes(agConvOldDir, oldTimeSec, oldTimeSec);
+              await createFileWithMtime(agConvRecentFile, "recent-conv-bytes", recentTime);
+              await NodeFSP.utimes(agConvRecentDir, recentTimeSec, recentTimeSec);
+              await createFileWithMtime(agBrainActiveFile, "keep-active-native", oldTime);
+              await NodeFSP.utimes(agBrainActiveDir, oldTimeSec, oldTimeSec);
+              await createFileWithMtime(agBrainOldFile, "old-brain-bytes", oldTime);
+              await NodeFSP.utimes(agBrainOldDir, oldTimeSec, oldTimeSec);
+              await createFileWithMtime(agTmpOldFile, "old-tmp-bytes", oldTime);
+              await NodeFSP.utimes(agTmpOldDir, oldTimeSec, oldTimeSec);
+              await NodeFSP.symlink(outsideDir, agTmpLink, linkType);
+
+              await createFileWithMtime(keptAttachment, "keep-att", oldTime);
+              await createFileWithMtime(orphanAttachment, "orphan-att-bytes", oldTime);
+              await createFileWithMtime(pendingAttachment, "pending-att", oldTime);
+              await createFileWithMtime(activeLog, "active-log", oldTime);
+              await createFileWithMtime(rotatedOldLog, "rotated-old-log", oldTime);
+              await createFileWithMtime(rotatedRecentLog, "rotated-recent-log", recentTime);
+            });
+
+            const dbLayer = makeFileSqliteLayer(config.dbPath);
+            const sessionManagerLayer = Layer.succeed(ProviderSessionManagerV2, {
+              isLive: () => Effect.succeed(false),
+            } as unknown as ProviderSessionManagerV2["Service"]);
+
+            const result = yield* Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const nowIso = isoAt(now);
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_threads (
+                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                  created_at, updated_at, payload_json
+                ) VALUES (
+                  'thread-keep', 'proj-1', 'Kept Thread', 'antigravity', 'full-access', 'default',
+                  ${nowIso}, ${nowIso}, '{}'
+                )
+              `;
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_provider_threads (
+                  provider_thread_id, thread_id, owner_node_id, provider, provider_session_id,
+                  status, updated_at, payload_json
+                ) VALUES (
+                  'pt-1', 'thread-keep', 'node-1', 'antigravity', 'ps-1',
+                  'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"native-active-123"}}'
+                )
+              `;
+
+              return yield* cleanProviderSessionData(
+                config,
+                [
+                  "antigravity-conversations",
+                  "antigravity-brain",
+                  "antigravity-tmp",
+                  "codex-cache",
+                  "orphan-attachments",
+                  "logs",
+                  "file-transfer",
+                ],
+                0,
+                now,
+              );
+            }).pipe(Effect.provide(Layer.mergeAll(dbLayer, sessionManagerLayer)));
+
+            expect(result.ok).toBe(true);
+            expect(result.removedCount).toBe(6);
+            expect(result.freedBytes).toBeGreaterThan(0);
+            expect(result.skippedCount).toBeGreaterThan(0);
+
+            yield* Effect.promise(async () => {
+              for (const removed of [
+                cacheExpired,
+                agConvOldDir,
+                agBrainOldDir,
+                agTmpOldDir,
+                orphanAttachment,
+                rotatedOldLog,
+              ]) {
+                expect(await exists(removed), `expected removed: ${removed}`).toBe(false);
+              }
+              for (const kept of [
+                transferFile,
+                config.dbPath,
+                secretsFile,
+                settingsFile,
+                codexAuth,
+                codexConfig,
+                codexSkill,
+                cacheProtectedAuth,
+                cacheProtectedConfig,
+                cacheProtectedSettings,
+                cacheProtectedSkills,
+                cacheProtectedSecrets,
+                cacheProtectedDb,
+                cacheRecent,
+                linkedCacheDir,
+                outsideImportantFile,
+                agConvRecentFile,
+                agBrainActiveFile,
+                agTmpLink,
+                keptAttachment,
+                pendingAttachment,
+                activeLog,
+                rotatedRecentLog,
+              ]) {
+                expect(await exists(kept), `expected preserved: ${kept}`).toBe(true);
+              }
+            });
+          }),
+          Effect.promise(() => fixture.cleanup()),
+        );
+      }),
+  );
+});
+
+describe("Session Data HTTP routes", () => {
+  const makeRouteHarness = (
+    options: {
+      readonly auth?: "unauthenticated" | "read-only" | "operate";
+      readonly settings?: ServerSettings;
+    } = {},
+  ) =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(() => makeTempFixtureDir());
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const maintenanceLockCalls = vi.fn();
+
+      const dbLayer = makeFileSqliteLayer(fixture.config.dbPath);
+      const configLayer = Layer.succeed(
+        ServerConfig,
+        fixture.config as unknown as ServerConfig["Service"],
+      );
+      const settingsLayer = Layer.succeed(ServerSettingsService.ServerSettingsService, {
+        getSettings: Effect.succeed(options.settings ?? DEFAULT_SERVER_SETTINGS),
+      } as unknown as ServerSettingsService.ServerSettingsService["Service"]);
+      const sessionManagerLayer = Layer.succeed(ProviderSessionManagerV2, {
+        isLive: () => Effect.succeed(false),
+      } as unknown as ProviderSessionManagerV2["Service"]);
+      const orchestratorLayer = Layer.succeed(OrchestratorV2, {
+        dispatch: (command: OrchestrationV2ServerCommand) => {
+          dispatched.push(command);
+          return Effect.succeed({ sequence: 1 });
+        },
+      } as unknown as OrchestratorV2["Service"]);
+      const storageCleanupLayer = Layer.succeed(StorageCleanup, {
+        withMaintenanceLock: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.sync(() => maintenanceLockCalls()).pipe(Effect.andThen(effect)),
+      } as unknown as StorageCleanup["Service"]);
+
+      const seed = (fn: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError.SqlError>) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* fn(sql);
+        }).pipe(Effect.provide(dbLayer));
+
+      const startHandler = () => {
+        const services = Layer.mergeAll(
+          makeAuthLayer(options.auth ?? "operate"),
+          dbLayer,
+          configLayer,
+          settingsLayer,
+          sessionManagerLayer,
+          orchestratorLayer,
+          storageCleanupLayer,
+        );
+        const routeLayer = layerSessionDataRoute.pipe(
+          Layer.provide(dbLayer),
+          HttpRouter.provideRequest(services),
+        );
+        return HttpRouter.toWebHandler(routeLayer, { disableLogger: true });
+      };
+
+      return {
+        fixture,
+        dispatched,
+        maintenanceLockCalls,
+        seed,
+        startHandler,
+      };
+    });
+
+  it.live(
+    "enforces auth/scopes and serves GET /overview, POST /delete-threads (skipping pinned/active), POST /compact-database, and POST /clean-provider-data",
+    () =>
+      Effect.gen(function* () {
+        const unauthHarness = yield* makeRouteHarness({ auth: "unauthenticated" });
+        yield* Effect.ensuring(
+          Effect.promise(async () => {
+            const { handler, dispose } = unauthHarness.startHandler();
+            try {
+              const res = await handler(
+                new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`, {
+                  method: "GET",
+                }),
+              );
+              expect(res.status).toBe(401);
+            } finally {
+              await dispose();
+            }
+          }),
+          Effect.promise(() => unauthHarness.fixture.cleanup()),
+        );
+
+        const readOnlyHarness = yield* makeRouteHarness({ auth: "read-only" });
+        yield* Effect.ensuring(
+          Effect.promise(async () => {
+            const { handler, dispose } = readOnlyHarness.startHandler();
+            try {
+              const res = await handler(
+                new Request(`http://127.0.0.1:3773${SESSION_DATA_DELETE_THREADS_PATH}`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ threadIds: ["t-1"] }),
+                }),
+              );
+              expect(res.status).toBe(403);
+            } finally {
+              await dispose();
+            }
+          }),
+          Effect.promise(() => readOnlyHarness.fixture.cleanup()),
+        );
+
+        const harness = yield* makeRouteHarness({ auth: "operate" });
+        const now = yield* Clock.currentTimeMillis;
+        const oldIso = isoAt(now - 30 * DAY_MS);
+        const recentIso = isoAt(now - HOUR_MS);
+        const oldDate = now - 10 * DAY_MS;
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            const transferFile = NodePath.join(
+              harness.fixture.stateDir,
+              "file-transfer",
+              "keep.bin",
+            );
+            const expiredCache = NodePath.join(
+              harness.fixture.stateDir,
+              "providers",
+              "codex",
+              "inst-1",
+              "cache",
+              "stale.bin",
+            );
+            yield* Effect.promise(async () => {
+              await createFileWithMtime(transferFile, "keep-transfer", oldDate);
+              await createFileWithMtime(expiredCache, "stale-cache-data", oldDate);
+            });
+
+            yield* harness.seed((sql) =>
+              Effect.gen(function* () {
+                yield* sql`
+                  INSERT INTO projection_projects (
+                    project_id, title, workspace_root, scripts_json, created_at, updated_at
+                  ) VALUES ('proj-1', '主项目', '/repo', '[]', ${oldIso}, ${recentIso})
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, archived_at, payload_json
+                  ) VALUES (
+                    'thread-pinned', 'proj-1', '置顶会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso},
+                    ${JSON.stringify({ pinnedAt: oldIso, pinOrderKey: "a" })}
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, archived_at, payload_json
+                  ) VALUES (
+                    'thread-active', 'proj-1', '运行中会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${recentIso}, NULL, '{}'
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_runs (
+                    run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+                  ) VALUES ('run-1', 'thread-active', 1, 'codex', 'running', ${recentIso}, '{}')
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, archived_at, payload_json
+                  ) VALUES (
+                    'thread-archived-old', 'proj-1', '旧归档会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso}, '{}'
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, archived_at, payload_json
+                  ) VALUES (
+                    'thread-idle-explicit', 'proj-1', '普通闲置会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${recentIso}, NULL, '{}'
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, deleted_at, payload_json
+                  ) VALUES (
+                    'thread-deleted', 'proj-1', 'Deleted thread', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso}, '{}'
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_messages (
+                    message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+                  ) VALUES (
+                    'msg-1', 'thread-idle-explicit', 'user', 0, ${recentIso}, ${recentIso},
+                    '{"text":"hello session data"}'
+                  )
+                `;
+              }),
+            );
+
+            yield* Effect.promise(async () => {
+              const { handler, dispose } = harness.startHandler();
+              try {
+                const overviewRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`, {
+                    method: "GET",
+                  }),
+                );
+                expect(overviewRes.status).toBe(200);
+                const overview = (await overviewRes.json()) as {
+                  readonly database: {
+                    readonly fileBytes: number;
+                    readonly activeThreadCount: number;
+                    readonly archivedThreadCount: number;
+                    readonly deletedThreadCount: number;
+                  };
+                  readonly buckets: ReadonlyArray<{
+                    readonly id: string;
+                    readonly cleanable: boolean;
+                    readonly cleanableItemCount: number;
+                  }>;
+                  readonly threads: ReadonlyArray<{
+                    readonly threadId: string;
+                    readonly projectName: string;
+                    readonly pinned: boolean;
+                    readonly active: boolean;
+                    readonly messageCount: number;
+                  }>;
+                };
+                expect(overview.database.fileBytes).toBeGreaterThan(0);
+                expect(overview.database.activeThreadCount).toBe(2);
+                expect(overview.database.archivedThreadCount).toBe(2);
+                expect(overview.database.deletedThreadCount).toBe(1);
+
+                const byId = new Map(overview.threads.map((t) => [t.threadId, t]));
+                expect(byId.get("thread-pinned")?.pinned).toBe(true);
+                expect(byId.get("thread-active")?.active).toBe(true);
+                expect(byId.get("thread-idle-explicit")?.projectName).toBe("主项目");
+                expect(byId.get("thread-idle-explicit")?.messageCount).toBe(1);
+
+                const transferBucket = overview.buckets.find((b) => b.id === "file-transfer");
+                const codexCacheBucket = overview.buckets.find((b) => b.id === "codex-cache");
+                expect(transferBucket?.cleanable).toBe(false);
+                expect(codexCacheBucket?.cleanableItemCount).toBe(1);
+
+                const badDeleteRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_DELETE_THREADS_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({}),
+                  }),
+                );
+                expect(badDeleteRes.status).toBe(400);
+
+                const deleteRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_DELETE_THREADS_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      threadIds: [
+                        ThreadId.make("thread-pinned"),
+                        ThreadId.make("thread-active"),
+                        ThreadId.make("thread-idle-explicit"),
+                      ],
+                      archivedOlderThanDays: 7,
+                    }),
+                  }),
+                );
+                expect(deleteRes.status).toBe(200);
+                const deleteJson = (await deleteRes.json()) as {
+                  readonly ok: boolean;
+                  readonly deletedCount: number;
+                  readonly skippedCount: number;
+                };
+                expect(deleteJson.ok).toBe(true);
+                expect(deleteJson.deletedCount).toBe(2);
+                expect(deleteJson.skippedCount).toBe(2);
+
+                const deletedIds = harness.dispatched
+                  .filter((cmd) => cmd.type === "thread.delete")
+                  .map((cmd) => cmd.threadId)
+                  .sort();
+                expect(deletedIds).toEqual(["thread-archived-old", "thread-idle-explicit"]);
+
+                const compactRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_COMPACT_DB_PATH}`, {
+                    method: "POST",
+                  }),
+                );
+                expect(compactRes.status).toBe(200);
+                const compactJson = (await compactRes.json()) as {
+                  readonly ok: boolean;
+                  readonly beforeBytes: number;
+                  readonly afterBytes: number;
+                  readonly deletedEventCount: number;
+                  readonly purgedRowCount: number;
+                  readonly reclaimedPages: number;
+                };
+                expect(compactJson.ok).toBe(true);
+                expect(compactJson.beforeBytes).toBeGreaterThan(0);
+                expect(compactJson.afterBytes).toBeGreaterThan(0);
+                expect(compactJson.reclaimedPages).toBeGreaterThanOrEqual(0);
+                expect(harness.maintenanceLockCalls).toHaveBeenCalledTimes(1);
+
+                const badCleanRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_CLEAN_PROVIDER_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ bucketIds: [] }),
+                  }),
+                );
+                expect(badCleanRes.status).toBe(400);
+
+                const cleanRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_CLEAN_PROVIDER_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      bucketIds: ["codex-cache", "file-transfer"],
+                      olderThanDays: 7,
+                    }),
+                  }),
+                );
+                expect(cleanRes.status).toBe(200);
+                const cleanJson = (await cleanRes.json()) as {
+                  readonly ok: boolean;
+                  readonly removedCount: number;
+                  readonly freedBytes: number;
+                  readonly skippedCount: number;
+                };
+                expect(cleanJson.ok).toBe(true);
+                expect(cleanJson.removedCount).toBe(1);
+                expect(cleanJson.freedBytes).toBeGreaterThan(0);
+                expect(cleanJson.skippedCount).toBe(1);
+                expect(await exists(expiredCache)).toBe(false);
+                expect(await exists(transferFile)).toBe(true);
+              } finally {
+                await dispose();
+              }
+            });
+          }),
+          Effect.promise(() => harness.fixture.cleanup()),
+        );
+      }),
+  );
+});

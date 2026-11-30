@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   type CustomApiProtocol,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
@@ -30,6 +31,7 @@ import {
   CUSTOM_API_PROTOCOL_OPTIONS,
   DEFAULT_OLLAMA_BASE_URL,
   addManualCustomApiModel,
+  bridgeCustomApiToAgent,
   clearCustomApiModels,
   createEmptyCustomApiDraft,
   filterScannedCustomApiModels,
@@ -46,6 +48,7 @@ import {
   scanCustomApiModelsOnMobile,
   selectCustomApiModels,
   toggleCustomApiModelEntry,
+  type BridgeCustomApiTarget,
   type CustomApiInstanceDraft,
   type CustomApiInstanceSummary,
   type ScannedCustomApiModel,
@@ -53,7 +56,11 @@ import {
 import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope, usePreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  usePreparedConnection,
+} from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import type { SettingsTarget } from "./settings-environment-filter";
@@ -142,6 +149,45 @@ export function CustomApiAccountsSection({
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [busyInstanceId, setBusyInstanceId] = useState<ProviderInstanceId | null>(null);
   const { commitMutation, pending, error, setError } = useCustomApiSettingsWriter(environment);
+  const prepared = usePreparedConnection(environment.environmentId);
+  const canBridge = useEnvironmentScope(environment.environmentId, AuthProvidersManageScope);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const bridgePending = useRef(false);
+  const [bridging, setBridging] = useState<ProviderInstanceId | null>(null);
+  const [bridgeNotice, setBridgeNotice] = useState<string | null>(null);
+  const connection = resolveMobileCustomApiConnection(Option.getOrNull(prepared));
+  const disabled = pending || bridging !== null;
+
+  const handleBridge = async (
+    sourceInstanceId: ProviderInstanceId,
+    targetDriver: BridgeCustomApiTarget,
+  ) => {
+    if (!canBridge || !connection || pending || bridgePending.current) return;
+    bridgePending.current = true;
+    setBridging(sourceInstanceId);
+    setError(null);
+    setBridgeNotice(null);
+    try {
+      const result = await bridgeCustomApiToAgent({ connection, sourceInstanceId, targetDriver });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setBridgeNotice(`已接入「${result.displayName}」，共 ${result.modelCount} 个模型。`);
+      if (readEnvironmentScope(environment.environmentId, AuthOrchestrationReadScope)) {
+        await refreshProviders({
+          environmentId: environment.environmentId,
+          input: { instanceId: result.instanceId },
+        }).catch(() => undefined);
+      }
+    } finally {
+      bridgePending.current = false;
+      setBridging(null);
+    }
+  };
 
   const summaries = listCustomApiInstanceSummaries({
     providerInstances: environment.serverConfig.settings.providerInstances,
@@ -226,8 +272,13 @@ export function CustomApiAccountsSection({
               key={summary.instanceId}
               summary={summary}
               divider={index > 0}
-              busy={pending && busyInstanceId === summary.instanceId}
-              disabled={pending}
+              busy={
+                (pending && busyInstanceId === summary.instanceId) ||
+                bridging === summary.instanceId
+              }
+              disabled={disabled}
+              canBridge={canBridge && connection !== null}
+              onBridge={(driver) => void handleBridge(summary.instanceId, driver)}
               onToggleEnabled={(next) => handleToggleEnabled(summary, next)}
               onEdit={() => {
                 setError(null);
@@ -238,6 +289,15 @@ export function CustomApiAccountsSection({
           ))
         )}
 
+        {bridgeNotice ? (
+          <View className="border-t border-border-subtle px-4 py-2.5">
+            <Notice
+              message={bridgeNotice}
+              icon="checkmark.circle"
+              onDismiss={() => setBridgeNotice(null)}
+            />
+          </View>
+        ) : null}
         {error ? (
           <View className="border-t border-border-subtle px-4 py-2.5">
             <Notice
@@ -254,7 +314,7 @@ export function CustomApiAccountsSection({
             icon="plus"
             label="新增第三方 API"
             description="接入 OpenAI 兼容、Anthropic 兼容或本地 Ollama"
-            disabled={pending}
+            disabled={disabled}
             onPress={() => {
               setError(null);
               setEditorTarget({ mode: "create" });
@@ -285,6 +345,8 @@ function CustomApiInstanceRow({
   divider,
   busy,
   disabled,
+  canBridge,
+  onBridge,
   onToggleEnabled,
   onEdit,
   onDelete,
@@ -293,6 +355,8 @@ function CustomApiInstanceRow({
   readonly divider: boolean;
   readonly busy: boolean;
   readonly disabled: boolean;
+  readonly canBridge: boolean;
+  readonly onBridge: (driver: BridgeCustomApiTarget) => void;
   readonly onToggleEnabled: (enabled: boolean) => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
@@ -351,7 +415,21 @@ function CustomApiInstanceRow({
         </View>
       </View>
 
-      <View className="flex-row items-center justify-end gap-2">
+      <View className="flex-row flex-wrap items-center justify-end gap-2">
+        <Button
+          label="接入 Claude"
+          tone="secondary"
+          size="compact"
+          disabled={disabled || !canBridge}
+          onPress={() => onBridge("claudeAgent")}
+        />
+        <Button
+          label="接入 Codex"
+          tone="secondary"
+          size="compact"
+          disabled={disabled || !canBridge}
+          onPress={() => onBridge("codex")}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`编辑 ${summary.displayName}`}

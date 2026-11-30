@@ -3,15 +3,22 @@ import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { type EnvironmentMachineKind, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Notice } from "../../components/ui/Notice";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import { SessionDataManagementSection } from "../../custom/SessionDataManagementSection";
 import {
   clearClientCacheAtom,
   clientCacheSummaryAtom,
@@ -22,7 +29,10 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { formatBytes } from "../../lib/formatBytes";
+
+/* oxlint-disable t3code/no-untranslated-copy -- Glimmer session data settings use concise Chinese copy */
 
 export function SettingsClientStorageRouteScreen() {
   const gt = useGT();
@@ -31,6 +41,23 @@ export function SettingsClientStorageRouteScreen() {
   const clearResult = useAtomValue(clearClientCacheAtom);
   const clearCache = useAtomSet(clearClientCacheAtom);
   const { savedConnectionsById } = useSavedRemoteConnections();
+  const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
+  const [pickedHost, setPickedHost] = useState<EnvironmentId | null>(null);
+  const host = pickedHost
+    ? availableTargets.find((target) => target.environmentId === pickedHost)
+    : (selectedTargets[0] ?? availableTargets[0]);
+  const hostMenu: AppBarMenu = {
+    title: "切换主机",
+    icon: "desktopcomputer",
+    items: availableTargets.map((target) => ({
+      id: target.environmentId,
+      title: target.label,
+      subtitle: target.displayUrl ?? undefined,
+      icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(target.serverConfig)],
+      selected: target.environmentId === host?.environmentId,
+      onPress: () => setPickedHost(target.environmentId),
+    })),
+  };
   const serverConfigs = useServerConfigs();
   const isClearing = clearResult.waiting;
   const summary = AsyncResult.isSuccess(summaryResult) ? summaryResult.value : null;
@@ -73,7 +100,14 @@ export function SettingsClientStorageRouteScreen() {
   };
 
   return (
-    <SettingsScreen title={gt("Client Storage")}>
+    <SettingsScreen
+      title="存储"
+      menus={
+        availableTargets.length > 1 || (!host && availableTargets.length > 0)
+          ? [hostMenu]
+          : undefined
+      }
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -81,7 +115,27 @@ export function SettingsClientStorageRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title={gt("Environment caches")}>
+        {host ? (
+          <SessionDataManagementSection
+            key={host.environmentId}
+            environmentId={host.environmentId}
+            environmentLabel={host.label}
+          />
+        ) : (
+          <SettingsSection title="会话数据管理">
+            <View className="p-4">
+              <Notice
+                message={
+                  availableTargets.length > 0
+                    ? "所选主机已断开，可在右上角切换主机。"
+                    : "连接主机后即可查看和清理会话数据。"
+                }
+              />
+            </View>
+          </SettingsSection>
+        )}
+
+        <SettingsSection title="本机缓存">
           {AsyncResult.isFailure(summaryResult) ? (
             <View className="items-center gap-2 px-6 py-8">
               <SymbolView
@@ -172,6 +226,8 @@ export function SettingsClientStorageRouteScreen() {
     </SettingsScreen>
   );
 }
+
+/* oxlint-enable t3code/no-untranslated-copy */
 
 function CacheEnvironmentRow(props: {
   readonly environment: EnvironmentClientCacheSummary;

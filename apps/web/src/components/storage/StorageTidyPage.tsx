@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useUiText } from "~/i18n/useUiText";
 import { platformProfile } from "~/lib/PlatformProfile";
+import { SessionDataManagerCard } from "../../custom/SessionDataManagerCard";
 import { SubagentArchiveCard } from "../../custom/SubagentArchiveCard";
 import { useWindowsStorageText } from "../../custom/i18n/windowsStorageText";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -22,7 +23,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { Empty, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { SettingsPageContainer } from "../settings/settingsLayout";
-import { useSettingsScope } from "../settings/SettingsScopeContext";
+import { useOptionalSettingsScope } from "../settings/SettingsScopeContext";
 import { StorageTidyView, type StorageTidyViewMode } from "./StorageTidyView";
 import { MOLE_INSTALL_COMMAND, defaultSelection } from "./storageTidyModel";
 
@@ -84,7 +85,7 @@ function isWindowsServerPlatform(os: string | undefined): boolean {
 }
 
 function SupportedStorageTidySettingsPanel() {
-  const { environment } = useSettingsScope();
+  const environment = useOptionalSettingsScope()?.environment;
   const primary = usePrimaryEnvironmentId();
   const environmentId = environment?.environmentId ?? primary;
   const serverPlatform = environment?.serverConfig?.environment.platform.os;
@@ -203,6 +204,13 @@ export function StorageTidyEnvironment({
     },
   );
 
+  const sessionData = (
+    <SessionDataManagerCard
+      key={environmentId}
+      environmentId={environmentId}
+      canWrite={permitted === true}
+    />
+  );
   if (!state)
     return (
       <SettingsPageContainer width="wide">
@@ -213,6 +221,7 @@ export function StorageTidyEnvironment({
               : "Reading storage information…",
           )}
         </p>
+        {sessionData}
       </SettingsPageContainer>
     );
   const scanKey = state.scan?.scannedAt ?? "";
@@ -227,7 +236,12 @@ export function StorageTidyEnvironment({
       state={state}
       mode={mode}
       isWindows={isWindows}
-      footer={<SubagentArchiveCard environmentId={environmentId} canWrite={permitted === true} />}
+      footer={
+        <>
+          {sessionData}
+          <SubagentArchiveCard environmentId={environmentId} canWrite={permitted === true} />
+        </>
+      }
       activeVolumePath={volumePath}
       selected={selected}
       rescueEnabled={rescueEnabled}

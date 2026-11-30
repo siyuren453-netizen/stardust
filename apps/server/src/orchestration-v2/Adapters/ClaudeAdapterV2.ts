@@ -212,6 +212,7 @@ import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  normalizeClaudeCustomApiBaseUrl,
   resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
@@ -13027,14 +13028,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               rewrittenVersion === undefined
                 ? undefined
                 : customClaudeApiEndpointHost(
-                    (yield* readClaudeSettingsEnv(
-                      adapterOptions.settings,
-                      context.input.runtimePolicy.cwd ?? undefined,
-                      adapterOptions.environment,
-                    ).pipe(
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, path),
-                    )).ANTHROPIC_BASE_URL ?? adapterOptions.environment.ANTHROPIC_BASE_URL,
+                    normalizeClaudeCustomApiBaseUrl(adapterOptions.settings.customApiBaseUrl) ||
+                      (yield* readClaudeSettingsEnv(
+                        adapterOptions.settings,
+                        context.input.runtimePolicy.cwd ?? undefined,
+                        adapterOptions.environment,
+                      ).pipe(
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provideService(Path.Path, path),
+                      )).ANTHROPIC_BASE_URL ||
+                      adapterOptions.environment.ANTHROPIC_BASE_URL,
                   );
             const rewrittenVersionError =
               endpointHost === undefined

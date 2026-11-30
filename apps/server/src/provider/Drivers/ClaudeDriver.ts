@@ -64,6 +64,7 @@ import {
   makeClaudeContinuationGroupKey,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
+  usesClaudeCustomApi,
 } from "./ClaudeHome.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
@@ -462,7 +463,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       orchestrationAdapter,
       textGeneration,
-      consumeResetCredit,
+      ...(usesClaudeCustomApi(effectiveConfig) ? {} : { consumeResetCredit }),
     } satisfies ProviderInstance;
   }),
 };

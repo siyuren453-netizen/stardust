@@ -1,5 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
+  ClaudeSettings,
+  CodexSettings,
   CustomApiProtocol,
   CustomApiSettings,
   ProviderInstanceId,
@@ -36,6 +38,8 @@ type CustomApiScanModelsBody = typeof CustomApiScanModelsBody.Type;
 
 const decodeBody = Schema.decodeUnknownEffect(CustomApiScanModelsBody);
 const decodeCustomApiSettings = Schema.decodeUnknownOption(CustomApiSettings);
+const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
 
@@ -98,41 +102,76 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
     Effect.orElseSucceed(() => undefined),
   );
   const savedInstance = settings?.providerInstances[instanceId];
-  if (!savedInstance || savedInstance.driver !== "customApi") {
+  const savedSource =
+    savedInstance?.driver === "customApi"
+      ? (() => {
+          const cfg = Option.getOrUndefined(decodeCustomApiSettings(savedInstance.config));
+          return cfg
+            ? { protocol: cfg.protocol, baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }
+            : undefined;
+        })()
+      : savedInstance?.driver === "claudeAgent"
+        ? (() => {
+            const cfg = Option.getOrUndefined(decodeClaudeSettings(savedInstance.config));
+            return cfg && cfg.customApiBaseUrl.trim() !== ""
+              ? {
+                  protocol: "anthropic-compatible" as const,
+                  baseUrl: cfg.customApiBaseUrl,
+                  apiKey: cfg.customApiKey,
+                }
+              : undefined;
+          })()
+        : savedInstance?.driver === "codex"
+          ? (() => {
+              const cfg = Option.getOrUndefined(decodeCodexSettings(savedInstance.config));
+              return cfg && cfg.setupMode !== "managed" && cfg.customApiBaseUrl.trim() !== ""
+                ? {
+                    protocol: "openai-compatible" as const,
+                    baseUrl: cfg.customApiBaseUrl,
+                    apiKey: cfg.customApiKey,
+                  }
+                : undefined;
+            })()
+          : undefined;
+  if (
+    !savedInstance ||
+    (savedInstance.driver !== "customApi" &&
+      savedInstance.driver !== "claudeAgent" &&
+      savedInstance.driver !== "codex")
+  ) {
     return {
       ok: false as const,
       status: isRequestedSecretRef ? 403 : 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
       error: isRequestedSecretRef
-        ? "密钥引用仅限用于已保存的第三方 API 实例。"
-        : "未找到已保存的第三方 API 实例，请重新输入 API 密钥。",
+        ? "密钥引用仅限用于已保存的支持第三方 API 的供应商实例。"
+        : "未找到已保存的供应商实例，请重新输入 API 密钥。",
     };
   }
 
-  const savedConfig = Option.getOrUndefined(decodeCustomApiSettings(savedInstance.config));
-  if (!savedConfig) {
+  if (!savedSource) {
     return {
       ok: false as const,
-      status: 400,
+      status: isRequestedSecretRef ? 403 : 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
       error: "无法读取已保存的第三方 API 配置，请重新输入 API 密钥。",
     };
   }
 
-  const savedUrl = resolveEffectiveCustomApiBaseUrl(savedConfig.protocol, savedConfig.baseUrl);
-  const savedValidation = validateCustomApiBaseUrl(savedUrl, savedConfig.protocol);
+  const savedUrl = resolveEffectiveCustomApiBaseUrl(savedSource.protocol, savedSource.baseUrl);
+  const savedValidation = validateCustomApiBaseUrl(savedUrl, savedSource.protocol);
   if (!savedValidation.ok || savedValidation.normalizedUrl !== input.requestedNormalizedUrl) {
     return {
       ok: false as const,
       status: isRequestedSecretRef ? 403 : 400,
       code: "base_url_changed",
       error: isRequestedSecretRef
-        ? "接口地址与已保存的第三方 API 实例不一致，无法复用该密钥引用。"
+        ? "接口地址与已保存的供应商实例不一致，无法复用该密钥引用。"
         : "接口地址已变更，请重新输入 API 密钥后再扫描模型。",
     };
   }
 
-  const storedKey = savedConfig.apiKey;
+  const storedKey = savedSource.apiKey;
   if (isRequestedSecretRef) {
     if (
       !isSecretReference(storedKey) ||

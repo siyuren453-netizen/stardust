@@ -1,5 +1,5 @@
 import type { ExpoConfig } from "expo/config";
-import { AndroidConfig, withStringsXml } from "expo/config-plugins";
+import { AndroidConfig, withAndroidManifest, withStringsXml } from "expo/config-plugins";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -328,6 +328,10 @@ const config: ExpoConfig = {
   android: {
     icon: assets.appIcon,
     package: androidPackage,
+    permissions: [
+      "android.permission.REQUEST_INSTALL_PACKAGES",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+    ],
     ...(androidVersionCode !== undefined ? { versionCode: androidVersionCode } : {}),
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
@@ -509,14 +513,54 @@ const config: ExpoConfig = {
   },
 };
 
+const configWithDownloadIntents = withAndroidManifest(config, (modConfig) => {
+  modConfig.modResults = AndroidConfig.Manifest.ensureToolsAvailable(modConfig.modResults);
+  AndroidConfig.Permissions.addPermission(
+    modConfig.modResults,
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+  );
+  const manifest = modConfig.modResults.manifest;
+  const storagePermission = manifest["uses-permission"]?.find(
+    (permission) => permission.$["android:name"] === "android.permission.WRITE_EXTERNAL_STORAGE",
+  );
+  if (storagePermission) {
+    const attributes = storagePermission.$ as Record<string, string | undefined>;
+    attributes["android:maxSdkVersion"] = "28";
+    attributes["tools:replace"] = "android:maxSdkVersion";
+  }
+  const queries = (manifest.queries ??= []);
+  for (const action of ["android.intent.action.VIEW", "android.intent.action.SEND"]) {
+    const exists = queries.some((query) =>
+      query.intent?.some(
+        (intent) =>
+          intent.action?.some((entry) => entry.$["android:name"] === action) &&
+          intent.data?.some((entry) => entry.$["android:mimeType"] === "*/*"),
+      ),
+    );
+    if (!exists) {
+      let queryGroup = queries[0];
+      if (!queryGroup) {
+        queryGroup = {};
+        queries.push(queryGroup);
+      }
+      queryGroup.intent ??= [];
+      queryGroup.intent.push({
+        action: [{ $: { "android:name": action } }],
+        data: [{ $: { "android:mimeType": "*/*" } }],
+      });
+    }
+  }
+  return modConfig;
+});
+
 const exportedConfig: ExpoConfig = isGlimmerBrand
-  ? withStringsXml(config, (modConfig) => {
+  ? withStringsXml(configWithDownloadIntents, (modConfig) => {
       modConfig.modResults = AndroidConfig.Strings.setStringItem(
         [{ $: { name: "app_name", translatable: "false" }, _: "微光" }],
         modConfig.modResults,
       );
       return modConfig;
     })
-  : config;
+  : configWithDownloadIntents;
 
 export default exportedConfig;

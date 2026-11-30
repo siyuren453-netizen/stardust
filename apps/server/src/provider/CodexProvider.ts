@@ -39,6 +39,7 @@ import {
   formatCodexModelName,
 } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { applyCodexCustomApiRuntime, usesCodexCustomApi } from "./Drivers/CodexCustomApi.ts";
 import { codexAppServerArgs, resolveCodexLaunchArgs } from "./codexLaunchArgs.ts";
 import {
   buildServerProvider,
@@ -786,20 +787,22 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   readonly launchArgs?: string | undefined;
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly extendEnv?: boolean;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* codexProcessEnvironment(input);
+  const extendEnv = input.extendEnv ?? true;
   const spawnCommand = yield* resolveSpawnCommand(
     input.binaryPath,
     codexAppServerArgs(input.launchArgs),
-    { env: environment, extendEnv: true },
+    { env: environment, extendEnv },
   );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,
       }),
@@ -881,6 +884,8 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly skipNativeUsage?: boolean;
+  readonly customApi?: boolean;
+  readonly extendEnv?: boolean;
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -903,7 +908,10 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
   const version = versionMatch ? versionMatch[1] : undefined;
 
-  const accountResponse = yield* client.request("account/read", {});
+  // Custom endpoints use their own credentials and catalog, not the shared login.
+  const accountResponse: CodexSchema.V2GetAccountResponse = input.customApi
+    ? { account: null, requiresOpenaiAuth: false }
+    : yield* client.request("account/read", {});
   if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
     return {
       account: accountResponse,
@@ -944,7 +952,9 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
                     authInvalidated: true,
                   }),
                 )
-              : Effect.fail(error),
+              : input.customApi
+                ? Effect.succeed({ models: undefined, authInvalidated: false })
+                : Effect.fail(error),
         }),
       ),
       // The shared catalog must exclude config from the server's launch project.
@@ -1063,6 +1073,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       readonly homePath?: string;
       readonly launchArgs?: string;
       readonly environment: NodeJS.ProcessEnv;
+      readonly extendEnv?: boolean;
     }) =>
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
         Effect.map(({ client }) => client),
@@ -1075,6 +1086,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly launchArgs?: string;
     readonly cwd: string;
     readonly environment?: NodeJS.ProcessEnv;
+    readonly extendEnv?: boolean;
   }) {
     const { cwd, ...rest } = input;
     const launch = {
@@ -1273,6 +1285,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     readonly cwd: string;
     readonly environment?: NodeJS.ProcessEnv;
     readonly skipNativeUsage?: boolean;
+    readonly customApi?: boolean;
+    readonly extendEnv?: boolean;
   }) => Effect.Effect<
     CodexAppServerProviderSnapshot,
     CodexErrors.CodexAppServerError,
@@ -1285,7 +1299,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   ServerSettingsError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
-  const resolvedEnvironment = providerProbeEnvironment(environment ?? process.env);
+  const probeEnvironment = providerProbeEnvironment(environment ?? process.env);
+  const customApi = usesCodexCustomApi(codexSettings);
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const emptyModels = emptyCodexModelsFromSettings(codexSettings);
 
@@ -1306,6 +1321,32 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     });
   }
 
+  const runtime = yield* Effect.try({
+    try: () =>
+      applyCodexCustomApiRuntime(
+        codexSettings,
+        resolveCodexLaunchArgs(codexSettings.launchArgs, probeEnvironment),
+        probeEnvironment,
+      ),
+    catch: () => undefined,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (!runtime) {
+    return buildServerProvider({
+      presentation: CODEX_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models: emptyModels,
+      skills: [],
+      probe: {
+        installed: false,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: "Codex Custom API URL or key is invalid. Check the provider settings.",
+      },
+    });
+  }
+  const { launchArgs, environment: resolvedEnvironment } = runtime;
   const probeTimeoutMs = resolveProviderProbeTimeoutMs(
     "codex",
     CODEX_AUTH_PROBE_TIMEOUT_MS,
@@ -1315,10 +1356,11 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probeTimeoutMs,
     binaryPath: codexSettings.binaryPath,
     homePath: codexSettings.homePath,
-    launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
+    launchArgs,
     cwd: process.cwd(),
     environment: resolvedEnvironment,
-    ...(managedAuth ? { skipNativeUsage: true } : {}),
+    ...(managedAuth || customApi ? { skipNativeUsage: true } : {}),
+    ...(customApi ? { customApi: true, extendEnv: false } : {}),
   }).pipe(
     // Process teardown can outlast the work budget without discarding a completed snapshot.
     Effect.timeoutOption(Duration.millis(probeTimeoutMs)),
@@ -1334,10 +1376,11 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           binaryPath: codexSettings.binaryPath,
           homePath: codexSettings.homePath,
           cwd: process.cwd(),
-          environment: resolvedEnvironment,
+          environment: customApi ? probeEnvironment : resolvedEnvironment,
         })
       : null;
-    const authExpired = installed && !managedAuth && isCodexAuthInvalidationError(error);
+    const authExpired =
+      installed && !managedAuth && !customApi && isCodexAuthInvalidationError(error);
     const expandedHomePath = codexSettings.homePath
       ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
       : undefined;
@@ -1392,8 +1435,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
-  const accountStatus = managedAuth
-    ? { status: "ready" as const, auth: managedAuth, message: undefined }
+  const authOverride =
+    managedAuth ?? (customApi ? { status: "authenticated" as const } : undefined);
+  const accountStatus = authOverride
+    ? { status: "ready" as const, auth: authOverride, message: undefined }
     : accountProbeStatus(
         snapshot,
         codexSettings.homePath
@@ -1467,7 +1512,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       status:
         accountStatus.status === "error"
           ? "error"
-          : snapshot.models === undefined
+          : !customApi && snapshot.models === undefined
             ? "warning"
             : accountStatus.status,
       auth: snapshot.endpoint
@@ -1475,10 +1520,10 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         : accountStatus.auth,
       ...(accountStatus.message
         ? { message: accountStatus.message }
-        : snapshot.models === undefined
+        : !customApi && snapshot.models === undefined
           ? { message: "Codex did not return its model catalog in time." }
           : {}),
-      ...(managedAuth ? {} : { usageLimits }),
+      ...(authOverride ? {} : { usageLimits }),
     },
   });
 });

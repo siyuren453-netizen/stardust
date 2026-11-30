@@ -50,8 +50,10 @@ import {
   deleteDownloadedMobileFile,
   filterDownloadedMobileFiles,
   formatDownloadedFileSourceLabel,
+  getAndroidDownloadedFilesModule,
   inferDownloadedFileMimeType,
   listDownloadedMobileFiles,
+  performAndroidDownloadAction,
   type DownloadedFileCategory,
   type DownloadedMobileFile,
 } from "./downloadedFiles";
@@ -415,6 +417,14 @@ async function shareTransferLocalFileAsync(input: {
   const endHandoff = beginForegroundHandoff();
   let error: string | null = null;
   try {
+    if (Platform.OS === "android") {
+      const result = await performAndroidDownloadAction(
+        await getAndroidDownloadedFilesModule(),
+        "share",
+        { localUri: input.localUri, mimeType: input.mimeType, dialogTitle: input.dialogTitle },
+      );
+      return result?.message ?? null;
+    }
     const Sharing = await import("expo-sharing");
     const available = await Sharing.isAvailableAsync();
     if (!available) {
@@ -427,8 +437,9 @@ async function shareTransferLocalFileAsync(input: {
     }
   } catch (cause) {
     error = cause instanceof Error ? cause.message : "打开系统分享面板失败。";
+  } finally {
+    endHandoff();
   }
-  endHandoff();
   return error;
 }
 
@@ -443,31 +454,24 @@ async function openOrShareTransferLocalFileAsync(input: {
       ? input.mimeType.trim()
       : inferDownloadedFileMimeType(input.fileName);
 
-  if (isAndroidApkFile(input.fileName)) {
+  if (Platform.OS === "android") {
+    const apk = isAndroidApkFile(input.fileName);
     const endHandoff = beginForegroundHandoff();
-    let previewSucceeded = false;
-    let missingFile = false;
     try {
-      const { File } = await import("expo-file-system");
-      const localFile = new File(input.localUri);
-      if (!localFile.exists) {
-        missingFile = true;
-      } else {
-        await localFile.preview({
-          mimeType: "application/vnd.android.package-archive",
-          title: input.dialogTitle,
-        });
-        previewSucceeded = true;
-      }
+      const result = await performAndroidDownloadAction(
+        await getAndroidDownloadedFilesModule(),
+        "open",
+        {
+          localUri: input.localUri,
+          mimeType: apk ? "application/vnd.android.package-archive" : resolvedMimeType,
+          dialogTitle: input.dialogTitle,
+        },
+      );
+      return result?.message ?? null;
     } catch {
-      previewSucceeded = false;
-    }
-    endHandoff();
-    if (missingFile) {
-      return "本地文件已不存在，请刷新列表。";
-    }
-    if (previewSucceeded) {
-      return null;
+      return apk ? "无法打开安装包，请重试。" : "无法打开文件，请重试。";
+    } finally {
+      endHandoff();
     }
   }
 
@@ -1258,6 +1262,13 @@ function LocalImageThumbnail(props: {
   );
 }
 
+function downloadedFileLocationLabel(file: DownloadedMobileFile): string | null {
+  if (file.storageLocation === "public-downloads") return "系统下载/Glimmer";
+  if (file.storageLocation === "legacy-cache") return "旧缓存";
+  if (Platform.OS === "android") return "应用内历史";
+  return null;
+}
+
 function DownloadedFileCard(props: {
   readonly file: DownloadedMobileFile;
   readonly isLast?: boolean;
@@ -1269,6 +1280,7 @@ function DownloadedFileCard(props: {
   readonly surface: SurfacePalette;
   readonly onPreviewImage: (file: DownloadedMobileFile) => void;
   readonly onOpenOrShare: (file: DownloadedMobileFile) => void;
+  readonly onShare: (file: DownloadedMobileFile) => void;
   readonly onDelete: (file: DownloadedMobileFile) => void;
 }) {
   const { file } = props;
@@ -1277,7 +1289,21 @@ function DownloadedFileCard(props: {
   const sourceLabel = formatDownloadedFileSourceLabel(file.source);
   const sizeText = formatFileTransferSize(file.sizeBytes);
   const apkInstallable = isAndroidApkFile(file.fileName);
+  const isAndroid = Platform.OS === "android";
+  const locationLabel = downloadedFileLocationLabel(file);
   const iconName = downloadedFileIconName(file);
+  const primaryActionLabel = props.opening
+    ? "打开中…"
+    : isAndroid
+      ? apkInstallable
+        ? "安装"
+        : "打开"
+      : "打开 / 分享";
+  const primaryActionA11yLabel = isAndroid
+    ? apkInstallable
+      ? `安装 ${file.name}`
+      : `打开 ${file.name}`
+    : `打开或分享 ${file.name}`;
   const tokens = props.surface.tokens;
 
   if (tokens) {
@@ -1293,70 +1319,84 @@ function DownloadedFileCard(props: {
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
           {file.isImage ? (
             <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
-          ) : (
-            <View
-              style={{
-                width: 24,
-                height: 24,
-                marginTop: 1,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              <SymbolView
-                name={iconName}
-                size={21}
-                tintColor={file.category === "installer" ? tokens.lampText : tokens.t2}
-              />
-            </View>
-          )}
+          ) : null}
 
-          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <AppText
-              numberOfLines={2}
-              style={{ fontSize: 16, lineHeight: 22, fontWeight: "500", color: tokens.t1 }}
-            >
-              {file.name}
-            </AppText>
-
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t2 }}>
-                {sourceLabel}
-              </AppText>
-              <AppText
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  { fontSize: 12, lineHeight: 16, color: tokens.t3 },
-                ]}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={primaryActionA11yLabel}
+            disabled={props.busy || props.deleting}
+            onPress={() => props.onOpenOrShare(file)}
+            className="min-w-0 flex-1 flex-row items-start gap-3 active:opacity-70"
+          >
+            {!file.isImage ? (
+              <View
+                style={{
+                  width: 24,
+                  height: 24,
+                  marginTop: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
               >
-                {sizeText}
+                <SymbolView
+                  name={iconName}
+                  size={21}
+                  tintColor={file.category === "installer" ? tokens.lampText : tokens.t2}
+                />
+              </View>
+            ) : null}
+
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <AppText
+                numberOfLines={2}
+                style={{ fontSize: 16, lineHeight: 22, fontWeight: "500", color: tokens.t1 }}
+              >
+                {file.name}
               </AppText>
-              {timeText.length > 0 ? (
+
+              <View
+                style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}
+              >
+                <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t2 }}>
+                  {sourceLabel}
+                </AppText>
                 <AppText
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
                     { fontSize: 12, lineHeight: 16, color: tokens.t3 },
                   ]}
                 >
-                  {timeText}
+                  {sizeText}
+                </AppText>
+                {timeText.length > 0 ? (
+                  <AppText
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      { fontSize: 12, lineHeight: 16, color: tokens.t3 },
+                    ]}
+                  >
+                    {timeText}
+                  </AppText>
+                ) : null}
+                {locationLabel ? (
+                  <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>
+                    {locationLabel}
+                  </AppText>
+                ) : null}
+              </View>
+
+              {file.originPath ? (
+                <AppText
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}
+                >
+                  {file.originPath}
                 </AppText>
               ) : null}
-              {file.storageLocation === "legacy-cache" ? (
-                <AppText style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>旧缓存</AppText>
-              ) : null}
             </View>
-
-            {file.originPath ? (
-              <AppText
-                numberOfLines={1}
-                ellipsizeMode="middle"
-                style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}
-              >
-                {file.originPath}
-              </AppText>
-            ) : null}
-          </View>
+          </Pressable>
         </View>
 
         <View
@@ -1364,9 +1404,7 @@ function DownloadedFileCard(props: {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={
-              apkInstallable ? `安装或分享 ${file.name}` : `打开或分享 ${file.name}`
-            }
+            accessibilityLabel={primaryActionA11yLabel}
             disabled={props.busy || props.deleting}
             onPress={() => props.onOpenOrShare(file)}
             hitSlop={4}
@@ -1384,7 +1422,9 @@ function DownloadedFileCard(props: {
               <AppActivityIndicator size="small" color={tokens.invInk} />
             ) : (
               <SymbolView
-                name={apkInstallable ? "cube" : "square.and.arrow.up"}
+                name={
+                  apkInstallable ? "cube" : isAndroid ? "arrow.up.right" : "square.and.arrow.up"
+                }
                 size={13}
                 tintColor={props.busy && !props.opening ? tokens.t2 : tokens.invInk}
               />
@@ -1397,9 +1437,31 @@ function DownloadedFileCard(props: {
                 color: props.busy && !props.opening ? tokens.t2 : tokens.invInk,
               }}
             >
-              {props.opening ? "打开中…" : apkInstallable ? "安装 / 分享" : "打开 / 分享"}
+              {primaryActionLabel}
             </AppText>
           </Pressable>
+
+          {isAndroid ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`分享 ${file.name}`}
+              disabled={props.busy || props.deleting}
+              onPress={() => props.onShare(file)}
+              hitSlop={4}
+              className={cn(
+                "flex-row items-center gap-1 rounded-full px-3 py-1.5 active:opacity-65",
+                props.busy && "opacity-55",
+              )}
+              style={props.surface.pillStyle}
+            >
+              <SymbolView name="square.and.arrow.up" size={13} tintColor={tokens.t2} />
+              <AppText
+                style={{ fontSize: 12, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
+              >
+                分享
+              </AppText>
+            </Pressable>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"
@@ -1431,77 +1493,85 @@ function DownloadedFileCard(props: {
       <View className="flex-row items-start gap-3">
         {file.isImage ? (
           <LocalImageThumbnail file={file} onPreviewImage={props.onPreviewImage} />
-        ) : (
-          <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
-            <SymbolView
-              name={iconName}
-              size={20}
-              tintColorClassName={
-                file.category === "installer" ? "accent-primary" : "accent-icon-muted"
-              }
-            />
-          </View>
-        )}
+        ) : null}
 
-        <View className="min-w-0 flex-1 gap-1.5">
-          <AppText
-            textRole="body"
-            numberOfLines={2}
-            className="font-t3-semibold text-sm text-foreground"
-          >
-            {file.name}
-          </AppText>
-
-          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <View className="flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={primaryActionA11yLabel}
+          disabled={props.busy || props.deleting}
+          onPress={() => props.onOpenOrShare(file)}
+          className="min-w-0 flex-1 flex-row items-start gap-3 active:opacity-70"
+        >
+          {!file.isImage ? (
+            <View className="h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-subtle">
               <SymbolView
-                name={file.source === "host-fs" ? "desktopcomputer" : "arrow.left.arrow.right"}
-                size={10}
-                tintColorClassName="accent-primary"
+                name={iconName}
+                size={20}
+                tintColorClassName={
+                  file.category === "installer" ? "accent-primary" : "accent-icon-muted"
+                }
               />
-              <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                {sourceLabel}
-              </AppText>
             </View>
+          ) : null}
 
-            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-              {sizeText}
+          <View className="min-w-0 flex-1 gap-1.5">
+            <AppText
+              textRole="body"
+              numberOfLines={2}
+              className="font-t3-semibold text-sm text-foreground"
+            >
+              {file.name}
             </AppText>
 
-            {timeText.length > 0 ? (
-              <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-                {timeText}
-              </AppText>
-            ) : null}
-
-            {file.storageLocation === "legacy-cache" ? (
-              <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                <AppText textRole="micro" className="text-foreground-tertiary">
-                  旧缓存
+            <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+              <View className="flex-row items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5">
+                <SymbolView
+                  name={file.source === "host-fs" ? "desktopcomputer" : "arrow.left.arrow.right"}
+                  size={10}
+                  tintColorClassName="accent-primary"
+                />
+                <AppText textRole="micro" className="font-t3-medium text-primary-text">
+                  {sourceLabel}
                 </AppText>
               </View>
+
+              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                {sizeText}
+              </AppText>
+
+              {timeText.length > 0 ? (
+                <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
+                  {timeText}
+                </AppText>
+              ) : null}
+
+              {locationLabel ? (
+                <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                  <AppText textRole="micro" className="text-foreground-tertiary">
+                    {locationLabel}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+
+            {file.originPath ? (
+              <AppText
+                textRole="micro"
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                className="text-foreground-tertiary"
+              >
+                {file.originPath}
+              </AppText>
             ) : null}
           </View>
-
-          {file.originPath ? (
-            <AppText
-              textRole="micro"
-              numberOfLines={1}
-              ellipsizeMode="middle"
-              className="text-foreground-tertiary"
-            >
-              {file.originPath}
-            </AppText>
-          ) : null}
-        </View>
+        </Pressable>
       </View>
 
       <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            apkInstallable ? `安装或分享 ${file.name}` : `打开或分享 ${file.name}`
-          }
+          accessibilityLabel={primaryActionA11yLabel}
           disabled={props.busy || props.deleting}
           onPress={() => props.onOpenOrShare(file)}
           hitSlop={4}
@@ -1514,15 +1584,35 @@ function DownloadedFileCard(props: {
             <AppActivityIndicator size="small" colorClassName="accent-primary-foreground" />
           ) : (
             <SymbolView
-              name={apkInstallable ? "cube" : "square.and.arrow.up"}
+              name={apkInstallable ? "cube" : isAndroid ? "arrow.up.right" : "square.and.arrow.up"}
               size={13}
               tintColorClassName="accent-primary-foreground"
             />
           )}
           <AppText textRole="micro" className="font-t3-semibold text-primary-foreground">
-            {props.opening ? "打开中…" : apkInstallable ? "安装 / 分享" : "打开 / 分享"}
+            {primaryActionLabel}
           </AppText>
         </Pressable>
+
+        {isAndroid ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`分享 ${file.name}`}
+            disabled={props.busy || props.deleting}
+            onPress={() => props.onShare(file)}
+            hitSlop={4}
+            className={cn(
+              "flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70",
+              props.busy && "opacity-60",
+            )}
+            style={{ borderWidth: StyleSheet.hairlineWidth }}
+          >
+            <SymbolView name="square.and.arrow.up" size={13} tintColorClassName="accent-icon" />
+            <AppText textRole="micro" className="font-t3-medium text-foreground">
+              分享
+            </AppText>
+          </Pressable>
+        ) : null}
 
         <Pressable
           accessibilityRole="button"
@@ -2514,9 +2604,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             if (!mountedRef.current) return;
             if (shareError) {
               clearFileTransferNotice();
+              const savedWhere = Platform.OS === "android" ? "系统下载/Glimmer" : "「已下载」列表";
               setFeedback({
                 tone: "danger",
-                message: `文件已保存到「已下载」列表，但调起系统打开失败：${shareError}`,
+                message: `文件已保存到${savedWhere}，但调起系统打开失败：${shareError}`,
               });
               return;
             }
@@ -3143,6 +3234,25 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     }
   };
 
+  const handleShareDownloadedFile = async (file: DownloadedMobileFile) => {
+    if (openingDownloadId !== null || clearingDownloads) return;
+    void Haptics.selectionAsync();
+    setFeedback(null);
+    setOpeningDownloadId(file.id);
+    const shareError = await shareTransferLocalFileAsync({
+      localUri: file.localUri,
+      mimeType: file.mimeType || inferDownloadedFileMimeType(file.fileName),
+      dialogTitle: file.name,
+    });
+    setOpeningDownloadId(null);
+    if (shareError) {
+      showFeedback({ tone: "danger", message: shareError });
+      if (shareError.includes("不存在")) {
+        void refreshDownloadedFilesNow();
+      }
+    }
+  };
+
   const handleDeleteDownloadedFile = (file: DownloadedMobileFile) => {
     if (deletingDownloadId !== null || clearingDownloads) return;
     void Haptics.selectionAsync();
@@ -3151,6 +3261,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       const result = await deleteDownloadedMobileFile(file);
       setDeletingDownloadId(null);
       setPreviewImage((current) => (current?.id === file.id ? null : current));
+      if (result.failed) {
+        showFeedback({ tone: "danger", message: `删除「${file.name}」失败，请稍后重试。` });
+        return;
+      }
       if (!result.deleted) {
         await refreshDownloadedFilesNow();
         showFeedback({ tone: "default", message: `「${file.name}」已不在本地，已刷新列表。` });
@@ -3184,6 +3298,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       setDownloadSearchDraft("");
       setDownloadCategory("all");
       await refreshDownloadedFilesNow();
+      if ((result.failedCount ?? 0) > 0) {
+        showFeedback({
+          tone: "danger",
+          message:
+            result.deletedCount > 0
+              ? `已清空 ${result.deletedCount} 个文件，另有 ${result.failedCount} 个删除失败。`
+              : `清空失败，${result.failedCount} 个文件未能删除，请重试。`,
+        });
+        return;
+      }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       showFeedback({
         tone: "default",
@@ -3550,22 +3674,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         surface={surface}
         onCancel={handleCancelActiveTransfer}
       />
-
-      {displayFeedback ? (
-        <View style={tokens ? { paddingHorizontal: 16 } : undefined}>
-          <Notice
-            message={displayFeedback.message}
-            tone={displayFeedback.tone}
-            icon={
-              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
-            }
-            onDismiss={() => {
-              setFeedback(null);
-              clearFileTransferNotice();
-            }}
-          />
-        </View>
-      ) : null}
     </View>
   );
 
@@ -3620,7 +3728,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               className={cn(!tokens && "text-foreground-muted")}
               style={tokens ? { fontSize: 12, lineHeight: 17, color: tokens.t3 } : undefined}
             >
-              持久化保存在本机，未连接电脑时也能预览、安装、分享或清理。
+              {Platform.OS === "android"
+                ? "保存在系统下载/Glimmer，文件管理器可直接查看，离线也能安装、打开或清理。"
+                : "持久化保存在本机，未连接电脑时也能预览、分享或清理。"}
             </AppText>
           </View>
           {downloadsLoading ? (
@@ -3852,7 +3962,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
         style={tokens ? { color: tokens.t3 } : undefined}
       >
-        从「电脑文件」或「中转箱」下载的文件会持久保存在这里，离线也能随时打开、安装或清理。
+        {Platform.OS === "android"
+          ? "从「电脑文件」或「中转箱」下载的文件会保存到系统下载/Glimmer，离线也能随时打开、安装或清理。"
+          : "从「电脑文件」或「中转箱」下载的文件会持久保存在这里，离线也能随时打开、分享或清理。"}
       </AppText>
     </View>
   ) : (
@@ -4786,6 +4898,22 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         }
       />
 
+      {displayFeedback ? (
+        <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 }}>
+          <Notice
+            message={displayFeedback.message}
+            tone={displayFeedback.tone}
+            icon={
+              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
+            }
+            onDismiss={() => {
+              setFeedback(null);
+              clearFileTransferNotice();
+            }}
+          />
+        </View>
+      ) : null}
+
       {activeTab === "downloads" ? (
         <LegendList
           key="downloads-list"
@@ -4834,6 +4962,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   setPreviewImage(target);
                 }}
                 onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+                onShare={(target) => void handleShareDownloadedFile(target)}
                 onDelete={handleDeleteDownloadedFile}
               />
             </View>

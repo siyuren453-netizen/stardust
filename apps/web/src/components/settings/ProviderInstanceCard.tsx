@@ -42,6 +42,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@t3tools/shared/model";
+import { AgentCustomApiSection } from "../../custom/AgentCustomApiSection";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -948,7 +949,7 @@ export function ProviderInstanceCard({
 
   const updateConfig = (nextConfig: Record<string, unknown> | undefined) => {
     const { config: _omit, ...rest } = instance;
-    onUpdate(
+    return onUpdate(
       nextConfig !== undefined
         ? ({ ...rest, config: nextConfig } as ProviderInstanceConfig)
         : (rest as ProviderInstanceConfig),
@@ -1427,6 +1428,7 @@ export function ProviderInstanceCard({
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
+      instanceId={instanceId}
       variant="settings"
       onChange={updateConfig}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
@@ -1540,6 +1542,31 @@ export function ProviderInstanceCard({
         >
           {runtimeFields}
         </SettingsSection>
+      ) : null}
+      {instance.driver === "claudeAgent" ||
+      (instance.driver === "codex" && readCodexSetupMode(instance.config) !== "managed") ? (
+        <AgentCustomApiSection
+          key={instanceId}
+          driver={instance.driver === "claudeAgent" ? "claudeAgent" : "codex"}
+          instanceId={instanceId}
+          environmentId={environmentId}
+          config={instance.config}
+          readOnly={readOnly}
+          managed={
+            instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
+          }
+          secretSources={secretSources}
+          customModels={customModels}
+          onSave={(patch) =>
+            updateConfig({
+              ...(instance.config !== null && typeof instance.config === "object"
+                ? instance.config
+                : {}),
+              ...patch,
+            })
+          }
+          onModelsChange={updateCustomModels}
+        />
       ) : null}
       <SettingsSection
         title={gt("Environment")}

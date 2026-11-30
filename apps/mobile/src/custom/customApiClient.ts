@@ -695,6 +695,76 @@ export async function scanCustomApiModelsOnMobile(input: {
   }
 }
 
+export type BridgeCustomApiTarget = "claudeAgent" | "codex";
+
+export type BridgeCustomApiResult =
+  | {
+      readonly ok: true;
+      readonly instanceId: ProviderInstanceId;
+      readonly driver: BridgeCustomApiTarget;
+      readonly displayName: string;
+      readonly modelCount: number;
+    }
+  | { readonly ok: false; readonly error: string };
+
+export async function bridgeCustomApiToAgent(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly sourceInstanceId: ProviderInstanceId;
+  readonly targetDriver: BridgeCustomApiTarget;
+  readonly fetchImpl?: typeof fetch | undefined;
+}): Promise<BridgeCustomApiResult> {
+  const pathname = "/api/custom/custom-api-bridge/create-agent";
+  if (!input.connection || !buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "当前未连接到主机，请重连后再试。" };
+  }
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "POST",
+      includeJsonContentType: true,
+      body: JSON.stringify({
+        sourceInstanceId: input.sourceInstanceId,
+        targetDriver: input.targetDriver,
+      }),
+      fetchImpl: input.fetchImpl,
+    });
+    if (response.status === 401)
+      return { ok: false, error: "登录状态已失效，请重新连接主机后再试。" };
+    if (response.status === 403) return { ok: false, error: "当前连接没有创建提供商的权限。" };
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      return {
+        ok: false,
+        error:
+          isRecord(body) && typeof body.error === "string" && body.error.trim()
+            ? body.error
+            : `接入失败（HTTP ${response.status}），请检查主机和接口设置。`,
+      };
+    }
+    if (
+      !isRecord(body) ||
+      body.ok !== true ||
+      body.driver !== input.targetDriver ||
+      typeof body.instanceId !== "string" ||
+      !body.instanceId.trim() ||
+      typeof body.displayName !== "string" ||
+      typeof body.modelCount !== "number"
+    ) {
+      return { ok: false, error: "主机返回了无法识别的接入结果。" };
+    }
+    return {
+      ok: true,
+      instanceId: ProviderInstanceId.make(body.instanceId),
+      driver: input.targetDriver,
+      displayName: body.displayName,
+      modelCount: body.modelCount,
+    };
+  } catch {
+    return { ok: false, error: "无法连接到主机，请检查网络状态后重试。" };
+  }
+}
+
 export function planCustomApiInstanceSave(input: {
   readonly providerInstances: ServerSettings["providerInstances"];
   readonly policy?: ManagedPolicySummary | undefined;

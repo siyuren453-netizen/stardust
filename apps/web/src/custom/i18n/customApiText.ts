@@ -27,6 +27,28 @@ const CUSTOM_API_ZH_CN = {
   "Optional for local Ollama": "本机 Ollama 可留空",
   "Clear API key": "清空 API 密钥",
 
+  // Claude Code / Codex integration
+  "Third-party API connection": "第三方自定义接口",
+  "Leave the address empty to use the official service.":
+    "留空时使用官方接口。更换地址后，请重新填写密钥。",
+  "Claude authentication": "Claude 验证方式",
+  "Codex API format": "Codex 接口格式",
+  "Bearer token": "Bearer 令牌（Authorization）",
+  "API key header": "API 密钥（x-api-key）",
+  "Save API settings": "保存接口设置",
+  "Save API settings before scanning.": "请先保存接口设置，再扫描模型。",
+  "Clear and restore official defaults": "清空恢复官方默认",
+  "Could not save API settings. Try again.": "未能保存接口设置，请重试。",
+  "Scan available models": "扫描可用模型",
+  "No available models were returned.": "接口未返回可用模型。",
+  "Connect to Claude Code": "接入 Claude Code 使用",
+  "Connect to Codex": "接入 Codex 使用",
+  "Created provider: {name}": "已接入：{name}",
+  "Synced {count} models": "已同步 {count} 个模型",
+  "Could not connect this API. Check its settings and try again.":
+    "接入失败，请检查第三方 API 设置后重试。",
+  "This connection does not have permission to create providers.": "当前连接没有创建提供商的权限。",
+
   // Model scanning
   "Model catalog": "模型列表",
   "Scan available models from the endpoint or add model IDs manually.":

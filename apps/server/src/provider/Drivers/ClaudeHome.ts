@@ -1,4 +1,8 @@
-import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
+import {
+  settingsSecretLiteral,
+  type ClaudeSettings,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -62,19 +66,63 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+export function normalizeClaudeCustomApiBaseUrl(raw: string | undefined): string {
+  const value = raw?.trim() ?? "";
+  if (!/^https?:\/\//i.test(value) || /[?#]/.test(value)) return "";
+  const url = URL.parse(value);
+  if (!url || url.username || url.password) return "";
+  const path = url.pathname
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "")
+    .replace(/\/messages$/i, "")
+    .replace(/(?:\/v1)+$/i, "");
+  return `${url.origin}${path}`;
+}
+
+export function usesClaudeCustomApi(
+  config: Partial<Pick<ClaudeSettings, "customApiBaseUrl">>,
+): boolean {
+  return normalizeClaudeCustomApiBaseUrl(config.customApiBaseUrl) !== "";
+}
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
+  config: Pick<ClaudeSettings, "homePath"> &
+    Partial<Pick<ClaudeSettings, "customApiBaseUrl" | "customApiKey" | "customApiAuthMode">>,
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
+  const customBaseUrl = normalizeClaudeCustomApiBaseUrl(config.customApiBaseUrl);
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
+    ...(customBaseUrl ? { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } : {}),
   };
+  if (customBaseUrl) {
+    // Windows ignores env-name casing. Remove inherited credentials before adding the instance's.
+    for (const name of Object.keys(baseEnvironment)) {
+      if (
+        [
+          "ANTHROPIC_BASE_URL",
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "CLAUDE_CODE_OAUTH_TOKEN",
+        ].includes(name.toUpperCase())
+      ) {
+        delete baseEnvironment[name];
+      }
+    }
+    baseEnvironment.ANTHROPIC_BASE_URL = customBaseUrl;
+    const key = settingsSecretLiteral(config.customApiKey).trim();
+    if (key) {
+      const variable =
+        config.customApiAuthMode === "api-key" ? "ANTHROPIC_API_KEY" : "ANTHROPIC_AUTH_TOKEN";
+      baseEnvironment[variable] = key;
+    }
+  }
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
@@ -145,7 +193,7 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (
-    config: Pick<ClaudeSettings, "homePath">,
+    config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "customApiBaseUrl">>,
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -155,18 +203,25 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     const canonicalHomePath = yield* fileSystem
       .realPath(resolvedHomePath)
       .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    const customBaseUrl = normalizeClaudeCustomApiBaseUrl(config.customApiBaseUrl);
+    return customBaseUrl
+      ? `claude:home:${canonicalHomePath}:custom:${customBaseUrl}`
+      : `claude:home:${canonicalHomePath}`;
   },
 );
 
 export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesCacheKey")(
   function* (
-    config: Pick<ClaudeSettings, "binaryPath" | "homePath">,
+    config: Pick<ClaudeSettings, "binaryPath" | "homePath"> &
+      Partial<Pick<ClaudeSettings, "customApiBaseUrl" | "customApiAuthMode">>,
     cwd?: string,
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path> {
     const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    return `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
+    const customBaseUrl = normalizeClaudeCustomApiBaseUrl(config.customApiBaseUrl);
+    return customBaseUrl
+      ? `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}\0${customBaseUrl}\0${config.customApiAuthMode ?? ""}`
+      : `${config.binaryPath}\0${resolvedHomePath}\0${cwd ?? ""}`;
   },
 );
 

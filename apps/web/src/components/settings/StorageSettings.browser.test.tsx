@@ -108,6 +108,8 @@ function setup() {
       worktreeUnchanged: false,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
+      archivedThreadsAfterDays: null,
+      providerSessionDataAfterDays: null,
     },
     projectSettingsOverrides: {},
   };

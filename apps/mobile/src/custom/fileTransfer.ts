@@ -14,11 +14,13 @@ import {
   MOBILE_DOWNLOADED_FILES_DIR_NAME,
   MOBILE_DOWNLOADED_FILE_META_NAME,
   MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+  getAndroidDownloadedFilesModule,
   inferDownloadedFileMimeType,
   inferDownloadedFileSourceFromBucket,
   serializeDownloadedFileMetadata,
   type DownloadedFileMetadata,
   type DownloadedFileSource,
+  type PublicDownloadInfo,
 } from "./downloadedFiles";
 
 export const MOBILE_FILE_TRANSFER_BASE_PATH = "/api/custom/file-transfer";
@@ -246,6 +248,7 @@ export interface MobileFileTransferDownloadTransportInput {
 
 export interface MobileFileTransferDownloadTransportOutput {
   readonly localUri: string;
+  readonly fileName?: string;
 }
 
 export type MobileFileTransferDownloadTransport = (
@@ -1040,12 +1043,97 @@ export async function runFileDownloadWithExpoFs(
   expoFs: PersistentDownloadFsModuleLike,
   input: MobileFileTransferDownloadTransportInput,
   nowMs: number = Date.now(),
+  publicStorage?: {
+    readonly id: string;
+    readonly saveFileToPublicDownloads: (
+      uri: string,
+      name: string,
+      mimeType: string,
+    ) => Promise<PublicDownloadInfo>;
+    readonly deletePublicDownload: (uri: string) => Promise<boolean>;
+  },
 ): Promise<MobileFileTransferDownloadTransportOutput> {
   const { Directory, File, Paths } = expoFs;
   const { rootDirName, bucketId } = buildPersistentDownloadBucketPath(input.itemId);
-  const targetDir = new Directory(Paths.document, rootDirName, bucketId);
-  targetDir.create({ idempotent: true, intermediates: true });
-  const destination = new File(targetDir, input.fileName);
+  const targetDir = new Directory(Paths.document, rootDirName, publicStorage?.id ?? bucketId);
+  const stagingDir = publicStorage ? new Directory(Paths.cache, publicStorage.id) : targetDir;
+  stagingDir.create({ idempotent: true, intermediates: true });
+  try {
+    const downloaded = await downloadFileWithExpoFs(File, stagingDir, input);
+    const resolvedMimeType = input.mimeType?.trim() || inferDownloadedFileMimeType(input.fileName);
+    input.signal?.throwIfAborted();
+    const stored = publicStorage
+      ? await publicStorage.saveFileToPublicDownloads(
+          downloaded.uri,
+          input.fileName,
+          resolvedMimeType,
+        )
+      : null;
+    const sizeBytes = stored?.sizeBytes ?? Math.max(0, readFiniteNumber(downloaded.size, 0));
+    const metadata: DownloadedFileMetadata = {
+      version: 1,
+      bucketId,
+      fileName: stored?.displayName ?? input.fileName,
+      ...(input.originalName && input.originalName.trim().length > 0
+        ? { originalName: input.originalName.trim() }
+        : {}),
+      source: input.source ?? inferDownloadedFileSourceFromBucket(bucketId),
+      ...(input.originPath && input.originPath.trim().length > 0
+        ? { originPath: input.originPath.trim() }
+        : {}),
+      ...(input.sourceLabel && input.sourceLabel.trim().length > 0
+        ? { sourceLabel: input.sourceLabel.trim() }
+        : {}),
+      mimeType: resolvedMimeType,
+      ...(sizeBytes > 0 ? { sizeBytes } : {}),
+      downloadedAtMs: nowMs,
+      ...(stored ? { publicDownloadUri: stored.uri } : {}),
+    };
+
+    try {
+      if (stored) input.signal?.throwIfAborted();
+      const metaFile = new File(targetDir, MOBILE_DOWNLOADED_FILE_META_NAME);
+      metaFile.create({ intermediates: true, overwrite: true });
+      await metaFile.write(serializeDownloadedFileMetadata(metadata));
+    } catch (error) {
+      if (stored && publicStorage) {
+        await publicStorage.deletePublicDownload(stored.uri).catch(() => {});
+        if (targetDir.exists) targetDir.delete();
+        throw error;
+      }
+      // The private file is discoverable even without metadata.
+    }
+
+    if (stored) return { localUri: stored.uri, fileName: stored.displayName };
+
+    try {
+      const legacyBucketDir = new Directory(
+        Paths.cache,
+        MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
+        bucketId,
+      );
+      if (legacyBucketDir.exists) legacyBucketDir.delete();
+    } catch {
+      // Ignore legacy cache cleanup errors.
+    }
+    return { localUri: downloaded.uri };
+  } finally {
+    if (publicStorage && stagingDir.exists) {
+      try {
+        stagingDir.delete();
+      } catch {
+        // The system can reclaim the temporary download from the cache directory.
+      }
+    }
+  }
+}
+
+async function downloadFileWithExpoFs(
+  File: PersistentDownloadFsModuleLike["File"],
+  stagingDir: PersistentDownloadDirectoryLike,
+  input: MobileFileTransferDownloadTransportInput,
+): Promise<PersistentDownloadFileLike> {
+  const destination = new File(stagingDir, input.fileName);
   if (destination.exists) {
     destination.delete();
   }
@@ -1062,16 +1150,11 @@ export async function runFileDownloadWithExpoFs(
       : {}),
   });
 
-  let downloaded: PersistentDownloadFileLike | null = null;
-  let downloadError: unknown = null;
   try {
-    downloaded = await task.downloadAsync();
+    const downloaded = await task.downloadAsync();
+    if (!downloaded) throw new Error("下载已暂停或未完成。");
+    return downloaded;
   } catch (error) {
-    downloadError = error;
-  }
-  task.release();
-
-  if (downloadError !== null || !downloaded) {
     try {
       if (destination.exists) {
         destination.delete();
@@ -1079,65 +1162,43 @@ export async function runFileDownloadWithExpoFs(
     } catch {
       // Ignore cleanup errors for partial destination files.
     }
-    if (downloadError !== null) {
-      throw downloadError;
-    }
-    throw new Error("下载已暂停或未完成。");
+    throw error;
+  } finally {
+    task.release();
   }
-
-  const sizeBytes = Math.max(0, readFiniteNumber(downloaded.size, 0));
-  const resolvedMimeType =
-    input.mimeType && input.mimeType.trim().length > 0
-      ? input.mimeType.trim()
-      : inferDownloadedFileMimeType(input.fileName);
-  const metadata: DownloadedFileMetadata = {
-    version: 1,
-    bucketId,
-    fileName: input.fileName,
-    ...(input.originalName && input.originalName.trim().length > 0
-      ? { originalName: input.originalName.trim() }
-      : {}),
-    source: input.source ?? inferDownloadedFileSourceFromBucket(bucketId),
-    ...(input.originPath && input.originPath.trim().length > 0
-      ? { originPath: input.originPath.trim() }
-      : {}),
-    ...(input.sourceLabel && input.sourceLabel.trim().length > 0
-      ? { sourceLabel: input.sourceLabel.trim() }
-      : {}),
-    mimeType: resolvedMimeType,
-    ...(sizeBytes > 0 ? { sizeBytes } : {}),
-    downloadedAtMs: nowMs,
-  };
-
-  try {
-    const metaFile = new File(targetDir, MOBILE_DOWNLOADED_FILE_META_NAME);
-    metaFile.create({ intermediates: true, overwrite: true });
-    await metaFile.write(serializeDownloadedFileMetadata(metadata));
-  } catch {
-    // Metadata persistence is best-effort; keep the downloaded file usable.
-  }
-
-  try {
-    const legacyBucketDir = new Directory(
-      Paths.cache,
-      MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME,
-      bucketId,
-    );
-    if (legacyBucketDir.exists) {
-      legacyBucketDir.delete();
-    }
-  } catch {
-    // Ignore legacy cache cleanup errors.
-  }
-
-  return { localUri: downloaded.uri };
 }
 
 async function runNativeFileDownload(
   input: MobileFileTransferDownloadTransportInput,
 ): Promise<MobileFileTransferDownloadTransportOutput> {
   const expoFs = await import("expo-file-system");
-  return runFileDownloadWithExpoFs(expoFs as unknown as PersistentDownloadFsModuleLike, input);
+  const { PermissionsAndroid, Platform } = await import("react-native");
+  const fs = expoFs as unknown as PersistentDownloadFsModuleLike;
+  if (Platform.OS !== "android") return runFileDownloadWithExpoFs(fs, input);
+  const androidApiLevel =
+    typeof Platform.Version === "number"
+      ? Platform.Version
+      : Number.parseInt(String(Platform.Version), 10);
+  if (Number.isFinite(androidApiLevel) && androidApiLevel < 29) {
+    const result = await PermissionsAndroid.request(
+      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
+    );
+    if (result !== PermissionsAndroid.RESULTS.GRANTED) {
+      throw new Error("请在系统设置里允许微光访问存储，再下载文件。");
+    }
+  }
+  const [native, { randomUUID }] = await Promise.all([
+    getAndroidDownloadedFilesModule(),
+    import("expo-crypto"),
+  ]);
+  return runFileDownloadWithExpoFs(fs, input, Date.now(), {
+    id: `public-${randomUUID()}`,
+    saveFileToPublicDownloads: (uri, name, mimeType) =>
+      native.saveFileToPublicDownloads(uri, name, mimeType).catch(() => {
+        throw new Error("无法保存到系统下载/Glimmer，请检查可用空间后重试。");
+      }),
+    deletePublicDownload: (uri) => native.deletePublicDownload(uri),
+  });
 }
 
 function parseJsonRecord(text: string): Record<string, unknown> | null {
@@ -1341,7 +1402,7 @@ export async function downloadMobileFileTransferItem(input: {
     return {
       ok: true,
       localUri: downloaded.localUri,
-      fileName,
+      fileName: downloaded.fileName ?? fileName,
     };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
@@ -1361,7 +1422,7 @@ export async function downloadMobileFileTransferItem(input: {
           return {
             ok: true,
             localUri: downloaded.localUri,
-            fileName,
+            fileName: downloaded.fileName ?? fileName,
           };
         }
       } catch (retryError) {
@@ -1690,7 +1751,7 @@ export async function downloadMobileHostFsFile(input: {
     return {
       ok: true,
       localUri: downloaded.localUri,
-      fileName: safeFileName,
+      fileName: downloaded.fileName ?? safeFileName,
     };
   } catch (firstError) {
     const statusCode = extractHttpStatusFromError(firstError);
@@ -1710,7 +1771,7 @@ export async function downloadMobileHostFsFile(input: {
           return {
             ok: true,
             localUri: downloaded.localUri,
-            fileName: safeFileName,
+            fileName: downloaded.fileName ?? safeFileName,
           };
         }
       } catch (retryError) {

@@ -17,6 +17,7 @@ import {
   CUSTOM_API_SCAN_MODELS_PATH,
   CUSTOM_API_SECRET_REDACTED,
   addManualCustomApiModel,
+  bridgeCustomApiToAgent,
   buildCustomApiScanPayload,
   clearCustomApiModels,
   createEmptyCustomApiDraft,
@@ -38,6 +39,65 @@ import {
 import type { CustomDpopProofGenerator, CustomServerConnection } from "./customHttp";
 
 const ENV_ID = EnvironmentId.make("env-custom-api-test");
+
+const bridgeConnection: CustomServerConnection = {
+  httpBaseUrl: "https://relay.t3.local",
+  bearerToken: "test-session",
+};
+const bridgeSourceId = ProviderInstanceId.make("custom-api-example");
+
+describe("bridgeCustomApiToAgent", () => {
+  it.each(["claudeAgent", "codex"] as const)(
+    "creates and returns a %s instance",
+    async (targetDriver) => {
+      const body = {
+        ok: true,
+        instanceId: `example-${targetDriver}`,
+        driver: targetDriver,
+        displayName: "Example",
+        modelCount: 2,
+      };
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body));
+      const result = await bridgeCustomApiToAgent({
+        connection: bridgeConnection,
+        sourceInstanceId: bridgeSourceId,
+        targetDriver,
+        fetchImpl,
+      });
+
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+        "https://relay.t3.local/api/custom/custom-api-bridge/create-agent",
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({ Authorization: "Bearer test-session" }),
+          body: JSON.stringify({ sourceInstanceId: bridgeSourceId, targetDriver }),
+        }),
+      );
+      expect(result).toEqual(body);
+    },
+  );
+
+  it("rejects authorization errors, invalid responses and missing connections", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const input = {
+      connection: bridgeConnection,
+      sourceInstanceId: bridgeSourceId,
+      targetDriver: "codex" as const,
+      fetchImpl,
+    };
+    expect(await bridgeCustomApiToAgent({ ...input, connection: null })).toMatchObject({
+      ok: false,
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    fetchImpl.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    expect(await bridgeCustomApiToAgent(input)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("重新连接"),
+    });
+    fetchImpl.mockResolvedValueOnce(Response.json({ ok: true }));
+    expect(await bridgeCustomApiToAgent(input)).toMatchObject({ ok: false });
+  });
+});
 
 function makeJsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

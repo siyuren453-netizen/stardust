@@ -50,7 +50,13 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
+import { layer as layerProjectionMaintenance } from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
+import {
+  cleanProviderSessionData,
+  deleteSessionDataThreads,
+  providerSessionBucketIds,
+} from "./custom/sessionDataService.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
@@ -2222,6 +2228,55 @@ const make = Effect.gen(function* () {
             });
             yield* Effect.logWarning("storage file cleanup failed", { kind: category.kind, error });
           }),
+        ),
+      );
+    }
+    if (settings.archivedThreadsAfterDays !== null) {
+      yield* deleteSessionDataThreads(
+        config,
+        { archivedOlderThanDays: settings.archivedThreadsAfterDays },
+        now,
+      ).pipe(
+        Effect.provide(layerProjectionMaintenance),
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provideService(Orchestrator.OrchestratorV2, engine),
+        Effect.tap((result) =>
+          result.deletedCount > 0
+            ? Effect.logInfo("storage cleanup removed expired archived threads", {
+                deletedCount: result.deletedCount,
+                skippedCount: result.skippedCount,
+                purgedRowCount: result.purgedRowCount,
+              })
+            : Effect.void,
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("archived thread retention cleanup failed", { error }),
+        ),
+      );
+    }
+    if (settings.providerSessionDataAfterDays !== null) {
+      yield* cleanProviderSessionData(
+        config,
+        providerSessionBucketIds,
+        settings.providerSessionDataAfterDays,
+        now,
+        settingsService.getSettings.pipe(
+          Effect.map((current) => current.storageCleanup.providerSessionDataAfterDays !== null),
+        ),
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, providerSessions),
+        Effect.tap((result) =>
+          result.removedCount > 0
+            ? Effect.logInfo("storage cleanup removed expired provider session data", {
+                removedCount: result.removedCount,
+                freedBytes: result.freedBytes,
+                skippedCount: result.skippedCount,
+              })
+            : Effect.void,
+        ),
+        Effect.catch((error) =>
+          Effect.logWarning("provider session data retention cleanup failed", { error }),
         ),
       );
     }

@@ -824,6 +824,15 @@ export function makeProviderSettingsSchema<const Fields extends Schema.Struct.Fi
   );
 }
 
+const CODEX_CUSTOM_API_WIRE_APIS = [
+  { value: "responses", label: "Responses API" },
+  { value: "chat", label: "Chat Completions" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const CodexCustomApiWireApi = Schema.Literals(
+  CODEX_CUSTOM_API_WIRE_APIS.map((item) => item.value),
+);
+export type CodexCustomApiWireApi = typeof CodexCustomApiWireApi.Type;
+
 export const CodexSettings = makeProviderSettingsSchema(
   {
     setupMode: Schema.optionalKey(Schema.Literals(["managed", "existing"])).pipe(
@@ -870,6 +879,19 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
+    customApiBaseUrl: TrimmedString.check(Schema.isMaxLength(2048)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    customApiKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    customApiWireApi: CodexCustomApiWireApi.pipe(
+      Schema.withDecodingDefault(Effect.succeed("responses" as const)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -903,6 +925,15 @@ const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
 );
 
+const CLAUDE_CUSTOM_API_AUTH_MODES = [
+  { value: "auth-token", label: "Bearer Token (ANTHROPIC_AUTH_TOKEN)" },
+  { value: "api-key", label: "API Key (ANTHROPIC_API_KEY)" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+export const ClaudeCustomApiAuthMode = Schema.Literals(
+  CLAUDE_CUSTOM_API_AUTH_MODES.map((item) => item.value),
+);
+export type ClaudeCustomApiAuthMode = typeof ClaudeCustomApiAuthMode.Type;
+
 export const ClaudeSettings = makeProviderSettingsSchema(
   {
     interactiveCli: Schema.Boolean.pipe(
@@ -933,6 +964,19 @@ export const ClaudeSettings = makeProviderSettingsSchema(
           "Custom Claude home and config directory. Keeps .claude.json and .claude separate.",
         providerSettingsForm: { placeholder: "~/.claude", clearWhenEmpty: "omit" },
       }),
+    ),
+    customApiBaseUrl: TrimmedString.check(Schema.isMaxLength(2048)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    customApiKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    customApiAuthMode: ClaudeCustomApiAuthMode.pipe(
+      Schema.withDecodingDefault(Effect.succeed("auth-token" as const)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
@@ -1584,6 +1628,12 @@ export const StorageCleanupSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  archivedThreadsAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  providerSessionDataAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
 
@@ -2134,6 +2184,8 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      archivedThreadsAfterDays: Schema.optionalKey(StorageRetentionDays),
+      providerSessionDataAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),

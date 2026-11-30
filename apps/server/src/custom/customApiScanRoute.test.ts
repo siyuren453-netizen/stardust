@@ -470,4 +470,217 @@ describe("POST /api/custom/scan-models", () => {
     expect(String(htmlRes.json.error)).toContain("HTTP 502");
     expect(String(htmlRes.json.error)).not.toContain("<html>");
   });
+
+  it("reuses saved redacted keys and SecretReferences for claudeAgent and codex custom API instances and rejects URL mismatch", async () => {
+    const claudeRef = {
+      provider: SecretProviderId.make("vault"),
+      reference: "op://team/claude-relay/api-key",
+    };
+    const codexRef = {
+      provider: SecretProviderId.make("vault"),
+      reference: "op://team/codex-relay/api-key",
+    };
+    const claudeLiteralId = ProviderInstanceId.make("claude_relay_literal");
+    const claudeVaultId = ProviderInstanceId.make("claude_relay_vault");
+    const codexLiteralId = ProviderInstanceId.make("codex_relay_literal");
+    const codexVaultId = ProviderInstanceId.make("codex_relay_vault");
+    const codexManagedId = ProviderInstanceId.make("codex_managed_ignored");
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [claudeLiteralId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {
+            customApiBaseUrl: "https://claude-relay.example.com/v1/messages",
+            customApiKey: "sk-ant-saved-literal",
+            customApiAuthMode: "api-key",
+          },
+        },
+        [claudeVaultId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {
+            customApiBaseUrl: "https://claude-vault.example.com/proxy/",
+            customApiKey: claudeRef,
+            customApiAuthMode: "auth-token",
+          },
+        },
+        [codexLiteralId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {
+            setupMode: "existing",
+            customApiBaseUrl: "https://codex-relay.example.com/v1/",
+            customApiKey: "sk-codex-saved-literal",
+          },
+        },
+        [codexVaultId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {
+            setupMode: "existing",
+            customApiBaseUrl: "https://codex-vault.example.com/v1",
+            customApiKey: codexRef,
+          },
+        },
+        [codexManagedId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {
+            setupMode: "managed",
+            customApiBaseUrl: "https://codex-managed.example.com/v1",
+            customApiKey: "sk-should-not-reuse",
+          },
+        },
+      },
+    };
+
+    const resolveSecret = vi.fn((refs: ReadonlyArray<{ readonly reference: string }>) =>
+      refs.map((ref) =>
+        ref.reference === claudeRef.reference
+          ? "sk-ant-resolved"
+          : ref.reference === codexRef.reference
+            ? "sk-codex-resolved"
+            : undefined,
+      ),
+    );
+
+    const claudeLiteralFetch = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe("https://claude-relay.example.com/v1/models");
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.["x-api-key"]).toBe("sk-ant-saved-literal");
+      return Response.json({ data: [{ id: "claude-sonnet-4-6" }] });
+    });
+    const claudeLiteralRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://claude-relay.example.com/v1/",
+        instanceId: claudeLiteralId,
+        apiKey: SECRET_REDACTED,
+      },
+      settings,
+      fetchImpl: claudeLiteralFetch,
+    });
+    expect(claudeLiteralRes.status).toBe(200);
+    expect((claudeLiteralRes.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "claude-sonnet-4-6",
+    ]);
+
+    const claudeVaultFetch = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe("https://claude-vault.example.com/proxy/v1/models");
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.["x-api-key"]).toBe("sk-ant-resolved");
+      return Response.json({ data: [{ id: "claude-opus-4-6" }] });
+    });
+    const claudeVaultRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://claude-vault.example.com/proxy/models",
+        instanceId: claudeVaultId,
+        apiKey: claudeRef,
+      },
+      settings,
+      secretResolver: resolveSecret,
+      fetchImpl: claudeVaultFetch,
+    });
+    expect(claudeVaultRes.status).toBe(200);
+    expect((claudeVaultRes.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "claude-opus-4-6",
+    ]);
+
+    const codexLiteralFetch = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe("https://codex-relay.example.com/v1/models");
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.authorization).toBe("Bearer sk-codex-saved-literal");
+      return Response.json({ data: [{ id: "gpt-5.4" }] });
+    });
+    const codexLiteralRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://codex-relay.example.com/v1/responses",
+        instanceId: codexLiteralId,
+        apiKey: SECRET_REDACTED,
+      },
+      settings,
+      fetchImpl: codexLiteralFetch,
+    });
+    expect(codexLiteralRes.status).toBe(200);
+    expect((codexLiteralRes.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "gpt-5.4",
+    ]);
+
+    const codexVaultFetch = vi.fn<typeof fetch>(async (url, init) => {
+      expect(String(url)).toBe("https://codex-vault.example.com/v1/models");
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.authorization).toBe("Bearer sk-codex-resolved");
+      return Response.json({ data: [{ id: "gpt-5.4-codex" }] });
+    });
+    const codexVaultRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://codex-vault.example.com/v1",
+        instanceId: codexVaultId,
+        apiKey: codexRef,
+      },
+      settings,
+      secretResolver: resolveSecret,
+      fetchImpl: codexVaultFetch,
+    });
+    expect(codexVaultRes.status).toBe(200);
+    expect((codexVaultRes.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "gpt-5.4-codex",
+    ]);
+
+    const spyBlockedFetch = vi.fn<typeof fetch>();
+    const claudeUrlMismatch = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "anthropic-compatible",
+        baseUrl: "https://attacker.example.com",
+        instanceId: claudeVaultId,
+        apiKey: claudeRef,
+      },
+      settings,
+      secretResolver: resolveSecret,
+      fetchImpl: spyBlockedFetch,
+    });
+    expect(claudeUrlMismatch.status).toBe(403);
+    expect(claudeUrlMismatch.json.code).toBe("base_url_changed");
+
+    const codexUrlMismatch = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://codex-relay.example.com/v2",
+        instanceId: codexLiteralId,
+        apiKey: SECRET_REDACTED,
+      },
+      settings,
+      fetchImpl: spyBlockedFetch,
+    });
+    expect(codexUrlMismatch.status).toBe(400);
+    expect(codexUrlMismatch.json.code).toBe("base_url_changed");
+
+    const codexManagedRejected = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://codex-managed.example.com/v1",
+        instanceId: codexManagedId,
+        apiKey: SECRET_REDACTED,
+      },
+      settings,
+      fetchImpl: spyBlockedFetch,
+    });
+    expect(codexManagedRejected.status).toBe(400);
+    expect(codexManagedRejected.json.code).toBe("missing_api_key");
+
+    expect(spyBlockedFetch).not.toHaveBeenCalled();
+  });
 });

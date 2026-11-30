@@ -67,7 +67,7 @@ import {
 
 export const CUSTOM_API_DRIVER_KIND = ProviderDriverKind.make("customApi");
 
-const MAX_TOOL_ROUNDS = 24;
+const MAX_TOOL_ROUNDS = 120;
 
 const CustomApiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },

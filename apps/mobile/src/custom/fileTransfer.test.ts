@@ -997,6 +997,226 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
     expect(capturedBuckets[1]?.originPath).toBe("D:\\Builds\\v2\\Glimmer.apk");
   });
 
+  it("publishes Android downloads into Download/Glimmer via publicStorage, cleans staging cache, and rolls back on failure", async () => {
+    const dirs = new Set<string>(["file:///doc", "file:///cache"]);
+    const files = new Map<string, { size: number; content: string }>();
+    let failMetadataWrite = false;
+
+    const joinParts = (
+      parts: ReadonlyArray<string | PersistentDownloadDirectoryLike | PersistentDownloadFileLike>,
+    ): string =>
+      parts
+        .map((part) => (typeof part === "string" ? part : part.uri))
+        .map((segment, index) =>
+          index === 0 ? segment.replace(/\/+$/u, "") : segment.replace(/^\/+|\/+$/gu, ""),
+        )
+        .filter((segment) => segment.length > 0)
+        .join("/");
+
+    class FakeDirectory implements PersistentDownloadDirectoryLike {
+      readonly uri: string;
+      constructor(...uris: ReadonlyArray<string | PersistentDownloadDirectoryLike>) {
+        this.uri = joinParts(uris);
+      }
+      get exists(): boolean {
+        return dirs.has(this.uri);
+      }
+      create(): void {
+        dirs.add(this.uri);
+      }
+      delete(): void {
+        const prefix = `${this.uri}/`;
+        for (const key of dirs) {
+          if (key === this.uri || key.startsWith(prefix)) dirs.delete(key);
+        }
+        for (const key of files.keys()) {
+          if (key.startsWith(prefix)) files.delete(key);
+        }
+      }
+    }
+
+    class FakeFile implements PersistentDownloadFileLike {
+      readonly uri: string;
+      constructor(
+        ...uris: ReadonlyArray<
+          string | PersistentDownloadDirectoryLike | PersistentDownloadFileLike
+        >
+      ) {
+        this.uri = joinParts(uris);
+      }
+      get exists(): boolean {
+        return files.has(this.uri);
+      }
+      get size(): number {
+        return files.get(this.uri)?.size ?? 0;
+      }
+      create(): void {
+        if (!files.has(this.uri)) {
+          files.set(this.uri, { size: 0, content: "" });
+        }
+      }
+      write(content: string): void {
+        if (failMetadataWrite && this.uri.endsWith(MOBILE_DOWNLOADED_FILE_META_NAME)) {
+          throw new Error("disk full while writing index");
+        }
+        files.set(this.uri, { size: Buffer.byteLength(content, "utf8"), content });
+      }
+      delete(): void {
+        files.delete(this.uri);
+      }
+      static createDownloadTask(
+        _url: string,
+        destination: PersistentDownloadFileLike,
+        options: {
+          onProgress?:
+            | ((progress: { bytesWritten: number | bigint; totalBytes: number | bigint }) => void)
+            | undefined;
+        },
+      ) {
+        return {
+          downloadAsync: async () => {
+            files.set(destination.uri, { size: 8192, content: "apk-bytes" });
+            options.onProgress?.({ bytesWritten: 8192n, totalBytes: 8192n });
+            return destination;
+          },
+          release: () => undefined,
+        };
+      }
+    }
+
+    const fakeExpoFs: PersistentDownloadFsModuleLike = {
+      Paths: {
+        document: new FakeDirectory("file:///doc"),
+        cache: new FakeDirectory("file:///cache"),
+      },
+      Directory: FakeDirectory,
+      File: FakeFile,
+    };
+
+    const saveFileToPublicDownloads = vi.fn(
+      async (sourceUri: string, fileName: string, mimeType: string) => {
+        expect(sourceUri).toBe(`file:///cache/public-uuid-1/${fileName}`);
+        expect(mimeType).toBe("application/vnd.android.package-archive");
+        return {
+          uri: "content://media/external_primary/downloads/501",
+          displayName: "Glimmer (1).apk",
+          relativePath: "Download/Glimmer/",
+          sizeBytes: 8192,
+        };
+      },
+    );
+    const deletePublicDownload = vi.fn(async () => true);
+
+    const saved = await runFileDownloadWithExpoFs(
+      fakeExpoFs,
+      {
+        url: "https://host.local/download/apk",
+        itemId: "host-apk-1",
+        fileName: "Glimmer.apk",
+        headers: {},
+        source: "host-fs",
+        originPath: "D:\\Builds\\Glimmer.apk",
+        originalName: "Glimmer.apk",
+        mimeType: "application/vnd.android.package-archive",
+      },
+      1_760_000_777_000,
+      {
+        id: "public-uuid-1",
+        saveFileToPublicDownloads,
+        deletePublicDownload,
+      },
+    );
+
+    expect(saved).toEqual({
+      localUri: "content://media/external_primary/downloads/501",
+      fileName: "Glimmer (1).apk",
+    });
+    // Staging cache directory is always removed after publishing.
+    expect(dirs.has("file:///cache/public-uuid-1")).toBe(false);
+    expect(files.has("file:///cache/public-uuid-1/Glimmer.apk")).toBe(false);
+    expect(deletePublicDownload).not.toHaveBeenCalled();
+
+    const metaUri = `file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/public-uuid-1/${MOBILE_DOWNLOADED_FILE_META_NAME}`;
+    expect(parseDownloadedFileMetadata(files.get(metaUri)?.content ?? null)).toEqual({
+      version: 1,
+      bucketId: "host-apk-1",
+      fileName: "Glimmer (1).apk",
+      originalName: "Glimmer.apk",
+      source: "host-fs",
+      originPath: "D:\\Builds\\Glimmer.apk",
+      mimeType: "application/vnd.android.package-archive",
+      sizeBytes: 8192,
+      downloadedAtMs: 1_760_000_777_000,
+      publicDownloadUri: "content://media/external_primary/downloads/501",
+    });
+
+    // Both dropbox and host-fs downloads propagate renamed filenames and content:// URIs from transport.
+    const connection: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.5:3773",
+      bearerToken: "tok",
+    };
+    const dropboxRenamed = await downloadMobileFileTransferItem({
+      connection,
+      item: { id: "ft-55", name: "report.pdf", mimeType: "application/pdf" },
+      transport: async () => ({
+        localUri: "content://media/external_primary/downloads/502",
+        fileName: "report (1).pdf",
+      }),
+    });
+    expect(dropboxRenamed).toEqual({
+      ok: true,
+      localUri: "content://media/external_primary/downloads/502",
+      fileName: "report (1).pdf",
+    });
+
+    const hostRenamed = await downloadMobileHostFsFile({
+      connection,
+      filePath: "D:\\Docs\\report.pdf",
+      fileName: "report.pdf",
+      transport: async () => ({
+        localUri: "content://media/external_primary/downloads/503",
+        fileName: "report (2).pdf",
+      }),
+    });
+    expect(hostRenamed).toEqual({
+      ok: true,
+      localUri: "content://media/external_primary/downloads/503",
+      fileName: "report (2).pdf",
+    });
+
+    // When writing the index fails after saving to public Downloads, the public file and directories are rolled back.
+    failMetadataWrite = true;
+    await expect(
+      runFileDownloadWithExpoFs(
+        fakeExpoFs,
+        {
+          url: "https://host.local/download/apk",
+          itemId: "host-apk-2",
+          fileName: "Glimmer.apk",
+          headers: {},
+          mimeType: "application/vnd.android.package-archive",
+        },
+        1_760_000_888_000,
+        {
+          id: "public-uuid-2",
+          saveFileToPublicDownloads: async () => ({
+            uri: "content://media/external_primary/downloads/504",
+            displayName: "Glimmer (2).apk",
+            relativePath: "Download/Glimmer/",
+            sizeBytes: 8192,
+          }),
+          deletePublicDownload,
+        },
+      ),
+    ).rejects.toThrow("disk full while writing index");
+
+    expect(deletePublicDownload).toHaveBeenCalledExactlyOnceWith(
+      "content://media/external_primary/downloads/504",
+    );
+    expect(dirs.has("file:///cache/public-uuid-2")).toBe(false);
+    expect(dirs.has(`file:///doc/${MOBILE_DOWNLOADED_FILES_DIR_NAME}/public-uuid-2`)).toBe(false);
+  });
+
   it("always releases native upload task handles on success, network failure, and user abort", async () => {
     const releaseMock = vi.fn();
     let behavior: "ok" | "network-error" | "abort" = "ok";

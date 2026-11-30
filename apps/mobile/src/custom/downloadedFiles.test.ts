@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 
 import {
   DOWNLOADED_FILE_CATEGORY_OPTIONS,
@@ -16,8 +16,10 @@ import {
   isDownloadedImageFile,
   listDownloadedMobileFiles,
   parseDownloadedFileMetadata,
+  performAndroidDownloadAction,
   serializeDownloadedFileMetadata,
   type DownloadedFilesStorageAdapter,
+  type PublicDownloadInfo,
   type StorageEntry,
 } from "./downloadedFiles";
 
@@ -300,6 +302,91 @@ describe("downloadedFiles pure helpers", () => {
     expect(parseDownloadedFileMetadata(null)).toBeNull();
     expect(parseDownloadedFileMetadata("not-json")).toBeNull();
     expect(parseDownloadedFileMetadata(JSON.stringify({ fileName: "" }))).toBeNull();
+
+    const publicMediaMeta = parseDownloadedFileMetadata(
+      serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "host-media",
+        fileName: "Glimmer (1).apk",
+        source: "host-fs",
+        mimeType: "application/vnd.android.package-archive",
+        sizeBytes: 24_000_000,
+        downloadedAtMs: 1_760_000_600_000,
+        publicDownloadUri: "content://media/external_primary/downloads/42",
+      }),
+    );
+    expect(publicMediaMeta?.publicDownloadUri).toBe(
+      "content://media/external_primary/downloads/42",
+    );
+
+    const legacyPublicMeta = parseDownloadedFileMetadata(
+      serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "dropbox-legacy",
+        fileName: "slides.pdf",
+        source: "dropbox",
+        mimeType: "application/pdf",
+        downloadedAtMs: 1_760_000_600_000,
+        publicDownloadUri: "file:///storage/emulated/0/Download/Glimmer/slides.pdf",
+      }),
+    );
+    expect(legacyPublicMeta?.publicDownloadUri).toBe(
+      "file:///storage/emulated/0/Download/Glimmer/slides.pdf",
+    );
+
+    const rejectedUriMeta = parseDownloadedFileMetadata(
+      JSON.stringify({
+        version: 1,
+        bucketId: "bad",
+        fileName: "notes.txt",
+        source: "dropbox",
+        mimeType: "text/plain",
+        downloadedAtMs: 1_760_000_600_000,
+        publicDownloadUri: "https://example.com/notes.txt",
+      }),
+    );
+    expect(rejectedUriMeta?.publicDownloadUri).toBeUndefined();
+  });
+
+  it("maps Android native open/share download statuses into clear Chinese feedback", async () => {
+    const openDownloadedFile = vi.fn();
+    const shareDownloadedFile = vi.fn();
+    const native = { openDownloadedFile, shareDownloadedFile };
+    const input = {
+      localUri: "content://media/external_primary/downloads/99",
+      mimeType: "application/vnd.android.package-archive",
+      dialogTitle: "Glimmer.apk",
+    };
+
+    openDownloadedFile.mockResolvedValueOnce({ status: "opened" });
+    expect(await performAndroidDownloadAction(native, "open", input)).toBeNull();
+
+    shareDownloadedFile.mockResolvedValueOnce({ status: "shared" });
+    expect(await performAndroidDownloadAction(native, "share", input)).toBeNull();
+
+    openDownloadedFile.mockResolvedValueOnce({ status: "missing" });
+    expect(await performAndroidDownloadAction(native, "open", input)).toEqual({
+      missing: true,
+      message: "本地文件已不存在，已刷新列表。",
+    });
+
+    openDownloadedFile.mockResolvedValueOnce({ status: "needs-install-permission" });
+    expect(await performAndroidDownloadAction(native, "open", input)).toEqual({
+      missing: false,
+      message: "请在系统设置里开启允许微光安装应用，再返回点一次安装。",
+    });
+
+    openDownloadedFile.mockResolvedValueOnce({ status: "no-handler" });
+    expect(await performAndroidDownloadAction(native, "open", input)).toEqual({
+      missing: false,
+      message: "没有应用可以打开这个文件。",
+    });
+
+    shareDownloadedFile.mockResolvedValueOnce({ status: "no-handler" });
+    expect(await performAndroidDownloadAction(native, "share", input)).toEqual({
+      missing: false,
+      message: "没有应用可以接收这个文件。",
+    });
   });
 });
 
@@ -572,5 +659,186 @@ describe("downloadedFiles storage scanning, deletion, clear-all, and filtering",
     expect(remaining).toEqual({ files: [], totalBytes: 0 });
     expect(harness.hasPath(`${harness.persistentRootUri}/broken-zero`)).toBe(false);
     expect(harness.hasPath(`${harness.legacyCacheRootUri}/ft-old`)).toBe(false);
+  });
+
+  it("lists, deletes, and clears Android public downloads alongside legacy sandbox files", async () => {
+    const harness = createInMemoryStorageHarness();
+    const publicStore = new Map<string, PublicDownloadInfo>([
+      [
+        "content://media/external_primary/downloads/101",
+        {
+          uri: "content://media/external_primary/downloads/101",
+          displayName: "Glimmer (1).apk",
+          relativePath: "Download/Glimmer/",
+          sizeBytes: 42_000_000,
+        },
+      ],
+      [
+        "content://media/external_primary/downloads/102",
+        {
+          uri: "content://media/external_primary/downloads/102",
+          displayName: "spec.pdf",
+          relativePath: "Download/Glimmer/",
+          // MediaStore occasionally reports 0 before indexing catches up; fall back to metadata size.
+          sizeBytes: 0,
+        },
+      ],
+    ]);
+
+    const failingPublicUri = "content://media/external_primary/downloads/103";
+    publicStore.set(failingPublicUri, {
+      uri: failingPublicUri,
+      displayName: "locked.zip",
+      relativePath: "Download/Glimmer/",
+      sizeBytes: 3_000_000,
+    });
+
+    const deleteDownload = vi.fn(async (uri: string) => {
+      if (uri === failingPublicUri) {
+        throw new Error("permission denied");
+      }
+      return publicStore.delete(uri);
+    });
+
+    const adapter: DownloadedFilesStorageAdapter = {
+      ...harness.adapter,
+      getPublicDownloadInfo: async (uri) => publicStore.get(uri) ?? null,
+      deleteDownload,
+    };
+
+    // Public APK entry (renamed by MediaStore)
+    harness.putFile({
+      root: "persistent",
+      bucket: "public-101",
+      fileName: MOBILE_DOWNLOADED_FILE_META_NAME,
+      sizeBytes: 220,
+      textContent: serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "host-101",
+        fileName: "Glimmer.apk",
+        originalName: "Glimmer.apk",
+        source: "host-fs",
+        originPath: "D:\\Builds\\Glimmer.apk",
+        mimeType: "application/vnd.android.package-archive",
+        sizeBytes: 42_000_000,
+        downloadedAtMs: 1_760_000_500_000,
+        publicDownloadUri: "content://media/external_primary/downloads/101",
+      }),
+    });
+
+    // Public PDF entry with 0-byte MediaStore size fallback
+    harness.putFile({
+      root: "persistent",
+      bucket: "public-102",
+      fileName: MOBILE_DOWNLOADED_FILE_META_NAME,
+      sizeBytes: 200,
+      textContent: serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "ft-102",
+        fileName: "spec.pdf",
+        source: "dropbox",
+        mimeType: "application/pdf",
+        sizeBytes: 2_500_000,
+        downloadedAtMs: 1_760_000_400_000,
+        publicDownloadUri: "content://media/external_primary/downloads/102",
+      }),
+    });
+
+    // Public file deleted externally by the user (must be skipped in listing)
+    harness.putFile({
+      root: "persistent",
+      bucket: "public-gone",
+      fileName: MOBILE_DOWNLOADED_FILE_META_NAME,
+      sizeBytes: 180,
+      textContent: serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "ft-gone",
+        fileName: "removed-externally.png",
+        source: "dropbox",
+        mimeType: "image/png",
+        sizeBytes: 800_000,
+        downloadedAtMs: 1_760_000_600_000,
+        publicDownloadUri: "content://media/external_primary/downloads/999",
+      }),
+    });
+
+    // Public file whose deletion will fail
+    harness.putFile({
+      root: "persistent",
+      bucket: "public-103",
+      fileName: MOBILE_DOWNLOADED_FILE_META_NAME,
+      sizeBytes: 190,
+      textContent: serializeDownloadedFileMetadata({
+        version: 1,
+        bucketId: "ft-103",
+        fileName: "locked.zip",
+        source: "dropbox",
+        mimeType: "application/zip",
+        sizeBytes: 3_000_000,
+        downloadedAtMs: 1_760_000_300_000,
+        publicDownloadUri: failingPublicUri,
+      }),
+    });
+
+    // Legacy private sandbox file that must remain visible and deletable without deleteDownload
+    harness.putFile({
+      root: "persistent",
+      bucket: "host-legacy-private",
+      fileName: "old-notes.txt",
+      sizeBytes: 12_000,
+      modifiedAtMs: 1_760_000_100_000,
+    });
+
+    const snapshot = await listDownloadedMobileFiles({ adapter });
+    expect(snapshot.files.map((item) => item.name)).toEqual([
+      "Glimmer (1).apk",
+      "spec.pdf",
+      "locked.zip",
+      "old-notes.txt",
+    ]);
+    expect(snapshot.files[0]).toMatchObject({
+      storageLocation: "public-downloads",
+      localUri: "content://media/external_primary/downloads/101",
+      fileName: "Glimmer (1).apk",
+      sizeBytes: 42_000_000,
+      category: "installer",
+    });
+    expect(snapshot.files[1]).toMatchObject({
+      storageLocation: "public-downloads",
+      sizeBytes: 2_500_000,
+    });
+    expect(snapshot.files[3]).toMatchObject({
+      storageLocation: "persistent",
+      fileName: "old-notes.txt",
+    });
+
+    // Deleting a public download removes both the public file and its index directory.
+    const apkDelete = await deleteDownloadedMobileFile(snapshot.files[0]!, { adapter });
+    expect(apkDelete).toEqual({ deleted: true, freedBytes: 42_000_000 });
+    expect(deleteDownload).toHaveBeenCalledWith("content://media/external_primary/downloads/101");
+    expect(publicStore.has("content://media/external_primary/downloads/101")).toBe(false);
+    expect(harness.hasPath(`${harness.persistentRootUri}/public-101`)).toBe(false);
+
+    // Deleting a legacy private sandbox file uses adapter.deleteFile directly without calling deleteDownload.
+    const legacyDelete = await deleteDownloadedMobileFile(snapshot.files[3]!, { adapter });
+    expect(legacyDelete).toEqual({ deleted: true, freedBytes: 12_000 });
+    expect(deleteDownload).toHaveBeenCalledTimes(1);
+    expect(harness.hasPath(`${harness.persistentRootUri}/host-legacy-private`)).toBe(false);
+
+    // Failed public delete reports failed: true and preserves the index directory.
+    const failedDelete = await deleteDownloadedMobileFile(snapshot.files[2]!, { adapter });
+    expect(failedDelete).toEqual({ deleted: false, freedBytes: 0, failed: true });
+    expect(harness.hasPath(`${harness.persistentRootUri}/public-103`)).toBe(true);
+
+    // Clear-all deletes remaining valid public files, cleans gone indexes, and reports failedCount.
+    const cleared = await clearAllDownloadedMobileFiles({ adapter });
+    expect(cleared).toEqual({
+      deletedCount: 1,
+      freedBytes: 2_500_000,
+      failedCount: 1,
+    });
+    expect(publicStore.has("content://media/external_primary/downloads/102")).toBe(false);
+    expect(harness.hasPath(`${harness.persistentRootUri}/public-102`)).toBe(false);
+    expect(harness.hasPath(`${harness.persistentRootUri}/public-gone`)).toBe(false);
   });
 });

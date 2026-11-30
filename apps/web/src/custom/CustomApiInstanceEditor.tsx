@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   CUSTOM_API_PROTOCOLS,
   type CustomApiProtocol,
   type CustomModelSetting,
@@ -24,6 +26,10 @@ import {
 import { SecretInput } from "../components/settings/SecretInput";
 import { SecretSourceInput, useSecretSources } from "../components/settings/SecretSourceInput";
 import { SettingsRow } from "../components/settings/settingsLayout";
+import { toastManager } from "../components/ui/toast";
+import { serverEnvironment } from "../state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { useAtomCommand } from "../state/use-atom-command";
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 import { useCustomApiText, type CustomApiCopyKey } from "./i18n/customApiText";
 
@@ -326,7 +332,7 @@ function protocolCopyKey(protocol: CustomApiProtocol): CustomApiCopyKey {
 }
 /* oxlint-enable t3code/no-untranslated-copy */
 
-async function scanModelsViaServer(input: {
+export async function scanModelsViaServer(input: {
   readonly environmentId: EnvironmentId | undefined;
   readonly protocol: CustomApiProtocol;
   readonly baseUrl: string;
@@ -507,6 +513,159 @@ function CustomApiSecretControl({
   );
 }
 
+type BridgeDriver = "claudeAgent" | "codex";
+
+export type BridgeAgentOutcome =
+  | {
+      readonly ok: true;
+      readonly instanceId: ProviderInstanceId;
+      readonly driver: BridgeDriver;
+      readonly displayName: string;
+      readonly modelCount: number;
+    }
+  | { readonly ok: false; readonly error: string };
+
+export async function createBridgedAgentViaServer(input: {
+  readonly environmentId: EnvironmentId;
+  readonly sourceInstanceId: ProviderInstanceId;
+  readonly targetDriver: BridgeDriver;
+  readonly t: (key: CustomApiCopyKey, values?: Readonly<Record<string, unknown>>) => string;
+}): Promise<BridgeAgentOutcome> {
+  const target = resolveWebCustomApiTarget(input.environmentId);
+  if (!target.connection) {
+    return { ok: false, error: input.t("Connection unavailable. Reconnect and try again.") };
+  }
+
+  let response: Response;
+  try {
+    response = await fetchWebCustomApi("/api/custom/custom-api-bridge/create-agent", {
+      target,
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        sourceInstanceId: input.sourceInstanceId,
+        targetDriver: input.targetDriver,
+      }),
+    });
+  } catch {
+    return { ok: false, error: input.t("Connection unavailable. Reconnect and try again.") };
+  }
+
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (
+    response.ok &&
+    body?.ok === true &&
+    body.driver === input.targetDriver &&
+    typeof body.instanceId === "string" &&
+    body.instanceId.trim().length > 0 &&
+    typeof body.displayName === "string" &&
+    typeof body.modelCount === "number"
+  ) {
+    return {
+      ok: true,
+      instanceId: ProviderInstanceId.make(body.instanceId),
+      driver: input.targetDriver,
+      displayName: body.displayName,
+      modelCount: body.modelCount,
+    };
+  }
+
+  if (response.status === 401) {
+    return { ok: false, error: input.t("Authorization expired. Reconnect and try again.") };
+  }
+  if (response.status === 403) {
+    return {
+      ok: false,
+      error: input.t("This connection does not have permission to create providers."),
+    };
+  }
+  if (!response.ok && typeof body?.error === "string" && body.error.trim().length > 0) {
+    return { ok: false, error: body.error };
+  }
+  return {
+    ok: false,
+    error: input.t("Could not connect this API. Check its settings and try again."),
+  };
+}
+
+function CustomApiBridgeActions({
+  environmentId,
+  instanceId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+}) {
+  const t = useCustomApiText();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+
+  const bridge = async (targetDriver: BridgeDriver) => {
+    if (!canManage || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    try {
+      const outcome = await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId: instanceId,
+        targetDriver,
+        t,
+      });
+      if (outcome.ok) {
+        toastManager.add({
+          type: "success",
+          title: t("Created provider: {name}", { name: outcome.displayName }),
+          ...(outcome.modelCount > 0
+            ? { description: t("Synced {count} models", { count: outcome.modelCount }) }
+            : {}),
+        });
+        if (readEnvironmentScope(environmentId, AuthOrchestrationReadScope)) {
+          void refreshProviders({
+            environmentId,
+            input: { instanceId: outcome.instanceId },
+          }).catch(() => undefined);
+        }
+        return;
+      }
+      toastManager.add({ type: "error", title: outcome.error });
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={t("Third-party API connection")}
+      control={
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending || !canManage}
+            onClick={() => void bridge("claudeAgent")}
+          >
+            {t("Connect to Claude Code")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending || !canManage}
+            onClick={() => void bridge("codex")}
+          >
+            {t("Connect to Codex")}
+          </Button>
+        </div>
+      }
+    />
+  );
+}
+
 export function CustomApiInstanceEditor({
   value,
   idPrefix,
@@ -632,6 +791,13 @@ export function CustomApiInstanceEditor({
 
   return (
     <>
+      {instanceId !== undefined && environmentId !== undefined ? (
+        <CustomApiBridgeActions
+          key={`${environmentId}:${instanceId}`}
+          environmentId={environmentId}
+          instanceId={instanceId}
+        />
+      ) : null}
       <SettingsRow
         title={<label htmlFor={protocolInputId}>{t("Protocol")}</label>}
         description={t("Wire protocol spoken by this API endpoint.")}

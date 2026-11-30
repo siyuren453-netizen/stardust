@@ -24,6 +24,10 @@ import {
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
 import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
+import {
+  applyCodexCustomApiRuntime,
+  usesCodexCustomApi,
+} from "../provider/Drivers/CodexCustomApi.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -61,9 +65,11 @@ const codexMcpServersOff = (names: ReadonlyArray<string>): string | null =>
     : `mcp_servers={${names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",")}}`;
 // Codex splits -c keys at the first "=" and on every dot, so only those names take a dotted flag.
 const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
-  names
-    .filter((name) => !name.includes(".") && !name.includes("="))
-    .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
+  names.flatMap((name) =>
+    !name.includes(".") && !name.includes("=")
+      ? ["--config", `mcp_servers.${name}.enabled=false`]
+      : [],
+  );
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
@@ -175,15 +181,18 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       readonly cwd: string;
       readonly env: NodeJS.ProcessEnv;
       readonly launchArgs: ReadonlyArray<string>;
+      readonly extendEnv?: false;
     }) {
+      const spawnOptions = input.extendEnv === false ? { extendEnv: false } : {};
       const spawnCommand = yield* resolveSpawnCommand(
         input.binary,
         [...input.launchArgs, ...CODEX_NO_PLUGIN_ARGS, "mcp", "list", "--json"],
-        { env: input.env },
+        { env: input.env, ...spawnOptions },
       );
       const child = yield* commandSpawner.spawn(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           env: input.env,
+          ...spawnOptions,
           cwd: input.cwd,
           shell: spawnCommand.shell,
           forceKillAfter: "1 second",
@@ -280,7 +289,17 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         requestedModel;
       // The selection's options were chosen for the requested model and may not fit a fallback.
       const fellBack = matchedModel === undefined && model !== requestedModel;
-      const launchArgs = resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment);
+      const { launchArgs, environment: runtimeEnvironment } = yield* Effect.try({
+        try: () =>
+          applyCodexCustomApiRuntime(
+            effectiveConfig,
+            resolveCodexLaunchArgs(effectiveConfig.launchArgs, effectiveEnvironment),
+            effectiveEnvironment,
+          ),
+        catch: () =>
+          new TextGenerationError({ operation, detail: "Codex Custom API URL or key is invalid." }),
+      });
+      const spawnOptions = usesCodexCustomApi(effectiveConfig) ? { extendEnv: false as const } : {};
       const reasoningEffort =
         (fellBack
           ? undefined
@@ -290,7 +309,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...codexAppServerEnvironment(effectiveEnvironment),
+        ...codexAppServerEnvironment(runtimeEnvironment),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(
@@ -305,6 +324,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         cwd,
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
+        ...spawnOptions,
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
@@ -343,10 +363,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
           "-",
         ],
-        { env: effectiveEnvironment },
+        { env: runtimeEnvironment, ...spawnOptions },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
+        ...spawnOptions,
         cwd,
         shell: spawnCommand.shell,
         stdin: {

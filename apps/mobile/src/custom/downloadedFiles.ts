@@ -3,7 +3,7 @@ export const MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME = "file-transfer";
 export const MOBILE_DOWNLOADED_FILE_META_NAME = ".glimmer-download-meta.json";
 
 export type DownloadedFileSource = "dropbox" | "host-fs";
-export type DownloadedFileStorageLocation = "persistent" | "legacy-cache";
+export type DownloadedFileStorageLocation = "persistent" | "legacy-cache" | "public-downloads";
 export type DownloadedFileCategory = "all" | "installer" | "image" | "document" | "other";
 export type DownloadedFileConcreteCategory = Exclude<DownloadedFileCategory, "all">;
 
@@ -33,6 +33,67 @@ export interface DownloadedFileMetadata {
   readonly mimeType: string;
   readonly sizeBytes?: number | undefined;
   readonly downloadedAtMs: number;
+  readonly publicDownloadUri?: string | undefined;
+}
+
+export interface PublicDownloadInfo {
+  readonly uri: string;
+  readonly displayName: string;
+  readonly relativePath: string;
+  readonly sizeBytes: number;
+}
+
+type AndroidDownloadActionResult = {
+  readonly status: "opened" | "shared" | "missing" | "no-handler" | "needs-install-permission";
+};
+
+interface AndroidDownloadedFilesModule {
+  saveFileToPublicDownloads(
+    sourceUri: string,
+    fileName: string,
+    mimeType: string,
+  ): Promise<PublicDownloadInfo>;
+  getPublicDownloadInfo(uri: string): Promise<PublicDownloadInfo | null>;
+  deletePublicDownload(uri: string): Promise<boolean>;
+  openDownloadedFile(uri: string, mimeType: string): Promise<AndroidDownloadActionResult>;
+  shareDownloadedFile(
+    uri: string,
+    mimeType: string,
+    title: string,
+  ): Promise<AndroidDownloadActionResult>;
+}
+
+export async function getAndroidDownloadedFilesModule(): Promise<AndroidDownloadedFilesModule> {
+  const { requireNativeModule } = await import("expo");
+  return requireNativeModule<AndroidDownloadedFilesModule>("T3NativeControls");
+}
+
+export async function performAndroidDownloadAction(
+  native: Pick<AndroidDownloadedFilesModule, "openDownloadedFile" | "shareDownloadedFile">,
+  action: "open" | "share",
+  input: { readonly localUri: string; readonly mimeType: string; readonly dialogTitle: string },
+): Promise<{ readonly missing: boolean; readonly message: string } | null> {
+  const { status } =
+    action === "share"
+      ? await native.shareDownloadedFile(input.localUri, input.mimeType, input.dialogTitle)
+      : await native.openDownloadedFile(input.localUri, input.mimeType);
+  switch (status) {
+    case "opened":
+    case "shared":
+      return null;
+    case "missing":
+      return { missing: true, message: "本地文件已不存在，已刷新列表。" };
+    case "needs-install-permission":
+      return {
+        missing: false,
+        message: "请在系统设置里开启允许微光安装应用，再返回点一次安装。",
+      };
+    case "no-handler":
+      return {
+        missing: false,
+        message: action === "share" ? "没有应用可以接收这个文件。" : "没有应用可以打开这个文件。",
+      };
+  }
 }
 
 export interface DownloadedMobileFile {
@@ -61,11 +122,13 @@ export interface DownloadedMobileFilesSnapshot {
 export interface DeleteDownloadedMobileFileResult {
   readonly deleted: boolean;
   readonly freedBytes: number;
+  readonly failed?: true;
 }
 
 export interface ClearDownloadedMobileFilesResult {
   readonly deletedCount: number;
   readonly freedBytes: number;
+  readonly failedCount?: number;
 }
 
 export interface StorageFileEntry {
@@ -98,6 +161,8 @@ export interface DownloadedFilesStorageAdapter {
   readonly deleteFile: (fileUri: string) => Promise<void> | void;
   readonly deleteDirectory: (dirUri: string) => Promise<void> | void;
   readonly joinUri: (baseUri: string, ...segments: ReadonlyArray<string>) => string;
+  readonly getPublicDownloadInfo?: (uri: string) => Promise<PublicDownloadInfo | null>;
+  readonly deleteDownload?: (uri: string) => Promise<boolean>;
 }
 
 const IGNORED_SYSTEM_FILE_NAMES: ReadonlySet<string> = new Set([
@@ -349,6 +414,11 @@ export function parseDownloadedFileMetadata(raw: string | null): DownloadedFileM
     const sizeBytes =
       sizeBytesRaw !== null && sizeBytesRaw > 0 ? Math.round(sizeBytesRaw) : undefined;
     const downloadedAtMs = normalizeEpochMs(parsed.downloadedAtMs) ?? 0;
+    const publicDownloadUri =
+      typeof parsed.publicDownloadUri === "string" &&
+      /^(?:content:\/\/media\/|file:\/\/\/)/u.test(parsed.publicDownloadUri)
+        ? parsed.publicDownloadUri
+        : undefined;
 
     return {
       version: 1,
@@ -361,6 +431,7 @@ export function parseDownloadedFileMetadata(raw: string | null): DownloadedFileM
       mimeType,
       ...(sizeBytes !== undefined ? { sizeBytes } : {}),
       downloadedAtMs,
+      ...(publicDownloadUri ? { publicDownloadUri } : {}),
     };
   } catch {
     return null;
@@ -448,6 +519,8 @@ export function configureDownloadedFilesStorage(
 export async function createExpoDownloadedFilesStorageAdapter(): Promise<DownloadedFilesStorageAdapter | null> {
   try {
     const { Directory, File, Paths } = await import("expo-file-system");
+    const { Platform } = await import("react-native");
+    const android = Platform.OS === "android" ? await getAndroidDownloadedFilesModule() : null;
     const persistentRoot = new Directory(Paths.document, MOBILE_DOWNLOADED_FILES_DIR_NAME);
     const legacyCacheRoot = new Directory(Paths.cache, MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME);
 
@@ -523,6 +596,12 @@ export async function createExpoDownloadedFilesStorageAdapter(): Promise<Downloa
         }
       },
       joinUri: (baseUri, ...segments) => new File(new Directory(baseUri), ...segments).uri,
+      ...(android
+        ? {
+            getPublicDownloadInfo: (uri: string) => android.getPublicDownloadInfo(uri),
+            deleteDownload: (uri: string) => android.deletePublicDownload(uri),
+          }
+        : {}),
     };
   } catch {
     return null;
@@ -554,14 +633,16 @@ function buildDownloadedEntry(input: {
   const { file, bucketId, bucketDirUri, storageLocation } = input;
   const metaMatches =
     input.metadata !== null &&
-    (input.metadata.fileName === file.name || input.metadata.fileName.length === 0);
+    (storageLocation === "public-downloads" || input.metadata.fileName === file.name);
   const meta = metaMatches ? input.metadata : null;
   const mimeType =
     meta && meta.mimeType.trim().length > 0
       ? meta.mimeType.trim()
       : inferDownloadedFileMimeType(file.name);
   const name =
-    meta?.originalName && meta.originalName.trim().length > 0
+    storageLocation !== "public-downloads" &&
+    meta?.originalName &&
+    meta.originalName.trim().length > 0
       ? meta.originalName.trim()
       : file.name;
   const source = meta?.source ?? inferDownloadedFileSourceFromBucket(bucketId);
@@ -619,6 +700,31 @@ async function scanRootDirectory(
     const rawMeta = await adapter.readTextFile(metaUri);
     const metadata = parseDownloadedFileMetadata(rawMeta);
 
+    if (metadata?.publicDownloadUri && storageLocation === "persistent") {
+      const uri = metadata.publicDownloadUri;
+      const stored = await adapter.getPublicDownloadInfo?.(uri).catch(() => undefined);
+      if (stored === null) continue;
+      const resolvedSizeBytes =
+        stored && stored.sizeBytes > 0 ? stored.sizeBytes : (metadata.sizeBytes ?? 0);
+      results.push(
+        buildDownloadedEntry({
+          file: {
+            kind: "file",
+            uri,
+            name: stored?.displayName ?? metadata.fileName,
+            sizeBytes: resolvedSizeBytes,
+            exists: true,
+            modifiedAtMs: null,
+          },
+          bucketId: metadata.bucketId,
+          bucketDirUri: entry.uri,
+          storageLocation: "public-downloads",
+          metadata,
+        }),
+      );
+      continue;
+    }
+
     for (const child of children) {
       if (child.kind !== "file" || !isUserVisibleFileEntry(child)) continue;
       results.push(
@@ -665,14 +771,23 @@ export async function listDownloadedMobileFiles(options?: {
 }
 
 export async function deleteDownloadedMobileFile(
-  entry: Pick<DownloadedMobileFile, "localUri" | "fileName" | "sizeBytes" | "bucketDirUri">,
+  entry: Pick<DownloadedMobileFile, "localUri" | "fileName" | "sizeBytes" | "bucketDirUri"> &
+    Partial<Pick<DownloadedMobileFile, "storageLocation">>,
   options?: {
     readonly adapter?: DownloadedFilesStorageAdapter | undefined;
   },
 ): Promise<DeleteDownloadedMobileFileResult> {
   const adapter = await resolveStorageAdapter(options?.adapter);
   if (!adapter) {
-    return { deleted: false, freedBytes: 0 };
+    return { deleted: false, freedBytes: 0, failed: true };
+  }
+  if (entry.storageLocation === "public-downloads" && entry.bucketDirUri) {
+    return deleteIndexedPublicDownload(
+      adapter,
+      entry.localUri,
+      entry.bucketDirUri,
+      entry.sizeBytes,
+    );
   }
 
   let deleted = false;
@@ -693,7 +808,7 @@ export async function deleteDownloadedMobileFile(
           await adapter.deleteFile(matchedFile.uri);
           deleted = true;
         } catch {
-          deleted = false;
+          return { deleted: false, freedBytes: 0, failed: true };
         }
       }
     }
@@ -714,7 +829,7 @@ export async function deleteDownloadedMobileFile(
         await adapter.deleteFile(matchedFile.uri);
         deleted = true;
       } catch {
-        deleted = false;
+        return { deleted: false, freedBytes: 0, failed: true };
       }
       break;
     }
@@ -758,6 +873,27 @@ export async function deleteDownloadedMobileFile(
   };
 }
 
+async function deleteIndexedPublicDownload(
+  adapter: DownloadedFilesStorageAdapter,
+  uri: string,
+  bucketDirUri: string,
+  sizeBytes: number,
+): Promise<DeleteDownloadedMobileFileResult> {
+  if (!adapter.deleteDownload) return { deleted: false, freedBytes: 0, failed: true };
+  let deleted: boolean;
+  try {
+    deleted = await adapter.deleteDownload(uri);
+  } catch {
+    return { deleted: false, freedBytes: 0, failed: true };
+  }
+  try {
+    await adapter.deleteDirectory(bucketDirUri);
+  } catch {
+    // A missing public file is excluded from the next scan even if its index could not be removed.
+  }
+  return { deleted, freedBytes: deleted ? sizeBytes : 0 };
+}
+
 async function clearRootDirectory(
   adapter: DownloadedFilesStorageAdapter,
   rootUri: string,
@@ -770,6 +906,7 @@ async function clearRootDirectory(
   const rootEntries = await adapter.listDirectory(rootUri);
   let deletedCount = 0;
   let freedBytes = 0;
+  let failedCount = 0;
 
   for (const entry of rootEntries) {
     if (entry.kind === "file") {
@@ -782,12 +919,31 @@ async function clearRootDirectory(
           freedBytes += fileSize;
         }
       } catch {
-        // Continue clearing remaining files even if one entry cannot be removed.
+        if (counted) failedCount += 1;
       }
       continue;
     }
 
     if (!entry.exists) continue;
+    if (rootUri === adapter.persistentRootUri) {
+      const metadata = parseDownloadedFileMetadata(
+        await adapter.readTextFile(adapter.joinUri(entry.uri, MOBILE_DOWNLOADED_FILE_META_NAME)),
+      );
+      if (metadata?.publicDownloadUri) {
+        const result = await deleteIndexedPublicDownload(
+          adapter,
+          metadata.publicDownloadUri,
+          entry.uri,
+          metadata.sizeBytes ?? 0,
+        );
+        if (result.deleted) {
+          deletedCount += 1;
+          freedBytes += result.freedBytes;
+        }
+        if (result.failed) failedCount += 1;
+        continue;
+      }
+    }
     const children = await adapter.listDirectory(entry.uri);
     let bucketFileCount = 0;
     let bucketBytes = 0;
@@ -802,11 +958,11 @@ async function clearRootDirectory(
       deletedCount += bucketFileCount;
       freedBytes += bucketBytes;
     } catch {
-      // Continue clearing remaining directories even if one fails.
+      failedCount += bucketFileCount;
     }
   }
 
-  return { deletedCount, freedBytes };
+  return { deletedCount, freedBytes, ...(failedCount > 0 ? { failedCount } : {}) };
 }
 
 export async function clearAllDownloadedMobileFiles(options?: {
@@ -819,10 +975,12 @@ export async function clearAllDownloadedMobileFiles(options?: {
 
   const persistentResult = await clearRootDirectory(adapter, adapter.persistentRootUri);
   const legacyResult = await clearRootDirectory(adapter, adapter.legacyCacheRootUri);
+  const failedCount = (persistentResult.failedCount ?? 0) + (legacyResult.failedCount ?? 0);
 
   return {
     deletedCount: persistentResult.deletedCount + legacyResult.deletedCount,
     freedBytes: persistentResult.freedBytes + legacyResult.freedBytes,
+    ...(failedCount > 0 ? { failedCount } : {}),
   };
 }
 /* oxlint-enable t3code/no-untranslated-copy */

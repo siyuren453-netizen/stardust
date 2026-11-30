@@ -199,6 +199,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg("restart", { $context: "settings search keyword" }),
     msg("manage environments", { $context: "settings search keyword" }),
   ],
+  SettingsClientStorage: [
+    "会话",
+    "数据管理",
+    "清理",
+    "缓存",
+    "瘦身",
+    "session data",
+    "cache",
+    "storage",
+  ],
   SettingsAbout: [
     msg("version", { $context: "settings search keyword" }),
     msg("diagnostics", { $context: "settings search keyword" }),

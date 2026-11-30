@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { fetchWebCustomApi } from "./customHttpClient";
 import {
   addManualModelToList,
   clearScannedModelsFromList,
+  createBridgedAgentViaServer,
   filterScannedModelsList,
   normalizeCustomApiBaseUrlDraft,
   removeModelFromList,
@@ -12,7 +15,16 @@ import {
   type ScannedModelOption,
 } from "./CustomApiInstanceEditor";
 
+vi.mock("./customHttpClient", () => ({
+  fetchWebCustomApi: vi.fn(),
+  resolveWebCustomApiTarget: () => ({ connection: {} }),
+}));
+
 describe("CustomApiInstanceEditor helpers", () => {
+  beforeEach(() => {
+    vi.mocked(fetchWebCustomApi).mockReset();
+  });
+
   it("normalizes common Chinese relay and protocol Base URLs without breaking valid custom paths", () => {
     expect(
       normalizeCustomApiBaseUrlDraft(
@@ -141,5 +153,99 @@ describe("CustomApiInstanceEditor helpers", () => {
         { slug: "b", name: "Model B" },
       ]),
     ).toEqual(["a", { slug: "b", name: "Model B" }]);
+  });
+
+  it.each(["claudeAgent", "codex"] as const)(
+    "bridges a saved custom API instance to %s and validates the response contract",
+    async (targetDriver) => {
+      const environmentId = EnvironmentId.make("env-test");
+      const sourceInstanceId = ProviderInstanceId.make("custom-1");
+      vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          instanceId: `${targetDriver}-bridged`,
+          driver: targetDriver,
+          displayName: "My Relay",
+          modelCount: 3,
+        }),
+      );
+
+      const outcome = await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId,
+        targetDriver,
+        t: (key) => key,
+      });
+
+      expect(fetchWebCustomApi).toHaveBeenLastCalledWith(
+        "/api/custom/custom-api-bridge/create-agent",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ sourceInstanceId, targetDriver }),
+        }),
+      );
+      expect(outcome).toEqual({
+        ok: true,
+        instanceId: ProviderInstanceId.make(`${targetDriver}-bridged`),
+        driver: targetDriver,
+        displayName: "My Relay",
+        modelCount: 3,
+      });
+    },
+  );
+
+  it("maps bridge authorization and server error responses", async () => {
+    const environmentId = EnvironmentId.make("env-test");
+    const sourceInstanceId = ProviderInstanceId.make("custom-1");
+
+    vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(
+      await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId,
+        targetDriver: "codex",
+        t: (key) => key,
+      }),
+    ).toEqual({ ok: false, error: "Authorization expired. Reconnect and try again." });
+
+    vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(
+      await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId,
+        targetDriver: "codex",
+        t: (key) => key,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "This connection does not have permission to create providers.",
+    });
+
+    vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(
+      Response.json({ error: "Invalid base URL" }, { status: 400 }),
+    );
+    expect(
+      await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId,
+        targetDriver: "claudeAgent",
+        t: (key) => key,
+      }),
+    ).toEqual({ ok: false, error: "Invalid base URL" });
+
+    vi.mocked(fetchWebCustomApi).mockResolvedValueOnce(
+      Response.json({ ok: true, instanceId: "codex-1", driver: "codex", displayName: "Relay" }),
+    );
+    expect(
+      await createBridgedAgentViaServer({
+        environmentId,
+        sourceInstanceId,
+        targetDriver: "codex",
+        t: (key) => key,
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Could not connect this API. Check its settings and try again.",
+    });
   });
 });

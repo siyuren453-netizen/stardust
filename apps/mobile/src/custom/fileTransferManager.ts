@@ -819,19 +819,22 @@ export function startDropboxDownload(input: {
       }
 
       const mimeType = item.mimeType || inferDownloadedFileMimeType(result.fileName);
+      const savedLocation = result.localUri.startsWith("content://media/")
+        ? "系统下载/Glimmer"
+        : "「已下载」列表";
       return finalizeActiveTask(runGeneration, taskId, {
         direction: "download",
         scope: "dropbox",
         status: "completed",
         tone: "default",
-        message: `已保存「${item.name}」到「已下载」列表，随时可重新打开或删除。`,
-        fileName: item.name,
+        message: `已保存「${result.fileName}」到${savedLocation}，随时可重新打开或删除。`,
+        fileName: result.fileName,
         refreshDownloads: true,
         downloadedFile: {
           localUri: result.localUri,
           fileName: result.fileName,
           mimeType,
-          dialogTitle: item.name,
+          dialogTitle: result.fileName,
         },
       });
     } catch (error) {
@@ -906,19 +909,22 @@ export function startHostFsDownload(input: {
         });
       }
 
+      const savedLocation = result.localUri.startsWith("content://media/")
+        ? "系统下载/Glimmer"
+        : "「已下载」列表";
       return finalizeActiveTask(runGeneration, taskId, {
         direction: "download",
         scope: "host-fs",
         status: "completed",
         tone: "default",
-        message: `已保存「${entry.name}」到「已下载」列表，随时可重新打开或删除。`,
-        fileName: entry.name,
+        message: `已保存「${result.fileName}」到${savedLocation}，随时可重新打开或删除。`,
+        fileName: result.fileName,
         refreshDownloads: true,
         downloadedFile: {
           localUri: result.localUri,
           fileName: result.fileName,
           mimeType: resolvedMimeType,
-          dialogTitle: entry.name,
+          dialogTitle: result.fileName,
         },
       });
     } catch (error) {

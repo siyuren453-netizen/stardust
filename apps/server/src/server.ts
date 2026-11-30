@@ -115,6 +115,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as BarkPushRoute from "./custom/barkPushRoute.ts";
 import * as BarkPushService from "./custom/barkPushService.ts";
+import * as CustomApiBridgeRoute from "./custom/customApiBridgeRoute.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
 import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
 import * as FileTransferService from "./custom/fileTransferService.ts";
@@ -123,6 +124,7 @@ import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
 import * as PersonalSyncRoute from "./custom/personalSyncRoute.ts";
 import * as PersonalSyncService from "./custom/personalSyncService.ts";
 import * as ProfileSubRoute from "./custom/profileSubRoute.ts";
+import * as SessionDataRoute from "./custom/sessionDataRoute.ts";
 import * as SystemMetricsRoute from "./custom/systemMetricsRoute.ts";
 import * as SystemMetricsService from "./custom/systemMetricsService.ts";
 import * as SubagentArchiveRoute from "./custom/subagentArchiveRoute.ts";
@@ -954,7 +956,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ArtifactWallHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
+    CustomApiBridgeRoute.layerCustomApiBridgeRoute,
     CustomApiScanRoute.layerCustomApiScanRoute,
+    SessionDataRoute.layerSessionDataRoute,
     SubagentArchiveRoute.layerSubagentArchiveRoute,
     SubagentStatusRoute.layerSubagentStatusRoute,
     SwarmBoardRoute.layerSwarmBoardRoute,

@@ -59,6 +59,7 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
+import { applyCodexCustomApiRuntime, usesCodexCustomApi } from "./CodexCustomApi.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
@@ -68,6 +69,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+const isProviderDriverError = Schema.is(ProviderDriverError);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
@@ -211,13 +213,14 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const customApi = usesCodexCustomApi(config);
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,
-        setup: { canAuthenticate: true, canInstall: false },
+        setup: { canAuthenticate: !customApi, canInstall: false },
         auth: {
           ...draft.auth,
-          canLogout: true,
+          canLogout: !customApi,
         },
       });
     yield* materializeCodexShadowHome(homeLayout).pipe(
@@ -362,28 +365,49 @@ export const CodexDriver: ProviderDriver<
     const probeSkills = yield* makeCodexSkillsProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    const skillsRuntime = Effect.try({
+      try: () =>
+        applyCodexCustomApiRuntime(
+          effectiveConfig,
+          resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+          processEnv,
+        ),
+      catch: (cause) =>
+        new ProviderDriverError({
+          driver: DRIVER_KIND,
+          instanceId,
+          detail: "Codex Custom API URL or key is invalid.",
+          cause,
+        }),
+    });
     const snapshotForCwd = (cwd: string) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
         : Effect.all([
             snapshot.getSnapshot,
-            probeSkills({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd,
-              environment: processEnv,
-            }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
+            skillsRuntime.pipe(
+              Effect.flatMap((runtime) =>
+                probeSkills({
+                  ...runtime,
+                  binaryPath: effectiveConfig.binaryPath,
+                  homePath: effectiveConfig.homePath,
+                  cwd,
+                  ...(customApi ? { extendEnv: false } : {}),
+                }),
+              ),
+              Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv)),
+            ),
           ]).pipe(
             Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills })),
-            Effect.mapError(
-              (cause) =>
-                new ProviderDriverError({
-                  driver: DRIVER_KIND,
-                  instanceId,
-                  detail: `Failed to probe Codex skills for '${cwd}'`,
-                  cause,
-                }),
+            Effect.mapError((cause) =>
+              isProviderDriverError(cause)
+                ? cause
+                : new ProviderDriverError({
+                    driver: DRIVER_KIND,
+                    instanceId,
+                    detail: `Failed to probe Codex skills for '${cwd}'`,
+                    cause,
+                  }),
             ),
           );
 
@@ -391,30 +415,33 @@ export const CodexDriver: ProviderDriver<
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const cliAuth = yield* makeCodexCliAuth({
-      instanceId,
-      enabled: effectiveConfig.enabled,
-      binaryPath: effectiveConfig.binaryPath,
-      codexHomePath: accountKey,
-      processEnv,
-      explicitEnvironment: environment,
-      cwd: process.cwd(),
-      onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
-        snapshot.refresh.pipe(
-          Effect.flatMap((provider) =>
-            !signedIn || provider.auth.status === "authenticated"
-              ? Effect.void
-              : Effect.fail(
-                  new ProviderSetupError({
-                    instanceId,
-                    operation: "start",
-                    detail: provider.message ?? "Could not verify the Codex sign-in. Try again.",
-                  }),
-                ),
-          ),
-        ),
-      onCancelled: effectiveConfig.enabled ? snapshot.refresh.pipe(Effect.asVoid) : Effect.void,
-    });
+    const cliAuth = customApi
+      ? undefined
+      : yield* makeCodexCliAuth({
+          instanceId,
+          enabled: effectiveConfig.enabled,
+          binaryPath: effectiveConfig.binaryPath,
+          codexHomePath: accountKey,
+          processEnv,
+          explicitEnvironment: environment,
+          cwd: process.cwd(),
+          onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
+            snapshot.refresh.pipe(
+              Effect.flatMap((provider) =>
+                !signedIn || provider.auth.status === "authenticated"
+                  ? Effect.void
+                  : Effect.fail(
+                      new ProviderSetupError({
+                        instanceId,
+                        operation: "start",
+                        detail:
+                          provider.message ?? "Could not verify the Codex sign-in. Try again.",
+                      }),
+                    ),
+              ),
+            ),
+          onCancelled: effectiveConfig.enabled ? snapshot.refresh.pipe(Effect.asVoid) : Effect.void,
+        });
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
@@ -464,7 +491,7 @@ export const CodexDriver: ProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
-    if (effectiveConfig.enabled) {
+    if (effectiveConfig.enabled && !customApi) {
       yield* fileSystem.watch(accountKey).pipe(
         Stream.filter((event) => pathService.basename(event.path) === "auth.json"),
         Stream.debounce(Duration.millis(250)),
@@ -481,10 +508,10 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      auth: cliAuth,
+      ...(cliAuth ? { auth: cliAuth } : {}),
       snapshot,
       snapshotForCwd,
-      consumeResetCredit,
+      ...(customApi ? {} : { consumeResetCredit }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;
