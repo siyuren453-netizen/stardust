@@ -18,7 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ios-ipa:
@@ -56,12 +56,27 @@ jobs:
         with:
           install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
 
-      - name: Set requested app version
-        if: ${{ inputs.app_version != '' }}
+      - name: Resolve requested app version
         env:
           APP_VERSION: ${{ inputs.app_version }}
         shell: bash
-        run: echo "T3CODE_MOBILE_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          if [[ -n "$APP_VERSION" ]]; then
+            resolved_version="${APP_VERSION#v}"
+          else
+            latest_from_changelog="$(node .github/scripts/extract-glimmer-release-notes.mjs --changelog GLIMMER_CHANGELOG.md --print-latest-version || true)"
+            if [[ -n "$latest_from_changelog" ]]; then
+              resolved_version="$latest_from_changelog"
+            else
+              resolved_version="2.4.${GITHUB_RUN_NUMBER}"
+            fi
+          fi
+          {
+            echo "T3CODE_MOBILE_VERSION=$resolved_version"
+            echo "RESOLVED_APP_VERSION=$resolved_version"
+          } >> "$GITHUB_ENV"
+          echo "Resolved iOS app version: $resolved_version"
 
       - name: Generate the iOS project
         working-directory: apps/mobile
@@ -152,13 +167,20 @@ jobs:
             echo "The Release app does not contain main.jsbundle" >&2
             exit 1
           fi
-          rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$GITHUB_WORKSPACE/Glimmer-iOS-unsigned.ipa"
+          versioned_ipa_name="Glimmer-iOS-v${RESOLVED_APP_VERSION}.ipa"
+          versioned_ipa_path="$GITHUB_WORKSPACE/${versioned_ipa_name}"
+          rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$versioned_ipa_path"
           mkdir -p "$GITHUB_WORKSPACE/.build/Payload"
           cp -R "$app" "$GITHUB_WORKSPACE/.build/Payload/"
-          (cd "$GITHUB_WORKSPACE/.build" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/Glimmer-iOS-unsigned.ipa" Payload)
-          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          (cd "$GITHUB_WORKSPACE/.build" && /usr/bin/zip -qry "$versioned_ipa_path" Payload)
+          {
+            echo "RELEASE_ASSET_NAME=${versioned_ipa_name}"
+            echo "RELEASE_ASSET_PATH=${versioned_ipa_path}"
+          } >> "$GITHUB_ENV"
+          cat <<EOF >> "$GITHUB_STEP_SUMMARY"
           ### 已生成无签名微光 iOS 安装包
-          - 产物文件：`Glimmer-iOS-unsigned.ipa`
+          - 产物文件：\`${versioned_ipa_name}\`
+          - 版本号：\`${RESOLVED_APP_VERSION}\`
           - 下载后导入 **SideStore**、**AltStore** 或 **Sideloadly**，用你的个人 Apple 账号完成侧载签名即可安装到 iPhone。
           EOF
 
@@ -166,6 +188,40 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Glimmer-iOS-unsigned
-          path: Glimmer-iOS-unsigned.ipa
+          path: ${{ env.RELEASE_ASSET_PATH }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub Release with Chinese changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_tag="v${RESOLVED_APP_VERSION}"
+          release_title="微光 v${RESOLVED_APP_VERSION}"
+          notes_file="$RUNNER_TEMP/glimmer-release-notes.md"
+          node .github/scripts/extract-glimmer-release-notes.mjs \
+            --changelog GLIMMER_CHANGELOG.md \
+            --version "$RESOLVED_APP_VERSION" \
+            --asset "$RELEASE_ASSET_NAME" \
+            --platform "iOS (arm64, 无签名侧载包)" \
+            --package-id "$T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID" \
+            --extra-note "下载后导入 SideStore、AltStore 或 Sideloadly，使用个人 Apple 账号完成侧载签名即可安装。" \
+            > "$notes_file"
+
+          if gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$release_tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$release_title" \
+              --notes-file "$notes_file"
+            gh release upload "$release_tag" "$RELEASE_ASSET_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$release_tag" "$RELEASE_ASSET_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$release_title" \
+              --notes-file "$notes_file"
+          fi
