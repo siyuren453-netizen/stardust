@@ -23,6 +23,8 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 
 /* Translucent find matches keep the syntax colours under them. */
 :host {
+  --diffs-font-size: 12px;
+  --diffs-line-height: 20px;
   --diffs-bg-search-match-override: light-dark(#ff963288, #ff963266);
   --diffs-bg-search-match-current-override: color-mix(
     in lab,
@@ -100,24 +102,27 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
   top: 0;
   z-index: 4;
   background-color: var(--code-background) !important;
+  border-top: 1px solid light-dark(rgba(14, 26, 32, 0.08), rgba(255, 255, 255, 0.075)) !important;
   border-bottom-color: transparent !important;
   align-items: center !important;
-  font-family: var(--font-sans) !important;
-  font-size: 12px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
   line-height: 1 !important;
   /* Collapsed items are never remeasured: the painted header must match diffHeaderHeight.
      Center controls in that height instead of adding padding to their intrinsic height. */
   height: 32px !important;
   min-height: 32px !important;
   padding-block: 0 !important;
-  padding-inline: 8px 12px !important;
+  padding-inline: 10px 14px !important;
 }
 
 [data-diffs-header]:hover {
-  /* A native scrollbar gutter cannot be painted by descendants. Use an inset edge cue instead
-     of a full-width band that would look accidentally clipped at the gutter. */
-  background-color: var(--code-background) !important;
-  box-shadow: inset 3px 0 color-mix(in srgb, var(--code-foreground) 24%, transparent);
+  background-color: light-dark(
+    color-mix(in srgb, #0e1a20 4.5%, var(--code-background)),
+    color-mix(in srgb, #ffffff 4.5%, var(--code-background))
+  ) !important;
+  box-shadow: none !important;
 }
 
 /* Hunk separators are the way to the unchanged lines between hunks. They keep the library's
@@ -133,7 +138,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 :is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
   color: color-mix(in srgb, var(--code-foreground) 50%, var(--code-background)) !important;
   font-family: var(--font-sans) !important;
-  font-size: 11px !important;
+  font-size: 12px !important;
   text-decoration: none !important;
 }
 
@@ -159,7 +164,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 /* Pierre clips file names with overflow: hidden for its start ellipsis. A 1em line box cuts off
    descenders; give the clipped names room inside the fixed-height header. */
 [data-diffs-header] :is([data-title], [data-prev-name]) {
-  line-height: 16px !important;
+  line-height: 18px !important;
 }
 
 [data-diffs-header] [data-metadata] {
@@ -171,7 +176,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 [data-diffs-header] [data-additions-count],
 [data-diffs-header] [data-deletions-count] {
   font-family: var(--font-mono) !important;
-  font-size: 11px !important;
+  font-size: 12px !important;
   font-variant-numeric: tabular-nums;
   line-height: 1 !important;
 }
@@ -185,7 +190,7 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
 [data-title] {
   cursor: pointer;
   transition: color 120ms ease;
-  font-family: var(--font-sans) !important;
+  font-family: var(--font-mono) !important;
 }
 
 [data-title]:hover {

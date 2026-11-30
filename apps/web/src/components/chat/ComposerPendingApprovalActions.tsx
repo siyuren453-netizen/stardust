@@ -12,7 +12,7 @@ import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ComposerPendingApprovalActionsProps {
-  presentation?: "composer" | "inline";
+  presentation?: "composer" | "inline" | "inverted";
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -81,7 +81,34 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           </>
         );
         const button =
-          presentation === "inline" ? (
+          presentation === "inverted" ? (
+            <button
+              key={option.decision}
+              type="button"
+              data-decision={option.decision}
+              data-fable-ask-primary={option.decision === "accept" ? "true" : undefined}
+              data-fable-ask-decline={
+                option.decision === "decline" || option.decision === "cancel" ? "true" : undefined
+              }
+              data-fable-ask-secondary={
+                option.decision !== "accept" &&
+                option.decision !== "decline" &&
+                option.decision !== "cancel"
+                  ? "true"
+                  : undefined
+              }
+              className={
+                option.decision === "accept"
+                  ? "fable-ask-btn-primary"
+                  : option.decision === "decline" || option.decision === "cancel"
+                    ? "fable-ask-btn-decline"
+                    : "fable-ask-btn-secondary"
+              }
+              {...buttonProps}
+            >
+              {content}
+            </button>
+          ) : presentation === "inline" ? (
             <InlineButton
               key={option.decision}
               {...buttonProps}
@@ -110,14 +137,21 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              presentation === "inline" ? (
+              presentation === "inverted" ? (
+                <button
+                  type="button"
+                  data-fable-ask-secondary="true"
+                  aria-label={gt("More approval options")}
+                  className="fable-ask-btn-secondary"
+                />
+              ) : presentation === "inline" ? (
                 <InlineButton tone="muted" aria-label={gt("More approval options")} />
               ) : (
                 <Button size="icon-xs" variant="outline" aria-label={gt("More approval options")} />
               )
             }
           >
-            {presentation === "inline" ? (
+            {presentation === "inline" || presentation === "inverted" ? (
               gt("More", { $context: "button that opens more approval options" })
             ) : (
               <EllipsisIcon />

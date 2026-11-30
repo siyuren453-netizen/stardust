@@ -55,7 +55,7 @@ vi.mock("../state/server", () => ({
   primaryServerKeybindingsAtom: Atom.make([]),
 }));
 
-import { AppActivityRail } from "./AppActivityRail";
+import { APP_ACTIVITY_RAIL_WIDTH, AppActivityRail } from "./AppActivityRail";
 
 function setupRailBadge(): Disposable {
   railMock.badge = { activeCount: 0, progressPercent: null, hasError: false };
@@ -65,6 +65,41 @@ function setupRailBadge(): Disposable {
     },
   };
 }
+
+describe("AppActivityRail Glimmer framing and brand lamp", () => {
+  it("uses the 48px borderless rail, omits the old left active bar, and lights the brand star only while work is active", async () => {
+    using _badge = setupRailBadge();
+    await using screen = await render(<AppActivityRail skyState="idle" />, { router: "/" });
+
+    expect(APP_ACTIVITY_RAIL_WIDTH).toBe(48);
+    const nav = screen.container.querySelector<HTMLElement>('[data-slot="app-activity-rail"]')!;
+    expect(nav.className).toContain("w-12");
+    expect(nav.className).not.toContain("border-r");
+    expect(screen.container.querySelector("[data-rail-active-indicator]")).toBeNull();
+
+    const conversationButton = screen.container.querySelector<HTMLButtonElement>(
+      '[data-rail-item="conversation"]',
+    )!;
+    expect(conversationButton.getAttribute("aria-current")).toBe("page");
+
+    const brandButton = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        '[data-slot="activity-rail-sidebar-toggle"]',
+      )!;
+    const brandStar = () => brandButton().querySelector<SVGSVGElement>("[data-stardust-mark]")!;
+
+    expect(brandButton().getAttribute("data-rail-brand-state")).toBe("idle");
+    expect(brandStar().getAttribute("class")).not.toContain("glimmer-brand-glow");
+
+    await screen.rerender(<AppActivityRail skyState="run" />);
+    expect(brandButton().getAttribute("data-rail-brand-state")).toBe("run");
+    expect(brandStar().getAttribute("class")).toContain("glimmer-brand-glow");
+
+    await screen.rerender(<AppActivityRail skyState="offline" />);
+    expect(brandButton().getAttribute("data-rail-brand-state")).toBe("offline");
+    expect(brandStar().getAttribute("class")).not.toContain("glimmer-brand-glow");
+  });
+});
 
 describe("AppActivityRail file transfer badge", () => {
   it("renders nothing extra when idle, displays count + progress bar while transferring, and shows an error dot on failure", async () => {

@@ -40,7 +40,7 @@ import {
   type NativeSyntheticEvent,
   type ViewStyle,
 } from "react-native";
-import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -505,6 +505,51 @@ function isVisibleChatBubbleEntry(entry: ThreadFeedEntry): entry is MobileChatBu
   );
 }
 
+export type AssistantFollowUpMode = "steer" | "queue";
+
+export function resolveAssistantComposerDispatchMode(input: {
+  readonly runtimeActive: boolean;
+  readonly activeRunStatus?: OrchestrationV2RunStatus | "idle" | null | undefined;
+  readonly preferredFollowUp: AssistantFollowUpMode;
+}): "steer" | "queue" | undefined {
+  if (!input.runtimeActive) return undefined;
+  if (input.activeRunStatus === "preparing" || input.activeRunStatus === "starting") {
+    return "queue";
+  }
+  return input.preferredFollowUp;
+}
+
+export function resolveAssistantComposerClosedBottomPad(input: {
+  readonly mode: "workspace" | "route";
+  readonly bottomInset: number;
+  readonly workspaceBottomClearance: number;
+  readonly liveKeyboardHeight: number;
+}): number {
+  if (input.mode !== "workspace") {
+    return Math.max(input.bottomInset + 12, 16);
+  }
+  // WorkspaceRootScreen folds live keyboardHeight into workspace.bottomClearance for scroll lists;
+  // strip it out so the composer never stacks tab-bar clearance on top of the open keyboard.
+  const restingClearance =
+    input.liveKeyboardHeight > 0
+      ? Math.max(0, input.workspaceBottomClearance - input.liveKeyboardHeight)
+      : input.workspaceBottomClearance;
+  return Math.max(input.bottomInset + 12, restingClearance);
+}
+
+export function resolveAssistantComposerPaddingBottom(input: {
+  readonly closedBottomPad: number;
+  readonly keyboardHeight: number;
+  readonly keyboardProgress: number;
+}): number {
+  const progress = Math.max(0, Math.min(1, input.keyboardProgress));
+  if (input.keyboardHeight <= 0 || progress <= 0) {
+    return input.closedBottomPad;
+  }
+  const openKeyboardPad = input.keyboardHeight + 8;
+  return Math.round(input.closedBottomPad * (1 - progress) + openKeyboardPad * progress);
+}
+
 export function formatAssistantUserMessageMarkdown(text: string): string {
   return replaceComposerContextReferences(
     text,
@@ -536,6 +581,7 @@ function MobileAssistantConversationView(props: {
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [followUpMode, setFollowUpMode] = useState<AssistantFollowUpMode>("steer");
   const [feedCache] = useState(() => createThreadFeedCache());
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const stickToBottomRef = useRef(true);
@@ -570,8 +616,14 @@ function MobileAssistantConversationView(props: {
         run.status === "running" ||
         run.status === "waiting",
     ) ?? null;
+  const queuedRunCount = projection?.runs.filter((run) => run.status === "queued").length ?? 0;
   const runtimeActive = threadRuntimeIsActive(threadShell?.runtime) || activeRun !== null;
   const activeRunId = threadShell?.runtime?.activeRunId ?? activeRun?.id ?? null;
+  const activeRunStatus = threadShell?.runtime?.status ?? activeRun?.status ?? null;
+  const canSteerActiveTurn =
+    runtimeActive && activeRunStatus !== "preparing" && activeRunStatus !== "starting";
+  const effectiveFollowUpMode: AssistantFollowUpMode = canSteerActiveTurn ? followUpMode : "queue";
+  const hasDraft = draft.trim().length > 0;
   const pendingRuntimeRequest =
     projection?.runtimeRequests.find((req) => req.status === "pending") ?? null;
   const pendingRequestKind: "approval" | "user_input" | null =
@@ -694,7 +746,7 @@ function MobileAssistantConversationView(props: {
     scheduleScrollToBottom(true);
   };
 
-  const handleSend = async () => {
+  const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
     const trimmed = draft.trim();
     if (trimmed.length === 0 || sending) return;
     const modelSelection: ModelSelection | undefined = projection?.thread.modelSelection;
@@ -703,6 +755,12 @@ function MobileAssistantConversationView(props: {
       Dialog.alert("无法发送", "会话仍在加载，请稍候再试或点击右上角打开完整会话。");
       return;
     }
+    const dispatchMode = resolveAssistantComposerDispatchMode({
+      runtimeActive,
+      activeRunStatus,
+      preferredFollowUp: overrideMode ?? effectiveFollowUpMode,
+    });
+    void Haptics.selectionAsync();
     setSending(true);
     setDraft("");
     stickToBottomRef.current = true;
@@ -722,6 +780,7 @@ function MobileAssistantConversationView(props: {
         modelSelection,
         runtimeMode,
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        ...(dispatchMode ? { dispatchMode } : {}),
         createdAt: new Date().toISOString(),
       },
     });
@@ -751,15 +810,24 @@ function MobileAssistantConversationView(props: {
   };
 
   const showCustomIosBar = props.mode === "workspace" && Platform.OS === "ios";
-  const composerBottomPad =
-    props.mode === "workspace"
-      ? Math.max(insets.bottom + 12, props.bottomClearance)
-      : Math.max(insets.bottom + 12, 16);
-  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const liveKeyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const composerBottomPad = resolveAssistantComposerClosedBottomPad({
+    mode: props.mode,
+    bottomInset: insets.bottom,
+    workspaceBottomClearance: props.bottomClearance,
+    liveKeyboardHeight,
+  });
+  const { height: keyboardTranslation, progress: keyboardProgress } =
+    useReanimatedKeyboardAnimation();
   const composerContainerStyle = useAnimatedStyle(() => {
     const keyboardHeight = Math.max(0, -keyboardTranslation.value);
+    const progress = Math.max(0, Math.min(1, keyboardProgress.value));
+    if (keyboardHeight <= 0 || progress <= 0) {
+      return { paddingBottom: composerBottomPad };
+    }
+    const openKeyboardPad = keyboardHeight + 8;
     return {
-      paddingBottom: Math.max(composerBottomPad, keyboardHeight + 8),
+      paddingBottom: Math.round(composerBottomPad * (1 - progress) + openKeyboardPad * progress),
     };
   });
   const handleKeyboardShow = useEffectEvent(() => {
@@ -1030,6 +1098,94 @@ function MobileAssistantConversationView(props: {
         </ScrollView>
 
         <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
+          {queuedRunCount > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`查看 ${queuedRunCount} 条排队中的消息`}
+              onPress={props.onOpenFullThread}
+              className="mb-1.5 flex-row items-center justify-between rounded-2xl border border-border-subtle/70 bg-card/85 px-3 py-1.5 active:opacity-75"
+              style={props.cardStyle}
+            >
+              <View className="flex-row items-center gap-1.5">
+                <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
+                <AppText textRole="micro" className="text-foreground-secondary">
+                  {`排队中 · ${queuedRunCount} 条消息等待执行`}
+                </AppText>
+              </View>
+              <SymbolView name="arrow.up.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+          ) : null}
+          {runtimeActive && hasDraft ? (
+            <View className="mb-1.5 flex-row items-center gap-1.5 px-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{
+                  selected: effectiveFollowUpMode === "steer",
+                  disabled: !canSteerActiveTurn,
+                }}
+                disabled={!canSteerActiveTurn}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setFollowUpMode("steer");
+                }}
+                className={cn(
+                  "flex-row items-center gap-1 rounded-full px-2.5 py-1",
+                  !canSteerActiveTurn && "opacity-45",
+                )}
+                style={{
+                  backgroundColor:
+                    effectiveFollowUpMode === "steer" ? depthTokens.inv : depthTokens.seg,
+                }}
+              >
+                <SymbolView
+                  name="arrow.turn.left.up"
+                  size={11}
+                  tintColor={
+                    effectiveFollowUpMode === "steer" ? depthTokens.invInk : depthTokens.t2
+                  }
+                />
+                <AppText
+                  textRole="micro"
+                  style={{
+                    color: effectiveFollowUpMode === "steer" ? depthTokens.invInk : depthTokens.t2,
+                    fontWeight: effectiveFollowUpMode === "steer" ? "600" : "500",
+                  }}
+                >
+                  引导插话
+                </AppText>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: effectiveFollowUpMode === "queue" }}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setFollowUpMode("queue");
+                }}
+                className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+                style={{
+                  backgroundColor:
+                    effectiveFollowUpMode === "queue" ? depthTokens.inv : depthTokens.seg,
+                }}
+              >
+                <SymbolView
+                  name="list.number"
+                  size={11}
+                  tintColor={
+                    effectiveFollowUpMode === "queue" ? depthTokens.invInk : depthTokens.t2
+                  }
+                />
+                <AppText
+                  textRole="micro"
+                  style={{
+                    color: effectiveFollowUpMode === "queue" ? depthTokens.invInk : depthTokens.t2,
+                    fontWeight: effectiveFollowUpMode === "queue" ? "600" : "500",
+                  }}
+                >
+                  排队发送
+                </AppText>
+              </Pressable>
+            </View>
+          ) : null}
           <View
             className={cn(
               "flex-row items-end gap-2 rounded-3xl border px-3 py-2",
@@ -1051,44 +1207,61 @@ function MobileAssistantConversationView(props: {
               accessibilityLabel={`发消息到 ${props.chat.name}`}
               value={draft}
               onChangeText={setDraft}
-              placeholder={`发消息到 ${props.chat.name}`}
+              placeholder={
+                runtimeActive
+                  ? `继续引导或插话给 ${props.chat.name}`
+                  : `发消息到 ${props.chat.name}`
+              }
               className="max-h-28 min-h-8 flex-1 border-0 bg-transparent px-0 py-1 text-sm"
             />
-            {runtimeActive && activeRunId ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="停止回复"
-                onPress={() => void handleStop()}
-                className="mb-0.5 h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
-              >
-                <SymbolView name="stop.fill" size={12} tintColorClassName="accent-foreground" />
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="发送消息"
-                disabled={sending || draft.trim().length === 0}
-                onPress={() => void handleSend()}
-                className={cn(
-                  "mb-0.5 h-8 w-8 items-center justify-center rounded-full active:opacity-75",
-                  draft.trim().length > 0 && !sending
-                    ? "bg-primary"
-                    : "bg-subtle-strong opacity-60",
-                )}
-              >
-                {sending ? (
-                  <AppActivityIndicator colorClassName="accent-primary-foreground" />
-                ) : (
-                  <SymbolView
-                    name="arrow.up"
-                    size={15}
-                    tintColorClassName={
-                      draft.trim().length > 0 ? "accent-primary-foreground" : "accent-icon-muted"
-                    }
-                  />
-                )}
-              </Pressable>
-            )}
+            <View className="mb-0.5 flex-row items-center gap-1.5">
+              {runtimeActive && activeRunId ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="停止回复"
+                  onPress={() => void handleStop()}
+                  className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
+                >
+                  <SymbolView name="stop.fill" size={12} tintColorClassName="accent-foreground" />
+                </Pressable>
+              ) : null}
+              {!runtimeActive || !activeRunId || hasDraft || sending ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    runtimeActive
+                      ? effectiveFollowUpMode === "steer"
+                        ? "引导插话"
+                        : "排队发送"
+                      : "发送消息"
+                  }
+                  disabled={sending || !hasDraft}
+                  onPress={() => void handleSend()}
+                  className={cn(
+                    "h-8 w-8 items-center justify-center rounded-full active:opacity-75",
+                    hasDraft && !sending ? "bg-primary" : "bg-subtle-strong opacity-60",
+                  )}
+                >
+                  {sending ? (
+                    <AppActivityIndicator colorClassName="accent-primary-foreground" />
+                  ) : (
+                    <SymbolView
+                      name={
+                        runtimeActive
+                          ? effectiveFollowUpMode === "steer"
+                            ? "arrow.turn.left.up"
+                            : "list.number"
+                          : "arrow.up"
+                      }
+                      size={15}
+                      tintColorClassName={
+                        hasDraft ? "accent-primary-foreground" : "accent-icon-muted"
+                      }
+                    />
+                  )}
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </Animated.View>
       </View>

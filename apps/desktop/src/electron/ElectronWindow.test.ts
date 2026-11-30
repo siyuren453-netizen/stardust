@@ -163,7 +163,7 @@ describe("ElectronWindow", () => {
       yield* electronWindow.create({});
       yield* electronWindow.create({
         titleBarStyle: "hidden",
-        titleBarOverlay: { color: "#01000000", height: 40 },
+        titleBarOverlay: { color: "#0B0D10", height: 40, symbolColor: "#C4CED6" },
       });
       getAllWindowsMock.mockReturnValue([framed, overlay, { isDestroyed: () => false }]);
 

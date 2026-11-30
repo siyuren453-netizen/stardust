@@ -624,7 +624,7 @@ html:root[data-theme-id="apple"] [data-slot="composer-host"] {
 }
 
 html:root[data-theme-id="stardust"] [data-slot="composer-host"] {
-  border-radius: 20px;
+  border-radius: 16px;
 }
 
 html:root [data-chat-composer-footer="true"] {
@@ -728,48 +728,55 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer
 }
 
 html:root [data-composer-perm-mode="auto"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="auto"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto"] {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"],
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto"] {
   background: var(--v9-blue-bg);
   color: var(--v9-blue);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-blue) 28%, transparent);
 }
 
 html:root [data-composer-perm-mode="auto"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto"]:hover {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"]:hover,
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto"]:hover {
   background: color-mix(in srgb, var(--v9-blue) 18%, transparent);
 }
 
 html:root [data-composer-perm-mode="approval-required"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="approval-required"] {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"],
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="approval-required"] {
   background: var(--v9-warn-bg);
   color: var(--v9-warn);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-warn) 32%, transparent);
 }
 
 html:root [data-composer-perm-mode="approval-required"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"]:hover,
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="approval-required"]:hover {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"]:hover,
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="approval-required"]:hover {
   background: color-mix(in srgb, var(--v9-warn) 22%, transparent);
 }
 
 html:root [data-composer-perm-mode="auto-accept-edits"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto-accept-edits"],
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto-accept-edits"] {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="auto-accept-edits"],
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto-accept-edits"] {
   background: var(--v9-blue-bg);
   color: var(--v9-blue);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-blue) 28%, transparent);
+}
+
+html:root[data-theme-id="stardust"] [data-composer-perm-mode] {
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v9-fg-2);
+  box-shadow: none;
+}
+
+html:root[data-theme-id="stardust"] [data-composer-perm-mode="approval-required"] {
+  color: var(--v9-fg);
+}
+
+html:root[data-theme-id="stardust"] [data-composer-perm-mode]:hover {
+  background: var(--v9-fill);
+  color: var(--v9-fg);
 }
 
 /* Composer SF-style icon buttons (Mic / Attach / Send) */
@@ -873,42 +880,26 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
   width: 2px;
   border-radius: 2px;
   background: currentColor;
-  animation: v9-vwave 0.72s ease-in-out infinite alternate;
 }
 
 [data-v9-voice-bars] i:nth-child(1) {
   height: 5px;
-  animation-delay: 0ms;
 }
 
 [data-v9-voice-bars] i:nth-child(2) {
   height: 12px;
-  animation-delay: 140ms;
 }
 
 [data-v9-voice-bars] i:nth-child(3) {
   height: 8px;
-  animation-delay: 280ms;
 }
 
 [data-v9-voice-bars] i:nth-child(4) {
   height: 11px;
-  animation-delay: 90ms;
 }
 
-@keyframes v9-vwave {
-  from {
-    transform: scaleY(0.35);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-
-/* Send button & Context pill calibration under Apple theme (V9 .send-btn / .ctx-pill) */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-chat-composer-form]
-  button[type="submit"] {
+/* Send button & Context pill calibration (Apple keeps accent; Glimmer/stardust uses inverted high-contrast circle). */
+html:root[data-theme-id="apple"] [data-chat-composer-form] button[type="submit"] {
   width: 30px;
   height: 30px;
   min-width: 30px;
@@ -923,10 +914,37 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     filter 160ms ease;
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id="apple"]
   [data-chat-composer-form]
   button[type="submit"]:hover:not(:disabled) {
   filter: brightness(1.06);
+}
+
+html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"] {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  box-shadow: none;
+  transition:
+    transform 120ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 120ms ease;
+}
+
+html:root[data-theme-id="stardust"]
+  [data-chat-composer-form]
+  button[type="submit"]:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"]:disabled {
+  background: var(--fable-seg, light-dark(rgba(14, 26, 32, 0.06), rgba(255, 255, 255, 0.06)));
+  color: var(--v9-fg-2);
+  opacity: 0.65;
+  box-shadow: none;
 }
 
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
@@ -1231,7 +1249,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 
 [data-v9-stats-dot][data-running="true"] {
-  background: var(--v9-ac);
+  background: var(--fable-lamp, var(--v9-ac));
+  box-shadow:
+    0 0 0 2.5px var(--fable-lamp-ring, transparent),
+    0 0 8px 1px var(--fable-lamp-glow, transparent);
 }
 
 [data-v9-stats-sep] {

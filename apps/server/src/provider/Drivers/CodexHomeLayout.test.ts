@@ -111,39 +111,43 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
   });
 
-  it.effect("passes the shared SQLite directory to app-server without changing direct launches", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const root = yield* makeTempDir("t3code-codex-");
-      const sharedHome = path.join(root, "shared home");
-      const shadowHome = path.join(root, "shadow home");
-      const launchArgs = '-c sqlite_home="elsewhere" -c log_dir="local-log"';
-      const overlay = yield* resolveCodexHomeLayout(
-        decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
-      );
-      const direct = yield* resolveCodexHomeLayout(decodeCodexSettings({ homePath: sharedHome }));
+  it.effect(
+    "passes the shared SQLite directory to app-server without changing direct launches",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir("t3code-codex-");
+        const sharedHome = path.join(root, "shared home");
+        const shadowHome = path.join(root, "shadow home");
+        const launchArgs = '-c sqlite_home="elsewhere" -c log_dir="local-log"';
+        const overlay = yield* resolveCodexHomeLayout(
+          decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+        );
+        const direct = yield* resolveCodexHomeLayout(decodeCodexSettings({ homePath: sharedHome }));
 
-      const sharedStorageArgs = [
-        "-c",
-        `log_dir=${JSON.stringify(sharedHome)}`,
-        "-c",
-        `sqlite_home=${JSON.stringify(sharedHome)}`,
-      ];
-      expect(codexAppServerArgs(codexHomeLaunchArgs(path, overlay, launchArgs)).slice(-4)).toEqual(
-        sharedStorageArgs,
-      );
-      expect(codexHomeLaunchArgs(path, direct, launchArgs)).toBe(launchArgs);
+        const sharedStorageArgs = [
+          "-c",
+          `log_dir=${JSON.stringify(sharedHome)}`,
+          "-c",
+          `sqlite_home=${JSON.stringify(sharedHome)}`,
+        ];
+        expect(
+          codexAppServerArgs(codexHomeLaunchArgs(path, overlay, launchArgs)).slice(-4),
+        ).toEqual(sharedStorageArgs);
+        expect(codexHomeLaunchArgs(path, direct, launchArgs)).toBe(launchArgs);
 
-      const environment = { T3CODE_CODEX_LAUNCH_ARGS: "-c service_tier=fast" };
-      const launch = codexHomeLaunchOptions(path, overlay, launchArgs, environment);
-      const argv = codexAppServerArgs(resolveCodexLaunchArgs(launch.launchArgs, launch.environment));
-      expect(argv).toContain("service_tier=fast");
-      expect(argv.slice(-4)).toEqual(sharedStorageArgs);
-      expect(codexHomeLaunchOptions(path, direct, launchArgs, environment)).toEqual({
-        launchArgs,
-        environment,
-      });
-    }),
+        const environment = { T3CODE_CODEX_LAUNCH_ARGS: "-c service_tier=fast" };
+        const launch = codexHomeLaunchOptions(path, overlay, launchArgs, environment);
+        const argv = codexAppServerArgs(
+          resolveCodexLaunchArgs(launch.launchArgs, launch.environment),
+        );
+        expect(argv).toContain("service_tier=fast");
+        expect(argv.slice(-4)).toEqual(sharedStorageArgs);
+        expect(codexHomeLaunchOptions(path, direct, launchArgs, environment)).toEqual({
+          launchArgs,
+          environment,
+        });
+      }),
   );
 
   describe("materializeCodexShadowHome", () => {
@@ -237,9 +241,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             yield* fileSystem.readFileString(path.join(shadowHome, `${name}.orphaned-${suffix}`)),
           ).toBe(`shadow ${name}`);
         }
-        expect(
-          yield* fileSystem.readFileString(path.join(otherShadow, "state_5.sqlite-wal")),
-        ).toBe("shadow state_5.sqlite-wal");
+        expect(yield* fileSystem.readFileString(path.join(otherShadow, "state_5.sqlite-wal"))).toBe(
+          "shadow state_5.sqlite-wal",
+        );
       }),
     );
 
@@ -510,6 +514,58 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(logLinkResult._tag).toBe("Failure");
           expect(memoriesLinkResult._tag).toBe("Failure");
           expect(tmpLinkResult._tag).toBe("Failure");
+        }),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32" && !symlinksSupported)(
+      "keeps plugins shadow-local and detaches legacy shared plugins links without deleting target files",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const sharedPlugins = path.join(sharedHome, "plugins");
+          const shadowPlugins = path.join(shadowHome, "plugins");
+
+          yield* writeTextFile(path.join(sharedPlugins, "cache", "keep.txt"), "shared-plugin");
+          yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
+          // Simulate a legacy shadow home whose `plugins` entry was linked to the shared home.
+          yield* Effect.promise(() =>
+            NodeFSP.symlink(
+              sharedPlugins,
+              shadowPlugins,
+              HostProcess.Platform.defaultValue() === "win32" ? "junction" : "dir",
+            ),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.exists(shadowPlugins)).toBe(false);
+          expect(
+            yield* fileSystem.readFileString(path.join(sharedPlugins, "cache", "keep.txt")),
+          ).toBe("shared-plugin");
+
+          // A real shadow-local plugins directory stays isolated across repeated materializations.
+          yield* writeTextFile(path.join(shadowPlugins, "cache", "local.txt"), "shadow-plugin");
+          yield* materializeCodexShadowHome(layout);
+
+          const pluginsLinkResult = yield* fileSystem.readLink(shadowPlugins).pipe(Effect.result);
+          expect(pluginsLinkResult._tag).toBe("Failure");
+          expect(
+            yield* fileSystem.readFileString(path.join(shadowPlugins, "cache", "local.txt")),
+          ).toBe("shadow-plugin");
+          expect(yield* fileSystem.exists(path.join(sharedPlugins, "cache", "local.txt"))).toBe(
+            false,
+          );
         }),
     );
 

@@ -18,20 +18,10 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
-import {
-  ArrowLeftIcon,
-  CheckIcon,
-  LayoutGridIcon,
-  ListTodoIcon,
-  PlusIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, CheckIcon, ListTodoIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
-import { Badge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -86,6 +76,58 @@ import { useOverviewText } from "./i18n/overviewText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
+
+const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
+
+const GLIMMER_INV_PILL_CLASS =
+  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.5 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+
+function formatElapsedSeconds(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function LiveTaskTimer({
+  startedAt,
+  fallbackLabel,
+}: {
+  readonly startedAt: string | null;
+  readonly fallbackLabel: string;
+}) {
+  const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const hasStart = Number.isFinite(startedMs);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates running task elapsed text every second without triggering CSS repaint animations.
+  useEffect(() => {
+    if (!hasStart) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasStart]);
+
+  if (!hasStart) {
+    return (
+      <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-lamp-text)">
+        {fallbackLabel}
+      </span>
+    );
+  }
+
+  return (
+    <span className="glimmer-num text-xs leading-snug font-medium whitespace-nowrap text-(--glimmer-lamp-text)">
+      {formatElapsedSeconds(Math.max(0, Math.floor((nowMs - startedMs) / 1000)))}
+    </span>
+  );
+}
 
 function parseTaskRootsSignature(signature: string): ReadonlyArray<ScopedThreadRef> {
   if (signature.length === 0) return EMPTY_TASK_ROOTS;
@@ -236,37 +278,25 @@ function StatusMicroIndicator({
 }) {
   const t = useAssistantText();
   if (statusSummary.waitingCount > 0) {
-    return (
-      <span
-        className="size-2 shrink-0 rounded-full bg-warning"
-        role="img"
-        aria-label={t("Waiting")}
-      />
-    );
+    return <span className={GLIMMER_INV_DOT_CLASS} role="img" aria-label={t("Waiting")} />;
   }
   if (statusSummary.errorCount > 0) {
     return (
       <span
-        className="size-2 shrink-0 rounded-full bg-destructive"
+        className="size-[7px] shrink-0 rounded-full bg-(--glimmer-bad)"
         role="img"
         aria-label={t("Error")}
       />
     );
   }
   if (statusSummary.runningCount > 0) {
-    return (
-      <span
-        className="size-2 shrink-0 rounded-full bg-success"
-        role="img"
-        aria-label={t("Running")}
-      />
-    );
+    return <span className="glimmer-lamp-sm" role="img" aria-label={t("Running")} />;
   }
   if (statusSummary.unreadCount > 0) {
     if (!showUnreadCount) {
       return (
         <span
-          className="size-2 shrink-0 rounded-full bg-primary"
+          className="size-1.5 shrink-0 rounded-full bg-foreground"
           role="img"
           aria-label={t("{count} unread", { count: String(statusSummary.unreadCount) })}
         />
@@ -275,7 +305,7 @@ function StatusMicroIndicator({
     const label = statusSummary.unreadCount > 99 ? "99+" : String(statusSummary.unreadCount);
     return (
       <span
-        className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-3xs font-semibold leading-none tabular-nums text-primary-foreground"
+        className="glimmer-num inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-(--glimmer-inv) px-1 text-3xs leading-none font-semibold text-(--glimmer-inv-ink)"
         aria-label={t("{count} unread", { count: String(statusSummary.unreadCount) })}
       >
         {label}
@@ -285,7 +315,7 @@ function StatusMicroIndicator({
   return null;
 }
 
-function PinnedButlerTile({
+function PinnedButlerRow({
   group,
   statusSummary,
   selected,
@@ -296,41 +326,52 @@ function PinnedButlerTile({
   selected: boolean;
   onOpen: () => void;
 }) {
-  const tileRef = useRef<HTMLButtonElement | null>(null);
-  const { assistant } = group;
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+  const { assistant, history } = group;
+  const latestReply = latestAssistantReplyPreview(history);
+  const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
+
   return (
-    <div className="flex justify-center pt-1 pb-3">
-      <button
-        ref={tileRef}
-        type="button"
-        onClick={onOpen}
-        onPointerMove={(event) =>
-          updateBotGazeFromPointer(tileRef.current, event.clientX, event.clientY)
-        }
-        onPointerLeave={() => clearBotGaze(tileRef.current)}
-        aria-current={selected ? "true" : undefined}
-        className={cn(
-          "group/assistant-card assistant-hub-enter relative flex w-[94px] cursor-pointer flex-col items-center gap-2 rounded-2xl px-2.5 py-3 text-center outline-none transition-[background-color,box-shadow] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:animate-none motion-reduce:transition-none",
-          selected
-            ? "bg-accent/85 ring-1 ring-border/75 dark:bg-card/90 dark:ring-border/60"
-            : "bg-card/65 ring-1 ring-border/40 hover:bg-accent/55 dark:bg-card/45 dark:hover:bg-accent/45",
-        )}
-      >
-        <span className="pointer-events-none absolute top-2 right-2">
-          <StatusMicroIndicator statusSummary={statusSummary} showUnreadCount={false} />
+    <button
+      ref={rowRef}
+      type="button"
+      onClick={onOpen}
+      onPointerMove={(event) =>
+        updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
+      }
+      onPointerLeave={() => clearBotGaze(rowRef.current)}
+      aria-current={selected ? "true" : undefined}
+      className={cn(
+        "group/assistant-card relative mt-2 flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected
+          ? "bg-(--glimmer-pick) shadow-xs dark:shadow-none"
+          : "bg-transparent hover:bg-(--glimmer-hover)",
+      )}
+    >
+      <AssistantAvatar
+        preset="butler"
+        seed={assistant.id}
+        size="md"
+        mood={statusSummary.mood}
+        hideStatusDot
+        className="size-[38px] shrink-0"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
+            {assistant.title}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center">
+            <StatusMicroIndicator statusSummary={statusSummary} showUnreadCount={false} />
+          </span>
         </span>
-        <AssistantAvatar
-          preset="butler"
-          seed={assistant.id}
-          size="lg"
-          mood={statusSummary.mood}
-          hideStatusDot
-        />
-        <span className="w-full truncate text-xs font-medium leading-tight text-foreground">
-          {assistant.title}
-        </span>
-      </button>
-    </div>
+        {subtitle ? (
+          <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
+            {subtitle}
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 
@@ -339,13 +380,11 @@ function AssistantRow({
   statusSummary,
   selected,
   onOpen,
-  index,
 }: {
   group: AssistantGroup;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   onOpen: () => void;
-  index: number;
 }) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
@@ -359,6 +398,7 @@ function AssistantRow({
   const latestReply = latestAssistantReplyPreview(history);
   const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
+
   return (
     <button
       ref={rowRef}
@@ -369,73 +409,65 @@ function AssistantRow({
       }
       onPointerLeave={() => clearBotGaze(rowRef.current)}
       aria-current={selected ? "true" : undefined}
-      style={{ animationDelay: `${Math.min(index, 7) * 24}ms` }}
       className={cn(
-        "group/assistant-card assistant-hub-enter relative flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-start outline-none transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:animate-none motion-reduce:transition-none",
+        "group/assistant-card relative grid w-full cursor-pointer grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-lg px-2 py-1.5 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         selected
-          ? "bg-accent/80 text-foreground dark:bg-accent/65"
-          : "bg-transparent hover:bg-accent/45",
+          ? "bg-(--glimmer-pick) text-foreground shadow-xs dark:shadow-none"
+          : "bg-transparent hover:bg-(--glimmer-hover)",
       )}
     >
       <AssistantAvatar
         preset={butler ? "butler" : assistant.assistantProfile?.preset}
         seed={assistant.id}
-        size="md"
+        size="sm"
         mood={statusSummary.mood}
         hideStatusDot
+        className="size-[26px]"
       />
-      <span className="min-w-0 flex-1 space-y-0.5">
+      <span className="min-w-0">
         <span className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-stardust-body font-medium leading-snug tracking-tight text-foreground">
+          <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
             {assistant.title}
           </span>
           {butler ? (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-3xs font-medium leading-none text-muted-foreground">
-              {t("Primary")}
-            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">{t("Primary")}</span>
           ) : null}
-          <span className="ml-auto flex shrink-0 items-center gap-1.5">
-            <StatusMicroIndicator statusSummary={statusSummary} />
-            {dateLabel ? (
-              <time
-                dateTime={latestActivityAt}
-                className="text-2xs tabular-nums text-muted-foreground/65"
-              >
-                {dateLabel}
-              </time>
-            ) : null}
-          </span>
         </span>
-        <span className="block truncate text-xs leading-snug text-muted-foreground/75">
+        <span className="block truncate text-xs leading-4 text-muted-foreground">
           {subtitle ?? "\u00A0"}
         </span>
+      </span>
+      <span className="flex shrink-0 flex-col items-end gap-1 self-start">
+        {dateLabel ? (
+          <time
+            dateTime={latestActivityAt}
+            className="glimmer-num text-xs leading-snug whitespace-nowrap text-muted-foreground"
+          >
+            {dateLabel}
+          </time>
+        ) : null}
+        <StatusMicroIndicator statusSummary={statusSummary} />
       </span>
     </button>
   );
 }
 
-function DelegatedTaskRow({
+function SidebarDelegatedTaskRow({
   thread,
   assistant,
   localVisit,
-  index,
 }: {
   thread: EnvironmentThreadShell;
   assistant: EnvironmentThreadShell;
   localVisit?: string | undefined;
-  index: number;
 }) {
   const { t } = useOverviewText();
   const assistantText = useAssistantText();
   const status = classifyPanoramicThreadStatus(thread);
   if (status === null) return null;
   const unread = hasUnreadDelegatedTask(thread, localVisit);
-  const variant = {
-    running: "info",
-    needs_you: "warning",
-    error: "error",
-    done: "secondary",
-  } as const;
+  const startedAt = thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? thread.createdAt;
+
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -445,28 +477,135 @@ function DelegatedTaskRow({
           .getState()
           .markThreadVisited(assistantThreadKey(thread), new Date().toISOString());
       }}
-      style={{ animationDelay: `${Math.min(index, 7) * 24}ms` }}
-      className="assistant-hub-enter flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-start outline-none transition-colors duration-150 ease-out hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:animate-none motion-reduce:transition-none"
+      className="grid w-full grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-2 py-1.5 text-start outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <ListTodoIcon className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden />
-      <span className="min-w-0 flex-1 space-y-0.5">
+      <span aria-hidden className="inline-grid h-4.5 w-3.5 place-items-center">
+        {status.column === "running" ? (
+          <span className="glimmer-lamp-sm" />
+        ) : status.column === "needs_you" ? (
+          <span className={GLIMMER_INV_DOT_CLASS} />
+        ) : status.column === "error" ? (
+          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+        ) : (
+          <CheckIcon className="size-3.5 stroke-2 text-muted-foreground/75" />
+        )}
+      </span>
+
+      <span className="min-w-0">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-xs font-medium leading-snug text-foreground">
+          <span className="truncate text-stardust-body leading-snug font-medium text-foreground">
             {thread.title}
           </span>
           {unread ? (
             <span
-              className="size-1.5 shrink-0 rounded-full bg-primary"
+              className="size-1.5 shrink-0 rounded-full bg-foreground"
               role="img"
               aria-label={assistantText("Unread")}
             />
           ) : null}
         </span>
-        <span className="block truncate text-2xs text-muted-foreground/75">{assistant.title}</span>
+        <span className="block truncate text-xs leading-4 text-muted-foreground">
+          {assistant.title}
+        </span>
       </span>
-      <Badge size="sm" variant={variant[status.column]}>
-        {t(status.labelKey)}
-      </Badge>
+
+      <span className="shrink-0">
+        {status.column === "running" ? (
+          <LiveTaskTimer startedAt={startedAt} fallbackLabel={t(status.labelKey)} />
+        ) : status.column === "needs_you" ? (
+          <span className={GLIMMER_INV_PILL_CLASS}>{t(status.labelKey)}</span>
+        ) : status.column === "error" ? (
+          <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-bad)">
+            {t(status.labelKey)}
+          </span>
+        ) : (
+          <span className="text-xs whitespace-nowrap text-muted-foreground">
+            {t(status.labelKey)}
+          </span>
+        )}
+      </span>
+    </Link>
+  );
+}
+
+function DelegatedTaskFeedRow({
+  thread,
+  assistant,
+  localVisit,
+}: {
+  thread: EnvironmentThreadShell;
+  assistant: EnvironmentThreadShell;
+  localVisit?: string | undefined;
+}) {
+  const { t } = useOverviewText();
+  const assistantText = useAssistantText();
+  const locale = useAssistantLocale();
+  const timestampFormat = useEnvironmentSettings(
+    thread.environmentId,
+    (settings) => settings.timestampFormat,
+  );
+  const status = classifyPanoramicThreadStatus(thread);
+  if (status === null) return null;
+  const unread = hasUnreadDelegatedTask(thread, localVisit);
+  const startedAt = thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? thread.createdAt;
+  const updatedLabel = formatCompactContactDate(thread.updatedAt, locale, timestampFormat);
+
+  return (
+    <Link
+      to="/$environmentId/$threadId"
+      params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
+      onClick={() => {
+        useUiStateStore
+          .getState()
+          .markThreadVisited(assistantThreadKey(thread), new Date().toISOString());
+      }}
+      className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-(--glimmer-line) py-3 text-start outline-none transition-colors duration-(--motion-hover) first:border-t-0 hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span aria-hidden className="inline-grid h-5 w-3.5 place-items-center">
+        {status.column === "running" ? (
+          <span className="glimmer-lamp" />
+        ) : status.column === "needs_you" ? (
+          <span className={GLIMMER_INV_DOT_CLASS} />
+        ) : status.column === "error" ? (
+          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+        ) : (
+          <CheckIcon className="size-3.5 stroke-2 text-muted-foreground/75" />
+        )}
+      </span>
+
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-sm leading-5 font-medium text-foreground">
+            {thread.title}
+          </span>
+          {unread ? (
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-foreground"
+              role="img"
+              aria-label={assistantText("Unread")}
+            />
+          ) : null}
+        </span>
+        <span className="mt-0.5 block truncate text-stardust-body leading-snug text-muted-foreground">
+          {assistant.title}
+        </span>
+      </span>
+
+      <span className="shrink-0">
+        {status.column === "running" ? (
+          <LiveTaskTimer startedAt={startedAt} fallbackLabel={t(status.labelKey)} />
+        ) : status.column === "needs_you" ? (
+          <span className={GLIMMER_INV_PILL_CLASS}>{t(status.labelKey)}</span>
+        ) : status.column === "error" ? (
+          <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-bad)">
+            {t(status.labelKey)}
+          </span>
+        ) : (
+          <span className="glimmer-num text-xs whitespace-nowrap text-muted-foreground">
+            {updatedLabel || t(status.labelKey)}
+          </span>
+        )}
+      </span>
     </Link>
   );
 }
@@ -501,27 +640,25 @@ function QuickAddPresetRow({
       }}
       onPointerLeave={() => clearBotGaze(rowRef.current)}
       className={cn(
-        "group/preset flex w-full min-w-0 items-center gap-2.5 rounded-xl px-2 py-2 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group/preset flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         disabled
           ? "cursor-default text-muted-foreground/55 opacity-60"
-          : "cursor-pointer text-foreground/90 hover:bg-accent/60 hover:text-foreground",
+          : "cursor-pointer text-foreground/90 hover:bg-(--glimmer-hover) hover:text-foreground",
       )}
     >
       <AssistantAvatar preset={preset} size="sm" hideStatusDot />
       <span className="min-w-0 flex-1 space-y-0.5">
-        <span className="block truncate text-xs font-medium leading-tight">{name}</span>
-        <span className="block truncate text-2xs leading-tight text-muted-foreground/75">
-          {role}
-        </span>
+        <span className="block truncate text-xs leading-tight font-medium">{name}</span>
+        <span className="block truncate text-xs leading-tight text-muted-foreground">{role}</span>
       </span>
       {added ? (
         <>
-          <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
+          <CheckIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <span className="sr-only">{t("Added")}</span>
         </>
       ) : (
         <PlusIcon
-          className="size-3.5 shrink-0 text-muted-foreground/55 transition-colors duration-150 group-hover/preset:text-foreground"
+          className="size-3.5 shrink-0 text-muted-foreground/65 transition-colors duration-(--motion-hover) group-hover/preset:text-foreground"
           aria-hidden
         />
       )}
@@ -557,7 +694,6 @@ export function AssistantHubPage() {
   const hasDefaultModel = defaultModel !== undefined;
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
   const [showDelegated, setShowDelegated] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -584,6 +720,16 @@ export function AssistantHubPage() {
   useOpenThreadFamily(selectedRef, true);
   const activeFilter = showDelegated && !query.trim() ? "Delegated tasks" : "All";
   const results = filterAssistantHub({ threads, groups, filter: activeFilter, query });
+  const allDelegatedTasks = filterAssistantHub({
+    threads,
+    groups,
+    filter: "Delegated tasks",
+    query: "",
+  }).tasks;
+  const activeDelegatedTasks = allDelegatedTasks.filter(({ thread }) => {
+    const status = classifyPanoramicThreadStatus(thread);
+    return status?.column === "running" || status?.column === "needs_you";
+  });
   const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
   const availablePresetCount = SPECIALIST_PRESETS.filter((preset) => !installed.has(preset)).length;
   const taskRoots = collectAssistantFamilyRoots(groups);
@@ -677,6 +823,7 @@ export function AssistantHubPage() {
       (location.search.host ?? initialEnvironmentId) !== ref.environmentId
     )
       return;
+    setShowDelegated(false);
     void navigate({
       to: "/bots",
       search: { host: ref.environmentId, assistant: ref.threadId },
@@ -714,6 +861,7 @@ export function AssistantHubPage() {
     });
   };
   const openGroup = (group: AssistantGroup) => {
+    setShowDelegated(false);
     const openedThread = group.history[0] ?? group.assistant;
     useUiStateStore
       .getState()
@@ -730,26 +878,28 @@ export function AssistantHubPage() {
       ? firstAssistant
       : undefined;
   const rows = pinned ? results.assistants.slice(1) : results.assistants;
+  const showDesktopDelegatedMain = showDelegated && !singlePane;
 
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent">
+        {/* Left 264px frameless assistant sidebar */}
         <aside
           className={cn(
-            "flex min-h-0 w-full shrink-0 flex-col bg-muted/20 dark:bg-sidebar/30 lg:flex lg:w-[252px] lg:border-r lg:border-border/45 xl:w-[264px]",
-            selectedRef !== null && "hidden",
+            "flex min-h-0 w-full shrink-0 flex-col bg-transparent lg:flex lg:w-[264px] lg:border-r lg:border-(--glimmer-line)",
+            selectedRef !== null && !showDelegated && "hidden",
           )}
         >
           <div
             className={cn(
-              "flex h-12 shrink-0 items-center justify-between gap-2 px-3",
+              "flex h-10 shrink-0 items-center justify-between gap-2 px-3",
               isElectron && "drag-region",
               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
               {environments.length > 1 ? (
-                <div className="min-w-0 max-w-32 [&_[data-slot=select-trigger]]:max-w-full">
+                <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
                   <Select
                     value={environmentId}
                     onValueChange={(host) =>
@@ -769,71 +919,67 @@ export function AssistantHubPage() {
                   </Select>
                 </div>
               ) : (
-                <span className="truncate ps-1 text-xs font-medium text-muted-foreground/80">
+                <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
                   {t("Assistant")}
                 </span>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-              <SharedTooltipTrigger
-                label={searching ? t("Close search") : t("Search assistants and tasks")}
-                render={
-                  <Button
-                    size="icon-sm-pill"
-                    variant={searching ? "secondary" : "outline"}
-                    aria-label={searching ? t("Close search") : t("Search assistants and tasks")}
-                    aria-expanded={searching}
-                    onClick={() => {
-                      const next = !searching;
-                      setSearching(next);
-                      if (!next) setQuery("");
-                    }}
-                  />
-                }
-              >
-                {searching ? <XIcon /> : <SearchIcon />}
-              </SharedTooltipTrigger>
-              <SharedTooltipTrigger
-                label={t("New assistant")}
-                render={
-                  <Button
-                    size="icon-sm-pill"
-                    variant="outline"
-                    disabled={!canCreate}
-                    aria-label={t("New assistant")}
-                    onClick={() =>
-                      void navigate({ to: "/bots", search: { ...search, create: true } })
-                    }
-                  />
-                }
-              >
-                <PlusIcon />
-              </SharedTooltipTrigger>
-            </div>
           </div>
 
-          {searching ? (
-            <div className="assistant-hub-enter shrink-0 px-3 pb-2 motion-reduce:animate-none">
-              <Input
-                type="search"
-                size="sm"
-                autoFocus
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setSearching(false);
-                    setQuery("");
-                  }
-                }}
-                placeholder={t("Search assistants and tasks")}
-                aria-label={t("Search assistants and tasks")}
+          {/* Persistent search + quick new button row */}
+          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]">
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <SearchIcon
+                aria-hidden
+                className="pointer-events-none absolute left-2.5 z-10 size-3.5 text-muted-foreground"
               />
+              <div className="min-w-0 flex-1 pl-6">
+                <Input
+                  type="search"
+                  size="compact"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setQuery("");
+                    }
+                  }}
+                  placeholder={t("Search assistants and tasks")}
+                  aria-label={t("Search assistants and tasks")}
+                />
+              </div>
+              {query.length > 0 ? (
+                <button
+                  type="button"
+                  aria-label={t("Close search")}
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                >
+                  <XIcon className="size-3" />
+                </button>
+              ) : null}
             </div>
-          ) : null}
 
-          {showDelegated && !hasQuery ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5">
+            <SharedTooltipTrigger
+              label={t("New assistant")}
+              render={
+                <button
+                  type="button"
+                  disabled={!canCreate}
+                  aria-label={t("New assistant")}
+                  onClick={() =>
+                    void navigate({ to: "/bots", search: { ...search, create: true } })
+                  }
+                  className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-(--glimmer-seg) text-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
+                >
+                  <PlusIcon className="size-4" aria-hidden />
+                </button>
+              }
+            />
+          </div>
+
+          {showDelegated && singlePane && !hasQuery ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-1.5 pb-1">
               <button
                 type="button"
                 onClick={() => setShowDelegated(false)}
@@ -842,50 +988,96 @@ export function AssistantHubPage() {
                 <ArrowLeftIcon className="size-3.5" aria-hidden />
                 <span>{t("Delegated tasks")}</span>
               </button>
-              <span className="text-2xs tabular-nums text-muted-foreground/70">
+              <span className="glimmer-num text-xs text-muted-foreground">
                 {results.tasks.length}
               </span>
             </div>
           ) : null}
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {pinned ? (
-              <PinnedButlerTile
+              <PinnedButlerRow
                 group={pinned}
                 statusSummary={
                   hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
                   EMPTY_GROUP_STATUS
                 }
-                selected={pinned.assistant.id === selectedAssistant?.id}
+                selected={
+                  !showDesktopDelegatedMain && pinned.assistant.id === selectedAssistant?.id
+                }
                 onOpen={() => openGroup(pinned)}
               />
             ) : null}
 
-            <div className="space-y-0.5">
-              {rows.map((group, index) => (
-                <AssistantRow
-                  key={group.assistant.id}
-                  group={group}
-                  statusSummary={
-                    hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
-                    EMPTY_GROUP_STATUS
-                  }
-                  index={index}
-                  selected={group.assistant.id === selectedAssistant?.id}
-                  onOpen={() => openGroup(group)}
-                />
-              ))}
-              {(showDelegated || hasQuery) &&
-                results.tasks.map(({ thread, assistant }, index) => (
-                  <DelegatedTaskRow
-                    key={assistantThreadKey(thread)}
-                    thread={thread}
-                    assistant={assistant}
-                    localVisit={localVisitsByKey[assistantThreadKey(thread)]}
-                    index={index + rows.length}
-                  />
-                ))}
-            </div>
+            {/* Active delegated tasks inline section (when not searching / filtered) */}
+            {!hasQuery && !showDelegated && activeDelegatedTasks.length > 0 ? (
+              <div className="mt-3">
+                <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                  <span>{t("Delegated tasks")}</span>
+                  <span className="glimmer-num">{activeDelegatedTasks.length}</span>
+                </div>
+                <div className="space-y-0.5">
+                  {activeDelegatedTasks.map(({ thread, assistant }) => (
+                    <SidebarDelegatedTaskRow
+                      key={assistantThreadKey(thread)}
+                      thread={thread}
+                      assistant={assistant}
+                      localVisit={localVisitsByKey[assistantThreadKey(thread)]}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Specialist assistants section */}
+            {rows.length > 0 ? (
+              <div className="mt-3">
+                {!hasQuery && !showDelegated ? (
+                  <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                    <span>{t("Specialist presets")}</span>
+                    <span className="glimmer-num">{rows.length}</span>
+                  </div>
+                ) : null}
+                <div className="space-y-0.5">
+                  {rows.map((group) => (
+                    <AssistantRow
+                      key={group.assistant.id}
+                      group={group}
+                      statusSummary={
+                        hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
+                        EMPTY_GROUP_STATUS
+                      }
+                      selected={
+                        !showDesktopDelegatedMain && group.assistant.id === selectedAssistant?.id
+                      }
+                      onOpen={() => openGroup(group)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Delegated task rows when searching or on narrow mobile delegated view */}
+            {(hasQuery || (showDelegated && singlePane)) && results.tasks.length > 0 ? (
+              <div className="mt-3">
+                {hasQuery ? (
+                  <div className="flex h-6 items-center justify-between px-2 text-xs font-medium text-muted-foreground">
+                    <span>{t("Delegated tasks")}</span>
+                    <span className="glimmer-num">{results.tasks.length}</span>
+                  </div>
+                ) : null}
+                <div className="space-y-0.5">
+                  {results.tasks.map(({ thread, assistant }) => (
+                    <SidebarDelegatedTaskRow
+                      key={assistantThreadKey(thread)}
+                      thread={thread}
+                      assistant={assistant}
+                      localVisit={localVisitsByKey[assistantThreadKey(thread)]}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <TaskFamilyState
               roots={taskRoots}
@@ -904,42 +1096,8 @@ export function AssistantHubPage() {
             ) : null}
           </div>
 
-          <div className="pb-safe flex shrink-0 items-center justify-between gap-1.5 border-t border-border/45 px-2.5 py-2 lg:pb-2">
-            <button
-              type="button"
-              onClick={() => setShowDelegated((current) => !current)}
-              aria-pressed={showDelegated}
-              className={cn(
-                "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                showDelegated
-                  ? "bg-accent/80 text-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-              )}
-            >
-              <ListTodoIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{t("Delegated tasks")}</span>
-              {hubStatus.delegatedCount > 0 ? (
-                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground/80">
-                  {hubStatus.delegatedCount}
-                </span>
-              ) : null}
-              {delegatedAlertTone ? (
-                <span
-                  aria-hidden
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    delegatedAlertTone === "warning"
-                      ? "bg-warning"
-                      : delegatedAlertTone === "error"
-                        ? "bg-destructive"
-                        : delegatedAlertTone === "running"
-                          ? "bg-success"
-                          : "bg-primary",
-                  )}
-                />
-              ) : null}
-            </button>
-
+          {/* Bottom add specialist & delegated flow footer */}
+          <div className="pb-safe flex shrink-0 items-center justify-between gap-1 border-t border-(--glimmer-line) px-2 py-2 lg:pb-2">
             {supported ? (
               <Popover open={presetsOpen} onOpenChange={setPresetsOpen}>
                 <PopoverTrigger
@@ -948,20 +1106,18 @@ export function AssistantHubPage() {
                       type="button"
                       aria-label={t("Quick-add specialist assistants")}
                       className={cn(
-                        "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        presetsOpen && "bg-accent/80 text-foreground",
+                        "inline-flex h-7.5 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 text-stardust-body font-medium text-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        presetsOpen && "bg-(--glimmer-pick-desk) text-foreground",
                       )}
                     />
                   }
                 >
-                  <LayoutGridIcon className="size-3.5 shrink-0" aria-hidden />
-                  {availablePresetCount > 0 ? (
-                    <span className="text-2xs font-medium">{t("Add specialist")}</span>
-                  ) : null}
+                  <PlusIcon className="size-4 shrink-0" aria-hidden />
+                  <span className="truncate">{t("Add specialist")}</span>
                 </PopoverTrigger>
-                <PopoverPopup side="top" align="end" width="sm" padding="compact" sideOffset={8}>
+                <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
                   <div className="space-y-1">
-                    <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
+                    <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
                       {availablePresetCount > 0
                         ? t("Quick-add specialist assistants")
                         : t("All specialists added")}
@@ -988,16 +1144,88 @@ export function AssistantHubPage() {
                 </PopoverPopup>
               </Popover>
             ) : null}
+
+            <button
+              type="button"
+              onClick={() => setShowDelegated((current) => !current)}
+              aria-pressed={showDelegated}
+              className={cn(
+                "ml-auto inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                showDelegated
+                  ? "bg-(--glimmer-pick-desk) text-foreground"
+                  : "text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+              )}
+            >
+              <ListTodoIcon className="size-3.5 shrink-0" aria-hidden />
+              <span>{t("Delegated tasks")}</span>
+              {hubStatus.delegatedCount > 0 ? (
+                <span className="glimmer-num text-xs text-muted-foreground">
+                  {hubStatus.delegatedCount}
+                </span>
+              ) : null}
+              {delegatedAlertTone ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "shrink-0",
+                    delegatedAlertTone === "warning"
+                      ? GLIMMER_INV_DOT_CLASS
+                      : delegatedAlertTone === "error"
+                        ? "size-1.5 rounded-full bg-(--glimmer-bad)"
+                        : delegatedAlertTone === "running"
+                          ? "glimmer-lamp-sm"
+                          : "size-1.5 rounded-full bg-foreground",
+                  )}
+                />
+              ) : null}
+            </button>
           </div>
         </aside>
 
+        {/* Right main workspace: frameless conversation or delegated task stream */}
         <div
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col bg-background",
-            selected ? "flex" : "hidden lg:flex",
+            "min-h-0 min-w-0 flex-1 flex-col bg-transparent",
+            selected || showDesktopDelegatedMain ? "flex" : "hidden lg:flex",
           )}
         >
-          {selected && selectedAssistant ? (
+          {showDesktopDelegatedMain ? (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
+              <header
+                className={cn(
+                  "flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-7",
+                  isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
+                  <h2 className="truncate text-sm leading-5 font-semibold text-foreground">
+                    {t("Delegated tasks")}
+                  </h2>
+                  <span className="glimmer-num text-xs text-muted-foreground">
+                    {allDelegatedTasks.length}
+                  </span>
+                </div>
+              </header>
+              <div className="min-h-0 flex-1 overflow-y-auto px-7 py-5 scrollbar-gutter-both">
+                <div className="mx-auto w-full max-w-[736px]">
+                  {allDelegatedTasks.length > 0 ? (
+                    allDelegatedTasks.map(({ thread, assistant }) => (
+                      <DelegatedTaskFeedRow
+                        key={assistantThreadKey(thread)}
+                        thread={thread}
+                        assistant={assistant}
+                        localVisit={localVisitsByKey[assistantThreadKey(thread)]}
+                      />
+                    ))
+                  ) : (
+                    <p className="py-12 text-center text-sm text-muted-foreground">
+                      {t("No delegated tasks yet")}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </section>
+          ) : selected && selectedAssistant ? (
             <AssistantConversation
               key={assistantThreadKey(selectedAssistant)}
               assistant={selectedAssistant}

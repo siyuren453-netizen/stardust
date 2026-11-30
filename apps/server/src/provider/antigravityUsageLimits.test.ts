@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import {
   decodeGoKeyringSecret,
@@ -65,6 +65,8 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     summaryStatus?: number;
     /** Per-host summary statuses; hosts not listed fall back to `summaryStatus`. */
     summaryStatusByHost?: Record<string, number>;
+    /** Fail the first N summary requests to a given host with a TransportError. */
+    summaryTransportFailuresByHost?: Record<string, number>;
     tokenStatus?: number;
     refreshToken?: string;
     userId?: string;
@@ -93,41 +95,64 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     );
   if (!options.missingToken) yield* writeToken(options.refreshToken ?? "refresh-a");
   const requests: Array<{ url: string; body: string }> = [];
+  const transportFailuresRemaining = new Map<string, number>(
+    Object.entries(options.summaryTransportFailuresByHost ?? {}),
+  );
   const http = HttpClient.make((request, url, _signal, fiber) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       const init = Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit);
       expect(init?.redirect).toBe("manual");
       const body =
         request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
       requests.push({ url: request.url, body });
+      if (request.url.endsWith(":retrieveUserQuotaSummary")) {
+        const remaining = transportFailuresRemaining.get(url.host) ?? 0;
+        if (remaining > 0) {
+          transportFailuresRemaining.set(url.host, remaining - 1);
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("ECONNRESET"),
+              }),
+            }),
+          );
+        }
+      }
       if (request.url.endsWith("/token")) {
         expect(new URLSearchParams(body).get("grant_type")).toBe("refresh_token");
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json(
-            { access_token: "access-token", expires_in: 3600 },
-            { status: options.tokenStatus ?? 200 },
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              { access_token: "access-token", expires_in: 3600 },
+              { status: options.tokenStatus ?? 200 },
+            ),
           ),
         );
       }
       expect(request.headers.authorization).toBe("Bearer access-token");
       if (request.url.endsWith("/userinfo")) {
-        return HttpClientResponse.fromWeb(
-          request,
-          options.userId
-            ? Response.json({ id: options.userId, email: "someone@example.com" })
-            : Response.json({}, { status: 403 }),
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            options.userId
+              ? Response.json({ id: options.userId, email: "someone@example.com" })
+              : Response.json({}, { status: 403 }),
+          ),
         );
       }
       expect(JSON.parse(body)).toEqual(options.missingToken ? {} : { project: "project-id" });
       expect(request.headers["user-agent"]).toMatch(/^antigravity\/hub\/2\.24\.0 /);
-      return HttpClientResponse.fromWeb(
-        request,
-        request.url.endsWith(":retrieveUserQuotaSummary")
-          ? Response.json(options.summaryByHost?.[url.host] ?? options.summary ?? summary, {
-              status: options.summaryStatusByHost?.[url.host] ?? options.summaryStatus ?? 200,
-            })
-          : Response.json(options.models ?? { models: {} }),
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          request.url.endsWith(":retrieveUserQuotaSummary")
+            ? Response.json(options.summaryByHost?.[url.host] ?? options.summary ?? summary, {
+                status: options.summaryStatusByHost?.[url.host] ?? options.summaryStatus ?? 200,
+              })
+            : Response.json(options.models ?? { models: {} }),
+        ),
       );
     }).pipe(
       Effect.tap(() =>
@@ -565,6 +590,103 @@ describe("Antigravity subscription limits", () => {
       const limits = yield* probe;
       expect(limits.unavailable).toBeUndefined();
       expect(limits.windows).toHaveLength(4);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("returns probeFailed instead of fake 100% fallback when the metered host fails", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-21T10:16:04Z")));
+      const { probe, requests } = yield* fixture({
+        authMethod: "oauth-personal",
+        summaryTransportFailuresByHost: { "daily-cloudcode-pa.googleapis.com": 2 },
+        summaryByHost: {
+          "cloudcode-pa.googleapis.com": {
+            buckets: [
+              {
+                bucketId: "gemini-5h",
+                window: "5h",
+                remainingFraction: 1,
+                resetTime: "2026-10-21T15:16:04Z",
+              },
+              {
+                bucketId: "gemini-weekly",
+                window: "weekly",
+                remainingFraction: 1,
+                resetTime: "2026-10-28T10:16:04Z",
+              },
+            ],
+          },
+        },
+        models: {
+          models: {
+            "gemini-pro": {
+              modelProvider: "MODEL_PROVIDER_GOOGLE",
+              quotaInfo: { remainingFraction: 1, resetTime: "2026-10-21T15:16:04Z" },
+            },
+          },
+        },
+      });
+      const limits = yield* probe;
+      expect(limits.unavailable?.reason).toBe("probeFailed");
+      expect(limits.windows).toEqual([]);
+      expect(requests.some((req) => req.url.endsWith(":fetchAvailableModels"))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("retries once on a transient transport reset from the metered host", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-21T10:16:04Z")));
+      const { probe } = yield* fixture({
+        authMethod: "oauth-personal",
+        summaryTransportFailuresByHost: { "daily-cloudcode-pa.googleapis.com": 1 },
+        summaryByHost: {
+          "daily-cloudcode-pa.googleapis.com": {
+            buckets: [
+              {
+                bucketId: "gemini-5h",
+                window: "5h",
+                remainingFraction: 0.78,
+                resetTime: "2026-10-21T11:00:00Z",
+                description: "used",
+              },
+              {
+                bucketId: "3p-5h",
+                window: "5h",
+                remainingFraction: 1,
+                disabled: true,
+              },
+            ],
+          },
+          "cloudcode-pa.googleapis.com": {
+            buckets: [
+              {
+                bucketId: "gemini-5h",
+                window: "5h",
+                remainingFraction: 1,
+                resetTime: "2026-10-21T15:16:04Z",
+              },
+              {
+                bucketId: "3p-5h",
+                window: "5h",
+                remainingFraction: 1,
+                resetTime: "2026-10-21T15:16:04Z",
+              },
+            ],
+          },
+        },
+      });
+      const limits = yield* probe;
+      expect(limits.unavailable).toBeUndefined();
+      expect(limits.windows).toEqual([
+        {
+          id: "gemini-5h",
+          label: "Gemini · 5-hour",
+          kind: "session",
+          usedPercent: expect.closeTo(22, 2),
+          resetsAt: "2026-10-21T11:00:00.000Z",
+          windowDurationMins: 300,
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

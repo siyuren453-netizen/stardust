@@ -29,36 +29,40 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   return (
     <section
       aria-label={gt("Approval from {title}", { title: entry.title })}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
+      data-fable-inverted-ask="true"
+      className="fable-inverted-ask px-4 py-3 text-xs"
     >
-      <p className="mb-2 font-medium">
+      <p className="mb-1.5 text-sm font-semibold leading-5">
         <T>
           Approval needed from <Var>{entry.title}</Var>
         </T>
       </p>
       {approval.pushHooks ? (
-        <>
+        <div className="fable-ask-code px-2.5 py-1.5">
           <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
-        </>
+        </div>
       ) : (
-        <ApprovalText text={approval.detail || approval.requestKind} />
+        <ApprovalText
+          text={approval.detail || approval.requestKind}
+          className="fable-ask-code px-2.5 py-1.5"
+        />
       )}
-      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
+      {approval.appName ? <p className="fable-ask-muted mt-2">{approval.appName}</p> : null}
       {approval.responseCapability !== "live" ? (
-        <p className="mt-2 text-warning">
+        <p className="fable-ask-muted mt-2">
           <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
         </p>
       ) : null}
-      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
+      {approval.reason ? <p className="fable-ask-muted mt-2">{approval.reason}</p> : null}
       {approval.fullAccessOverride ? (
-        <p className="mt-2 text-muted-foreground">
+        <p className="fable-ask-muted mt-2">
           {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
         </p>
       ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <ComposerPendingApprovalActions
-          presentation="inline"
+          presentation="inverted"
           requestId={approval.requestId}
           isResponding={responding}
           canRespond={approval.responseCapability === "live"}
@@ -86,7 +90,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         />
       </div>
       {error !== null ? (
-        <p role="alert" className="mt-2 text-destructive">
+        <p role="alert" className="fable-ask-alert mt-2">
           {error}
         </p>
       ) : null}

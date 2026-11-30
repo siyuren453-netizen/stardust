@@ -1,24 +1,7 @@
-import {
-  ActivityIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CpuIcon,
-  GaugeIcon,
-  HardDriveIcon,
-  MemoryStickIcon,
-  MonitorIcon,
-  NetworkIcon,
-  PauseIcon,
-  PlayIcon,
-  RefreshCwIcon,
-  ThermometerIcon,
-  XIcon,
-} from "lucide-react";
+import { PauseIcon, PlayIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
@@ -45,47 +28,99 @@ import {
   type SystemMetricsHistoryPoint,
   type SystemMetricsPayload,
   type SystemProcessMetrics,
-  type TemperatureSeverity,
 } from "./systemMetricsClient";
 
-const CHART_WIDTH = 360;
-const CHART_HEIGHT = 128;
-const CHART_PADDING = 6;
+const CHART_WIDTH = 460;
+const CHART_HEIGHT = 124;
+const CHART_PADDING = 4;
 
-function resolveTemperatureBadgeVariant(
-  severity: TemperatureSeverity,
-): "success" | "warning" | "error" {
-  if (severity === "critical") return "error";
-  if (severity === "warning") return "warning";
-  return "success";
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps compact chart scale and temperature prefix self-contained without touching shared i18n catalogs */
+function formatScaleRangeCopy(locale: "zh-CN" | "en"): string {
+  return locale === "zh-CN" ? "0 到 100%" : "0 to 100%";
 }
 
-function ProgressMeter({
+function formatTemperatureDetailCopy(locale: "zh-CN" | "en", temp: string): string {
+  return locale === "zh-CN" ? `温度 ${temp}` : `Temp ${temp}`;
+}
+/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
+
+function splitNumberAndUnit(formatted: string): {
+  readonly value: string;
+  readonly unit: string;
+} {
+  const percentMatch = /^([0-9.]+)(%)$/.exec(formatted.trim());
+  if (percentMatch) {
+    return { value: percentMatch[1] ?? formatted, unit: percentMatch[2] ?? "" };
+  }
+  const spaceIndex = formatted.indexOf(" ");
+  if (spaceIndex > 0) {
+    return {
+      value: formatted.slice(0, spaceIndex),
+      unit: formatted.slice(spaceIndex + 1),
+    };
+  }
+  return { value: formatted, unit: "" };
+}
+
+interface ChartEdgeTag {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly rawY: number;
+}
+
+function layoutChartTags(
+  tags: readonly ChartEdgeTag[],
+): readonly (ChartEdgeTag & { readonly y: number })[] {
+  const minGap = 16;
+  const minY = 10;
+  const maxY = CHART_HEIGHT - 8;
+  const sorted = [...tags]
+    .sort((a, b) => a.rawY - b.rawY)
+    .map((item) => ({
+      ...item,
+      y: Math.max(minY, Math.min(maxY, item.rawY)),
+    }));
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1]!;
+    const current = sorted[i]!;
+    if (current.y - prev.y < minGap) {
+      sorted[i] = { ...current, y: prev.y + minGap };
+    }
+  }
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const current = sorted[i]!;
+    if (i === sorted.length - 1 && current.y > maxY) {
+      sorted[i] = { ...current, y: maxY };
+    } else if (i < sorted.length - 1) {
+      const next = sorted[i + 1]!;
+      if (next.y - current.y < minGap) {
+        sorted[i] = { ...current, y: Math.max(minY, next.y - minGap) };
+      }
+    }
+  }
+  return sorted;
+}
+
+function SlimMeter({
   percent,
-  tone = "primary",
+  hot = false,
 }: {
   readonly percent: number;
-  readonly tone?: "primary" | "info" | "warning" | "critical" | "success" | undefined;
+  readonly hot?: boolean | undefined;
 }) {
   const clamped = Math.max(0, Math.min(100, percent));
-  const barClass =
-    tone === "critical"
-      ? "bg-destructive"
-      : tone === "warning"
-        ? "bg-warning"
-        : tone === "info"
-          ? "bg-info"
-          : tone === "success"
-            ? "bg-success"
-            : "bg-primary";
-
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/80">
-      <div
-        className={cn("h-full rounded-full transition-[width] duration-200 ease-out", barClass)}
+    <span className="relative block h-[3px] w-full overflow-hidden rounded-full bg-foreground/12">
+      <span
+        className={cn(
+          "block h-full rounded-full transition-[width] duration-200 ease-out",
+          hot ? "bg-(--glimmer-bad)" : "bg-foreground/82",
+        )}
         style={{ width: `${clamped}%` }}
       />
-    </div>
+    </span>
   );
 }
 
@@ -93,6 +128,7 @@ function ComputeHistoryChart({
   history,
   hasGpu,
   title,
+  scaleLabel,
   waitingLabel,
   cpuLabel,
   memoryLabel,
@@ -101,6 +137,7 @@ function ComputeHistoryChart({
   readonly history: readonly SystemMetricsHistoryPoint[];
   readonly hasGpu: boolean;
   readonly title: string;
+  readonly scaleLabel: string;
   readonly waitingLabel: string;
   readonly cpuLabel: string;
   readonly memoryLabel: string;
@@ -131,97 +168,92 @@ function ComputeHistoryChart({
     : null;
 
   const latest = history[history.length - 1];
+  const rawTags: ChartEdgeTag[] = [];
+  if (latest) {
+    if (memSeries.lastPoint) {
+      rawTags.push({
+        id: "mem",
+        label: memoryLabel,
+        value: formatPercent(latest.memoryPercent),
+        rawY: memSeries.lastPoint.y,
+      });
+    }
+    if (hasGpu && gpuSeries?.lastPoint && latest.gpuPercent !== null) {
+      rawTags.push({
+        id: "gpu",
+        label: gpuLabel,
+        value: formatPercent(latest.gpuPercent),
+        rawY: gpuSeries.lastPoint.y,
+      });
+    }
+    if (cpuSeries.lastPoint) {
+      rawTags.push({
+        id: "cpu",
+        label: cpuLabel,
+        value: formatPercent(latest.cpuPercent),
+        rawY: cpuSeries.lastPoint.y,
+      });
+    }
+  }
+  const tags = layoutChartTags(rawTags);
   const midY = CHART_HEIGHT / 2;
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ActivityIcon aria-hidden className="size-4 shrink-0 text-primary" />
-          <h2 className="text-xs font-semibold text-foreground sm:text-sm">{title}</h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-2xs text-muted-foreground tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2 rounded-full bg-primary" />
-            <span>
-              {cpuLabel} {latest ? formatPercent(latest.cpuPercent) : "--"}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2 rounded-full bg-info" />
-            <span>
-              {memoryLabel} {latest ? formatPercent(latest.memoryPercent) : "--"}
-            </span>
-          </span>
-          {hasGpu ? (
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2 rounded-full bg-warning" />
-              <span>
-                {gpuLabel}{" "}
-                {latest && latest.gpuPercent !== null ? formatPercent(latest.gpuPercent) : "--"}
-              </span>
-            </span>
-          ) : null}
-        </div>
+    <section className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">{title}</h2>
+        <span className="glimmer-num text-xs text-muted-foreground">{scaleLabel}</span>
       </div>
 
       {history.length === 0 ? (
-        <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-border/60 bg-background/40 text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
-        <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/50 bg-background/55">
+        <div className="relative mt-2 pr-22">
           <svg
             viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
             preserveAspectRatio="none"
-            className="size-full"
+            className="block h-[124px] w-full overflow-visible"
             role="img"
             aria-label={title}
           >
             <line
-              x1={CHART_PADDING}
-              y1={CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_PADDING}
-              className="stroke-border/55"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              x1={0}
+              y1={CHART_HEIGHT - 0.5}
+              x2={CHART_WIDTH}
+              y2={CHART_HEIGHT - 0.5}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
             <line
-              x1={CHART_PADDING}
+              x1={0}
               y1={midY}
-              x2={CHART_WIDTH - CHART_PADDING}
+              x2={CHART_WIDTH}
               y2={midY}
-              className="stroke-border/55"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
+              strokeDasharray="2 5"
               vectorEffect="non-scaling-stroke"
             />
             <line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              className="stroke-border/65"
-              strokeWidth="1"
+              x1={0}
+              y1={0.5}
+              x2={CHART_WIDTH}
+              y2={0.5}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
+              strokeDasharray="2 5"
               vectorEffect="non-scaling-stroke"
             />
-
-            {memSeries.areaPath ? <path d={memSeries.areaPath} className="fill-info/10" /> : null}
-            {cpuSeries.areaPath ? (
-              <path d={cpuSeries.areaPath} className="fill-primary/14" />
-            ) : null}
-            {gpuSeries?.areaPath ? (
-              <path d={gpuSeries.areaPath} className="fill-warning/10" />
-            ) : null}
 
             {memSeries.linePath ? (
               <path
                 d={memSeries.linePath}
                 fill="none"
-                className="stroke-info"
-                strokeWidth="1.75"
+                className="stroke-foreground/45"
+                strokeWidth={1.3}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
@@ -231,31 +263,50 @@ function ComputeHistoryChart({
               <path
                 d={gpuSeries.linePath}
                 fill="none"
-                className="stroke-warning"
-                strokeWidth="1.75"
+                className="stroke-foreground/65"
+                strokeWidth={1.3}
+                strokeDasharray="2 4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
+            {cpuSeries.areaPath ? (
+              <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
+            ) : null}
             {cpuSeries.linePath ? (
               <path
                 d={cpuSeries.linePath}
                 fill="none"
-                className="stroke-primary"
-                strokeWidth="2"
+                className="stroke-foreground/85"
+                strokeWidth={1.6}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
           </svg>
-          <div className="pointer-events-none absolute top-1.5 right-2 text-3xs text-muted-foreground/75 tabular-nums">
-            100%
-          </div>
-          <div className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-3xs text-muted-foreground/65 tabular-nums">
-            50%
-          </div>
+
+          {cpuSeries.lastPoint ? (
+            <span
+              aria-hidden
+              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
+              style={{ top: `${cpuSeries.lastPoint.y}px` }}
+            />
+          ) : null}
+
+          {tags.map((tag) => (
+            <span
+              key={tag.id}
+              className="pointer-events-none absolute right-0 -translate-y-1/2 text-xs leading-3.5 whitespace-nowrap text-muted-foreground"
+              style={{ top: `${tag.y}px` }}
+            >
+              <span>{tag.label}</span>
+              <strong className="glimmer-num ml-1 text-xs font-semibold text-foreground">
+                {tag.value}
+              </strong>
+            </span>
+          ))}
         </div>
       )}
     </section>
@@ -300,92 +351,128 @@ function NetworkHistoryChart({
   });
 
   const latest = history[history.length - 1];
+  const rawTags: ChartEdgeTag[] = [];
+  if (latest) {
+    if (rxSeries.lastPoint) {
+      rawTags.push({
+        id: "rx",
+        label: downLabel,
+        value: splitNumberAndUnit(formatNetworkSpeed(latest.rxBytesPerSec)).value,
+        rawY: rxSeries.lastPoint.y,
+      });
+    }
+    if (txSeries.lastPoint) {
+      rawTags.push({
+        id: "tx",
+        label: upLabel,
+        value: splitNumberAndUnit(formatNetworkSpeed(latest.txBytesPerSec)).value,
+        rawY: txSeries.lastPoint.y,
+      });
+    }
+  }
+  const tags = layoutChartTags(rawTags);
   const midY = CHART_HEIGHT / 2;
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <NetworkIcon aria-hidden className="size-4 shrink-0 text-success" />
-          <h2 className="text-xs font-semibold text-foreground sm:text-sm">{title}</h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-2xs text-muted-foreground tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2 rounded-full bg-success" />
-            <span>
-              {downLabel} {latest ? formatNetworkSpeed(latest.rxBytesPerSec) : "--"}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2 rounded-full bg-info" />
-            <span>
-              {upLabel} {latest ? formatNetworkSpeed(latest.txBytesPerSec) : "--"}
-            </span>
-          </span>
-        </div>
+    <section className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">{title}</h2>
+        <span className="glimmer-num text-xs text-muted-foreground">
+          {peakLabel(formatNetworkSpeed(scaleMax))}
+        </span>
       </div>
 
       {history.length === 0 ? (
-        <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-border/60 bg-background/40 text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
-        <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/50 bg-background/55">
+        <div className="relative mt-2 pr-22">
           <svg
             viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
             preserveAspectRatio="none"
-            className="size-full"
+            className="block h-[124px] w-full overflow-visible"
             role="img"
             aria-label={title}
           >
             <line
-              x1={CHART_PADDING}
-              y1={midY}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={midY}
-              className="stroke-border/55"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              x1={0}
+              y1={CHART_HEIGHT - 0.5}
+              x2={CHART_WIDTH}
+              y2={CHART_HEIGHT - 0.5}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
             <line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              className="stroke-border/65"
-              strokeWidth="1"
+              x1={0}
+              y1={midY}
+              x2={CHART_WIDTH}
+              y2={midY}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
+              strokeDasharray="2 5"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={0}
+              y1={0.5}
+              x2={CHART_WIDTH}
+              y2={0.5}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
+              strokeDasharray="2 5"
               vectorEffect="non-scaling-stroke"
             />
 
-            {rxSeries.areaPath ? <path d={rxSeries.areaPath} className="fill-success/14" /> : null}
-            {txSeries.areaPath ? <path d={txSeries.areaPath} className="fill-info/12" /> : null}
             {txSeries.linePath ? (
               <path
                 d={txSeries.linePath}
                 fill="none"
-                className="stroke-info"
-                strokeWidth="1.75"
+                className="stroke-foreground/55"
+                strokeWidth={1.3}
+                strokeDasharray="2 4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
+            {rxSeries.areaPath ? (
+              <path d={rxSeries.areaPath} className="fill-foreground/[0.05]" />
+            ) : null}
             {rxSeries.linePath ? (
               <path
                 d={rxSeries.linePath}
                 fill="none"
-                className="stroke-success"
-                strokeWidth="2"
+                className="stroke-foreground/85"
+                strokeWidth={1.6}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
           </svg>
-          <div className="pointer-events-none absolute top-1.5 right-2 text-3xs text-muted-foreground/75 tabular-nums">
-            {peakLabel(formatNetworkSpeed(scaleMax))}
-          </div>
+
+          {rxSeries.lastPoint ? (
+            <span
+              aria-hidden
+              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
+              style={{ top: `${rxSeries.lastPoint.y}px` }}
+            />
+          ) : null}
+
+          {tags.map((tag) => (
+            <span
+              key={tag.id}
+              className="pointer-events-none absolute right-0 -translate-y-1/2 text-xs leading-3.5 whitespace-nowrap text-muted-foreground"
+              style={{ top: `${tag.y}px` }}
+            >
+              <span>{tag.label}</span>
+              <strong className="glimmer-num ml-1 text-xs font-semibold text-foreground">
+                {tag.value}
+              </strong>
+            </span>
+          ))}
         </div>
       )}
     </section>
@@ -415,7 +502,6 @@ function TemperatureHistoryChart({
     if (point.gpuTempC !== null && point.gpuTempC > peakTemp) peakTemp = point.gpuTempC;
   }
   const scaleMax = peakTemp > 100 ? Math.ceil(peakTemp / 10) * 10 : 100;
-  const scaleMid = Math.round(scaleMax / 2);
 
   const cpuSeries = hasCpuTemp
     ? buildSparklinePaths({
@@ -437,114 +523,116 @@ function TemperatureHistoryChart({
     : null;
 
   const latest = history[history.length - 1];
+  const rawTags: ChartEdgeTag[] = [];
+  if (latest) {
+    if (hasCpuTemp && cpuSeries?.lastPoint) {
+      rawTags.push({
+        id: "cpu-temp",
+        label: cpuLabel,
+        value: formatTemperature(latest.cpuTempC),
+        rawY: cpuSeries.lastPoint.y,
+      });
+    }
+    if (hasGpuTemp && gpuSeries?.lastPoint) {
+      rawTags.push({
+        id: "gpu-temp",
+        label: gpuLabel,
+        value: formatTemperature(latest.gpuTempC),
+        rawY: gpuSeries.lastPoint.y,
+      });
+    }
+  }
+  const tags = layoutChartTags(rawTags);
+  const leadLastPoint = cpuSeries?.lastPoint ?? gpuSeries?.lastPoint ?? null;
   const midY = CHART_HEIGHT / 2;
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ThermometerIcon aria-hidden className="size-4 shrink-0 text-warning" />
-          <h2 className="text-xs font-semibold text-foreground sm:text-sm">{title}</h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-2xs text-muted-foreground tabular-nums">
-          {hasCpuTemp ? (
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2 rounded-full bg-primary" />
-              <span>
-                {cpuLabel} {formatTemperature(latest?.cpuTempC ?? null)}
-              </span>
-            </span>
-          ) : null}
-          {hasGpuTemp ? (
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2 rounded-full bg-warning" />
-              <span>
-                {gpuLabel} {formatTemperature(latest?.gpuTempC ?? null)}
-              </span>
-            </span>
-          ) : null}
-        </div>
+    <section className="border-t border-(--glimmer-line) pt-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">{title}</h2>
+        <span className="glimmer-num text-xs text-muted-foreground">0 – {scaleMax}°C</span>
       </div>
 
       {history.length === 0 ? (
-        <div className="flex h-32 items-center justify-center rounded-lg border border-dashed border-border/60 bg-background/40 text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[112px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
-        <div className="relative h-32 w-full overflow-hidden rounded-lg border border-border/50 bg-background/55">
+        <div className="relative mt-2 pr-22">
           <svg
             viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
             preserveAspectRatio="none"
-            className="size-full"
+            className="block h-[112px] w-full overflow-visible"
             role="img"
             aria-label={title}
           >
             <line
-              x1={CHART_PADDING}
-              y1={CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_PADDING}
-              className="stroke-border/55"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              x1={0}
+              y1={CHART_HEIGHT - 0.5}
+              x2={CHART_WIDTH}
+              y2={CHART_HEIGHT - 0.5}
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
               vectorEffect="non-scaling-stroke"
             />
             <line
-              x1={CHART_PADDING}
+              x1={0}
               y1={midY}
-              x2={CHART_WIDTH - CHART_PADDING}
+              x2={CHART_WIDTH}
               y2={midY}
-              className="stroke-border/55"
-              strokeWidth="1"
-              strokeDasharray="3 3"
+              className="stroke-(--glimmer-line)"
+              strokeWidth={1}
+              strokeDasharray="2 5"
               vectorEffect="non-scaling-stroke"
             />
-            <line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              className="stroke-border/65"
-              strokeWidth="1"
-              vectorEffect="non-scaling-stroke"
-            />
-
-            {gpuSeries?.areaPath ? (
-              <path d={gpuSeries.areaPath} className="fill-warning/12" />
-            ) : null}
-            {cpuSeries?.areaPath ? (
-              <path d={cpuSeries.areaPath} className="fill-primary/14" />
-            ) : null}
-
             {gpuSeries?.linePath ? (
               <path
                 d={gpuSeries.linePath}
                 fill="none"
-                className="stroke-warning"
-                strokeWidth="1.75"
+                className="stroke-foreground/55"
+                strokeWidth={1.3}
+                strokeDasharray="2 4"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
+            {cpuSeries?.areaPath ? (
+              <path d={cpuSeries.areaPath} className="fill-foreground/[0.05]" />
+            ) : null}
             {cpuSeries?.linePath ? (
               <path
                 d={cpuSeries.linePath}
                 fill="none"
-                className="stroke-primary"
-                strokeWidth="2"
+                className="stroke-foreground/85"
+                strokeWidth={1.6}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
               />
             ) : null}
           </svg>
-          <div className="pointer-events-none absolute top-1.5 right-2 text-3xs text-muted-foreground/75 tabular-nums">
-            {scaleMax}°C
-          </div>
-          <div className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-3xs text-muted-foreground/65 tabular-nums">
-            {scaleMid}°C
-          </div>
+
+          {leadLastPoint ? (
+            <span
+              aria-hidden
+              className="glimmer-lamp pointer-events-none absolute right-[84.5px] -mt-[3.5px]"
+              style={{ top: `${(leadLastPoint.y / CHART_HEIGHT) * 112}px` }}
+            />
+          ) : null}
+
+          {tags.map((tag) => (
+            <span
+              key={tag.id}
+              className="pointer-events-none absolute right-0 -translate-y-1/2 text-xs leading-3.5 whitespace-nowrap text-muted-foreground"
+              style={{ top: `${(tag.y / CHART_HEIGHT) * 112}px` }}
+            >
+              <span>{tag.label}</span>
+              <strong className="glimmer-num ml-1 text-xs font-semibold text-foreground">
+                {tag.value}
+              </strong>
+            </span>
+          ))}
         </div>
       )}
     </section>
@@ -553,37 +641,34 @@ function TemperatureHistoryChart({
 
 function DiskRow({
   disk,
-  freeLabel,
-  usedLabel,
+  summaryLabel,
 }: {
   readonly disk: SystemDiskMetrics;
-  readonly freeLabel: string;
-  readonly usedLabel: string;
+  readonly summaryLabel: string;
 }) {
   const severity = resolveDiskSeverity(disk.usagePercent);
-  const meterTone =
-    severity === "critical" ? "critical" : severity === "warning" ? "warning" : "primary";
-  const badgeVariant =
-    severity === "critical" ? "error" : severity === "warning" ? "warning" : "secondary";
+  const isHot = severity === "critical";
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/60 p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <HardDriveIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="font-mono text-xs font-semibold text-foreground">{disk.mount}</span>
+    <div className="mt-3">
+      <div className="flex items-baseline justify-between gap-3 text-stardust-body leading-4.5">
+        <span className="min-w-0 truncate font-medium text-foreground">
+          <span>{disk.mount}</span>
           {disk.label ? (
-            <span className="truncate text-xs text-muted-foreground">{disk.label}</span>
+            <span className="ml-1.5 font-normal text-muted-foreground">{disk.label}</span>
           ) : null}
-        </div>
-        <Badge variant={badgeVariant} size="sm" className="shrink-0">
-          <span className="tabular-nums">{formatPercent(disk.usagePercent)}</span>
-        </Badge>
+        </span>
+        <span
+          className={cn(
+            "glimmer-num shrink-0 text-xs whitespace-nowrap",
+            isHot ? "text-(--glimmer-bad)" : "text-muted-foreground",
+          )}
+        >
+          {summaryLabel}
+        </span>
       </div>
-      <ProgressMeter percent={disk.usagePercent} tone={meterTone} />
-      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground tabular-nums">
-        <span>{freeLabel}</span>
-        <span>{usedLabel}</span>
+      <div className="mt-[7px]">
+        <SlimMeter percent={disk.usagePercent} hot={isHot} />
       </div>
     </div>
   );
@@ -597,27 +682,22 @@ function ProcessRow({
   readonly glimmerBadgeLabel: string;
 }) {
   return (
-    <div
-      className={cn(
-        "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 text-xs sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_4.5rem]",
-        processItem.isGlimmer ? "bg-primary/6" : undefined,
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-medium text-foreground">{processItem.name}</span>
+    <div className="grid h-7 grid-cols-[minmax(0,1fr)_76px_52px] items-center gap-x-3 text-stardust-body leading-4.5 sm:grid-cols-[minmax(0,1fr)_60px_76px_52px]">
+      <span className="min-w-0 truncate text-foreground">
+        <span>{processItem.name}</span>
         {processItem.isGlimmer ? (
-          <Badge variant="info" size="sm" className="shrink-0">
+          <small className="ml-2 text-xs font-normal text-muted-foreground">
             {glimmerBadgeLabel}
-          </Badge>
+          </small>
         ) : null}
-      </div>
-      <span className="hidden text-right font-mono text-2xs text-muted-foreground tabular-nums sm:block">
+      </span>
+      <span className="glimmer-num hidden text-right text-xs text-muted-foreground sm:block">
         {processItem.pid}
       </span>
-      <span className="text-right font-mono text-foreground tabular-nums">
+      <span className="glimmer-num text-right text-xs text-foreground/80">
         {formatMetricBytes(processItem.memoryBytes)}
       </span>
-      <span className="text-right font-mono text-muted-foreground tabular-nums">
+      <span className="glimmer-num text-right text-xs text-foreground/80">
         {formatPercent(processItem.cpuPercent)}
       </span>
     </div>
@@ -626,7 +706,6 @@ function ProcessRow({
 
 export function SystemMetricsPage() {
   const { locale, t } = useSystemMetricsText();
-  const navigateToMainApp = useNavigateToMainApp();
 
   const [payload, setPayload] = useState<SystemMetricsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -700,15 +779,6 @@ export function SystemMetricsPage() {
     ? "paused"
     : connectionState;
 
-  const statusDotClass =
-    effectiveConnectionState === "live"
-      ? "bg-success"
-      : effectiveConnectionState === "polling"
-        ? "bg-info"
-        : effectiveConnectionState === "reconnecting"
-          ? "bg-warning"
-          : "bg-muted-foreground/50";
-
   const statusLabel =
     effectiveConnectionState === "live"
       ? t("Status live")
@@ -722,26 +792,10 @@ export function SystemMetricsPage() {
               ? t("Status hidden")
               : t("Status connecting");
 
-  const cpuTone =
-    snapshot && snapshot.cpu.usagePercent > 90
-      ? "critical"
-      : snapshot && snapshot.cpu.usagePercent > 75
-        ? "warning"
-        : "primary";
-
-  const memTone =
-    snapshot && snapshot.memory.usagePercent > 90
-      ? "critical"
-      : snapshot && snapshot.memory.usagePercent > 80
-        ? "warning"
-        : "info";
-
-  const gpuTone =
-    snapshot?.gpu && snapshot.gpu.utilizationPercent > 90
-      ? "critical"
-      : snapshot?.gpu && snapshot.gpu.utilizationPercent > 75
-        ? "warning"
-        : "warning";
+  const isLive = effectiveConnectionState === "live" || effectiveConnectionState === "polling";
+  const cpuHot = (snapshot?.cpu.usagePercent ?? 0) > 90;
+  const memHot = (snapshot?.memory.usagePercent ?? 0) > 90;
+  const gpuHot = (snapshot?.gpu?.utilizationPercent ?? 0) > 90;
 
   const cpuTempSeverity = resolveTemperatureSeverity(snapshot?.cpu.temperatureC ?? null, "cpu");
   const gpuTempSeverity = resolveTemperatureSeverity(snapshot?.gpu?.temperatureC ?? null, "gpu");
@@ -756,31 +810,43 @@ export function SystemMetricsPage() {
     history.some((point) => point.gpuTempC !== null);
   const hasTemperatureData = hasCpuTemp || hasGpuTemp;
 
+  const cpuParts = snapshot ? splitNumberAndUnit(formatPercent(snapshot.cpu.usagePercent)) : null;
+  const memParts = snapshot
+    ? splitNumberAndUnit(formatPercent(snapshot.memory.usagePercent))
+    : null;
+  const gpuParts =
+    snapshot?.gpu !== null && snapshot?.gpu !== undefined
+      ? splitNumberAndUnit(formatPercent(snapshot.gpu.utilizationPercent))
+      : null;
+  const rxParts = snapshot
+    ? splitNumberAndUnit(formatNetworkSpeed(snapshot.network.rxBytesPerSec))
+    : null;
+  const txParts = snapshot
+    ? splitNumberAndUnit(formatNetworkSpeed(snapshot.network.txBytesPerSec))
+    : null;
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b border-border/60 bg-card/45 sm:gap-3"
+          className="gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <GaugeIcon aria-hidden className="size-4 shrink-0 text-primary" />
-              <h1 className="truncate text-sm font-semibold text-foreground">
-                {t("System metrics")}
-              </h1>
-            </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-2xs text-muted-foreground">
-              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)} />
-              <span className="hidden sm:inline">{statusLabel}</span>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
+              {t("System metrics")}
+            </h1>
+            <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {isLive ? <span aria-hidden className="glimmer-lamp-sm" /> : null}
+              <span>{statusLabel}</span>
             </span>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
             <Button
               size="xs"
-              variant={paused ? "default" : "ghost-muted"}
+              variant={paused ? "secondary" : "ghost-muted"}
               aria-label={paused ? t("Resume") : t("Pause")}
               onClick={() => setPaused((current) => !current)}
             >
@@ -789,33 +855,23 @@ export function SystemMetricsPage() {
             </Button>
 
             <Button
-              size="xs"
+              size="icon-sm"
               variant="ghost-muted"
               disabled={refreshing}
               aria-label={t("Refresh")}
               onClick={() => void handleManualRefresh()}
             >
               {refreshing ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden />}
-              <span className="hidden sm:inline">{t("Refresh")}</span>
-            </Button>
-
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              aria-label={t("Close system metrics")}
-              onClick={() => void navigateToMainApp()}
-            >
-              <XIcon aria-hidden />
             </Button>
           </div>
         </WorkspacePageHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-3 py-4 sm:px-5 sm:py-5">
+          <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 px-5 py-5 sm:px-8">
             {paused ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/45 px-3.5 py-2.5 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b border-(--glimmer-line) pb-3 text-xs text-muted-foreground">
                 <span>{t("Paused notice")}</span>
-                <Button size="xs" variant="outline" onClick={() => setPaused(false)}>
+                <Button size="xs" variant="ghost-muted" onClick={() => setPaused(false)}>
                   <PlayIcon aria-hidden />
                   <span>{t("Resume")}</span>
                 </Button>
@@ -823,78 +879,60 @@ export function SystemMetricsPage() {
             ) : null}
 
             {errorMessage ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-3 text-xs text-(--glimmer-bad)">
                 <span>{errorMessage}</span>
-                <Button size="xs" variant="outline" onClick={() => void handleManualRefresh()}>
+                <Button size="xs" variant="ghost-muted" onClick={() => void handleManualRefresh()}>
                   {t("Retry")}
                 </Button>
               </div>
             ) : null}
 
             {loading && !snapshot ? (
-              <div className="flex min-h-60 flex-col items-center justify-center gap-3 rounded-xl border border-border/60 bg-card/45 p-8 text-center">
+              <div className="flex min-h-60 flex-col items-center justify-center gap-3 py-12 text-center">
                 <Spinner size="md" tone="muted" />
                 <p className="text-sm text-muted-foreground">{t("Loading metrics")}</p>
               </div>
             ) : snapshot ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-2xs text-muted-foreground">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                      <MonitorIcon aria-hidden className="size-3.5 text-muted-foreground" />
-                      <span>{snapshot.hostname || t("Host fallback")}</span>
-                    </span>
-                    <Badge variant="outline" size="sm">
-                      {formatPlatformLabel(snapshot.platform, locale)}
-                    </Badge>
-                    <span>
-                      {t("Host uptime", {
-                        uptime: formatHostUptime(snapshot.uptimeSec, locale),
-                      })}
-                    </span>
-                  </div>
-                  <span className="tabular-nums">
+                {/* Single clean host info ribbon */}
+                <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 text-xs leading-5 text-muted-foreground">
+                  <strong className="text-stardust-card leading-5.5 font-semibold text-foreground">
+                    {snapshot.hostname || t("Host fallback")}
+                  </strong>
+                  <span>{formatPlatformLabel(snapshot.platform, locale)}</span>
+                  <span>
+                    {t("Host uptime", {
+                      uptime: formatHostUptime(snapshot.uptimeSec, locale),
+                    })}
+                  </span>
+                  <span className="glimmer-num ml-auto">
                     {t("Last updated", { time: formatSampleClockTime(snapshot.sampledAt) })}
                   </span>
                 </div>
 
-                {/* Core KPI Grid: 2x2 on narrow mobile web, 4-col on wide screens */}
-                <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  {/* CPU Card */}
-                  <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-muted-foreground">
-                        {t("CPU title")}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {snapshot.cpu.temperatureC !== null ? (
-                          <Badge
-                            variant={resolveTemperatureBadgeVariant(cpuTempSeverity)}
-                            size="sm"
-                            className="shrink-0"
-                          >
-                            <ThermometerIcon aria-hidden />
-                            <span className="tabular-nums">
-                              {snapshot.cpu.temperatureSource === "thermal_zone"
-                                ? t("Thermal zone temp", {
-                                    temp: formatTemperature(snapshot.cpu.temperatureC),
-                                  })
-                                : formatTemperature(snapshot.cpu.temperatureC)}
-                            </span>
-                          </Badge>
-                        ) : null}
-                        <CpuIcon aria-hidden className="size-4 shrink-0 text-primary" />
-                      </div>
+                {/* 4-column frameless vital readouts (large semibold tabular-nums + 3px bar) */}
+                <section className="grid grid-cols-2 gap-y-6 lg:grid-cols-4">
+                  {/* CPU */}
+                  <div className="min-w-0 pr-5 lg:pr-6">
+                    <span className="block text-stardust-body leading-4.5 text-foreground/75">
+                      {t("CPU title")}
+                    </span>
+                    <div
+                      className={cn(
+                        "glimmer-num mt-0.5 text-4xl leading-10 font-semibold tracking-tight",
+                        cpuHot ? "text-(--glimmer-bad)" : "text-foreground",
+                      )}
+                    >
+                      <span>{cpuParts?.value}</span>
+                      <small className="ml-0.5 text-stardust-card leading-5 font-medium tracking-normal text-foreground/70">
+                        {cpuParts?.unit}
+                      </small>
                     </div>
-                    <div className="space-y-2">
-                      <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                        {formatPercent(snapshot.cpu.usagePercent)}
-                      </p>
-                      <ProgressMeter percent={snapshot.cpu.usagePercent} tone={cpuTone} />
+                    <div className="mt-2">
+                      <SlimMeter percent={snapshot.cpu.usagePercent} hot={cpuHot} />
                     </div>
-                    <div className="space-y-0.5 text-2xs text-muted-foreground">
-                      <p className="truncate text-foreground/85">{snapshot.cpu.model}</p>
-                      <p className="tabular-nums">
+                    <div className="mt-2 space-y-0.5 text-xs leading-4.25 text-muted-foreground">
+                      <p className="glimmer-num">
                         {snapshot.cpu.physicalCores
                           ? t("CPU cores detail", {
                               physical: snapshot.cpu.physicalCores,
@@ -902,128 +940,149 @@ export function SystemMetricsPage() {
                             })
                           : t("CPU logical only", { logical: snapshot.cpu.logicalCores })}
                       </p>
+                      {snapshot.cpu.temperatureC !== null ? (
+                        <p
+                          className={cn(
+                            "glimmer-num",
+                            cpuTempSeverity === "critical" && "text-(--glimmer-bad)",
+                          )}
+                        >
+                          {snapshot.cpu.temperatureSource === "thermal_zone"
+                            ? t("Thermal zone temp", {
+                                temp: formatTemperature(snapshot.cpu.temperatureC),
+                              })
+                            : formatTemperatureDetailCopy(
+                                locale,
+                                formatTemperature(snapshot.cpu.temperatureC),
+                              )}
+                        </p>
+                      ) : (
+                        <p className="truncate">{snapshot.cpu.model}</p>
+                      )}
                     </div>
                   </div>
 
-                  {/* Memory + Glimmer Footprint Card */}
-                  <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-muted-foreground">
-                        {t("Memory title")}
-                      </span>
-                      <MemoryStickIcon aria-hidden className="size-4 shrink-0 text-info" />
+                  {/* Memory */}
+                  <div className="min-w-0 border-l border-(--glimmer-line) pl-5 lg:px-6">
+                    <span className="block text-stardust-body leading-4.5 text-foreground/75">
+                      {t("Memory title")}
+                    </span>
+                    <div
+                      className={cn(
+                        "glimmer-num mt-0.5 text-4xl leading-10 font-semibold tracking-tight",
+                        memHot ? "text-(--glimmer-bad)" : "text-foreground",
+                      )}
+                    >
+                      <span>{memParts?.value}</span>
+                      <small className="ml-0.5 text-stardust-card leading-5 font-medium tracking-normal text-foreground/70">
+                        {memParts?.unit}
+                      </small>
                     </div>
-                    <div className="space-y-2">
-                      <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                        {formatPercent(snapshot.memory.usagePercent)}
-                      </p>
-                      <ProgressMeter percent={snapshot.memory.usagePercent} tone={memTone} />
+                    <div className="mt-2">
+                      <SlimMeter percent={snapshot.memory.usagePercent} hot={memHot} />
                     </div>
-                    <div className="space-y-1 text-2xs text-muted-foreground">
-                      <p className="truncate tabular-nums">
+                    <div className="mt-2 space-y-0.5 text-xs leading-4.25 text-muted-foreground">
+                      <p className="glimmer-num truncate">
                         {t("Memory used detail", {
                           used: formatMetricBytes(snapshot.memory.usedBytes),
                           total: formatMetricBytes(snapshot.memory.totalBytes),
                         })}
                       </p>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="info" size="sm" className="max-w-full">
-                          <span className="truncate tabular-nums">
-                            {t("Glimmer footprint", {
-                              size: formatMetricBytes(snapshot.memory.glimmerBytes),
-                            })}
-                          </span>
-                        </Badge>
-                        <span className="tabular-nums">
-                          {t("Glimmer processes", {
-                            count: snapshot.memory.glimmerProcessCount,
-                          })}
-                        </span>
-                      </div>
+                      <p className="glimmer-num truncate">
+                        {t("Glimmer footprint", {
+                          size: formatMetricBytes(snapshot.memory.glimmerBytes),
+                        })}
+                        {" · "}
+                        {t("Glimmer processes", {
+                          count: snapshot.memory.glimmerProcessCount,
+                        })}
+                      </p>
                     </div>
                   </div>
 
-                  {/* GPU Card */}
-                  <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-muted-foreground">
-                        {t("GPU title")}
-                      </span>
-                      {snapshot.gpu !== null && snapshot.gpu.temperatureC !== null ? (
-                        <Badge
-                          variant={resolveTemperatureBadgeVariant(gpuTempSeverity)}
-                          size="sm"
-                          className="shrink-0"
-                        >
-                          <ThermometerIcon aria-hidden />
-                          <span className="tabular-nums">
-                            {formatTemperature(snapshot.gpu.temperatureC)}
-                          </span>
-                        </Badge>
-                      ) : (
-                        <GaugeIcon aria-hidden className="size-4 shrink-0 text-warning" />
-                      )}
-                    </div>
-                    {snapshot.gpu ? (
+                  {/* GPU */}
+                  <div className="min-w-0 border-(--glimmer-line) pr-5 lg:border-l lg:px-6">
+                    <span className="block text-stardust-body leading-4.5 text-foreground/75">
+                      {t("GPU title")}
+                    </span>
+                    {snapshot.gpu && gpuParts ? (
                       <>
-                        <div className="space-y-2">
-                          <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                            {formatPercent(snapshot.gpu.utilizationPercent)}
-                          </p>
-                          <ProgressMeter percent={snapshot.gpu.utilizationPercent} tone={gpuTone} />
+                        <div
+                          className={cn(
+                            "glimmer-num mt-0.5 text-4xl leading-10 font-semibold tracking-tight",
+                            gpuHot ? "text-(--glimmer-bad)" : "text-foreground",
+                          )}
+                        >
+                          <span>{gpuParts.value}</span>
+                          <small className="ml-0.5 text-stardust-card leading-5 font-medium tracking-normal text-foreground/70">
+                            {gpuParts.unit}
+                          </small>
                         </div>
-                        <div className="space-y-0.5 text-2xs text-muted-foreground">
-                          <p className="truncate text-foreground/85">{snapshot.gpu.name}</p>
-                          <p className="truncate tabular-nums">
+                        <div className="mt-2">
+                          <SlimMeter percent={snapshot.gpu.utilizationPercent} hot={gpuHot} />
+                        </div>
+                        <div className="mt-2 space-y-0.5 text-xs leading-4.25 text-muted-foreground">
+                          <p className="glimmer-num truncate">
                             {t("GPU vram detail", {
                               used: formatMetricBytes(snapshot.gpu.memoryUsedBytes),
                               total: formatMetricBytes(snapshot.gpu.memoryTotalBytes),
-                            })}{" "}
-                            ({formatPercent(snapshot.gpu.memoryUsagePercent)})
+                            })}
                           </p>
+                          {snapshot.gpu.temperatureC !== null ? (
+                            <p
+                              className={cn(
+                                "glimmer-num",
+                                gpuTempSeverity === "critical" && "text-(--glimmer-bad)",
+                              )}
+                            >
+                              {formatTemperatureDetailCopy(
+                                locale,
+                                formatTemperature(snapshot.gpu.temperatureC),
+                              )}
+                            </p>
+                          ) : (
+                            <p className="truncate">{snapshot.gpu.name}</p>
+                          )}
                         </div>
                       </>
                     ) : (
-                      <div className="flex flex-1 flex-col justify-center gap-1 py-2">
-                        <p className="text-xs font-medium text-foreground/85">
+                      <div className="mt-2 space-y-1">
+                        <p className="text-stardust-body font-medium text-foreground/80">
                           {t("GPU unavailable title")}
                         </p>
-                        <p className="text-2xs text-muted-foreground">
+                        <p className="text-xs leading-4.25 text-muted-foreground">
                           {t("GPU unavailable hint")}
                         </p>
                       </div>
                     )}
                   </div>
 
-                  {/* Live Network Card */}
-                  <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-muted-foreground">
-                        {t("Network title")}
-                      </span>
-                      <NetworkIcon aria-hidden className="size-4 shrink-0 text-success" />
-                    </div>
-                    <div className="space-y-1.5 tabular-nums">
-                      <div className="flex items-baseline justify-between gap-1.5">
-                        <span className="inline-flex min-w-0 items-center gap-1 text-2xs text-success">
-                          <ArrowDownIcon aria-hidden className="size-3 shrink-0" />
-                          <span className="truncate">{t("Network download")}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground sm:text-base">
-                          {formatNetworkSpeed(snapshot.network.rxBytesPerSec)}
-                        </span>
+                  {/* Live Network */}
+                  <div className="min-w-0 border-l border-(--glimmer-line) pl-5 lg:pl-6">
+                    <span className="block text-stardust-body leading-4.5 text-foreground/75">
+                      {t("Network title")}
+                    </span>
+                    <div className="mt-1 space-y-1">
+                      <div className="flex items-baseline gap-2 text-xs leading-5 text-foreground/75">
+                        <span>{t("Network download")}</span>
+                        <strong className="glimmer-num ml-auto text-xl leading-5 font-semibold whitespace-nowrap text-foreground">
+                          {rxParts?.value}
+                          <small className="ml-0.5 text-xs font-medium text-muted-foreground">
+                            {rxParts?.unit}
+                          </small>
+                        </strong>
                       </div>
-                      <div className="flex items-baseline justify-between gap-1.5">
-                        <span className="inline-flex min-w-0 items-center gap-1 text-2xs text-info">
-                          <ArrowUpIcon aria-hidden className="size-3 shrink-0" />
-                          <span className="truncate">{t("Network upload")}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap text-sm font-medium text-foreground/90 sm:text-base">
-                          {formatNetworkSpeed(snapshot.network.txBytesPerSec)}
-                        </span>
+                      <div className="flex items-baseline gap-2 text-xs leading-5 text-foreground/75">
+                        <span>{t("Network upload")}</span>
+                        <strong className="glimmer-num ml-auto text-xl leading-5 font-semibold whitespace-nowrap text-foreground">
+                          {txParts?.value}
+                          <small className="ml-0.5 text-xs font-medium text-muted-foreground">
+                            {txParts?.unit}
+                          </small>
+                        </strong>
                       </div>
                     </div>
-                    <p className="truncate text-2xs text-muted-foreground tabular-nums">
+                    <p className="glimmer-num mt-3.5 truncate text-xs leading-4.25 text-muted-foreground">
                       {t("Network totals", {
                         rx: formatMetricBytes(snapshot.network.totalRxBytes),
                         tx: formatMetricBytes(snapshot.network.totalTxBytes),
@@ -1032,14 +1091,13 @@ export function SystemMetricsPage() {
                   </div>
                 </section>
 
-                <HeavyLoadQueueMetricsCard />
-
-                {/* 60-Second Rolling History Charts */}
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {/* Middle hairline-separated side-by-side 60s minimalist SVG charts */}
+                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-(--glimmer-line) pt-4 lg:grid-cols-2">
                   <ComputeHistoryChart
                     history={history}
                     hasGpu={hasGpuHistory}
                     title={t("Compute chart title")}
+                    scaleLabel={formatScaleRangeCopy(locale)}
                     waitingLabel={t("Chart waiting")}
                     cpuLabel={t("Chart legend CPU")}
                     memoryLabel={t("Chart legend Memory")}
@@ -1067,75 +1125,76 @@ export function SystemMetricsPage() {
                   />
                 ) : null}
 
-                {/* Local Disks */}
-                <section className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <HardDriveIcon aria-hidden className="size-4 shrink-0 text-primary" />
-                      <h2 className="text-xs font-semibold text-foreground sm:text-sm">
+                {/* Bottom 2-column hairline-separated Disks (left) & Top Processes (right) */}
+                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-(--glimmer-line) pt-4 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
+                  {/* Local Disks */}
+                  <section className="min-w-0">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">
                         {t("Disks title")}
                       </h2>
+                      <span className="glimmer-num text-xs text-muted-foreground">
+                        {t("Disks count", { count: snapshot.disks.length })}
+                      </span>
                     </div>
-                    <span className="text-2xs text-muted-foreground tabular-nums">
-                      {t("Disks count", { count: snapshot.disks.length })}
-                    </span>
-                  </div>
-                  {snapshot.disks.length === 0 ? (
-                    <p className="py-2 text-xs text-muted-foreground">{t("Disks empty")}</p>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      {snapshot.disks.map((disk) => (
-                        <DiskRow
-                          key={disk.mount}
-                          disk={disk}
-                          freeLabel={t("Disk free detail", {
-                            free: formatMetricBytes(disk.freeBytes),
-                          })}
-                          usedLabel={t("Disk used detail", {
-                            used: formatMetricBytes(disk.usedBytes),
-                            total: formatMetricBytes(disk.totalBytes),
-                          })}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                {/* Top 8 Processes */}
-                <section className="flex flex-col overflow-hidden rounded-xl border border-border/70 bg-card/55">
-                  <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-3 sm:px-4">
-                    <h2 className="text-xs font-semibold text-foreground sm:text-sm">
-                      {t("Top processes title")}
-                    </h2>
-                    <span className="text-2xs text-muted-foreground tabular-nums">
-                      {t("Glimmer footprint", {
-                        size: formatMetricBytes(snapshot.memory.glimmerBytes),
-                      })}
-                    </span>
-                  </div>
-
-                  {snapshot.topProcesses.length === 0 ? (
-                    <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-                      {t("Processes empty")}
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-border/50">
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 bg-muted/35 px-3 py-1.5 text-2xs font-medium text-muted-foreground sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_4.5rem]">
-                        <span>{t("Col process")}</span>
-                        <span className="hidden text-right sm:block">{t("Col pid")}</span>
-                        <span className="text-right">{t("Col memory")}</span>
-                        <span className="text-right">{t("Col cpu")}</span>
+                    {snapshot.disks.length === 0 ? (
+                      <p className="mt-3 text-xs text-muted-foreground">{t("Disks empty")}</p>
+                    ) : (
+                      <div>
+                        {snapshot.disks.map((disk) => (
+                          <DiskRow
+                            key={disk.mount}
+                            disk={disk}
+                            summaryLabel={`${t("Disk free detail", {
+                              free: formatMetricBytes(disk.freeBytes),
+                            })} · ${formatMetricBytes(disk.totalBytes)}`}
+                          />
+                        ))}
                       </div>
-                      {snapshot.topProcesses.map((proc) => (
-                        <ProcessRow
-                          key={`${proc.pid}-${proc.name}`}
-                          processItem={proc}
-                          glimmerBadgeLabel={t("Glimmer badge")}
-                        />
-                      ))}
+                    )}
+                  </section>
+
+                  {/* Top 8 Processes table (28px row height) */}
+                  <section className="min-w-0">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">
+                        {t("Top processes title")}
+                      </h2>
+                      <span className="glimmer-num text-xs text-muted-foreground">
+                        {t("Glimmer footprint", {
+                          size: formatMetricBytes(snapshot.memory.glimmerBytes),
+                        })}
+                      </span>
                     </div>
-                  )}
-                </section>
+
+                    {snapshot.topProcesses.length === 0 ? (
+                      <p className="mt-3 text-xs text-muted-foreground">{t("Processes empty")}</p>
+                    ) : (
+                      <div className="mt-1.5">
+                        <div className="grid h-[26px] grid-cols-[minmax(0,1fr)_76px_52px] items-center gap-x-3 border-b border-(--glimmer-line) text-xs font-medium text-muted-foreground select-none sm:grid-cols-[minmax(0,1fr)_60px_76px_52px]">
+                          <span>{t("Col process")}</span>
+                          <span className="hidden text-right sm:block">{t("Col pid")}</span>
+                          <span className="text-right">{t("Col memory")}</span>
+                          <span className="text-right">{t("Col cpu")}</span>
+                        </div>
+                        <div className="pt-0.5">
+                          {snapshot.topProcesses.map((proc) => (
+                            <ProcessRow
+                              key={`${proc.pid}-${proc.name}`}
+                              processItem={proc}
+                              glimmerBadgeLabel={t("Glimmer badge")}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                </div>
+
+                {/* Heavy-load concurrency guard entry preserved */}
+                <div className="border-t border-(--glimmer-line) pt-4 pb-2">
+                  <HeavyLoadQueueMetricsCard />
+                </div>
               </>
             ) : null}
           </div>

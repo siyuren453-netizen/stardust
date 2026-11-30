@@ -70,7 +70,7 @@ export function WorkspaceSpaceSegmentedBar() {
       role="tablist"
       aria-label={t("Workspace space switcher")}
       data-slot="workspace-space-switcher"
-      className="mb-1.5 grid h-7 grid-cols-2 items-center gap-0.5 rounded-lg border border-sidebar-border/70 bg-sidebar-control-surface/90 p-0.5"
+      className="mb-1.5 grid h-7.5 grid-cols-2 items-center gap-0.5 rounded-lg bg-(--glimmer-seg) p-0.5"
     >
       <SharedTooltipTrigger
         label={t("Switch to code space")}
@@ -82,15 +82,15 @@ export function WorkspaceSpaceSegmentedBar() {
             aria-selected={spaces.activeSpace === "code"}
             onClick={() => setActiveWorkspaceSpace("code")}
             className={cn(
-              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs leading-none outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-stardust-body leading-none outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "code"
-                ? "border-sidebar-border/80 bg-card font-medium text-foreground shadow-2xs"
-                : "border-transparent font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                ? "bg-(--glimmer-pick) font-semibold text-sidebar-foreground shadow-glimmer-pick dark:bg-(--glimmer-seg-on)"
+                : "bg-transparent font-medium text-(--glimmer-t2) hover:text-sidebar-foreground",
             )}
           />
         }
       >
-        <Code2Icon aria-hidden="true" className="size-3 shrink-0" />
+        <Code2Icon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">{t("Code space")}</span>
       </SharedTooltipTrigger>
 
@@ -104,15 +104,15 @@ export function WorkspaceSpaceSegmentedBar() {
             aria-selected={spaces.activeSpace === "chat"}
             onClick={() => setActiveWorkspaceSpace("chat")}
             className={cn(
-              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs leading-none outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-stardust-body leading-none outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "chat"
-                ? "border-sidebar-border/80 bg-card font-medium text-foreground shadow-2xs"
-                : "border-transparent font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
+                ? "bg-(--glimmer-pick) font-semibold text-sidebar-foreground shadow-glimmer-pick dark:bg-(--glimmer-seg-on)"
+                : "bg-transparent font-medium text-(--glimmer-t2) hover:text-sidebar-foreground",
             )}
           />
         }
       >
-        <MessageCircleIcon aria-hidden="true" className="size-3 shrink-0" />
+        <MessageCircleIcon aria-hidden="true" className="size-3.5 shrink-0" />
         <span className="truncate">{t("Chat space")}</span>
       </SharedTooltipTrigger>
     </div>
@@ -145,10 +145,10 @@ function ChatSpaceThreadRow({
         aria-current={active ? "page" : undefined}
         onClick={() => onOpen(thread)}
         className={cn(
-          "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-7.5 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           active
-            ? "bg-sidebar-row-selected font-medium text-sidebar-foreground"
-            : "text-sidebar-foreground/90 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+            ? "bg-(--glimmer-pick) font-medium text-sidebar-foreground shadow-glimmer-pick"
+            : "text-(--glimmer-t2) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
         )}
       >
         <MessageCircleIcon
@@ -270,7 +270,7 @@ export function WorkspaceChatSpaceView({
         <button
           type="button"
           onClick={onNewChat}
-          className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-sidebar-border/70 bg-sidebar-control-surface px-2 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex h-7.5 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-(--glimmer-seg) px-2 text-stardust-body font-medium text-sidebar-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <PlusIcon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="truncate">{t("New chat")}</span>

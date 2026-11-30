@@ -99,5 +99,12 @@ describe("AssistantAvatar", () => {
     expect(widths[0]).toBeLessThan(widths[1]!);
     expect(widths[1]).toBeLessThan(widths[2]!);
     expect(widths[2]).toBeGreaterThanOrEqual(48);
+
+    // Organic flat Fable 5.2 silhouette uses clean solid fill and eyes with no gradient sheen.
+    for (const avatar of avatars) {
+      expect(avatar.querySelector("linearGradient")).toBeNull();
+      expect(avatar.querySelector("radialGradient")).toBeNull();
+      expect(avatar.querySelector('path[fill="var(--bot-fill)"]')).not.toBeNull();
+    }
   });
 });

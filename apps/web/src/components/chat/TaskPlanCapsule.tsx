@@ -10,6 +10,7 @@ import {
 import { ChevronUpIcon } from "lucide-react";
 
 import { useUiText } from "~/i18n/useUiText";
+import { tickTextContent } from "~/lib/tickTextContent";
 import type { TaskProgressSnapshot } from "../../taskProgress";
 import { TaskTitleTooltip } from "./TaskTitleTooltip";
 import { TaskPlanStages, completedTitle } from "./TaskPlanStages";
@@ -44,6 +45,29 @@ export function waitingStepId(progress: TaskProgressSnapshot): string | undefine
     progress.steps.find((step) => step.status === "running")?.id ??
     progress.steps.find((step) => step.status === "pending")?.id ??
     progress.steps.at(-1)?.id
+  );
+}
+
+function formatCapsuleElapsed(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds)}` : `${two(minutes)}:${two(seconds)}`;
+}
+
+function CapsuleElapsed() {
+  return (
+    <span
+      className="plan-elapsed"
+      aria-hidden
+      ref={(node) => {
+        if (!node) return;
+        const startedAtMs = Date.now();
+        return tickTextContent((nowMs) => formatCapsuleElapsed(nowMs - startedAtMs), true)(node);
+      }}
+    />
   );
 }
 
@@ -340,6 +364,7 @@ export function TaskPlanCapsule({
                   {pill}
                 </span>
               )}
+              {mode === "run" ? <CapsuleElapsed /> : null}
               {liveFallback ? null : (
                 <>
                   <span className="plan-segments" aria-hidden>

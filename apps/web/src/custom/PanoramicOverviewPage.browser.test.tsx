@@ -165,7 +165,7 @@ function setupScenario(
 }
 
 describe("PanoramicOverviewPage", () => {
-  it("renders the 3-column dotted flow canvas with orthogonal SVG connectors, highlights hover chains, and never overlaps hover actions over badges", async () => {
+  it("renders the 3-column frameless flow rows with 1px orthogonal SVG connectors, static running lamp dots, highlights hover chains, and never overlaps hover actions over status text", async () => {
     const sessionA = makeThread({
       id: ThreadId.make("sess-a"),
       title: "Refactor panoramic flow canvas",
@@ -237,7 +237,7 @@ describe("PanoramicOverviewPage", () => {
     await expect.element(screen.getByText("Audit orthogonal SVG curve")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Research Assistant");
 
-    // SVG orthogonal connectors are measured and rendered with static highlighted running edges (no SMIL/CSS infinite animation).
+    // SVG orthogonal connectors are measured and rendered with static 1px edges (no SMIL/CSS infinite animation).
     await vi.waitFor(() => {
       const primaryPaths = screen.container.querySelectorAll(
         '[data-slot="panoramic-flow-edges"] path[data-edge-id]',
@@ -247,11 +247,7 @@ describe("PanoramicOverviewPage", () => {
         '[data-slot="panoramic-flow-edges"] path[data-edge-running="true"]',
       );
       expect(runningPaths.length).toBe(1);
-      const flowOverlays = screen.container.querySelectorAll(
-        '[data-slot="panoramic-flow-edges"] path[data-edge-flow="true"]',
-      );
-      expect(flowOverlays.length).toBe(1);
-      expect(window.getComputedStyle(flowOverlays[0]!).animationName).toBe("none");
+      expect(window.getComputedStyle(runningPaths[0]!).animationName).toBe("none");
       expect(
         screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] animateMotion'),
       ).toHaveLength(0);
@@ -262,7 +258,7 @@ describe("PanoramicOverviewPage", () => {
       ).toHaveLength(0);
     });
 
-    // Running session card carries the breathing glow and ping dot, while idle sessionB does not.
+    // Running session row displays a static lamp dot with zero infinite ping animation, while idle sessionB shows done check mark.
     const sessionANodeBeforeHover = screen.container.querySelector<HTMLElement>(
       `[data-flow-node-id="session:${ENV_ID}:${sessionA.id}"]`,
     )!;
@@ -270,10 +266,14 @@ describe("PanoramicOverviewPage", () => {
       `[data-flow-node-id="session:${ENV_ID}:${sessionB.id}"]`,
     )!;
     expect(sessionANodeBeforeHover.dataset.flowRunning).toBe("true");
-    expect(sessionANodeBeforeHover.classList.contains("panoramic-card-running")).toBe(true);
-    expect(sessionANodeBeforeHover.querySelector(".panoramic-dot-ping")).not.toBeNull();
+    const runningDot = sessionANodeBeforeHover.querySelector<HTMLElement>(
+      '[data-status-dot="running"]',
+    );
+    expect(runningDot).not.toBeNull();
+    expect(sessionANodeBeforeHover.querySelector(".panoramic-dot-ping")).toBeNull();
+    expect(window.getComputedStyle(runningDot!).animationName).toBe("none");
     expect(sessionBNodeBeforeHover.dataset.flowRunning).toBeUndefined();
-    expect(sessionBNodeBeforeHover.querySelector(".panoramic-dot-ping")).toBeNull();
+    expect(sessionBNodeBeforeHover.querySelector('[data-status-dot="running"]')).toBeNull();
 
     // Hovering sessionB highlights ONLY the left group <-> sessionB edge, not sessionA's subagent.
     const sessionBNode = screen.container.querySelector<HTMLElement>(
@@ -293,18 +293,16 @@ describe("PanoramicOverviewPage", () => {
       expect(activePaths.length).toBe(1);
     });
 
-    // Hover action buttons sit in a dedicated sibling slot and NEVER overlap the provider badge.
-    const badgeEl = sessionBNode.querySelector<HTMLElement>(
-      '[data-slot="provider-account-badge"]',
-    )!;
+    // Hover action buttons sit in a dedicated sibling slot and NEVER overlap the status/timestamp slot.
+    const statusEl = sessionBNode.querySelector<HTMLElement>('[data-slot="session-status-slot"]')!;
     const actionsEl = sessionBNode.querySelector<HTMLElement>(
       '[data-slot="session-hover-actions"]',
     )!;
-    const badgeRect = badgeEl.getBoundingClientRect();
+    const statusRect = statusEl.getBoundingClientRect();
     const actionsRect = actionsEl.getBoundingClientRect();
-    expect(badgeRect.width).toBeGreaterThan(0);
+    expect(statusRect.width).toBeGreaterThan(0);
     expect(actionsRect.width).toBeGreaterThan(0);
-    expect(badgeRect.right).toBeLessThanOrEqual(actionsRect.left + 0.5);
+    expect(statusRect.right).toBeLessThanOrEqual(actionsRect.left + 0.5);
 
     // Switching to "By conversation" groups standalone sessions under "Not in a conversation".
     await screen.getByRole("button", { name: overviewText("Group by conversation") }).click();
@@ -319,9 +317,12 @@ describe("PanoramicOverviewPage", () => {
     await screen.getByRole("tab", { name: overviewText("Swarm collaboration") }).click();
     await expect.element(screen.getByText(overviewText("No swarm boards found"))).toBeVisible();
 
-    // Close button returns to the main app.
-    await screen.getByRole("button", { name: overviewText("Close panoramic board") }).click();
-    expect(mockState.navigateToMainApp).toHaveBeenCalledTimes(1);
+    // Top-right close button is intentionally removed (navigation returns via the left rail).
+    expect(
+      screen.container.querySelector(
+        `button[aria-label="${overviewText("Close panoramic board")}"]`,
+      ),
+    ).toBeNull();
   });
 
   it("caps Mirasim column widths on ultra-wide viewports and collapses >6 subagents with an expand/collapse toggle", async () => {
@@ -518,11 +519,11 @@ describe("PanoramicOverviewPage", () => {
             .querySelector(`[data-edge-id="${waitingEdgeId}"]`)
             ?.getAttribute("data-edge-running"),
         ).toBe("false");
-        const flowPath = screen.container.querySelector<SVGPathElement>(
-          `path[data-edge-flow-for="${runningEdgeId}"]`,
+        const runningEdgePath = screen.container.querySelector<SVGPathElement>(
+          `path[data-edge-id="${runningEdgeId}"]`,
         );
-        expect(flowPath).not.toBeNull();
-        expect(window.getComputedStyle(flowPath!).animationName).toBe("none");
+        expect(runningEdgePath).not.toBeNull();
+        expect(window.getComputedStyle(runningEdgePath!).animationName).toBe("none");
         expect(
           screen.container.querySelectorAll('[data-slot="panoramic-flow-edges"] animateMotion'),
         ).toHaveLength(0);

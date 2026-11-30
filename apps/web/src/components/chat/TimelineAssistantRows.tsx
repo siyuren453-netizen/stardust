@@ -174,7 +174,7 @@ function AssistantForkButton({
         </>
       }
     >
-      <GitForkIcon className={cn("size-3", busy && "animate-pulse")} />
+      <GitForkIcon className={cn("size-3", busy && "opacity-50")} />
     </SharedTooltipTrigger>
   );
 }
@@ -306,11 +306,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
 }
 
 function AssistantStatusBadge({ status }: { status: string }) {
-  return (
-    <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-      {status}
-    </span>
-  );
+  return <span className="text-xs text-muted-foreground">{status}</span>;
 }
 
 function AssistantCopyButton({

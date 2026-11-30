@@ -115,7 +115,7 @@ describe("native fullscreen layout", () => {
 });
 
 describe("activity rail layout", () => {
-  it("keeps the 44px rail visible while toggling the sidebar on desktop and hides it on mobile", async () => {
+  it("keeps the 48px rail visible while toggling the sidebar on desktop and hides it on mobile", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -127,6 +127,7 @@ describe("activity rail layout", () => {
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const sky = screen.container.querySelector<HTMLElement>('[data-slot="glimmer-window-sky"]')!;
     const rail = screen.container.querySelector<HTMLElement>('[data-slot="app-activity-rail"]')!;
     const sidebarContainer = screen.container.querySelector<HTMLElement>(
       '[data-slot="sidebar-container"]',
@@ -135,18 +136,20 @@ describe("activity rail layout", () => {
       '[data-slot="activity-rail-sidebar-toggle"]',
     )!;
 
-    expect(rail.getBoundingClientRect().width).toBe(44);
+    expect(sky).not.toBeNull();
+    expect(sky.getAttribute("data-glimmer-sky-state")).toBe("idle");
+    expect(rail.getBoundingClientRect().width).toBe(48);
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(44);
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
 
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    expect(rail.getBoundingClientRect().width).toBe(44);
+    expect(rail.getBoundingClientRect().width).toBe(48);
     expect(sidebarContainer.getBoundingClientRect().right).toBe(0);
 
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(44);
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
 
     await page.viewport(390, 800);
     await vi.waitFor(() => expect(rail.getBoundingClientRect().width).toBe(0));

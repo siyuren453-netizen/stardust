@@ -1,8 +1,6 @@
 import {
-  ArrowUpDownIcon,
   CheckIcon,
   ChevronRightIcon,
-  ClipboardIcon,
   CopyIcon,
   CornerLeftUpIcon,
   DownloadIcon,
@@ -16,9 +14,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   HardDriveIcon,
-  HomeIcon,
   InboxIcon,
-  MonitorIcon,
   PackageIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -38,7 +34,6 @@ import {
 } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -48,7 +43,6 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -66,6 +60,7 @@ import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import {
   DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
@@ -116,15 +111,17 @@ const HOST_ENTRIES_INITIAL_LIMIT = 80;
 const HOST_ENTRIES_LOAD_STEP = 80;
 const DROPBOX_ITEMS_INITIAL_LIMIT = 60;
 const DROPBOX_ITEMS_LOAD_STEP = 60;
+const WIDE_SPLIT_BREAKPOINT_PX = 900;
 
 type ActiveTab = "host-fs" | "dropbox";
+type DragZone = "host-fs" | "dropbox" | null;
 
 interface ImagePreviewState {
   readonly item: FileTransferItem;
   readonly initialSrc: string | null;
 }
 
-/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps segmented list pagination and background download error copy self-contained without touching shared i18n catalogs */
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps segmented list pagination, table column headers, and background download error copy self-contained without touching shared i18n catalogs */
 function formatSegmentedProgressCopy(locale: "zh-CN" | "en", shown: number, total: number): string {
   return locale === "zh-CN"
     ? `已显示 ${shown} / ${total} 项`
@@ -143,6 +140,20 @@ function formatShowAllCopy(locale: "zh-CN" | "en"): string {
 
 function formatDownloadErrorTitle(locale: "zh-CN" | "en", fileName: string): string {
   return locale === "zh-CN" ? `下载失败 · ${fileName}` : `Download failed · ${fileName}`;
+}
+
+function formatTableHeaders(locale: "zh-CN" | "en"): {
+  readonly name: string;
+  readonly size: string;
+  readonly modified: string;
+} {
+  return locale === "zh-CN"
+    ? { name: "名称", size: "大小", modified: "修改时间" }
+    : { name: "Name", size: "Size", modified: "Modified" };
+}
+
+function formatDropboxSubtitle(locale: "zh-CN" | "en"): string {
+  return locale === "zh-CN" ? "电脑和手机之间互相传" : "Sync between computer and phone";
 }
 /* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
 
@@ -192,19 +203,20 @@ function mergeTransferItem(
 }
 
 function renderFileTypeIcon(item: FileTransferItem) {
+  const cls = "size-4 text-muted-foreground";
   if (item.kind === "text") {
-    return <FileTextIcon aria-hidden className="size-5 text-primary" />;
+    return <FileTextIcon aria-hidden className={cls} />;
   }
   const mime = item.mimeType.toLowerCase();
   const lowerName = item.name.toLowerCase();
   if (item.isImage || mime.startsWith("image/")) {
-    return <FileImageIcon aria-hidden className="size-5 text-info" />;
+    return <FileImageIcon aria-hidden className={cls} />;
   }
   if (mime.startsWith("video/") || /\.(mp4|mov|mkv|webm|avi)$/i.test(lowerName)) {
-    return <FileVideoIcon aria-hidden className="size-5 text-info" />;
+    return <FileVideoIcon aria-hidden className={cls} />;
   }
   if (mime.startsWith("audio/") || /\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(lowerName)) {
-    return <FileAudioIcon aria-hidden className="size-5 text-warning" />;
+    return <FileAudioIcon aria-hidden className={cls} />;
   }
   if (
     mime.includes("zip") ||
@@ -214,7 +226,7 @@ function renderFileTypeIcon(item: FileTransferItem) {
     mime.includes("gzip") ||
     /\.(zip|tar|gz|tgz|rar|7z|bz2|xz)$/i.test(lowerName)
   ) {
-    return <FileArchiveIcon aria-hidden className="size-5 text-warning" />;
+    return <FileArchiveIcon aria-hidden className={cls} />;
   }
   if (
     mime.startsWith("text/") ||
@@ -226,57 +238,40 @@ function renderFileTypeIcon(item: FileTransferItem) {
       lowerName,
     )
   ) {
-    return <FileCode2Icon aria-hidden className="size-5 text-muted-foreground" />;
+    return <FileCode2Icon aria-hidden className={cls} />;
   }
-  return <FileIcon aria-hidden className="size-5 text-muted-foreground" />;
+  return <FileIcon aria-hidden className={cls} />;
 }
 
 function renderHostFsEntryIcon(entry: HostFsEntry) {
+  const cls = "size-[15px] shrink-0 text-muted-foreground";
   if (entry.kind === "directory") {
-    return <FolderIcon aria-hidden className="size-4.5 text-primary" />;
+    return <FolderIcon aria-hidden className={cls} />;
   }
   const lowerName = entry.name.toLowerCase();
   if (entry.isImage) {
-    return <FileImageIcon aria-hidden className="size-4.5 text-info" />;
+    return <FileImageIcon aria-hidden className={cls} />;
   }
   if (/\.(ipa|apk|aab|exe|msi|dmg|pkg|deb|rpm|appimage)$/i.test(lowerName)) {
-    return <PackageIcon aria-hidden className="size-4.5 text-primary" />;
+    return <PackageIcon aria-hidden className={cls} />;
   }
   if (/\.(mp4|mov|mkv|webm|avi|m4v)$/i.test(lowerName)) {
-    return <FileVideoIcon aria-hidden className="size-4.5 text-info" />;
+    return <FileVideoIcon aria-hidden className={cls} />;
   }
   if (/\.(mp3|wav|flac|m4a|ogg|aac)$/i.test(lowerName)) {
-    return <FileAudioIcon aria-hidden className="size-4.5 text-warning" />;
+    return <FileAudioIcon aria-hidden className={cls} />;
   }
   if (/\.(zip|tar|gz|tgz|rar|7z|bz2|xz|zst)$/i.test(lowerName)) {
-    return <FileArchiveIcon aria-hidden className="size-4.5 text-warning" />;
+    return <FileArchiveIcon aria-hidden className={cls} />;
   }
   if (
     /\.(ts|tsx|js|jsx|json|md|py|rs|go|java|c|cpp|h|css|html|yml|yaml|toml|sh|ps1|sql|txt|log)$/i.test(
       lowerName,
     )
   ) {
-    return <FileCode2Icon aria-hidden className="size-4.5 text-muted-foreground" />;
+    return <FileCode2Icon aria-hidden className={cls} />;
   }
-  return <FileIcon aria-hidden className="size-4.5 text-muted-foreground" />;
-}
-
-function renderHostRootIcon(root: HostFsRoot) {
-  if (root.kind === "drive") {
-    return <HardDriveIcon aria-hidden className="size-3.5 shrink-0" />;
-  }
-  switch (root.id) {
-    case "downloads":
-      return <DownloadIcon aria-hidden className="size-3.5 shrink-0" />;
-    case "desktop":
-      return <MonitorIcon aria-hidden className="size-3.5 shrink-0" />;
-    case "documents":
-      return <FileTextIcon aria-hidden className="size-3.5 shrink-0" />;
-    case "home":
-      return <HomeIcon aria-hidden className="size-3.5 shrink-0" />;
-    default:
-      return <FolderIcon aria-hidden className="size-3.5 shrink-0" />;
-  }
+  return <FileIcon aria-hidden className={cls} />;
 }
 
 function FileTransferImageThumb({
@@ -329,7 +324,7 @@ function FileTransferImageThumb({
       type="button"
       aria-label={ariaLabel}
       onClick={() => onPreview(item, currentSrc)}
-      className="group relative flex size-12 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-border/70 bg-muted/60 outline-none transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:size-13"
+      className="group relative flex size-8 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg bg-(--glimmer-seg) outline-none transition-colors hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       {currentSrc ? (
         <img
@@ -339,7 +334,7 @@ function FileTransferImageThumb({
           className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
         />
       ) : failed ? (
-        <FileImageIcon aria-hidden className="size-5 text-muted-foreground" />
+        <FileImageIcon aria-hidden className="size-4 text-muted-foreground" />
       ) : (
         <Spinner size="xs" tone="muted" />
       )}
@@ -452,6 +447,68 @@ function FileTransferImagePreviewDialog({
   );
 }
 
+function ActiveTransferBar({
+  label,
+  fileName,
+  detail,
+  percent,
+  isError,
+  actionLabel,
+  onAction,
+}: {
+  readonly label?: string | undefined;
+  readonly fileName: string;
+  readonly detail: string;
+  readonly percent: number | null;
+  readonly isError: boolean;
+  readonly actionLabel: string;
+  readonly onAction: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 py-1.5 text-stardust-body leading-4.5">
+      <span aria-hidden className="inline-grid h-[18px] w-[14px] place-items-center">
+        {isError ? (
+          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+        ) : (
+          <span className="glimmer-lamp" />
+        )}
+      </span>
+
+      <div className="min-w-0 truncate text-muted-foreground">
+        {label ? <span className="mr-1.5">{label}</span> : null}
+        <code className="font-mono text-xs text-foreground">{fileName}</code>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <span
+          className={cn(
+            "glimmer-num text-xs font-medium whitespace-nowrap",
+            isError ? "text-(--glimmer-bad)" : "text-(--glimmer-lamp-text)",
+          )}
+        >
+          {detail}
+        </span>
+        <button
+          type="button"
+          onClick={onAction}
+          className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground"
+        >
+          {actionLabel}
+        </button>
+      </div>
+
+      {!isError && percent !== null ? (
+        <div className="col-span-2 col-start-2 mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-(--glimmer-seg-on)">
+          <div
+            className="h-full rounded-full bg-(--glimmer-lamp) transition-[width] duration-150"
+            style={{ width: `${Math.max(2, Math.min(100, percent))}%` }}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function HostTransferActivitySection() {
   const { locale, t } = useFileTransferText();
   const { hostUploads, activeHostDownload, hostDownloadError } = useWebFileTransferSnapshot();
@@ -462,105 +519,55 @@ function HostTransferActivitySection() {
   }
 
   return (
-    <>
-      {hostUploads.length > 0 ? (
-        <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3">
-          <h2 className="text-xs font-medium text-foreground">
-            {t("Host upload queue heading", { count: hostUploads.length })}
-          </h2>
-          <div className="space-y-2">
-            {hostUploads.map((task) => {
-              const isError = task.status === "error";
-              return (
-                <div
-                  key={task.id}
-                  className="rounded-lg border border-border/60 bg-background/70 p-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-foreground">
-                        {task.fileName}
-                      </p>
-                      <p
-                        className={cn(
-                          "mt-0.5 text-2xs tabular-nums",
-                          isError ? "text-destructive" : "text-muted-foreground",
-                        )}
-                      >
-                        {isError
-                          ? (task.error ?? t("Upload failed"))
-                          : task.status === "queued"
-                            ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
-                            : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
-                      </p>
-                    </div>
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      onClick={() => cancelOrDismissWebHostUpload(task.id)}
-                    >
-                      {isError ? t("Dismiss upload") : t("Cancel upload")}
-                    </Button>
-                  </div>
-                  {!isError ? (
-                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary transition-[width] duration-150"
-                        style={{ width: `${task.percent}%` }}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+    <section className="space-y-1 border-b border-(--glimmer-line) pb-2.5">
+      {hostUploads.map((task) => {
+        const isError = task.status === "error";
+        const detail = isError
+          ? (task.error ?? t("Upload failed"))
+          : task.status === "queued"
+            ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
+            : `${task.percent}%`;
+        return (
+          <ActiveTransferBar
+            key={task.id}
+            label={t("Host upload queue heading", { count: hostUploads.length })}
+            fileName={task.fileName}
+            detail={detail}
+            percent={isError ? null : task.percent}
+            isError={isError}
+            actionLabel={isError ? t("Dismiss upload") : t("Cancel upload")}
+            onAction={() => cancelOrDismissWebHostUpload(task.id)}
+          />
+        );
+      })}
 
       {showDownloadProgress ? (
-        <section className="rounded-xl border border-primary/40 bg-card/70 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-foreground">
-                {t("Host downloading")} · {activeHostDownload.name}
-              </p>
-              <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
-                {formatFileTransferBytes(activeHostDownload.progress.loaded)}
-                {activeHostDownload.progress.total > 0
-                  ? ` / ${formatFileTransferBytes(activeHostDownload.progress.total)}`
-                  : ""}
-                {activeHostDownload.progress.percent !== null
-                  ? ` · ${activeHostDownload.progress.percent}%`
-                  : ""}
-              </p>
-            </div>
-            <Button size="xs" variant="ghost-muted" onClick={cancelWebHostDownload}>
-              {t("Cancel download")}
-            </Button>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-[width] duration-150"
-              style={{ width: `${activeHostDownload.progress.percent ?? 25}%` }}
-            />
-          </div>
-        </section>
+        <ActiveTransferBar
+          label={t("Host downloading")}
+          fileName={activeHostDownload.name}
+          detail={
+            activeHostDownload.progress.percent !== null
+              ? `${activeHostDownload.progress.percent}%`
+              : formatFileTransferBytes(activeHostDownload.progress.loaded)
+          }
+          percent={activeHostDownload.progress.percent ?? 25}
+          isError={false}
+          actionLabel={t("Cancel download")}
+          onAction={cancelWebHostDownload}
+        />
       ) : null}
 
       {hostDownloadError !== null ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-medium">
-              {formatDownloadErrorTitle(locale, hostDownloadError.name)}
-            </p>
-            <p className="mt-0.5 break-words text-2xs opacity-90">{hostDownloadError.error}</p>
-          </div>
-          <Button size="xs" variant="ghost-muted" onClick={dismissWebHostDownloadError}>
-            {t("Dismiss upload")}
-          </Button>
-        </div>
+        <ActiveTransferBar
+          fileName={formatDownloadErrorTitle(locale, hostDownloadError.name)}
+          detail={hostDownloadError.error}
+          percent={null}
+          isError
+          actionLabel={t("Dismiss upload")}
+          onAction={dismissWebHostDownloadError}
+        />
       ) : null}
-    </>
+    </section>
   );
 }
 
@@ -573,56 +580,27 @@ function DropboxUploadQueueSection() {
   }
 
   return (
-    <section className="space-y-2 rounded-xl border border-border/70 bg-card/65 p-3 sm:p-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-medium text-foreground">
-          {t("Upload queue heading", { count: dropboxUploads.length })}
-        </h2>
-      </div>
-      <div className="space-y-2">
-        {dropboxUploads.map((task) => {
-          const isError = task.status === "error";
-          return (
-            <div
-              key={task.id}
-              className="rounded-lg border border-border/60 bg-background/70 p-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-medium text-foreground">{task.fileName}</p>
-                  <p
-                    className={cn(
-                      "mt-0.5 text-2xs tabular-nums",
-                      isError ? "text-destructive" : "text-muted-foreground",
-                    )}
-                  >
-                    {isError
-                      ? (task.error ?? t("Upload failed"))
-                      : task.status === "queued"
-                        ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
-                        : `${formatFileTransferBytes(task.loadedBytes)} / ${formatFileTransferBytes(task.sizeBytes)} · ${task.percent}%`}
-                  </p>
-                </div>
-                <Button
-                  size="xs"
-                  variant="ghost-muted"
-                  onClick={() => cancelOrDismissWebDropboxUpload(task.id)}
-                >
-                  {isError ? t("Dismiss upload") : t("Cancel upload")}
-                </Button>
-              </div>
-              {!isError ? (
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-150"
-                    style={{ width: `${task.percent}%` }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+    <section className="space-y-1 border-b border-(--glimmer-line) pb-2.5">
+      {dropboxUploads.map((task) => {
+        const isError = task.status === "error";
+        const detail = isError
+          ? (task.error ?? t("Upload failed"))
+          : task.status === "queued"
+            ? `${t("Upload queued")} · ${formatFileTransferBytes(task.sizeBytes)}`
+            : `${task.percent}%`;
+        return (
+          <ActiveTransferBar
+            key={task.id}
+            label={t("Upload queue heading", { count: dropboxUploads.length })}
+            fileName={task.fileName}
+            detail={detail}
+            percent={isError ? null : task.percent}
+            isError={isError}
+            actionLabel={isError ? t("Dismiss upload") : t("Cancel upload")}
+            onAction={() => cancelOrDismissWebDropboxUpload(task.id)}
+          />
+        );
+      })}
     </section>
   );
 }
@@ -652,52 +630,46 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
       <button
         type="button"
         onClick={() => onOpenDirectory(entry.path)}
-        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
-        className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-3.5"
+        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
+        className="grid h-[34px] w-full cursor-pointer grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 outline-none hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
-          {renderHostFsEntryIcon(entry)}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground">{entry.name}</p>
-          <div className="mt-0.5 flex items-center gap-2 text-2xs text-muted-foreground">
-            <span>{folderLabel}</span>
-            {modifiedLabel ? <span className="tabular-nums">{modifiedLabel}</span> : null}
-          </div>
-        </div>
-        <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground/70" />
+        {renderHostFsEntryIcon(entry)}
+        <span className="min-w-0 truncate font-medium">{entry.name}</span>
+        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+          {folderLabel}
+        </span>
+        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+          {modifiedLabel}
+        </span>
+        <span className="inline-grid size-7 place-items-center text-muted-foreground/60">
+          <ChevronRightIcon aria-hidden className="size-3.5" />
+        </span>
       </button>
     );
   }
 
   return (
     <div
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
-      className="flex items-center gap-3 px-3 py-2.5 transition-colors hover:bg-accent/30 sm:px-3.5"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
+      className="group grid h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover)"
     >
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75">
-        {renderHostFsEntryIcon(entry)}
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="break-all text-sm font-medium leading-snug text-foreground sm:truncate">
-          {entry.name}
-        </p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground tabular-nums">
-          <span>{formatFileTransferBytes(entry.size)}</span>
-          {modifiedLabel ? <span>{modifiedLabel}</span> : null}
-        </div>
-      </div>
-      <div className="shrink-0">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={isDownloading}
-          onClick={() => onDownloadFile(entry)}
-        >
-          {isDownloading ? <Spinner size="xs" /> : <DownloadIcon aria-hidden />}
-          <span>{downloadLabel}</span>
-        </Button>
-      </div>
+      {renderHostFsEntryIcon(entry)}
+      <span className="min-w-0 truncate">{entry.name}</span>
+      <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
+        {formatFileTransferBytes(entry.size)}
+      </span>
+      <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+        {modifiedLabel}
+      </span>
+      <button
+        type="button"
+        disabled={isDownloading}
+        aria-label={`${downloadLabel} ${entry.name}`}
+        onClick={() => onDownloadFile(entry)}
+        className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 group-hover:opacity-100"
+      >
+        {isDownloading ? <Spinner size="xs" /> : <DownloadIcon aria-hidden className="size-3.5" />}
+      </button>
     </div>
   );
 });
@@ -757,13 +729,13 @@ function IncrementalLoadFooter({
   return (
     <div
       ref={sentinelRef}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/45 px-3.5 py-2.5 text-xs text-muted-foreground"
+      className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-(--glimmer-line) pt-2.5 text-xs text-muted-foreground"
     >
-      <span className="tabular-nums">
+      <span className="glimmer-num">
         {formatSegmentedProgressCopy(locale, shownCount, totalCount)}
       </span>
       <div className="flex items-center gap-1.5">
-        <Button size="xs" variant="outline" onClick={onLoadMore}>
+        <Button size="xs" variant="ghost-muted" onClick={onLoadMore}>
           {formatLoadMoreCopy(locale, nextBatch, remaining)}
         </Button>
         {remaining > stepSize ? (
@@ -776,7 +748,7 @@ function IncrementalLoadFooter({
   );
 }
 
-function HostFsEntriesList({
+function HostFsEntriesTable({
   entries,
   nowMs,
   locale,
@@ -794,36 +766,48 @@ function HostFsEntriesList({
   readonly onDownloadFile: (target: HostFsEntry) => void;
 }) {
   const activeDownloadPath = useActiveHostDownloadPath();
+  const cols = formatTableHeaders(locale);
   return (
-    <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-card/60">
-      {entries.map((entry) => (
-        <HostFsEntryRow
-          key={entry.path}
-          entry={entry}
-          nowMs={nowMs}
-          locale={locale}
-          folderLabel={folderLabel}
-          downloadLabel={downloadLabel}
-          isDownloading={entry.kind === "file" && activeDownloadPath === entry.path}
-          onOpenDirectory={onOpenDirectory}
-          onDownloadFile={onDownloadFile}
-        />
-      ))}
+    <div className="-mx-2">
+      <div className="grid h-7 grid-cols-[16px_minmax(0,1fr)_72px_88px_28px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
+        <span />
+        <span>{cols.name}</span>
+        <span className="text-right">{cols.size}</span>
+        <span className="text-right">{cols.modified}</span>
+        <span />
+      </div>
+      <div className="pt-0.5">
+        {entries.map((entry) => (
+          <HostFsEntryRow
+            key={entry.path}
+            entry={entry}
+            nowMs={nowMs}
+            locale={locale}
+            folderLabel={folderLabel}
+            downloadLabel={downloadLabel}
+            isDownloading={entry.kind === "file" && activeDownloadPath === entry.path}
+            onOpenDirectory={onOpenDirectory}
+            onDownloadFile={onDownloadFile}
+          />
+        ))}
+      </div>
     </div>
   );
 }
 
 export function FileTransferPage() {
   const { locale, t } = useFileTransferText();
-  const navigateToMainApp = useNavigateToMainApp();
   const fileInputId = useId();
   const hostUploadInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const hostUploadInputRef = useRef<HTMLInputElement | null>(null);
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const hostScrollRef = useRef<HTMLDivElement | null>(null);
+  const dropboxScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
+  const [isWideSplit, setIsWideSplit] = useState(true);
   const [nowMs, setNowMs] = useState(readNowMs);
 
   // Dropbox ("中转箱") state
@@ -839,7 +823,7 @@ export function FileTransferPage() {
   const [textDraft, setTextDraft] = useState("");
   const [sendingText, setSendingText] = useState(false);
 
-  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [draggingZone, setDraggingZone] = useState<DragZone>(null);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedTextIds, setExpandedTextIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -873,7 +857,8 @@ export function FileTransferPage() {
   const listAbortRef = useRef<AbortController | null>(null);
   const hostRootsAbortRef = useRef<AbortController | null>(null);
   const hostListAbortRef = useRef<AbortController | null>(null);
-  const dragDepthRef = useRef(0);
+  const hostDragDepthRef = useRef(0);
+  const dropboxDragDepthRef = useRef(0);
   const loadedTextByIdRef = useRef<Readonly<Record<string, string>>>({});
   const textFetchInFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const textFetchAbortRef = useRef<AbortController | null>(null);
@@ -884,6 +869,24 @@ export function FileTransferPage() {
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostSearchQueryRef = useRef("");
   const activeTabRef = useRef<ActiveTab>("host-fs");
+  const isWideSplitRef = useRef(true);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks workspace width via ResizeObserver to switch cleanly between side-by-side split (>= 900px) and narrow two-tab mode.
+  useEffect(() => {
+    const element = workspaceRef.current;
+    if (!element) return;
+    const sync = (width: number) => {
+      if (width <= 0) return;
+      const next = width >= WIDE_SPLIT_BREAKPOINT_PX;
+      isWideSplitRef.current = next;
+      setIsWideSplit((previous) => (previous === next ? previous : next));
+    };
+    sync(element.clientWidth);
+    return observeResize(element, (entries) => {
+      const entry = entries[0];
+      if (entry) sync(entry.contentRect.width);
+    });
+  }, []);
 
   const setItemBusy = (id: string, busy: boolean) => {
     setBusyItemIds((current) => {
@@ -1085,8 +1088,8 @@ export function FileTransferPage() {
     }
   };
 
-  const handleRefreshActiveTab = () => {
-    if (activeTab === "host-fs") {
+  const handleRefresh = () => {
+    if (isWideSplit || activeTab === "host-fs") {
       if (hostPathRef.current) {
         void loadHostDirectory(
           hostPathRef.current,
@@ -1096,9 +1099,10 @@ export function FileTransferPage() {
       } else {
         void loadHostRoots(true);
       }
-      return;
     }
-    void fetchItems("manual");
+    if (isWideSplit || activeTab === "dropbox") {
+      void fetchItems("manual");
+    }
   };
 
   const enqueueFiles = useStableCallback((incomingFiles: readonly File[]) => {
@@ -1167,7 +1171,7 @@ export function FileTransferPage() {
     const payload = extractClipboardTransferPayload(event.clipboardData, readNowMs());
     if (payload.files.length > 0) {
       event.preventDefault();
-      if (activeTabRef.current === "host-fs") {
+      if (!isWideSplitRef.current && activeTabRef.current === "host-fs") {
         enqueueHostFiles(payload.files);
       } else {
         enqueueFiles(payload.files);
@@ -1175,7 +1179,7 @@ export function FileTransferPage() {
       return;
     }
 
-    if (activeTabRef.current !== "dropbox") {
+    if (!isWideSplitRef.current && activeTabRef.current !== "dropbox") {
       return;
     }
 
@@ -1393,35 +1397,47 @@ export function FileTransferPage() {
     }
   };
 
-  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+  const handleZoneDragEnter = (zone: ActiveTab) => (event: DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDraggingFiles(true);
+    if (zone === "host-fs") {
+      hostDragDepthRef.current += 1;
+    } else {
+      dropboxDragDepthRef.current += 1;
+    }
+    setDraggingZone(zone);
   };
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+  const handleZoneDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+  const handleZoneDragLeave = (zone: ActiveTab) => (event: DragEvent<HTMLDivElement>) => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
-      setIsDraggingFiles(false);
+    if (zone === "host-fs") {
+      hostDragDepthRef.current = Math.max(0, hostDragDepthRef.current - 1);
+      if (hostDragDepthRef.current === 0) {
+        setDraggingZone((current) => (current === "host-fs" ? null : current));
+      }
+    } else {
+      dropboxDragDepthRef.current = Math.max(0, dropboxDragDepthRef.current - 1);
+      if (dropboxDragDepthRef.current === 0) {
+        setDraggingZone((current) => (current === "dropbox" ? null : current));
+      }
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleZoneDrop = (zone: ActiveTab) => (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDraggingFiles(false);
+    hostDragDepthRef.current = 0;
+    dropboxDragDepthRef.current = 0;
+    setDraggingZone(null);
     const droppedFiles = Array.from(event.dataTransfer.files ?? []);
     if (droppedFiles.length === 0) return;
-    if (activeTab === "host-fs") {
+    if (zone === "host-fs") {
       enqueueHostFiles(droppedFiles);
     } else {
       enqueueFiles(droppedFiles);
@@ -1449,13 +1465,6 @@ export function FileTransferPage() {
     }
   };
 
-  const statusDotClass =
-    connectionState === "connected"
-      ? "bg-success"
-      : connectionState === "reconnecting"
-        ? "bg-warning"
-        : "bg-muted-foreground/50";
-
   const statusLabel =
     connectionState === "connected"
       ? t("Status connected")
@@ -1466,8 +1475,11 @@ export function FileTransferPage() {
           : t("Status connecting");
 
   const maxLimitLabel = formatFileTransferBytes(maxFileBytes);
-  const headerRefreshing =
-    activeTab === "host-fs" ? hostListLoading || hostRootsLoading : refreshing;
+  const headerRefreshing = isWideSplit
+    ? hostListLoading || hostRootsLoading || refreshing
+    : activeTab === "host-fs"
+      ? hostListLoading || hostRootsLoading
+      : refreshing;
   const normalizedHostPath = hostPath ? normalizePathForCompare(hostPath) : "";
   const activeFolderDisplayName = currentFolderLabel(hostPath, hostBreadcrumbs);
   const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
@@ -1505,224 +1517,226 @@ export function FileTransferPage() {
     setDropboxVisibleLimit(items.length);
   };
 
+  const hostPaneVisible = isWideSplit || activeTab === "host-fs";
+  const dropboxPaneVisible = isWideSplit || activeTab === "dropbox";
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background"
-        onDragEnter={handleDragEnter}
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
+        ref={workspaceRef}
+        className="@container/transfer relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent"
       >
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="gap-2 border-b border-border/60 bg-card/45 sm:gap-3"
+          className="gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <ArrowUpDownIcon aria-hidden className="size-4 shrink-0 text-primary" />
-              <h1 className="truncate text-sm font-semibold text-foreground">
-                {t("File transfer")}
-              </h1>
-            </div>
-            {activeTab === "dropbox" ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-2xs text-muted-foreground">
-                <span
-                  aria-hidden
-                  className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
-                />
-                <span className="hidden sm:inline">{statusLabel}</span>
-              </span>
-            ) : null}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
+              {t("File transfer")}
+            </h1>
+            <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {connectionState === "connected" ? (
+                <span aria-hidden className="glimmer-lamp-sm" />
+              ) : null}
+              <span>{statusLabel}</span>
+            </span>
           </div>
 
-          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              disabled={headerRefreshing}
-              aria-label={t("Refresh")}
-              onClick={handleRefreshActiveTab}
-            >
-              {headerRefreshing ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden />}
-              <span className="hidden sm:inline">{t("Refresh")}</span>
-            </Button>
-
+          <div className="[-webkit-app-region:no-drag] ml-auto flex shrink-0 items-center gap-1">
             <Button
               size="icon-sm"
               variant="ghost-muted"
-              aria-label={t("Close file transfer")}
-              onClick={() => void navigateToMainApp()}
+              disabled={headerRefreshing}
+              aria-label={t("Refresh")}
+              onClick={handleRefresh}
             >
-              <XIcon aria-hidden />
+              {headerRefreshing ? <Spinner size="xs" /> : <RefreshCwIcon aria-hidden />}
             </Button>
           </div>
         </WorkspacePageHeader>
 
-        {/* Top-level tab switcher */}
-        <div className="border-b border-border/60 bg-card/30 px-3 py-2 sm:px-5">
-          <div className="mx-auto flex w-full max-w-4xl items-center">
-            <div
-              role="tablist"
-              aria-label={t("File transfer")}
-              className="grid w-full grid-cols-2 gap-1 rounded-lg border border-border/70 bg-muted/50 p-0.5 sm:inline-grid sm:w-auto"
+        {/* Narrow (< 900px) two-tab switcher */}
+        <div className="shrink-0 border-b border-(--glimmer-line) bg-transparent px-4 py-2 @min-[900px]/transfer:hidden">
+          <div
+            role="tablist"
+            aria-label={t("File transfer")}
+            className="inline-flex items-center gap-1 rounded-rail-item bg-(--glimmer-seg) p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "host-fs"}
+              onClick={() => handleSwitchTab("host-fs")}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "host-fs"
+                  ? "bg-(--glimmer-seg-on) text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "host-fs"}
-                onClick={() => handleSwitchTab("host-fs")}
-                className={cn(
-                  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  activeTab === "host-fs"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <HardDriveIcon aria-hidden className="size-3.5 shrink-0" />
-                <span>{t("Tab host files")}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "dropbox"}
-                onClick={() => handleSwitchTab("dropbox")}
-                className={cn(
-                  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  activeTab === "dropbox"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <InboxIcon aria-hidden className="size-3.5 shrink-0" />
-                <span>{t("Tab dropbox")}</span>
-                {items.length > 0 ? (
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground">
-                    {items.length}
-                  </span>
-                ) : null}
-              </button>
-            </div>
+              <HardDriveIcon aria-hidden className="size-3.5 shrink-0" />
+              <span>{t("Tab host files")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "dropbox"}
+              onClick={() => handleSwitchTab("dropbox")}
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-composer-control px-3 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "dropbox"
+                  ? "bg-(--glimmer-seg-on) text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <InboxIcon aria-hidden className="size-3.5 shrink-0" />
+              <span>{t("Tab dropbox")}</span>
+              {items.length > 0 ? (
+                <span className="glimmer-num text-xs text-muted-foreground">{items.length}</span>
+              ) : null}
+            </button>
           </div>
         </div>
 
-        <div
-          ref={scrollContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both"
-        >
-          {/* Tab 1: Host PC Filesystem ("电脑文件") */}
-          <div
+        {/* Wide (>= 900px) 56% / 44% side-by-side split; narrow falls back to active tab */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[900px]/transfer:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
+          {/* Left pane (~56%): Host PC Filesystem */}
+          <section
+            ref={hostScrollRef}
+            onDragEnter={handleZoneDragEnter("host-fs")}
+            onDragOver={handleZoneDragOver}
+            onDragLeave={handleZoneDragLeave("host-fs")}
+            onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "mx-auto flex w-full max-w-4xl flex-col gap-3 px-3 py-3.5 sm:px-5 sm:py-4",
-              activeTab !== "host-fs" && "hidden",
+              "relative min-h-0 min-w-0 overflow-y-auto px-5 py-5 sm:px-7 @min-[900px]/transfer:block @min-[900px]/transfer:pr-7 @min-[900px]/transfer:pl-8",
+              !hostPaneVisible && "hidden",
             )}
           >
-            {/* Quick-shortcut & drives bar */}
-            {hostRootsLoading && hostRoots.length === 0 ? (
-              <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-                <Spinner size="xs" tone="muted" />
-                <span>{t("Host roots loading")}</span>
+            <div className="flex flex-col gap-3 pb-6">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
+                  {t("Tab host files")}
+                </h2>
+                {hostTotalCount > 0 && !hostListError ? (
+                  <span className="glimmer-num text-xs text-muted-foreground">
+                    {hostSkippedCount > 0
+                      ? t("Host summary skipped", {
+                          count: hostTotalCount,
+                          skipped: hostSkippedCount,
+                        })
+                      : t("Host summary", { count: hostTotalCount })}
+                  </span>
+                ) : null}
               </div>
-            ) : hostRootsError && hostRoots.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
-                <span className="min-w-0 flex-1 break-words">{hostRootsError}</span>
-                <Button size="xs" variant="outline" onClick={() => void loadHostRoots(true)}>
-                  {t("Retry")}
-                </Button>
-              </div>
-            ) : hostRoots.length > 0 ? (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {hostRoots.map((root) => {
-                  const isSelected =
-                    normalizedHostPath.length > 0 &&
-                    normalizedHostPath === normalizePathForCompare(root.path);
-                  return (
-                    <button
-                      key={root.id}
-                      type="button"
-                      onClick={() => navigateHostDirectory(root.path)}
-                      className={cn(
-                        "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        isSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border/70 bg-card/70 text-foreground hover:border-primary/40 hover:bg-card",
-                      )}
-                    >
-                      {renderHostRootIcon(root)}
-                      <span>
-                        {root.id === "downloads"
-                          ? t("Root downloads")
-                          : root.id === "desktop"
-                            ? t("Root desktop")
-                            : root.id === "documents"
-                              ? t("Root documents")
-                              : root.id === "home"
-                                ? t("Root home")
-                                : root.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
 
-            {/* Breadcrumbs, actions, search & sort */}
-            <section className="space-y-2.5 rounded-xl border border-border/70 bg-card/55 p-2.5 sm:p-3">
-              {/* Breadcrumb bar */}
-              {hostBreadcrumbs.length > 0 ? (
-                <nav
-                  aria-label={t("Breadcrumb aria")}
-                  className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs"
+              {/* Frameless root tabs */}
+              {hostRootsLoading && hostRoots.length === 0 ? (
+                <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+                  <Spinner size="xs" tone="muted" />
+                  <span>{t("Host roots loading")}</span>
+                </div>
+              ) : hostRootsError && hostRoots.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+                  <span className="min-w-0 flex-1 break-words">{hostRootsError}</span>
+                  <Button size="xs" variant="ghost-muted" onClick={() => void loadHostRoots(true)}>
+                    {t("Retry")}
+                  </Button>
+                </div>
+              ) : hostRoots.length > 0 ? (
+                <div
+                  role="tablist"
+                  aria-label={t("Tab host files")}
+                  className="-ml-2.5 flex items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
-                  {hostBreadcrumbs.map((crumb, index) => {
-                    const isLast = index === hostBreadcrumbs.length - 1;
+                  {hostRoots.map((root) => {
+                    const isSelected =
+                      normalizedHostPath.length > 0 &&
+                      normalizedHostPath === normalizePathForCompare(root.path);
+                    const rootLabel =
+                      root.id === "downloads"
+                        ? t("Root downloads")
+                        : root.id === "desktop"
+                          ? t("Root desktop")
+                          : root.id === "documents"
+                            ? t("Root documents")
+                            : root.id === "home"
+                              ? t("Root home")
+                              : root.label;
                     return (
-                      <div key={crumb.path} className="flex shrink-0 items-center gap-1">
-                        {index > 0 ? (
-                          <ChevronRightIcon
-                            aria-hidden
-                            className="size-3.5 shrink-0 text-muted-foreground/60"
-                          />
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={isLast}
-                          onClick={() => navigateHostDirectory(crumb.path)}
-                          className={cn(
-                            "rounded-md px-1.5 py-0.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                            isLast
-                              ? "cursor-default font-semibold text-foreground"
-                              : "cursor-pointer text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                          )}
-                        >
-                          {crumb.name}
-                        </button>
-                      </div>
+                      <button
+                        key={root.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => navigateHostDirectory(root.path)}
+                        className={cn(
+                          "inline-flex h-[26px] shrink-0 cursor-pointer items-center rounded-composer-control px-2.5 text-xs leading-6.5 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          isSelected
+                            ? "bg-(--glimmer-pick-desk) text-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {rootLabel}
+                      </button>
                     );
                   })}
-                </nav>
+                </div>
               ) : null}
 
-              {/* Action buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="outline"
+              {/* Breadcrumbs + Up / Upload actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                {hostBreadcrumbs.length > 0 ? (
+                  <nav
+                    aria-label={t("Breadcrumb aria")}
+                    className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-stardust-body leading-4.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {hostBreadcrumbs.map((crumb, index) => {
+                      const isLast = index === hostBreadcrumbs.length - 1;
+                      return (
+                        <div key={crumb.path} className="flex shrink-0 items-center gap-1">
+                          {index > 0 ? (
+                            <ChevronRightIcon
+                              aria-hidden
+                              className="size-3 shrink-0 text-muted-foreground/50"
+                            />
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={isLast}
+                            onClick={() => navigateHostDirectory(crumb.path)}
+                            className={cn(
+                              "rounded-md px-1 py-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                              isLast
+                                ? "cursor-default font-medium text-foreground"
+                                : "cursor-pointer text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+                            )}
+                          >
+                            {crumb.name}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </nav>
+                ) : (
+                  <span className="flex-1" />
+                )}
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
                     disabled={hostParentPath === null || hostListLoading}
                     onClick={() => {
                       if (hostParentPath !== null) {
                         navigateHostDirectory(hostParentPath);
                       }
                     }}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                   >
-                    <CornerLeftUpIcon aria-hidden />
+                    <CornerLeftUpIcon aria-hidden className="size-3.5" />
                     <span>{t("Parent folder")}</span>
-                  </Button>
-                </div>
+                  </button>
 
-                <div className="flex items-center gap-1.5">
                   <input
                     id={hostUploadInputId}
                     ref={hostUploadInputRef}
@@ -1738,19 +1752,19 @@ export function FileTransferPage() {
                       event.target.value = "";
                     }}
                   />
-                  <Button
-                    size="xs"
-                    variant="default"
+                  <button
+                    type="button"
                     disabled={!hostPath}
                     onClick={() => hostUploadInputRef.current?.click()}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-(--glimmer-seg) px-2.5 text-xs font-medium whitespace-nowrap text-foreground transition-colors duration-120 hover:bg-(--glimmer-seg-on) disabled:pointer-events-none disabled:opacity-40"
                   >
-                    <UploadIcon aria-hidden />
+                    <UploadIcon aria-hidden className="size-3.5" />
                     <span>{t("Upload to folder")}</span>
-                  </Button>
+                  </button>
                 </div>
               </div>
 
-              {/* Search & sort */}
+              {/* Search + sort row */}
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div className="relative flex min-w-0 flex-1 items-center gap-1.5">
                   <SearchIcon
@@ -1776,9 +1790,8 @@ export function FileTransferPage() {
                     />
                   </div>
                   {hostSearchDraft.length > 0 ? (
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
+                    <button
+                      type="button"
                       aria-label={t("Clear search")}
                       onClick={() => {
                         setHostSearchDraft("");
@@ -1788,21 +1801,26 @@ export function FileTransferPage() {
                           void loadHostDirectory(hostPath, "", hostSort);
                         }
                       }}
+                      className="inline-grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-foreground"
                     >
-                      <XIcon aria-hidden />
-                    </Button>
+                      <XIcon aria-hidden className="size-3.5" />
+                    </button>
                   ) : null}
                 </div>
 
-                <div className="inline-grid shrink-0 grid-cols-2 gap-0.5 rounded-lg border border-border/70 bg-muted/50 p-0.5">
+                <div
+                  role="group"
+                  aria-label={t("Sort latest")}
+                  className="inline-flex shrink-0 items-center gap-0.5 self-start rounded-rail-item bg-(--glimmer-seg) p-0.5 sm:self-auto"
+                >
                   <button
                     type="button"
                     aria-pressed={hostSort === "mtime"}
                     onClick={() => handleHostSortChange("mtime")}
                     className={cn(
-                      "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "h-6 cursor-pointer rounded-composer-control px-2.5 text-xs leading-6 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       hostSort === "mtime"
-                        ? "bg-background text-foreground shadow-xs"
+                        ? "bg-(--glimmer-seg-on) text-foreground"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -1813,9 +1831,9 @@ export function FileTransferPage() {
                     aria-pressed={hostSort === "name"}
                     onClick={() => handleHostSortChange("name")}
                     className={cn(
-                      "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "h-6 cursor-pointer rounded-composer-control px-2.5 text-xs leading-6 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                       hostSort === "name"
-                        ? "bg-background text-foreground shadow-xs"
+                        ? "bg-(--glimmer-seg-on) text-foreground"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -1823,57 +1841,41 @@ export function FileTransferPage() {
                   </button>
                 </div>
               </div>
-            </section>
 
-            {/* Active host-fs uploads & downloads (isolated subscription so progress ticks do not re-render directory rows) */}
-            <HostTransferActivitySection />
+              {/* Isolated active transfer queue bar */}
+              <HostTransferActivitySection />
 
-            {/* Host list error */}
-            {hostListError ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
-                <span className="min-w-0 flex-1 break-words">{hostListError}</span>
-                {hostPath ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void loadHostDirectory(hostPath, hostSearchQuery, hostSort)}
-                  >
-                    {t("Retry")}
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {/* Host entries list */}
-            <section className="space-y-2">
-              {hostPath && !hostListError ? (
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {hostSkippedCount > 0
-                      ? t("Host summary skipped", {
-                          count: hostTotalCount,
-                          skipped: hostSkippedCount,
-                        })
-                      : t("Host summary", { count: hostTotalCount })}
-                  </p>
+              {hostListError ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+                  <span className="min-w-0 flex-1 break-words">{hostListError}</span>
+                  {hostPath ? (
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => void loadHostDirectory(hostPath, hostSearchQuery, hostSort)}
+                    >
+                      {t("Retry")}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
 
+              {/* Frameless 34px table */}
               {hostListLoading && hostEntries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/60 bg-card/40 py-14 text-muted-foreground">
+                <div className="flex flex-col items-center justify-center gap-2 py-14 text-muted-foreground">
                   <Spinner size="md" tone="muted" />
                   <p className="text-xs">{t("Host list loading")}</p>
                 </div>
               ) : !hostListError && hostEntries.length === 0 && hostPath ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-card/35 px-4 py-12 text-center">
-                  <FolderOpenIcon aria-hidden className="size-6 text-muted-foreground/70" />
+                <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
+                  <FolderOpenIcon aria-hidden className="size-6 text-muted-foreground/65" />
                   <p className="text-sm font-medium text-foreground">
                     {hostSearchQuery ? t("Host empty search") : t("Host empty folder")}
                   </p>
                 </div>
               ) : hostEntries.length > 0 ? (
-                <div className="space-y-2">
-                  <HostFsEntriesList
+                <div>
+                  <HostFsEntriesTable
                     entries={visibleHostEntries}
                     nowMs={nowMs}
                     locale={locale}
@@ -1887,67 +1889,88 @@ export function FileTransferPage() {
                     shownCount={visibleHostEntries.length}
                     totalCount={hostEntries.length}
                     stepSize={HOST_ENTRIES_LOAD_STEP}
-                    enabled={activeTab === "host-fs"}
-                    scrollRootRef={scrollContainerRef}
+                    enabled={hostPaneVisible}
+                    scrollRootRef={hostScrollRef}
                     onLoadMore={handleLoadMoreHostEntries}
                     onShowAll={handleShowAllHostEntries}
                   />
                 </div>
               ) : null}
-            </section>
-          </div>
+            </div>
 
-          {/* Tab 2: Dropbox & Text Snippets ("中转箱") */}
-          <div
-            className={cn(
-              "mx-auto flex w-full max-w-4xl flex-col gap-4 px-3 py-4 sm:px-5 sm:py-5",
-              activeTab !== "dropbox" && "hidden",
-            )}
-          >
-            {/* Composer section: drag-and-drop file upload + quick text snippet */}
-            <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div
-                className={cn(
-                  "flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed p-4 text-center transition-colors sm:p-5",
-                  isDraggingFiles
-                    ? "border-primary bg-primary/8"
-                    : "border-border/80 bg-card/55 hover:border-primary/45 hover:bg-card/85",
-                )}
-              >
-                <div className="flex size-10 items-center justify-center rounded-full border border-border/70 bg-background/80 text-primary">
-                  <UploadIcon aria-hidden className="size-4.5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-foreground">{t("Upload title")}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {t("Upload subtitle", { limit: maxLimitLabel })}
+            {draggingZone === "host-fs" ? (
+              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/85 backdrop-blur-xs">
+                <div className="text-center">
+                  <p className="text-sm font-semibold text-foreground">{t("Host drop title")}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("Host drop subtitle", { folder: activeFolderDisplayName })}
                   </p>
                 </div>
-                <input
-                  id={fileInputId}
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  aria-label={t("Choose files aria")}
-                  className="sr-only"
-                  onChange={(event) => {
-                    const selected = Array.from(event.target.files ?? []);
-                    if (selected.length > 0) {
-                      enqueueFiles(selected);
-                    }
-                    event.target.value = "";
-                  }}
-                />
-                <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                  <UploadIcon aria-hidden />
-                  <span>{t("Choose files")}</span>
-                </Button>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Right pane (~44%): Dropbox & Text Snippets */}
+          <section
+            ref={dropboxScrollRef}
+            onDragEnter={handleZoneDragEnter("dropbox")}
+            onDragOver={handleZoneDragOver}
+            onDragLeave={handleZoneDragLeave("dropbox")}
+            onDrop={handleZoneDrop("dropbox")}
+            className={cn(
+              "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-5 py-5 sm:px-7 @min-[900px]/transfer:block @min-[900px]/transfer:border-l @min-[900px]/transfer:pr-8 @min-[900px]/transfer:pl-7",
+              !dropboxPaneVisible && "hidden",
+            )}
+          >
+            <div className="flex flex-col gap-3 pb-6">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
+                  {t("Tab dropbox")}
+                </h2>
+                <span className="text-xs text-muted-foreground">
+                  {formatDropboxSubtitle(locale)}
+                </span>
               </div>
 
-              <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3.5 sm:p-4">
+              {/* Clean frameless drop zone */}
+              <input
+                id={fileInputId}
+                ref={fileInputRef}
+                type="file"
+                multiple
+                aria-label={t("Choose files aria")}
+                className="sr-only"
+                onChange={(event) => {
+                  const selected = Array.from(event.target.files ?? []);
+                  if (selected.length > 0) {
+                    enqueueFiles(selected);
+                  }
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  "flex w-full cursor-pointer flex-col items-center justify-center rounded-xl px-4 py-4.5 text-center transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  draggingZone === "dropbox"
+                    ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
+                    : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
+                )}
+              >
+                <span className="text-sm leading-5 font-medium text-foreground">
+                  {t("Upload title")}
+                </span>
+                <span className="mt-1 text-xs leading-4 text-muted-foreground">
+                  {t("Upload subtitle", { limit: maxLimitLabel })}
+                </span>
+              </button>
+
+              {/* Quick text snippet composer */}
+              <div className="flex flex-col gap-2 rounded-rail-item bg-(--glimmer-seg) p-2.5">
                 <Textarea
                   ref={textInputRef}
-                  rows={3}
+                  rows={2}
                   value={textDraft}
                   aria-label={t("Text input aria")}
                   placeholder={t("Text placeholder")}
@@ -1955,118 +1978,126 @@ export function FileTransferPage() {
                   onKeyDown={handleTextKeyDown}
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <ClipboardIcon aria-hidden className="size-3.5 shrink-0" />
-                    <span>{t("Shortcut hint")}</span>
-                  </span>
-                  <Button
-                    size="sm"
+                  <span className="text-xs text-muted-foreground">{t("Shortcut hint")}</span>
+                  <button
+                    type="button"
                     disabled={sendingText || textDraft.trim().length === 0}
                     onClick={() => void handleSendText()}
+                    className={cn(
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-45",
+                      textDraft.trim().length > 0
+                        ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
+                        : "bg-(--glimmer-seg) text-muted-foreground",
+                    )}
                   >
-                    {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden />}
+                    {sendingText ? (
+                      <Spinner size="xs" />
+                    ) : (
+                      <SendIcon aria-hidden className="size-3" />
+                    )}
                     <span>{sendingText ? t("Sending text") : t("Send text")}</span>
-                  </Button>
+                  </button>
                 </div>
               </div>
-            </section>
 
-            {/* Active upload queue (isolated subscription) */}
-            <DropboxUploadQueueSection />
+              {/* Isolated dropbox upload queue */}
+              <DropboxUploadQueueSection />
 
-            {/* Load error alert */}
-            {loadError ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive-foreground">
-                <span className="min-w-0 flex-1 break-words">{loadError}</span>
-                <Button size="xs" variant="outline" onClick={() => void fetchItems("manual")}>
-                  {t("Retry")}
-                </Button>
-              </div>
-            ) : null}
-
-            {/* Records list */}
-            <section className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                <p className="text-xs text-muted-foreground">
-                  {t("List summary", { count: items.length, days: retentionDays })}
-                </p>
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="xs"
-                    variant="ghost-muted"
-                    disabled={clearingScope !== null}
-                    aria-label={t("Clear expired")}
-                    onClick={() => void handleClearScope("expired")}
-                  >
-                    <span>{t("Clear expired")}</span>
+              {loadError ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+                  <span className="min-w-0 flex-1 break-words">{loadError}</span>
+                  <Button size="xs" variant="ghost-muted" onClick={() => void fetchItems("manual")}>
+                    {t("Retry")}
                   </Button>
-                  {items.length > 0 ? (
-                    <Button
-                      size="xs"
-                      variant="ghost-destructive"
+                </div>
+              ) : null}
+
+              {/* Hairline records list */}
+              <div className="mt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 text-xs text-muted-foreground">
+                  <span className="glimmer-num">
+                    {t("List summary", { count: items.length, days: retentionDays })}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
                       disabled={clearingScope !== null}
-                      aria-label={t("Clear all")}
-                      onClick={() => setClearAllDialogOpen(true)}
+                      aria-label={t("Clear expired")}
+                      onClick={() => void handleClearScope("expired")}
+                      className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-45"
                     >
-                      <span>{t("Clear all")}</span>
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              {loading ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/60 bg-card/40 py-14 text-muted-foreground">
-                  <Spinner size="md" tone="muted" />
-                  <p className="text-xs">{t("Loading items")}</p>
-                </div>
-              ) : items.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-card/35 px-4 py-14 text-center">
-                  <div className="flex size-10 items-center justify-center rounded-full border border-border/60 bg-background/80 text-muted-foreground">
-                    <ArrowUpDownIcon aria-hidden className="size-4.5" />
-                  </div>
-                  <p className="text-sm font-medium text-foreground">{t("Empty title")}</p>
-                  <p className="max-w-sm text-xs text-muted-foreground">{t("Empty hint")}</p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {visibleDropboxItems.map((item) => {
-                    const isText = item.kind === "text";
-                    const resolvedFullText = isText
-                      ? (item.textContent ?? loadedTextById[item.id])
-                      : undefined;
-                    const displayText = isText
-                      ? (resolvedFullText ?? item.textPreview ?? item.name)
-                      : "";
-                    const needsFullTextFetch =
-                      isText && resolvedFullText === undefined && item.hasFullText === true;
-                    const isLoadingText = loadingTextIds.has(item.id);
-                    const canExpand =
-                      isText &&
-                      (needsFullTextFetch ||
-                        displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
-                        displayText.split("\n").length > 4);
-                    const isExpanded = expandedTextIds.has(item.id);
-                    const expiry = formatFileTransferRemainingExpiry(item.expiresAt, nowMs, locale);
-                    const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
-                    const sourceLabel = formatFileTransferSourceLabel(
-                      item.sourceClient,
-                      item.sourceLabel,
-                      locale,
-                    );
-                    const isBusy = busyItemIds.has(item.id);
-                    const isCopied = copiedId === item.id;
-                    const showCustomTextTitle =
-                      isText &&
-                      item.name.trim().length > 0 &&
-                      !displayText.startsWith(item.name.trim()) &&
-                      item.name.trim() !== t("Text badge");
-
-                    return (
-                      <article
-                        key={item.id}
-                        className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card/65 p-3 transition-colors hover:border-border sm:flex-row sm:items-start sm:justify-between sm:p-3.5"
+                      {t("Clear expired")}
+                    </button>
+                    {items.length > 0 ? (
+                      <button
+                        type="button"
+                        disabled={clearingScope !== null}
+                        aria-label={t("Clear all")}
+                        onClick={() => setClearAllDialogOpen(true)}
+                        className="cursor-pointer text-xs text-(--glimmer-bad) transition-colors hover:underline disabled:opacity-45"
                       >
-                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                        {t("Clear all")}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {loading ? (
+                  <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
+                    <Spinner size="md" tone="muted" />
+                    <p className="text-xs">{t("Loading items")}</p>
+                  </div>
+                ) : items.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center">
+                    <p className="text-sm font-medium text-foreground">{t("Empty title")}</p>
+                    <p className="max-w-xs text-xs text-muted-foreground">{t("Empty hint")}</p>
+                  </div>
+                ) : (
+                  <div>
+                    {visibleDropboxItems.map((item, itemIndex) => {
+                      const isText = item.kind === "text";
+                      const resolvedFullText = isText
+                        ? (item.textContent ?? loadedTextById[item.id])
+                        : undefined;
+                      const displayText = isText
+                        ? (resolvedFullText ?? item.textPreview ?? item.name)
+                        : "";
+                      const needsFullTextFetch =
+                        isText && resolvedFullText === undefined && item.hasFullText === true;
+                      const isLoadingText = loadingTextIds.has(item.id);
+                      const canExpand =
+                        isText &&
+                        (needsFullTextFetch ||
+                          displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
+                          displayText.split("\n").length > 4);
+                      const isExpanded = expandedTextIds.has(item.id);
+                      const expiry = formatFileTransferRemainingExpiry(
+                        item.expiresAt,
+                        nowMs,
+                        locale,
+                      );
+                      const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
+                      const sourceLabel = formatFileTransferSourceLabel(
+                        item.sourceClient,
+                        item.sourceLabel,
+                        locale,
+                      );
+                      const isBusy = busyItemIds.has(item.id);
+                      const isCopied = copiedId === item.id;
+                      const showCustomTextTitle =
+                        isText &&
+                        item.name.trim().length > 0 &&
+                        !displayText.startsWith(item.name.trim()) &&
+                        item.name.trim() !== t("Text badge");
+
+                      return (
+                        <article
+                          key={item.id}
+                          className={cn(
+                            "grid grid-cols-[32px_minmax(0,1fr)_auto] items-start gap-x-2.5 py-2.5",
+                            itemIndex > 0 && "border-t border-(--glimmer-line)",
+                          )}
+                        >
                           {item.isImage ? (
                             <FileTransferImageThumb
                               item={item}
@@ -2076,71 +2107,64 @@ export function FileTransferPage() {
                               }
                             />
                           ) : (
-                            <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/75 sm:size-13">
+                            <span className="inline-grid size-8 shrink-0 place-items-center rounded-lg bg-(--glimmer-seg)">
                               {renderFileTypeIcon(item)}
-                            </div>
+                            </span>
                           )}
 
-                          <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="min-w-0">
                             {isText ? (
-                              <div className="space-y-1">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <Badge size="sm" variant="info">
-                                    {t("Text badge")}
-                                  </Badge>
-                                  {showCustomTextTitle ? (
-                                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                                      {item.name}
-                                    </span>
-                                  ) : null}
-                                </div>
+                              <div>
+                                {showCustomTextTitle ? (
+                                  <p className="truncate text-xs font-medium text-muted-foreground">
+                                    {item.name}
+                                  </p>
+                                ) : null}
                                 <p
                                   className={cn(
-                                    "whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground select-text",
-                                    !isExpanded && "line-clamp-4",
+                                    "font-mono text-xs leading-4.5 break-words whitespace-pre-wrap text-foreground select-text",
+                                    !isExpanded && "line-clamp-2",
                                   )}
                                 >
                                   {displayText}
                                 </p>
                                 {canExpand ? (
-                                  <Button
-                                    size="micro"
-                                    variant="ghost-muted"
+                                  <button
+                                    type="button"
                                     disabled={isLoadingText}
                                     onClick={() => toggleExpandText(item)}
+                                    className="mt-0.5 inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                                   >
                                     {isLoadingText ? <Spinner size="xs" /> : null}
                                     <span>
                                       {isExpanded ? t("Collapse text") : t("Expand text")}
                                     </span>
-                                  </Button>
+                                  </button>
                                 ) : null}
                               </div>
                             ) : (
-                              <p className="break-all text-sm font-medium leading-snug text-foreground">
+                              <p className="truncate text-stardust-body leading-4.5 font-medium text-foreground">
                                 {item.name}
                               </p>
                             )}
 
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-                              <span className="tabular-nums">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs leading-4 text-muted-foreground">
+                              <span className="glimmer-num">
                                 {isText
                                   ? resolvedFullText !== undefined
-                                    ? t("{count} chars", { count: resolvedFullText.length })
-                                    : formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)
+                                    ? `${t("Text badge")} ${t("{count} chars", { count: resolvedFullText.length })}`
+                                    : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
                                   : formatFileTransferBytes(item.sizeBytes)}
                               </span>
-                              <Badge size="sm" variant="secondary">
-                                {sourceLabel}
-                              </Badge>
+                              <span>{sourceLabel}</span>
                               {createdLabel ? <span>{createdLabel}</span> : null}
                               {expiry.label ? (
                                 <span
                                   className={cn(
                                     expiry.expired
-                                      ? "text-destructive"
+                                      ? "text-(--glimmer-bad)"
                                       : expiry.soon
-                                        ? "text-warning"
+                                        ? "font-medium text-foreground"
                                         : "text-muted-foreground",
                                   )}
                                 >
@@ -2149,97 +2173,88 @@ export function FileTransferPage() {
                               ) : null}
                             </div>
                           </div>
-                        </div>
 
-                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:self-center">
-                          {isText ? (
-                            <Button
-                              size="xs"
-                              variant={isCopied ? "secondary" : "outline"}
-                              disabled={isLoadingText}
-                              onClick={() => void handleCopyTextItem(item)}
-                            >
-                              {isLoadingText ? (
-                                <Spinner size="xs" />
-                              ) : isCopied ? (
-                                <CheckIcon aria-hidden />
-                              ) : (
-                                <CopyIcon aria-hidden />
-                              )}
-                              <span>{isCopied ? t("Copied") : t("Copy text")}</span>
-                            </Button>
-                          ) : (
-                            <>
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                disabled={isBusy}
-                                onClick={() => void handleDownloadItem(item)}
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            {isText ? (
+                              <button
+                                type="button"
+                                disabled={isLoadingText}
+                                onClick={() => void handleCopyTextItem(item)}
+                                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
                               >
-                                {isBusy ? <Spinner size="xs" /> : <DownloadIcon aria-hidden />}
-                                <span>{t("Download")}</span>
-                              </Button>
-                              {isElectron ? (
-                                <Button
-                                  size="xs"
-                                  variant="ghost-muted"
+                                {isLoadingText ? (
+                                  <Spinner size="xs" />
+                                ) : isCopied ? (
+                                  <CheckIcon aria-hidden className="size-3.5" />
+                                ) : (
+                                  <CopyIcon aria-hidden className="size-3.5" />
+                                )}
+                                <span>{isCopied ? t("Copied") : t("Copy text")}</span>
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleRevealItem(item)}
+                                  onClick={() => void handleDownloadItem(item)}
+                                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
                                 >
-                                  <FolderOpenIcon aria-hidden />
-                                  <span>{t("Open folder")}</span>
-                                </Button>
-                              ) : null}
-                            </>
-                          )}
+                                  {isBusy ? <Spinner size="xs" /> : null}
+                                  <span>{t("Download")}</span>
+                                </button>
+                                {isElectron ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    aria-label={t("Open folder")}
+                                    onClick={() => void handleRevealItem(item)}
+                                    className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                                  >
+                                    <FolderOpenIcon aria-hidden className="size-3.5" />
+                                  </button>
+                                ) : null}
+                              </>
+                            )}
 
-                          <Button
-                            size="icon-xs"
-                            variant="ghost-destructive"
-                            disabled={isBusy}
-                            aria-label={t("Delete")}
-                            onClick={() => void handleDeleteItem(item)}
-                          >
-                            <Trash2Icon aria-hidden />
-                          </Button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                  <IncrementalLoadFooter
-                    locale={locale}
-                    shownCount={visibleDropboxItems.length}
-                    totalCount={items.length}
-                    stepSize={DROPBOX_ITEMS_LOAD_STEP}
-                    enabled={activeTab === "dropbox"}
-                    scrollRootRef={scrollContainerRef}
-                    onLoadMore={handleLoadMoreDropboxItems}
-                    onShowAll={handleShowAllDropboxItems}
-                  />
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              aria-label={t("Delete")}
+                              onClick={() => void handleDeleteItem(item)}
+                              className="inline-grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground/75 transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-(--glimmer-bad) disabled:opacity-45"
+                            >
+                              <Trash2Icon aria-hidden className="size-3.5" />
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
 
-        {/* Full-page drag overlay */}
-        {isDraggingFiles ? (
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-background/80 p-6 backdrop-blur-xs">
-            <div className="flex max-w-sm flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-card/95 px-8 py-7 text-center shadow-lg">
-              <div className="flex size-12 items-center justify-center rounded-full bg-primary/12 text-primary">
-                <UploadIcon aria-hidden className="size-6" />
+                    <IncrementalLoadFooter
+                      locale={locale}
+                      shownCount={visibleDropboxItems.length}
+                      totalCount={items.length}
+                      stepSize={DROPBOX_ITEMS_LOAD_STEP}
+                      enabled={dropboxPaneVisible}
+                      scrollRootRef={dropboxScrollRef}
+                      onLoadMore={handleLoadMoreDropboxItems}
+                      onShowAll={handleShowAllDropboxItems}
+                    />
+                  </div>
+                )}
               </div>
-              <p className="text-base font-semibold text-foreground">
-                {activeTab === "host-fs" ? t("Host drop title") : t("Drop overlay title")}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {activeTab === "host-fs"
-                  ? t("Host drop subtitle", { folder: activeFolderDisplayName })
-                  : t("Drop overlay subtitle")}
-              </p>
             </div>
-          </div>
-        ) : null}
+
+            {draggingZone === "dropbox" ? (
+              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/85 backdrop-blur-xs">
+                <div className="text-center">
+                  <p className="text-sm font-semibold text-foreground">{t("Drop overlay title")}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t("Drop overlay subtitle")}</p>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        </div>
 
         {/* Image preview dialog */}
         <FileTransferImagePreviewDialog

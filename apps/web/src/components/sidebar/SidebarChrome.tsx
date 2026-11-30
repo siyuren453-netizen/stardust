@@ -223,7 +223,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt("Stardust home")}
       className={cn(
-        "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-var(--liquid-sidebar-inset,0px)+1px)]",
+        "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-lg outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-var(--liquid-sidebar-inset,0px)+1px)]",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       onClick={() => {
@@ -236,9 +236,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 /**
- * A quiet brand: the static T2 star mark next to "星尘" / "Stardust" in the secondary label
- * colour. Static: no animation (an animated wordmark once measured ~30% CPU at idle). In a narrow
- * header only the mark shows.
+ * Quiet wordmark: clean brand text when the sidebar has room (the 48px rail already carries the
+ * star lamp), falling back to the static star mark only when narrowed below 9rem.
  */
 function SidebarBrandMark({
   onBackdrop,
@@ -252,9 +251,11 @@ function SidebarBrandMark({
     <span
       data-stardust-wordmark
       data-on-backdrop={onBackdrop || undefined}
-      className="inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight"
+      className="inline-flex items-center gap-1.5 text-sm leading-5 font-semibold tracking-wide"
     >
-      <StardustMark className="size-[18px] shrink-0" />
+      {!alwaysShowLabel ? (
+        <StardustMark className="size-4.5 shrink-0 @[9rem]/sidebar-head:hidden" />
+      ) : null}
       <span
         data-stardust-label=""
         className={cn(
@@ -332,10 +333,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const hasCompactWarningNotice =
     hasArchWarning || providerUpdatePill.displayedView?.tone === "warning";
   const compactNoticeDotClassName = hasCompactErrorNotice
-    ? "bg-destructive"
+    ? "bg-(--glimmer-bad)"
     : hasCompactWarningNotice
-      ? "bg-warning"
-      : "bg-update";
+      ? "bg-(--glimmer-inv)"
+      : "bg-(--glimmer-lamp)";
   const moreButtonLabel = showCompactNoticeDot
     ? customT("More actions (updates available)")
     : uiText("More actions");

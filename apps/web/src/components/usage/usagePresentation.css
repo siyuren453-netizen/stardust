@@ -654,7 +654,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
 }
 .usage-sheet-content {
   padding: 20px;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-usage-limit-grid] {
@@ -962,7 +963,8 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     background: rgba(0, 0, 0, 0.16);
   }
   [data-usage-sheet] .usage-sheet-content {
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     padding: 24px;
   }
 }

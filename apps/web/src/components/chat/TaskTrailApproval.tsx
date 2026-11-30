@@ -155,6 +155,7 @@ function ApprovalCard({
     <div
       ref={ref}
       className="combo-decision trail-approval"
+      data-fable-inverted-ask="true"
       tabIndex={0}
       role="group"
       aria-label={uiText("Permission request")}

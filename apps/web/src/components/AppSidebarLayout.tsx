@@ -4,6 +4,8 @@ import LegacyThreadSidebar from "./LegacySidebar";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useWorkbenchMode } from "../workbenchMode";
 import { useAtomValue } from "@effect/atom-react";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
@@ -44,7 +46,16 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import { APP_ACTIVITY_RAIL_WIDTH, AppActivityRail } from "../custom/AppActivityRail";
+import {
+  APP_ACTIVITY_RAIL_WIDTH,
+  AppActivityRail,
+  type GlimmerSkyState,
+} from "../custom/AppActivityRail";
+import { classifyPersonalActiveThread } from "../custom/activeThreadStatus";
+import { useWebFileTransferBadge } from "../custom/webFileTransferManager";
+import { environmentCatalog } from "../connection/catalog";
+import { environmentSummaries } from "../state/presentation";
+import { environmentThreadShells } from "../state/threads";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -75,6 +86,25 @@ import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+
+const glimmerSkyStateAtom = Atom.make((get): GlimmerSkyState => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const hasEnabledEnvironment = enabledEnvironmentIds(catalog).next().done !== true;
+  if (catalog.isReady && hasEnabledEnvironment) {
+    const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
+    if (connectedIds.length === 0) {
+      return "offline";
+    }
+  }
+  const threads = get(environmentThreadShells.quietThreadShellsAtom);
+  for (const thread of threads) {
+    const status = classifyPersonalActiveThread(thread);
+    if (status !== null && (status.kind === "running" || status.kind === "attention")) {
+      return "run";
+    }
+  }
+  return "idle";
+}).pipe(Atom.withLabel("web-glimmer-sky-state"));
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -494,7 +524,7 @@ export function AppSidebarLayout({
       ? isMacosDesktop
         ? {
             "--workspace-titlebar-content-left":
-              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) - 2.75rem)",
+              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) - 3rem)",
           }
         : { "--workspace-titlebar-content-left": "0.75rem" }
       : {}
@@ -505,6 +535,15 @@ export function AppSidebarLayout({
     ...windowControlsInsetStyle,
     ...titlebarContentLeftStyle,
   } as CSSProperties;
+
+  const baseSkyState = useAtomValue(glimmerSkyStateAtom);
+  const transferBadge = useWebFileTransferBadge();
+  const glimmerSkyState: GlimmerSkyState =
+    baseSkyState === "offline"
+      ? "offline"
+      : baseSkyState === "run" || transferBadge.activeCount > 0
+        ? "run"
+        : "idle";
 
   const [peekSidebarPath, setPeekSidebarPath] = useState<string | null>(null);
   const isDedicatedRailPage = isSidebarUtilityPage(pathname) || isAppModalPage(pathname);
@@ -529,22 +568,30 @@ export function AppSidebarLayout({
           }
         }}
         className="h-dvh! min-h-0!"
+        data-glimmer-sky-state={glimmerSkyState}
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
+        <div
+          aria-hidden="true"
+          data-slot="glimmer-window-sky"
+          data-glimmer-sky-state={glimmerSkyState}
+          className="glimmer-window-sky"
+        />
         {showSidebar ? (
           <>
             <AppActivityRail
               reserveMacosTrafficLights={isMacosDesktop && !isWindowFullscreen}
+              skyState={glimmerSkyState}
               onToggleOverride={closeDedicatedPeek}
             />
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"
-              className="md:translate-x-11 group-data-[collapsible=offcanvas]:md:translate-x-0"
+              className="md:translate-x-12 group-data-[collapsible=offcanvas]:md:translate-x-0"
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"

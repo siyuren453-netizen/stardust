@@ -17,7 +17,6 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -35,7 +34,6 @@ import {
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
@@ -48,7 +46,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -133,6 +131,10 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 });
 
+const STATIC_LAMP_DOT_CLASS_NAME = "fable-lamp-dot";
+
+const STATIC_LAMP_DOT_SM_CLASS_NAME = "fable-lamp-dot-sm";
+
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const locale = useLocale();
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
@@ -142,7 +144,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
         const value = formatWorkingTimerNow(createdAt, activeThreadEnvironmentId);
         return locale.startsWith("zh") ? chineseDuration(value) : value;
       }, true)}
-      className="tabular-nums"
+      className="fable-lamp-text"
     />
   );
 }
@@ -363,7 +365,6 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
     uiText("Setting up worktree…")
   ) : compacting ? (
@@ -376,15 +377,10 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     uiText("Working...")
   );
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-        <span
-          ref={shimmer ? observeVisibleAnimation : undefined}
-          className="relative shrink-0 overflow-hidden whitespace-nowrap"
-        >
-          {label}
-          {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-        </span>
+    <div className="border-b border-border/50 pb-2 pt-1">
+      <div className="flex h-6 min-w-0 items-center gap-2.5 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        <span aria-hidden className={STATIC_LAMP_DOT_CLASS_NAME} />
+        <span className="relative shrink-0 overflow-hidden whitespace-nowrap">{label}</span>
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
@@ -415,7 +411,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
           />
         }
       >
-        <Spinner className="size-3 shrink-0" />
+        <span aria-hidden className={STATIC_LAMP_DOT_SM_CLASS_NAME} />
         <span className="truncate">
           <T>Background setup</T>
         </span>
@@ -483,7 +479,6 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         )
       }
       active={live}
-      shimmer={live}
     />
   );
   const { groupId } = row;
@@ -508,7 +503,6 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
-  shimmer = false,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -517,15 +511,10 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
-  shimmer?: boolean;
 }) {
-  const animated = active && !failed;
-  const showShimmer = animated && shimmer;
+  const isRunning = active && !failed;
   return (
-    <div
-      ref={animated ? observeVisibleAnimation : undefined}
-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
-    >
+    <div className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
       <LiveActivityContent
         label={label}
         iconName={iconName}
@@ -533,19 +522,8 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
-        active={animated && !shimmer}
+        active={isRunning}
       />
-      {showShimmer ? (
-        <ActivityShimmerOverlay>
-          <LiveActivityContent
-            label={label}
-            iconName={iconName}
-            iconNode={iconNode}
-            toolIcon={toolIcon}
-            highlighted
-          />
-        </ActivityShimmerOverlay>
-      ) : null}
     </div>
   );
 }
@@ -558,7 +536,6 @@ function LiveActivityContent({
   failed = false,
   announceFailure = false,
   active = false,
-  highlighted = false,
 }: {
   label: ReactNode;
   iconName: WorkEntryIconName | undefined;
@@ -567,7 +544,6 @@ function LiveActivityContent({
   failed?: boolean;
   announceFailure?: boolean;
   active?: boolean;
-  highlighted?: boolean;
 }) {
   const gt = useGT();
   const showTrailingFailureMark =
@@ -580,40 +556,27 @@ function LiveActivityContent({
           <span
             className={cn(
               "flex size-4 items-center justify-center",
-              failed
-                ? failedToolIconClassName
-                : highlighted
-                  ? "text-foreground"
-                  : "text-icon-muted",
+              failed ? failedToolIconClassName : "text-icon-muted",
             )}
             role={announceFailure ? "img" : undefined}
             aria-label={announceFailure ? gt("Tool call failed") : undefined}
           >
             {iconNode ? (
-              <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
+              <span className="flex opacity-85">{iconNode}</span>
+            ) : active ? (
+              <span aria-hidden className={STATIC_LAMP_DOT_SM_CLASS_NAME} />
             ) : (
               <ToolActivityIconView
                 icon={toolIcon}
                 fallbackName={iconName}
                 className="block size-4 shrink-0 stroke-2"
-                muted={!highlighted}
+                muted
               />
             )}
           </span>
         ) : null
       }
-      label={
-        <span
-          className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            // Static emphasis: the old text sheen cost ~9% CPU for as long as a tool ran.
-            active && "text-foreground",
-          )}
-        >
-          {label}
-        </span>
-      }
+      label={<span className={cn("block truncate", active && "text-foreground")}>{label}</span>}
       trailing={
         showTrailingFailureMark ? (
           <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />

@@ -29,7 +29,6 @@ const KNOWN_SHARED_DIRECTORIES = [
   "shell_snapshots",
   "worktrees",
   "skills",
-  "plugins",
   "cache",
   "logs",
   "mcp-oauth-locks",
@@ -63,7 +62,10 @@ export function normalizeLinkTargetForComparison(
 // auth.lock guards the shadow home's private auth.json.
 const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
 // Finder maintains metadata separately for each directory, including shadow homes.
-const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
+// Codex syncs account-scoped remote plugins and `.remote-plugin-install-staging` bundles
+// under `plugins/`, so sharing it across shadow homes causes concurrent accounts to delete
+// each other's remote plugins and leak staging directories on Windows.
+const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "plugins", "tmp", ".DS_Store"]);
 const SQLITE_ENTRY_PATTERN = /\.sqlite(?:3)?(?:-wal|-shm|-journal)?$/iu;
 const ORPHANED_ENTRY_PATTERN = /\.orphaned-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z(?:-\d+)?$/u;
 const windowsSharedEntriesLock = Semaphore.makeUnsafe(1);
@@ -384,6 +386,67 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
     );
   }
 });
+
+const removeLegacyShadowLocalSymlink = Effect.fn("CodexHomeLayout.removeLegacyShadowLocalSymlink")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly entryName: string;
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
+    const linkPath = path.join(input.effectiveHomePath, input.entryName);
+    const state = yield* readLinkState({
+      ...input,
+      linkPath,
+    });
+    if (state._tag !== "Symlink") return;
+    const expectedTarget = path.join(input.sharedHomePath, input.entryName);
+    const existingNormalized = normalizeLinkTargetForComparison(
+      path,
+      linkPath,
+      state.target,
+      platform,
+    );
+    const expectedNormalized = normalizeLinkTargetForComparison(
+      path,
+      linkPath,
+      expectedTarget,
+      platform,
+    );
+    if (existingNormalized !== expectedNormalized) return;
+    // On Windows, `unlink` detaches directory junctions without touching target contents.
+    if (platform === "win32") {
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.unlink(linkPath),
+        catch: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: linkPath,
+            entryName: input.entryName,
+            cause,
+          }),
+      });
+      return;
+    }
+    yield* input.fileSystem.remove(linkPath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: linkPath,
+            entryName: input.entryName,
+            cause,
+          }),
+      }),
+    );
+  },
+);
 
 function restoreFileTimes(path: string, stat: { atimeNs: bigint; mtimeNs: bigint }) {
   return NodeFSP.utimes(path, Number(stat.atimeNs) / 1e9, Number(stat.mtimeNs) / 1e9);
@@ -708,54 +771,56 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
-const retireShadowSqliteEntry = Effect.fn("CodexHomeLayout.retireShadowSqliteEntry")(function* (
-  input: {
+const retireShadowSqliteEntry = Effect.fn("CodexHomeLayout.retireShadowSqliteEntry")(
+  function* (input: {
     readonly sharedHomePath: string;
     readonly effectiveHomePath: string;
     readonly entryName: string;
     readonly backupSuffix: string;
-  },
-) {
-  const path = yield* Path.Path;
-  const shadowFile = path.join(input.effectiveHomePath, input.entryName);
-  const sharedFile = path.join(input.sharedHomePath, input.entryName);
-  yield* Effect.tryPromise({
-    try: async () => {
-      try {
-        const shadow = await NodeFSP.lstat(shadowFile, { bigint: true });
-        if (shadow.isSymbolicLink()) {
-          await NodeFSP.unlink(shadowFile);
-          return;
-        }
-        if (!shadow.isFile()) return;
-
-        if (shadow.nlink > 1n && shadow.ino !== 0n) {
-          const shared = await NodeFSP.lstat(sharedFile, { bigint: true }).catch((cause: unknown) => {
-            if (hasErrorCode(cause, "ENOENT")) return undefined;
-            throw cause;
-          });
-          if (shared?.isFile() && shared.dev === shadow.dev && shared.ino === shadow.ino) {
+  }) {
+    const path = yield* Path.Path;
+    const shadowFile = path.join(input.effectiveHomePath, input.entryName);
+    const sharedFile = path.join(input.sharedHomePath, input.entryName);
+    yield* Effect.tryPromise({
+      try: async () => {
+        try {
+          const shadow = await NodeFSP.lstat(shadowFile, { bigint: true });
+          if (shadow.isSymbolicLink()) {
             await NodeFSP.unlink(shadowFile);
             return;
           }
-        }
+          if (!shadow.isFile()) return;
 
-        await NodeFSP.rename(shadowFile, `${shadowFile}${input.backupSuffix}`);
-      } catch (cause) {
-        if (!hasErrorCode(cause, "ENOENT")) throw cause;
-      }
-    },
-    catch: (cause) =>
-      new CodexShadowHomeFileSystemError({
-        sharedHomePath: input.sharedHomePath,
-        effectiveHomePath: input.effectiveHomePath,
-        entryName: input.entryName,
-        operation: "retireSqliteEntry",
-        path: shadowFile,
-        cause,
-      }),
-  });
-});
+          if (shadow.nlink > 1n && shadow.ino !== 0n) {
+            const shared = await NodeFSP.lstat(sharedFile, { bigint: true }).catch(
+              (cause: unknown) => {
+                if (hasErrorCode(cause, "ENOENT")) return undefined;
+                throw cause;
+              },
+            );
+            if (shared?.isFile() && shared.dev === shadow.dev && shared.ino === shadow.ino) {
+              await NodeFSP.unlink(shadowFile);
+              return;
+            }
+          }
+
+          await NodeFSP.rename(shadowFile, `${shadowFile}${input.backupSuffix}`);
+        } catch (cause) {
+          if (!hasErrorCode(cause, "ENOENT")) throw cause;
+        }
+      },
+      catch: (cause) =>
+        new CodexShadowHomeFileSystemError({
+          sharedHomePath: input.sharedHomePath,
+          effectiveHomePath: input.effectiveHomePath,
+          entryName: input.entryName,
+          operation: "retireSqliteEntry",
+          path: shadowFile,
+          cause,
+        }),
+    });
+  },
+);
 
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
@@ -794,7 +859,9 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 
   const realPath = (directoryPath: string) =>
     fileSystem.realPath(directoryPath).pipe(
-      Effect.map((target) => normalizeLinkTargetForComparison(path, directoryPath, target, platform)),
+      Effect.map((target) =>
+        normalizeLinkTargetForComparison(path, directoryPath, target, platform),
+      ),
       Effect.mapError(
         (cause) =>
           new CodexShadowHomeFileSystemError({
@@ -882,6 +949,18 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             effectiveHomePath,
             entryName,
           }),
+    { discard: true },
+  );
+
+  yield* Effect.forEach(
+    SHADOW_LOCAL_ENTRY_NAMES,
+    (entryName) =>
+      removeLegacyShadowLocalSymlink({
+        fileSystem,
+        sharedHomePath: layout.sharedHomePath,
+        effectiveHomePath,
+        entryName,
+      }),
     { discard: true },
   );
 

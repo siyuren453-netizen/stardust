@@ -21,16 +21,16 @@ import {
 } from "./WindowsTrayPreferences.ts";
 
 describe("WindowsDesktopPolish", () => {
-  it("resolves transparent Windows titleBarOverlay with dark/light symbol colors", () => {
+  it("resolves Glimmer Windows titleBarOverlay with dark/light surface and symbol colors", () => {
     expect(resolveWindowsTitleBarOverlay(false)).toEqual({
-      color: "#00000000",
+      color: "#F6F7F9",
       height: 40,
-      symbolColor: "#1f2937",
+      symbolColor: "#3A474E",
     });
     expect(resolveWindowsTitleBarOverlay(true, 44)).toEqual({
-      color: "#00000000",
+      color: "#0B0D10",
       height: 44,
-      symbolColor: "#f8fafc",
+      symbolColor: "#C4CED6",
     });
   });
 

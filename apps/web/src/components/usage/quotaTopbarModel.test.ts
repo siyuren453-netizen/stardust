@@ -26,6 +26,8 @@ import {
   quotaShownIds,
   quotaState,
   quotaWindow,
+  selectQuotaTopbarPrimaryAccount,
+  shortQuotaAccountLabel,
   sidebarQuotaIndicatorTone,
   sidebarQuotaSummaryAlertHealth,
   sortQuotaAccounts,
@@ -709,6 +711,112 @@ describe("quota topbar order", () => {
     expect(order(null, false)).toEqual(accounts.map(({ id }) => id));
     expect(quotaPins(DEFAULT_QUOTA_PREFERENCES, accounts)).toEqual(["a"]);
   });
+
+  it("picks the open thread's active provider for the single topbar line, or falls back to the tightest / preferred provider", () => {
+    const codex = provider({
+      instanceId: ProviderInstanceId.make("codex-main"),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 93,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude-main"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 62,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const agy = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 44,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const accounts = quotaAccounts(present([codex, claude, agy]));
+    const codexAccount = accounts.find((a) => a.driver === "codex")!;
+    const claudeAccount = accounts.find((a) => a.driver === "claudeAgent")!;
+    const agyAccount = accounts.find((a) => a.driver === "antigravity")!;
+
+    // When a thread uses Antigravity, the slim topbar shows Gemini even though Codex is tighter.
+    const followed = selectQuotaTopbarPrimaryAccount({
+      accounts,
+      preferences: DEFAULT_QUOTA_PREFERENCES,
+      current: { environmentId: "env", instanceId: "antigravity" },
+      now,
+    });
+    expect(followed?.account.id).toBe(agyAccount.id);
+    expect(followed?.followed).toBe(true);
+    expect(followed?.remaining).toBe(56);
+    expect(shortQuotaAccountLabel(followed!.account)).toBe("Gemini");
+
+    // When no thread provider is active, automatic mode picks the tightest usable provider (Codex 7%).
+    const tightest = selectQuotaTopbarPrimaryAccount({
+      accounts,
+      preferences: DEFAULT_QUOTA_PREFERENCES,
+      current: null,
+      now,
+    });
+    expect(tightest?.account.id).toBe(codexAccount.id);
+    expect(tightest?.followed).toBe(false);
+    expect(tightest?.remaining).toBe(7);
+
+    // Manual pin order wins over remaining-quota sorting when no thread is followed.
+    const manualPreferred = selectQuotaTopbarPrimaryAccount({
+      accounts,
+      preferences: {
+        ...DEFAULT_QUOTA_PREFERENCES,
+        pinsEdited: true,
+        pins: [claudeAccount.id, codexAccount.id],
+        sortByRemaining: false,
+      },
+      current: null,
+      now,
+    });
+    expect(manualPreferred?.account.id).toBe(claudeAccount.id);
+    expect(manualPreferred?.remaining).toBe(38);
+
+    // Explicit empty pins with no followed thread leaves the topbar in its clean empty entry state.
+    expect(
+      selectQuotaTopbarPrimaryAccount({
+        accounts,
+        preferences: { ...DEFAULT_QUOTA_PREFERENCES, pinsEdited: true, pins: [] },
+        current: null,
+        now,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("sidebar quota popover model", () => {
@@ -1054,8 +1162,8 @@ describe("sidebar quota popover model", () => {
     const thresholdPresentations = present([
       withUsed("claude-50", "claudeAgent", 50),
       withUsed("claude-49", "claudeAgent", 51),
-      withUsed("claude-20", "claudeAgent", 80),
-      withUsed("claude-19", "claudeAgent", 81),
+      withUsed("claude-16", "claudeAgent", 84),
+      withUsed("claude-15", "claudeAgent", 85),
     ]);
     const thresholdRows = buildSidebarQuotaSummaryRows({
       accounts: quotaAccounts(thresholdPresentations),
@@ -1066,11 +1174,11 @@ describe("sidebar quota popover model", () => {
     expect(thresholdRows.map((row) => [row.remainingPercent, row.health])).toEqual([
       [50, "healthy"],
       [49, "warning"],
-      [20, "warning"],
-      [19, "critical"],
+      [16, "warning"],
+      [15, "critical"],
     ]);
     expect(sidebarQuotaSummaryAlertHealth(thresholdRows.slice(0, 1))).toBeNull();
-    expect(sidebarQuotaSummaryAlertHealth(thresholdRows.slice(0, 2))).toBe("warning");
+    expect(sidebarQuotaSummaryAlertHealth(thresholdRows.slice(0, 3))).toBe("warning");
     expect(sidebarQuotaSummaryAlertHealth(thresholdRows)).toBe("critical");
 
     const expiredCodex = provider({

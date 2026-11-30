@@ -7,16 +7,11 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { SidebarThreadSummary } from "../../types";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import {
-  activeWorkElapsed,
-  activeWorkStatus,
-  collectActiveWork,
-  activeWorkPreview,
-} from "../../sidebarActiveWork";
+import { activeWorkStatus, collectActiveWork, activeWorkPreview } from "../../sidebarActiveWork";
 import { subtaskThreadKey } from "../../sidebarSubtasks";
 import { sidebarProviderLabel } from "../../sidebarProviderGrouping";
 import { sidebarRelativeTime } from "../../sidebarInboxPresentation";
-import { useNowMinute } from "../../hooks/useNowMinute";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
@@ -25,6 +20,59 @@ import { cn } from "~/lib/utils";
 import { observeSidebarList } from "~/lib/sidebarListMotion";
 import { MOTION, useInboxExitRows, withExitingRows } from "~/lib/workbenchMotion";
 import { DisclosureChevron, WorkbenchDisclosure } from "./WorkbenchDisclosure";
+
+const LAMP_DOT_CLASS = "glimmer-lamp";
+
+const LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
+
+const ATTENTION_DOT_CLASS = "inline-block size-1.75 shrink-0 rounded-full bg-(--glimmer-inv)";
+
+const ATTENTION_PILL_CLASS =
+  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+
+const ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
+
+function formatElapsedClock(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+// Self-ticking span so only the timer text updates each second without animating or repainting rows.
+function RunningElapsedClock({ startedMs }: { readonly startedMs: number }) {
+  const nowMs = useNowSecond();
+  return (
+    <span
+      className={cn(
+        ROUNDED_NUM_CLASS,
+        "text-xs leading-4.5 font-medium text-(--glimmer-lamp-text)",
+      )}
+    >
+      {formatElapsedClock(nowMs - startedMs)}
+    </span>
+  );
+}
+
+function ActiveWorkTimer({
+  startedAt,
+  fallbackTimestamp,
+}: {
+  readonly startedAt: string | null;
+  readonly fallbackTimestamp: string;
+}) {
+  const startedMs = startedAt !== null ? Date.parse(startedAt) : Number.NaN;
+  if (Number.isFinite(startedMs)) {
+    return <RunningElapsedClock startedMs={startedMs} />;
+  }
+  return (
+    <span className={cn(ROUNDED_NUM_CLASS, "text-xs leading-4.5 text-sidebar-muted-foreground")}>
+      {sidebarRelativeTime(fallbackTimestamp)}
+    </span>
+  );
+}
 
 function activeWorkProjectNames(projects: readonly SidebarProjectSnapshot[]) {
   const result = new Map<string, string>();
@@ -50,8 +98,6 @@ export function ActiveWorkOverview({
 }) {
   const text = useUiText();
   const groups = collectActiveWork(threads);
-  // The shared minute clock; it only ticks while something subscribes and adds no timer here.
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [sectionExpanded, setSectionExpanded] = useState(false);
   const [open, setOpen] = useState(false);
@@ -90,18 +136,15 @@ export function ActiveWorkOverview({
     const status = activeWorkStatus(thread) ?? fallback;
     const attention = status === "待授权" || status === "待回答";
     const startedAt = thread.runtime?.activityStartedAt ?? null;
+    const projectName = projectByThread.get(key) ?? null;
     const provider = sidebarProviderLabel(
       thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
     );
-    // Second line, as in the mockup: state first, then how long it has been running.
-    const detail = [
-      status ? inboxLabel(status) : status,
-      startedAt ? activeWorkElapsed(startedAt, nowMs) : null,
-      provider,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-    const tooltip = [provider, projectByThread.get(key), status ? inboxLabel(status) : status]
+    const detailParts = attention
+      ? [projectName, status ? inboxLabel(status) : null, provider]
+      : [projectName, fallback ?? null, provider];
+    const detail = detailParts.filter(Boolean).join(" · ");
+    const tooltip = [provider, projectName, status ? inboxLabel(status) : status]
       .filter(Boolean)
       .join(" · ");
     return (
@@ -114,36 +157,40 @@ export function ActiveWorkOverview({
                 onClick={() => go(thread)}
                 aria-current={activeKey === key ? "page" : undefined}
                 data-active-work-row={attention ? "needs-you" : "running"}
-                className="min-w-0 flex-1 rounded-md px-1.5 py-0.75 text-left outline-none hover:bg-accent active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-accent"
+                className="min-h-11.5 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--glimmer-pick) aria-[current=page]:shadow-glimmer-pick"
               >
                 <span
                   // The title keeps its width; its tail fades under the hover actions.
-                  className="workbench-row-fade flex min-w-0 items-center text-xs"
+                  className="workbench-row-fade flex min-w-0 items-center gap-2"
                   data-actions={attention ? "needs-you" : "running"}
                 >
                   <span
                     aria-hidden="true"
                     data-sidebar-status-slot
-                    className="grid w-3.5 shrink-0 place-items-center"
+                    className="grid w-3.25 shrink-0 place-items-center"
                   >
                     <span
                       data-active-work-dot
-                      className={cn(
-                        "size-1.5 rounded-full transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none",
-                        attention ? "bg-warning" : "bg-sidebar-running-dot",
-                      )}
+                      className={attention ? ATTENTION_DOT_CLASS : LAMP_DOT_CLASS}
                     />
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-stardust-body font-medium text-sidebar-foreground/90">
+                  <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
                     {thread.title || uiText("Untitled thread")}
                   </span>
-                  <span className="workbench-row-time ms-1.5 shrink-0 text-2xs tabular-nums text-muted-foreground/75">
-                    {sidebarRelativeTime(thread.runtime?.activityStartedAt ?? thread.updatedAt)}
+                  <span className="workbench-row-time ms-1.5 shrink-0">
+                    {attention ? (
+                      <span className={ATTENTION_PILL_CLASS}>{text("Handle")}</span>
+                    ) : (
+                      <ActiveWorkTimer
+                        startedAt={startedAt}
+                        fallbackTimestamp={thread.runtime?.activityStartedAt ?? thread.updatedAt}
+                      />
+                    )}
                   </span>
                 </span>
                 <span
                   data-sidebar-status-line
-                  className="block truncate ps-3.5 text-3xs text-sidebar-muted-foreground"
+                  className="mt-0.5 block truncate ps-5.25 text-xs leading-4 text-sidebar-muted-foreground"
                 >
                   {detail}
                 </span>
@@ -205,7 +252,7 @@ export function ActiveWorkOverview({
                       return next;
                     })
                   }
-                  className="shrink-0 rounded p-0.5 text-sidebar-muted-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="shrink-0 rounded-md p-0.5 text-sidebar-muted-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 >
                   <DisclosureChevron open={expanded} />
                 </button>
@@ -222,7 +269,7 @@ export function ActiveWorkOverview({
             </div>
             <WorkbenchDisclosure open={expanded && children.length > 0}>
               <ul
-                className="ml-3 border-l border-sidebar-border pl-1"
+                className="ml-3 border-l border-(--glimmer-line) pl-1.5"
                 aria-label={uiText("{title}’s active subtasks", { title: root.title })}
               >
                 {children.map((child) => (
@@ -273,7 +320,7 @@ export function ActiveWorkOverview({
     return (
       <section
         aria-label={text("Running tasks overview")}
-        className="pb-0.5"
+        className="pt-1 pb-0.5"
         data-sidebar-cap-section=""
       >
         <button
@@ -281,43 +328,43 @@ export function ActiveWorkOverview({
           aria-expanded={sectionExpanded}
           data-active-work-summary=""
           onClick={() => setSectionExpanded((value) => !value)}
-          className="flex h-6.5 w-full cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border/60 bg-sidebar-control-surface/65 px-2 text-left text-2xs text-sidebar-muted-foreground outline-none transition-colors hover:border-sidebar-border hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex h-6 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs leading-4 font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span
             aria-hidden="true"
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
+            className={
               hasAttention
-                ? "bg-warning"
+                ? ATTENTION_DOT_CLASS
                 : groups.length > 0
-                  ? "bg-sidebar-running-dot"
-                  : "bg-sidebar-muted-foreground/45",
-            )}
+                  ? LAMP_DOT_SM_CLASS
+                  : "size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45"
+            }
           />
-          <span className="truncate font-medium text-sidebar-foreground/90">{text("Running")}</span>
+          <span className="truncate font-medium text-sidebar-muted-foreground">
+            {text("Running")}
+          </span>
+          {childCount > 0 ? (
+            <span className="truncate text-xs text-sidebar-muted-foreground/80">
+              {uiText("· Includes {count} subtasks", { count: childCount })}
+            </span>
+          ) : null}
           <span
             className={cn(
-              "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-3xs font-semibold leading-none tabular-nums",
+              ROUNDED_NUM_CLASS,
+              "ml-auto shrink-0 text-xs leading-4 font-medium",
               hasAttention
-                ? "bg-warning/15 text-warning"
-                : groups.length > 0
-                  ? "bg-primary/14 text-primary"
-                  : "bg-sidebar-border/50 text-sidebar-muted-foreground",
+                ? "inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--glimmer-inv) px-1.5 text-(--glimmer-inv-ink)"
+                : "text-sidebar-muted-foreground",
             )}
           >
             {groups.length}
           </span>
-          {childCount > 0 ? (
-            <span className="truncate text-3xs text-sidebar-muted-foreground">
-              {uiText("· Includes {count} subtasks", { count: childCount })}
-            </span>
-          ) : null}
-          <span className="ml-auto inline-flex shrink-0 items-center text-sidebar-muted-foreground/80">
+          <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/80">
             <DisclosureChevron open={sectionExpanded} />
           </span>
         </button>
         {incomplete ? (
-          <p role="status" className="px-2 pt-0.5 text-3xs text-sidebar-muted-foreground">
+          <p role="status" className="px-2 pt-0.5 text-xs leading-4 text-sidebar-muted-foreground">
             {uiText("Connection pending. Some statuses may be out of date.")}
           </p>
         ) : null}
@@ -334,28 +381,28 @@ export function ActiveWorkOverview({
   return (
     <section
       aria-label={text("Running tasks overview")}
-      className="pb-1"
+      className="pt-1 pb-1"
       data-sidebar-cap-section=""
     >
       <div
-        className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-2xs tracking-wider text-sidebar-muted-foreground"
+        className="flex h-6 items-center gap-1.5 px-2 text-xs leading-4 font-medium text-sidebar-muted-foreground"
         data-sidebar-cap=""
       >
-        <span className="font-medium text-sidebar-foreground/85">{text("Running")}</span>
+        <span>{text("Running")}</span>
         {groups.length === 0 ? (
-          <span className="tracking-normal">
+          <span className="font-normal">
             <span aria-hidden>· </span>
             <span>{text("No active tasks")}</span>
           </span>
         ) : childCount ? (
-          <span className="tracking-normal">
+          <span className="font-normal">
             {uiText("· Includes {count} subtasks", { count: childCount })}
           </span>
         ) : null}
-        <span className="ml-auto tracking-normal tabular-nums">{groups.length}</span>
+        <span className={cn(ROUNDED_NUM_CLASS, "ml-auto font-medium")}>{groups.length}</span>
       </div>
       {incomplete ? (
-        <p role="status" className="px-2 text-3xs text-sidebar-muted-foreground">
+        <p role="status" className="px-2 text-xs leading-4 text-sidebar-muted-foreground">
           {uiText("Connection pending. Some statuses may be out of date.")}
         </p>
       ) : null}

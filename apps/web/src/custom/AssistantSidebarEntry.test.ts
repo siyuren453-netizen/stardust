@@ -7,6 +7,7 @@ import { summarizeAssistantHubStatus } from "./assistantHub.logic";
 import {
   collectActiveAssistantFamilyRoots,
   createIncrementalThreadFamilyMounter,
+  resolveButlerSidebarIndicator,
 } from "./AssistantSidebarEntry";
 
 const ENV_ID = EnvironmentId.make("env-sidebar-test");
@@ -213,5 +214,53 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     mounter.dispose();
     expect(unmountedEvents).toEqual([`${ENV_ID}:fam-a`, `${ENV_ID}:fam-b`, `${ENV_ID}:fam-c`]);
     expect(mounter.mountedKeys()).toEqual([]);
+  });
+
+  it("resolves lightweight butler sidebar row status in priority order and stays silent when idle", () => {
+    expect(
+      resolveButlerSidebarIndicator({
+        badgeKind: "none",
+        waitingCount: 0,
+        errorCount: 0,
+        runningCount: 0,
+        unreadCount: 0,
+      }),
+    ).toBeNull();
+    expect(
+      resolveButlerSidebarIndicator({
+        badgeKind: "waiting",
+        waitingCount: 2,
+        errorCount: 1,
+        runningCount: 3,
+        unreadCount: 4,
+      }),
+    ).toEqual({ kind: "waiting", count: 2 });
+    expect(
+      resolveButlerSidebarIndicator({
+        badgeKind: "error",
+        waitingCount: 0,
+        errorCount: 1,
+        runningCount: 2,
+        unreadCount: 1,
+      }),
+    ).toEqual({ kind: "error", count: 1 });
+    expect(
+      resolveButlerSidebarIndicator({
+        badgeKind: "working",
+        waitingCount: 0,
+        errorCount: 0,
+        runningCount: 3,
+        unreadCount: 2,
+      }),
+    ).toEqual({ kind: "working", count: 3 });
+    expect(
+      resolveButlerSidebarIndicator({
+        badgeKind: "unread",
+        waitingCount: 0,
+        errorCount: 0,
+        runningCount: 0,
+        unreadCount: 5,
+      }),
+    ).toEqual({ kind: "unread", count: 5 });
   });
 });

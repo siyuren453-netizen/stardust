@@ -7,7 +7,13 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 
-export type ComposerBannerVariant = "default" | "error" | "info" | "success" | "warning";
+export type ComposerBannerVariant =
+  | "default"
+  | "error"
+  | "info"
+  | "inverted"
+  | "success"
+  | "warning";
 
 const surfaceColors = cn(
   "[--chat-composer-attached-surface:var(--chat-composer-glass-surface,var(--card))]",
@@ -30,6 +36,7 @@ const variantColors: Record<ComposerBannerVariant, string> = {
   default: neutralOutline,
   error: errorColors,
   info: neutralOutline,
+  inverted: "",
   success: neutralOutline,
   warning:
     "[--chat-composer-attached-outline:color-mix(in_srgb,var(--warning)_28%,transparent)] [--chat-composer-attached-tint:color-mix(in_srgb,var(--warning)_8%,transparent)]",
@@ -48,10 +55,12 @@ function Surface({
   variant?: ComposerBannerVariant;
   detached?: boolean;
 }) {
+  const isInverted = variant === "inverted";
   return (
     <div
       data-composer-banner-surface={detached ? "detached" : "attached"}
       data-variant={variant}
+      data-fable-inverted-ask={isInverted ? "true" : undefined}
       className={cn(
         surfaceColors,
         "relative isolate border-0 bg-transparent shadow-none [--chat-composer-attached-tint:transparent]",
@@ -60,12 +69,16 @@ function Surface({
           ? "[--chat-composer-attachment-overlap:0px] before:rounded-2xl"
           : // Bleed the mask 1px past the seam to cover Chromium's fractional-pixel backdrop loss.
             "[--chat-composer-attachment-overlap:calc(1rem+1px)] before:rounded-t-2xl before:mask-t-from-transparent before:mask-t-from-4 before:mask-t-to-black before:mask-t-to-4",
-        "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border before:border-(--chat-composer-attached-outline)",
-        "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
-        "before:shadow-composer dark:before:shadow-composer-dark",
-        !detached &&
-          "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
-        "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
+        isInverted
+          ? "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border-0 before:bg-(--chat-composer-attached-surface)"
+          : cn(
+              "before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:border before:border-(--chat-composer-attached-outline)",
+              "before:bg-(--chat-composer-attached-surface)/(--glass-opacity) before:bg-linear-to-b before:from-(--chat-composer-attached-tint) before:to-(--chat-composer-attached-tint) before:backdrop-blur-(--glass-blur) before:backdrop-saturate-(--glass-saturation)",
+              "before:shadow-composer dark:before:shadow-composer-dark",
+              !detached &&
+                "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
+              "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
+            ),
         className,
       )}
       {...props}
@@ -215,6 +228,7 @@ function Separator() {
     <span
       aria-hidden
       data-slot="composer-banner-separator"
+      data-composer-banner-separator=""
       className="mx-1 inline-block flex-none text-muted-foreground/40"
     >
       ·
@@ -265,6 +279,7 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
 function Count({ className, ...props }: ComponentProps<"span">) {
   return (
     <span
+      data-fable-banner-count=""
       className={cn(
         "inline-flex min-w-(--composer-banner-icon-column,1em) flex-none justify-center font-medium text-muted-foreground tabular-nums",
         className,

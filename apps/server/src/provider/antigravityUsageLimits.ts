@@ -10,7 +10,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import {
   makeUnavailableUsageLimits,
@@ -251,18 +257,29 @@ const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Ar
 const antigravityAccountFingerprint = (userInfo: unknown) =>
   decodeUserInfo(userInfo).pipe(Effect.flatMap((info) => sha256(`google-account\0${info.id}`)));
 
+function isUntouchedSummaryWindow(window: ServerProviderUsageWindow): boolean {
+  return window.usedPercent === 0 && window.resetsAt === undefined;
+}
+
+const isTransportError = (error: unknown) =>
+  HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
+
 /** Windows from a `retrieveUserQuotaSummary` answer requested at `requestedAt`. */
 const antigravitySummaryWindows = (response: unknown, requestedAt: number) =>
   decodeSummary(response).pipe(Effect.map((summary) => summaryWindows(summary, requestedAt)));
 
 function summaryWindows(summary: typeof Summary.Type, requestedAt: number) {
   const windows = new Map<string, ServerProviderUsageWindow>();
+  const disabledIds = new Set<string>();
   const groups = summary.groups?.some((group) => group.buckets?.length)
     ? summary.groups
     : [{ buckets: summary.buckets }];
   for (const group of groups ?? []) {
     for (const bucket of group.buckets ?? []) {
-      if (bucket.disabled) continue;
+      if (bucket.disabled) {
+        disabledIds.add(bucket.bucketId);
+        continue;
+      }
       // Argon and Carbon are metered separately from the default Gemini buckets.
       const family = bucket.bucketId.startsWith("gemini-argon-")
         ? group.displayName?.trim() || "Gemini Argon"
@@ -286,7 +303,7 @@ function summaryWindows(summary: typeof Summary.Type, requestedAt: number) {
       if (window) windows.set(window.id, window);
     }
   }
-  return [...windows.values()];
+  return { windows: [...windows.values()], disabledIds };
 }
 
 /** Older accounts expose model quotas without a window length. Do not invent a reset cadence. */
@@ -438,32 +455,73 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     const endpoints = ENDPOINTS[input.authMethod];
     // Merge endpoints because quota groups differ; the metered host's reading of a bucket wins.
-    const fetchWindows = Effect.fn("AntigravityUsageProbe.fetchWindows")(function* <E>(
+    const fetchEndpoint = Effect.fn("AntigravityUsageProbe.fetchEndpoint")(function* <A, E>(
+      endpoint: string,
       operation: string,
-      parse: (
-        response: unknown,
-        requestedAt: number,
-      ) => Effect.Effect<ServerProviderUsageWindow[], E>,
+      parse: (response: unknown, requestedAt: number) => Effect.Effect<A, E>,
     ) {
+      // Capture each request after auth, so refresh latency does not widen the tolerance.
+      const requestedAt = yield* Clock.currentTimeMillis;
+      return yield* request(
+        HttpClientRequest.post(`${endpoint}/v1internal:${operation}`).pipe(
+          HttpClientRequest.setHeaders({
+            Authorization: `Bearer ${accessToken}`,
+            "User-Agent": antigravityUserAgent(platform, architecture),
+          }),
+          HttpClientRequest.bodyJsonUnsafe(projectId ? { project: projectId } : {}),
+        ),
+      ).pipe(
+        Effect.retry({ times: 1, while: isTransportError }),
+        Effect.flatMap((response) => parse(response, requestedAt)),
+      );
+    });
+    const summaryResponses = yield* Effect.forEach(
+      endpoints,
+      (endpoint) =>
+        fetchEndpoint(endpoint, "retrieveUserQuotaSummary", antigravitySummaryWindows).pipe(
+          Effect.map((parsed) => ({ ok: true as const, ...parsed })),
+          Effect.orElseSucceed(() => ({
+            ok: false as const,
+            windows: [] as ServerProviderUsageWindow[],
+            disabledIds: new Set<string>(),
+          })),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const primarySummaryOk = summaryResponses[0]?.ok === true;
+    const summaryMap = new Map<string, ServerProviderUsageWindow>();
+    const disabledBucketIds = new Set<string>();
+    let discardedUntouchedFallback = false;
+    for (const [index, result] of summaryResponses.entries()) {
+      if (!result.ok) continue;
+      for (const id of result.disabledIds) {
+        if (!summaryMap.has(id)) disabledBucketIds.add(id);
+      }
+      for (const window of result.windows) {
+        if (summaryMap.has(window.id) || disabledBucketIds.has(window.id)) continue;
+        // Unmetered hosts report untouched 100% buckets with no reset clock; ignore them if the metered host failed.
+        if (!primarySummaryOk && index > 0 && isUntouchedSummaryWindow(window)) {
+          discardedUntouchedFallback = true;
+          continue;
+        }
+        summaryMap.set(window.id, window);
+      }
+    }
+    if (!primarySummaryOk && summaryMap.size === 0 && discardedUntouchedFallback) {
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: "Could not read Antigravity limits from the primary endpoint.",
+      });
+    }
+    const summary = [...summaryMap.values()];
+    const fetchModelWindows = Effect.fn("AntigravityUsageProbe.fetchModelWindows")(function* () {
       const responses = yield* Effect.forEach(
         endpoints,
         (endpoint) =>
-          Effect.gen(function* () {
-            // Capture each request after auth, so refresh latency does not widen the tolerance.
-            const requestedAt = yield* Clock.currentTimeMillis;
-            return yield* request(
-              HttpClientRequest.post(`${endpoint}/v1internal:${operation}`).pipe(
-                HttpClientRequest.setHeaders({
-                  Authorization: `Bearer ${accessToken}`,
-                  "User-Agent": antigravityUserAgent(platform, architecture),
-                }),
-                HttpClientRequest.bodyJsonUnsafe(projectId ? { project: projectId } : {}),
-              ),
-            ).pipe(
-              Effect.flatMap((response) => parse(response, requestedAt)),
-              Effect.orElseSucceed(() => []),
-            );
-          }),
+          fetchEndpoint(endpoint, "fetchAvailableModels", (response) =>
+            decodeModels(response).pipe(Effect.map(modelWindows)),
+          ).pipe(Effect.orElseSucceed(() => [] as ServerProviderUsageWindow[])),
         { concurrency: "unbounded" },
       );
       const windows = new Map<string, ServerProviderUsageWindow>();
@@ -472,12 +530,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }
       return [...windows.values()];
     });
-    const summary = yield* fetchWindows("retrieveUserQuotaSummary", antigravitySummaryWindows);
-    const windows = summary.length
-      ? summary
-      : yield* fetchWindows("fetchAvailableModels", (response) =>
-          decodeModels(response).pipe(Effect.map(modelWindows)),
-        );
+    const windows = summary.length ? summary : yield* fetchModelWindows();
     if (windows.length === 0) {
       return makeUnavailableUsageLimits({
         checkedAt,

@@ -73,7 +73,7 @@ class DesktopShutdownPreparationError extends Schema.TaggedError<DesktopShutdown
   { cause: Schema.Defect() },
 ) {}
 // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
-const MACOS_WORKSPACE_TOPBAR_HEIGHT = 52;
+const MACOS_WORKSPACE_TOPBAR_HEIGHT = 40;
 const MACOS_WINDOW_BUTTON_RADIUS = 7;
 
 function parseMailtoAddress(rawUrl: string): Option.Option<string> {
@@ -103,8 +103,8 @@ function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
 }
 
 const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
-const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
+const TITLEBAR_LIGHT_SYMBOL_COLOR = "#3A474E";
+const TITLEBAR_DARK_SYMBOL_COLOR = "#C4CED6";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 const MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS = 30_000;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000] as const;
@@ -189,7 +189,7 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  return shouldUseDarkColors ? "#000000" : "#ffffff";
+  return shouldUseDarkColors ? "#0B0D10" : "#F6F7F9";
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
@@ -292,9 +292,9 @@ function buildConnectingSplashDataUrl(
   mode: "local" | "wsl" | "closing" = "wsl",
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
-  const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
-  const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
-  const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
+  const label = shouldUseDarkColors ? "#9BA2AC" : "#4B5B63";
+  const accent = shouldUseDarkColors ? "#F3F5F7" : "#0E1A20";
+  const track = shouldUseDarkColors ? "rgba(243,245,247,0.18)" : "rgba(14,26,32,0.16)";
   const message =
     mode === "closing"
       ? "Closing Stardust…"

@@ -32,6 +32,8 @@ import { quotaReadingStale } from "./usageQuotaPresentation";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
 export const SIDEBAR_QUOTA_COLLAPSED_KEY = "stardust:sidebar-quota-collapsed";
+/** Remaining percentage at or below which quota turns coral-red alert (used >= 85%). */
+export const SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT = 15;
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
 export const QUOTA_TOPBAR_FRESH_MS = 30 * 60_000;
 export const QUOTA_TOPBAR_REFRESH_MS = 10 * 60_000;
@@ -288,6 +290,80 @@ function followedQuotaAccount(
         ),
     ) ?? null
   );
+}
+
+export interface QuotaTopbarPrimarySelection {
+  readonly account: QuotaAccount;
+  readonly followed: boolean;
+  readonly window: ServerProviderUsageWindow | null;
+  readonly remaining: number | null;
+  readonly state: "current" | "stale" | "reset" | "unknown";
+  readonly blocked: ReturnType<typeof quotaBlockReason>;
+}
+
+/**
+ * Picks the single quota account displayed in the slim topbar line:
+ * 1. The open thread's active provider when identifiable and session-following is enabled.
+ * 2. Otherwise the preferred pin (when manually ordered) or the tightest usable provider.
+ */
+export function selectQuotaTopbarPrimaryAccount(input: {
+  readonly accounts: readonly QuotaAccount[];
+  readonly preferences: QuotaPreferences;
+  readonly current: { readonly environmentId: string; readonly instanceId: string } | null;
+  readonly now: number;
+}): QuotaTopbarPrimarySelection | null {
+  const describe = (account: QuotaAccount, followed: boolean): QuotaTopbarPrimarySelection => {
+    const window = quotaWindow(account, input.preferences);
+    const status = quotaState(account, window, input.now);
+    const blocked = quotaBlockReason(account.limits);
+    return {
+      account,
+      followed,
+      window,
+      remaining: status.remaining,
+      state: status.state,
+      blocked,
+    };
+  };
+
+  if (input.preferences.followSession !== false) {
+    const followed = followedQuotaAccount(input.accounts, input.current);
+    if (followed !== null) {
+      return describe(followed, true);
+    }
+  }
+
+  const pins = quotaPins(input.preferences, input.accounts);
+  if (input.preferences.pinsEdited === true && pins.length === 0) {
+    return null;
+  }
+
+  const pinnedAccounts = pins
+    .flatMap((id) => input.accounts.find((account) => account.id === id) ?? [])
+    .filter(hasQuotaDetails);
+  const candidates =
+    pinnedAccounts.length > 0 ? pinnedAccounts : input.accounts.filter(hasQuotaDetails);
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  if (input.preferences.pinsEdited === true && input.preferences.sortByRemaining === false) {
+    return describe(candidates[0]!, false);
+  }
+
+  const evaluated = candidates.map((account) => describe(account, false));
+  let tightest: QuotaTopbarPrimarySelection | null = null;
+  for (const entry of evaluated) {
+    if (entry.blocked || entry.remaining === null) continue;
+    if (tightest === null || entry.remaining < tightest.remaining!) {
+      tightest = entry;
+    }
+  }
+  if (tightest !== null) {
+    return tightest;
+  }
+
+  return evaluated.find((entry) => !entry.blocked) ?? evaluated[0]!;
 }
 
 /**
@@ -656,9 +732,13 @@ function classifySidebarQuotaHealth(
 ): SidebarQuotaHealthLevel {
   if (hasError) return "error";
   if (remaining === null || !Number.isFinite(remaining)) return "unknown";
-  if (remaining >= 50) return "healthy";
-  if (remaining >= 20) return "warning";
-  return "critical";
+  if (remaining <= SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT) return "critical";
+  if (remaining < 50) return "warning";
+  return "healthy";
+}
+
+export function shortQuotaAccountLabel(account: Pick<QuotaAccount, "driver" | "title">): string {
+  return shortLabelForAccount(account.driver, account.title);
 }
 
 function shortLabelForAccount(driver: ProviderDriverKind, title: string): string {

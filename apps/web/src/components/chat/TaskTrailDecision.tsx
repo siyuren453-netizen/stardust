@@ -50,7 +50,12 @@ export function TaskTrailDecision({
   }, []);
   if (question.options.length === 0) return null;
   return (
-    <div ref={ref} className="combo-decision" data-task-trail-decision="">
+    <div
+      ref={ref}
+      className="combo-decision"
+      data-fable-inverted-ask="true"
+      data-task-trail-decision=""
+    >
       <p>{question.question}</p>
       <div className="combo-options">
         {question.options.map((option) => {

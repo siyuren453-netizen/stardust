@@ -36,6 +36,8 @@ vi.mock("react-native-svg", () => ({
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardAvoidingView: () => null,
+  useKeyboardState: (selector?: (state: { height: number }) => unknown) =>
+    selector ? selector({ height: 0 }) : { height: 0 },
   useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }),
 }));
 vi.mock("react-native-reanimated", () => ({
@@ -159,6 +161,9 @@ import {
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
   isAssistantScrollNearBottom,
+  resolveAssistantComposerClosedBottomPad,
+  resolveAssistantComposerDispatchMode,
+  resolveAssistantComposerPaddingBottom,
   resolveAssistantRuntimeStatus,
   resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
@@ -677,6 +682,69 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(formatAssistantListTime(new Date(2026, 10, 20, 10, 0, 0).toISOString(), nowMs)).toBe(
       "11月20日",
     );
+  });
+
+  it("supports steer and queue follow-ups while running and eliminates keyboard bottom gap", () => {
+    expect(
+      resolveAssistantComposerDispatchMode({
+        runtimeActive: false,
+        activeRunStatus: null,
+        preferredFollowUp: "steer",
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveAssistantComposerDispatchMode({
+        runtimeActive: true,
+        activeRunStatus: "running",
+        preferredFollowUp: "steer",
+      }),
+    ).toBe("steer");
+    expect(
+      resolveAssistantComposerDispatchMode({
+        runtimeActive: true,
+        activeRunStatus: "running",
+        preferredFollowUp: "queue",
+      }),
+    ).toBe("queue");
+    expect(
+      resolveAssistantComposerDispatchMode({
+        runtimeActive: true,
+        activeRunStatus: "preparing",
+        preferredFollowUp: "steer",
+      }),
+    ).toBe("queue");
+
+    const closedPadResting = resolveAssistantComposerClosedBottomPad({
+      mode: "workspace",
+      bottomInset: 34,
+      workspaceBottomClearance: 114,
+      liveKeyboardHeight: 0,
+    });
+    expect(closedPadResting).toBe(114);
+
+    // When iOS opens a 336px keyboard, workspaceBottomClearance jumps to 416px (64 + 336 + 16).
+    // Stripping liveKeyboardHeight and interpolating by keyboardProgress prevents an 80px gap.
+    const closedPadWhileOpen = resolveAssistantComposerClosedBottomPad({
+      mode: "workspace",
+      bottomInset: 34,
+      workspaceBottomClearance: 416,
+      liveKeyboardHeight: 336,
+    });
+    expect(closedPadWhileOpen).toBe(80);
+    expect(
+      resolveAssistantComposerPaddingBottom({
+        closedBottomPad: closedPadResting,
+        keyboardHeight: 0,
+        keyboardProgress: 0,
+      }),
+    ).toBe(114);
+    expect(
+      resolveAssistantComposerPaddingBottom({
+        closedBottomPad: closedPadWhileOpen,
+        keyboardHeight: 336,
+        keyboardProgress: 1,
+      }),
+    ).toBe(344);
   });
 
   it("enforces frameless Teal Glimmer constraints with zero looping animations or legacy card shells", () => {

@@ -1306,3 +1306,128 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-count {
     transform: none;
   }
 }
+
+/* ==================== Fable 5.2 Glimmer ("stardust") Calibration ==================== */
+html[data-theme-id="stardust"] .plan-capsule,
+html[data-theme-id="stardust"] .plan-summary {
+  --plan-accent: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  --plan-accent-text: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+  --plan-err-text: var(--fable-bad, light-dark(#c4321f, #ff6f61));
+}
+html[data-theme-id="stardust"] .plan-panel-body {
+  background: var(--fable-raise2, light-dark(#ffffff, #21252c));
+  border: 1px solid var(--fable-line, light-dark(rgba(14, 26, 32, 0.1), rgba(255, 255, 255, 0.085)));
+  border-radius: 16px;
+  box-shadow: var(--fable-composer-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-theme-id="stardust"] .plan-head-badge {
+  display: none;
+}
+html[data-theme-id="stardust"] .plan-bar {
+  background: var(--fable-composer, light-dark(#ffffff, #181b20));
+  border: 0;
+  box-shadow: var(--fable-composer-shadow);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-size: 13px;
+}
+html[data-theme-id="stardust"] .plan-bar:hover {
+  background: var(--fable-composer, light-dark(#ffffff, #181b20));
+  transform: none;
+}
+html[data-theme-id="stardust"] .plan-stage-mark[data-status="run"],
+html[data-theme-id="stardust"] .plan-bar-ico[data-mode="run"] {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  background: transparent;
+}
+html[data-theme-id="stardust"] .plan-stage-mark[data-status="run"]::after,
+html[data-theme-id="stardust"] .plan-bar-ico[data-mode="run"]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+  box-shadow:
+    0 0 0 3px var(--fable-lamp-ring, light-dark(rgba(14, 144, 168, 0.2), rgba(255, 255, 255, 0.18))),
+    0 0 9px 1px
+      var(--fable-lamp-glow, light-dark(rgba(14, 144, 168, 0.42), rgba(255, 255, 255, 0.58)));
+}
+html[data-theme-id="stardust"] .plan-stage-mark[data-status="need"],
+html[data-theme-id="stardust"] .plan-bar-ico[data-mode="need"] {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  background: transparent;
+}
+html[data-theme-id="stardust"] .plan-stage-mark[data-status="need"]::after,
+html[data-theme-id="stardust"] .plan-bar-ico[data-mode="need"]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+}
+html[data-theme-id="stardust"] .plan-pill[data-tone="need"],
+html[data-theme-id="stardust"] .plan-stage-badge[data-tone="need"] {
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 10px;
+  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+}
+html[data-theme-id="stardust"] .plan-pill[data-tone="problem"],
+html[data-theme-id="stardust"] .plan-stage-badge[data-tone="problem"] {
+  background: color-mix(in srgb, var(--fable-bad, light-dark(#c4321f, #ff6f61)) 14%, transparent);
+  color: var(--fable-bad, light-dark(#c4321f, #ff6f61));
+}
+html[data-theme-id="stardust"] .plan-stage-badge[data-tone="run"] {
+  background: var(--fable-seg, light-dark(rgba(14, 26, 32, 0.06), rgba(255, 255, 255, 0.06)));
+  color: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+}
+html[data-theme-id="stardust"] .plan-segments i[data-status="run"] {
+  background: var(--fable-lamp, light-dark(#0e90a8, #ffffff));
+}
+html[data-theme-id="stardust"] .plan-elapsed {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fable-lamp-text, light-dark(#0a6c80, #e4e8ee));
+  white-space: nowrap;
+}
+html[data-theme-id="stardust"] .combo-decision {
+  margin: 6px 0 8px 26px;
+  padding: 12px 14px 12px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
+  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  box-shadow: none;
+}
+html[data-theme-id="stardust"] .plan-capsule .trail-approval p,
+html[data-theme-id="stardust"] .plan-capsule .trail-approval small,
+html[data-theme-id="stardust"] .plan-capsule .trail-approval-eyebrow,
+html[data-theme-id="stardust"] .plan-capsule .trail-approval-risk,
+html[data-theme-id="stardust"] .plan-capsule .trail-approval-heading > span,
+html[data-theme-id="stardust"] .plan-capsule .trail-approval-expand {
+  color: var(--fable-inv-ink2, light-dark(rgba(255, 255, 255, 0.7), rgba(11, 13, 16, 0.62)));
+}
+html[data-theme-id="stardust"] .plan-capsule .trail-approval-heading {
+  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+}
+html[data-theme-id="stardust"] .plan-capsule .trail-approval [role="alert"] {
+  color: light-dark(#ff8a7d, #c4321f);
+}
+html[data-stardust-wallpaper="on"][data-theme-id="stardust"] .plan-bar,
+html[data-stardust-wallpaper="on"][data-theme-id="stardust"] .plan-panel-body {
+  background: color-mix(in srgb, var(--fable-composer) 86%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.12);
+  backdrop-filter: blur(14px) saturate(1.12);
+}

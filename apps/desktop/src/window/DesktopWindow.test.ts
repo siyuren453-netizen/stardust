@@ -265,6 +265,7 @@ function layerTest(input: {
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
+  readonly shouldUseDarkColors?: boolean;
   readonly appearanceWindows?: ReadonlyArray<{
     readonly window: Electron.BrowserWindow;
     readonly titleBarOverlay: boolean;
@@ -373,7 +374,13 @@ function layerTest(input: {
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
         } satisfies ElectronShell.ElectronShell["Service"]),
-        layerElectronTheme,
+        input.shouldUseDarkColors === undefined
+          ? layerElectronTheme
+          : Layer.succeed(ElectronTheme.ElectronTheme, {
+              shouldUseDarkColors: Effect.succeed(input.shouldUseDarkColors),
+              setSource: () => Effect.void,
+              onUpdated: () => Effect.void,
+            } satisfies ElectronTheme.ElectronTheme["Service"]),
         layerElectronWindow,
         Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, {
           enabled: input.primaryPasteEnabled ?? true,
@@ -1353,34 +1360,54 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect("updates title bar overlays only on windows created with one", () =>
-    Effect.gen(function* () {
-      const framed = makeFakeBrowserWindow();
-      vi.mocked(framed.window.setTitleBarOverlay).mockImplementation(() => {
-        throw new TypeError("Titlebar overlay is not enabled");
-      });
-      const overlay = makeFakeBrowserWindow();
-      const layer = layerTest({
-        window: overlay.window,
-        createCount: yield* Ref.make(0),
-        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-        platform: "win32",
-        appearanceWindows: [
-          { window: framed.window, titleBarOverlay: false },
-          { window: overlay.window, titleBarOverlay: true },
-        ],
-      });
+  it.effect.each([
+    {
+      shouldUseDarkColors: false,
+      expectedBackground: "#F6F7F9",
+      expectedOverlay: { color: "#F6F7F9", height: 40, symbolColor: "#3A474E" },
+    },
+    {
+      shouldUseDarkColors: true,
+      expectedBackground: "#0B0D10",
+      expectedOverlay: { color: "#0B0D10", height: 40, symbolColor: "#C4CED6" },
+    },
+  ])(
+    "updates title bar overlays only on windows created with one (dark: $shouldUseDarkColors)",
+    ({ shouldUseDarkColors, expectedBackground, expectedOverlay }) =>
+      Effect.gen(function* () {
+        const framed = makeFakeBrowserWindow();
+        vi.mocked(framed.window.setTitleBarOverlay).mockImplementation(() => {
+          throw new TypeError("Titlebar overlay is not enabled");
+        });
+        const overlay = makeFakeBrowserWindow();
+        const layer = layerTest({
+          window: overlay.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "win32",
+          shouldUseDarkColors,
+          appearanceWindows: [
+            { window: framed.window, titleBarOverlay: false },
+            { window: overlay.window, titleBarOverlay: true },
+          ],
+        });
 
-      yield* Effect.gen(function* () {
-        const desktopWindow = yield* DesktopWindow.DesktopWindow;
-        yield* desktopWindow.syncAppearance;
-      }).pipe(Effect.provide(layer));
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.syncAppearance;
+        }).pipe(Effect.provide(layer));
 
-      assert.deepEqual(vi.mocked(framed.window.setBackgroundColor).mock.calls, [["#ffffff"]]);
-      assert.lengthOf(vi.mocked(framed.window.setTitleBarOverlay).mock.calls, 0);
-      assert.deepEqual(vi.mocked(overlay.window.setBackgroundColor).mock.calls, [["#ffffff"]]);
-      assert.lengthOf(vi.mocked(overlay.window.setTitleBarOverlay).mock.calls, 1);
-    }),
+        assert.deepEqual(vi.mocked(framed.window.setBackgroundColor).mock.calls, [
+          [expectedBackground],
+        ]);
+        assert.lengthOf(vi.mocked(framed.window.setTitleBarOverlay).mock.calls, 0);
+        assert.deepEqual(vi.mocked(overlay.window.setBackgroundColor).mock.calls, [
+          [expectedBackground],
+        ]);
+        assert.deepEqual(vi.mocked(overlay.window.setTitleBarOverlay).mock.calls, [
+          [expectedOverlay],
+        ]);
+      }),
   );
 
   it.effect.each([

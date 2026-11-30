@@ -13,7 +13,6 @@ import {
   PanelLeftOpenIcon,
   SettingsIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { StardustMark } from "../components/sidebar/StardustMark";
@@ -33,7 +32,9 @@ import { useOverviewText } from "./i18n/overviewText";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
 import { useWebFileTransferBadge } from "./webFileTransferManager";
 
-export const APP_ACTIVITY_RAIL_WIDTH = 44;
+export const APP_ACTIVITY_RAIL_WIDTH = 48;
+
+export type GlimmerSkyState = "run" | "idle" | "offline";
 
 function isDedicatedRailPath(pathname: string): boolean {
   return (
@@ -49,39 +50,20 @@ function isDedicatedRailPath(pathname: string): boolean {
 
 function railItemButtonClass(active: boolean): string {
   return cn(
-    "relative flex size-8 cursor-pointer items-center justify-center rounded-lg border outline-none transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "relative flex size-[34px] cursor-pointer items-center justify-center rounded-rail-item outline-none transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     active
-      ? "border-primary/25 bg-primary/12 text-primary"
-      : "border-transparent text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground active:bg-sidebar-row-active",
-  );
-}
-
-function RailItemFrame({
-  active,
-  children,
-}: {
-  readonly active: boolean;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div className="relative flex w-full items-center justify-center">
-      {active ? (
-        <span
-          aria-hidden="true"
-          data-rail-active-indicator=""
-          className="pointer-events-none absolute top-1/2 left-0 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-primary"
-        />
-      ) : null}
-      {children}
-    </div>
+      ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+      : "text-(--glimmer-t3) hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1)",
   );
 }
 
 export function AppActivityRail({
   reserveMacosTrafficLights = false,
+  skyState,
   onToggleOverride,
 }: {
   readonly reserveMacosTrafficLights?: boolean;
+  readonly skyState?: GlimmerSkyState | undefined;
   readonly onToggleOverride?: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -136,13 +118,13 @@ export function AppActivityRail({
     : assistantT("Assistant messages");
   const assistantDotClass =
     hubStatus.badgeKind === "error"
-      ? "bg-destructive"
+      ? "size-1.5 rounded-full bg-(--glimmer-bad)"
       : hubStatus.badgeKind === "waiting"
-        ? "bg-warning"
+        ? "size-1.5 rounded-full bg-(--glimmer-inv)"
         : hubStatus.badgeKind === "working"
-          ? "bg-success"
+          ? "glimmer-lamp-sm"
           : hubStatus.badgeKind === "unread"
-            ? "bg-primary"
+            ? "size-1.5 rounded-full bg-(--glimmer-t1)"
             : null;
 
   const conversationLabel = overviewT("Col conversation");
@@ -167,6 +149,16 @@ export function AppActivityRail({
     ? `${fileTransferT("File transfer")} · ${transferStatusText}`
     : fileTransferT("File transfer");
 
+  const brandActive =
+    skyState === "offline"
+      ? false
+      : skyState === "run" ||
+        hubStatus.runningCount > 0 ||
+        hubStatus.waitingCount > 0 ||
+        transferActiveCount > 0;
+  const brandState: GlimmerSkyState =
+    skyState === "offline" ? "offline" : brandActive ? "run" : "idle";
+
   const handleConversationClick = () => {
     if (!isConversation) {
       void navigateToMainApp();
@@ -187,20 +179,25 @@ export function AppActivityRail({
           type="button"
           data-sidebar="trigger"
           data-slot="activity-rail-sidebar-toggle"
+          data-rail-brand-state={brandState}
           aria-label={toggleLabel}
           aria-pressed={open}
           onClick={onToggleOverride ?? toggleSidebar}
           className={cn(
-            "group/rail-brand relative flex size-8 cursor-pointer items-center justify-center rounded-lg border outline-none transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            open
-              ? "border-primary/25 bg-primary/10 text-primary hover:bg-primary/16"
-              : "border-border/70 bg-sidebar-control-surface text-sidebar-foreground hover:bg-sidebar-row-hover",
+            "group/rail-brand relative flex h-7 w-[34px] cursor-pointer items-center justify-center rounded-lg outline-none transition-colors duration-600 ease-out motion-reduce:transition-none [-webkit-app-region:no-drag] hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            brandActive ? "text-(--glimmer-lamp)" : "text-(--glimmer-t3)",
           )}
         >
-          <StardustMark className="size-4.5 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/rail-brand:opacity-0 group-focus-visible/rail-brand:opacity-0" />
+          <StardustMark
+            tone="neutral"
+            className={cn(
+              "size-4 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/rail-brand:opacity-0 group-focus-visible/rail-brand:opacity-0",
+              brandActive && "glimmer-brand-glow",
+            )}
+          />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center text-sidebar-foreground opacity-0 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/rail-brand:opacity-100 group-focus-visible/rail-brand:opacity-100"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center text-(--glimmer-t1) opacity-0 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/rail-brand:opacity-100 group-focus-visible/rail-brand:opacity-100"
           >
             {open ? (
               <PanelLeftCloseIcon className="size-4" />
@@ -217,7 +214,7 @@ export function AppActivityRail({
     <nav
       aria-label={uiText("Navigation")}
       data-slot="app-activity-rail"
-      className="relative z-42 hidden h-full w-11 shrink-0 flex-col items-center border-r border-border/60 bg-sidebar text-sidebar-foreground select-none md:flex"
+      className="relative z-42 hidden h-full w-12 shrink-0 flex-col items-center bg-sidebar text-sidebar-foreground select-none md:flex"
     >
       {reserveMacosTrafficLights ? (
         <>
@@ -243,201 +240,183 @@ export function AppActivityRail({
         </div>
       )}
 
-      <div className="flex w-full flex-col items-center gap-1.5 pt-1">
-        <RailItemFrame active={isConversation}>
-          <SharedTooltipTrigger
-            side="right"
-            label={conversationLabel}
-            render={
-              <button
-                type="button"
-                aria-label={conversationLabel}
-                aria-current={isConversation ? "page" : undefined}
-                data-rail-item="conversation"
-                onClick={handleConversationClick}
-                className={railItemButtonClass(isConversation)}
-              >
-                <MessagesSquareIcon className="size-4" aria-hidden="true" />
-              </button>
-            }
-          />
-        </RailItemFrame>
+      <div className="flex w-full flex-col items-center gap-1 pt-1">
+        <SharedTooltipTrigger
+          side="right"
+          label={conversationLabel}
+          render={
+            <button
+              type="button"
+              aria-label={conversationLabel}
+              aria-current={isConversation ? "page" : undefined}
+              data-rail-item="conversation"
+              onClick={handleConversationClick}
+              className={railItemButtonClass(isConversation)}
+            >
+              <MessagesSquareIcon className="size-[18px]" aria-hidden="true" />
+            </button>
+          }
+        />
 
-        <RailItemFrame active={isBots}>
-          <SharedTooltipTrigger
-            side="right"
-            label={assistantTooltip}
-            render={
-              <Link
-                to="/bots"
-                search={{ host: environmentId ?? undefined }}
-                activeOptions={{ includeSearch: false }}
-                aria-label={assistantTooltip}
-                aria-current={isBots ? "page" : undefined}
-                data-rail-item="bots"
-                className={railItemButtonClass(isBots)}
-              >
-                <BotMessageSquareIcon className="size-4" aria-hidden="true" />
-                {assistantDotClass ? (
+        <SharedTooltipTrigger
+          side="right"
+          label={assistantTooltip}
+          render={
+            <Link
+              to="/bots"
+              search={{ host: environmentId ?? undefined }}
+              activeOptions={{ includeSearch: false }}
+              aria-label={assistantTooltip}
+              aria-current={isBots ? "page" : undefined}
+              data-rail-item="bots"
+              className={railItemButtonClass(isBots)}
+            >
+              <BotMessageSquareIcon className="size-[18px]" aria-hidden="true" />
+              {assistantDotClass ? (
+                <span
+                  aria-hidden="true"
+                  data-rail-assistant-dot={hubStatus.badgeKind}
+                  className={cn(
+                    "pointer-events-none absolute top-[5px] right-[5px]",
+                    assistantDotClass,
+                  )}
+                />
+              ) : null}
+            </Link>
+          }
+        />
+
+        <SharedTooltipTrigger
+          side="right"
+          label={overviewT("Panoramic board")}
+          render={
+            <Link
+              to="/overview"
+              aria-label={overviewT("Panoramic board")}
+              aria-current={isOverview ? "page" : undefined}
+              data-rail-item="overview"
+              className={railItemButtonClass(isOverview)}
+            >
+              <LayoutGridIcon className="size-[18px]" aria-hidden="true" />
+            </Link>
+          }
+        />
+
+        <SharedTooltipTrigger
+          side="right"
+          label={transferTooltip}
+          render={
+            <Link
+              to="/transfer"
+              aria-label={transferTooltip}
+              aria-current={isTransfer ? "page" : undefined}
+              data-rail-item="transfer"
+              className={railItemButtonClass(isTransfer)}
+            >
+              <ArrowUpDownIcon className="size-[18px]" aria-hidden="true" />
+              {transferActiveCount > 0 ? (
+                <>
                   <span
                     aria-hidden="true"
-                    data-rail-assistant-dot={hubStatus.badgeKind}
-                    className={cn(
-                      "pointer-events-none absolute top-1 right-1 size-2 rounded-full ring-2 ring-sidebar",
-                      assistantDotClass,
-                    )}
-                  />
-                ) : null}
-              </Link>
-            }
-          />
-        </RailItemFrame>
-
-        <RailItemFrame active={isOverview}>
-          <SharedTooltipTrigger
-            side="right"
-            label={overviewT("Panoramic board")}
-            render={
-              <Link
-                to="/overview"
-                aria-label={overviewT("Panoramic board")}
-                aria-current={isOverview ? "page" : undefined}
-                data-rail-item="overview"
-                className={railItemButtonClass(isOverview)}
-              >
-                <LayoutGridIcon className="size-4" aria-hidden="true" />
-              </Link>
-            }
-          />
-        </RailItemFrame>
-
-        <RailItemFrame active={isTransfer}>
-          <SharedTooltipTrigger
-            side="right"
-            label={transferTooltip}
-            render={
-              <Link
-                to="/transfer"
-                aria-label={transferTooltip}
-                aria-current={isTransfer ? "page" : undefined}
-                data-rail-item="transfer"
-                className={railItemButtonClass(isTransfer)}
-              >
-                <ArrowUpDownIcon className="size-4" aria-hidden="true" />
-                {transferActiveCount > 0 ? (
-                  <>
+                    data-rail-transfer-badge="active"
+                    className="glimmer-num pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--glimmer-inv) px-1 text-4xs font-semibold leading-none text-(--glimmer-inv-ink)"
+                  >
+                    {transferCountLabel}
+                  </span>
+                  {transferProgressPercent !== null ? (
                     <span
                       aria-hidden="true"
-                      data-rail-transfer-badge="active"
-                      className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-1 text-4xs font-semibold leading-none tabular-nums text-primary-foreground ring-2 ring-sidebar"
+                      data-rail-transfer-progress={String(transferProgressPercent)}
+                      className="pointer-events-none absolute inset-x-2 bottom-1 h-0.5 overflow-hidden rounded-full bg-(--glimmer-line-strong)"
                     >
-                      {transferCountLabel}
-                    </span>
-                    {transferProgressPercent !== null ? (
                       <span
-                        aria-hidden="true"
-                        data-rail-transfer-progress={String(transferProgressPercent)}
-                        className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-primary/20"
-                      >
-                        <span
-                          className="block h-full rounded-full bg-primary transition-[width] duration-150"
-                          style={{ width: `${transferProgressPercent}%` }}
-                        />
-                      </span>
-                    ) : null}
-                  </>
-                ) : transferBadge.hasError ? (
-                  <span
-                    aria-hidden="true"
-                    data-rail-transfer-badge="error"
-                    className="pointer-events-none absolute top-1 right-1 size-2 rounded-full bg-destructive ring-2 ring-sidebar"
-                  />
-                ) : null}
-              </Link>
-            }
-          />
-        </RailItemFrame>
+                        className="block h-full rounded-full bg-(--glimmer-lamp) transition-[width] duration-150"
+                        style={{ width: `${transferProgressPercent}%` }}
+                      />
+                    </span>
+                  ) : null}
+                </>
+              ) : transferBadge.hasError ? (
+                <span
+                  aria-hidden="true"
+                  data-rail-transfer-badge="error"
+                  className="pointer-events-none absolute top-[5px] right-[5px] size-1.5 rounded-full bg-(--glimmer-bad)"
+                />
+              ) : null}
+            </Link>
+          }
+        />
 
-        <RailItemFrame active={isMetrics}>
-          <SharedTooltipTrigger
-            side="right"
-            label={systemMetricsT("System metrics")}
-            render={
-              <Link
-                to="/metrics"
-                aria-label={systemMetricsT("System metrics")}
-                aria-current={isMetrics ? "page" : undefined}
-                data-rail-item="metrics"
-                className={railItemButtonClass(isMetrics)}
-              >
-                <ActivityIcon className="size-4" aria-hidden="true" />
-              </Link>
-            }
-          />
-        </RailItemFrame>
+        <SharedTooltipTrigger
+          side="right"
+          label={systemMetricsT("System metrics")}
+          render={
+            <Link
+              to="/metrics"
+              aria-label={systemMetricsT("System metrics")}
+              aria-current={isMetrics ? "page" : undefined}
+              data-rail-item="metrics"
+              className={railItemButtonClass(isMetrics)}
+            >
+              <ActivityIcon className="size-[18px]" aria-hidden="true" />
+            </Link>
+          }
+        />
       </div>
 
-      <div className="mt-auto flex w-full flex-col items-center gap-1.5 pb-2.5">
-        <div aria-hidden="true" className="mb-0.5 h-px w-5 bg-border/60" />
+      <div className="mt-auto flex w-full flex-col items-center gap-1 pb-2.5">
+        <QuickPromptsPopover
+          side="right"
+          align="end"
+          trigger={
+            <SharedTooltipTrigger
+              side="right"
+              label={quickPromptsLabel}
+              render={
+                <button
+                  type="button"
+                  aria-label={quickPromptsLabel}
+                  data-rail-item="quick-prompts"
+                  className={railItemButtonClass(false)}
+                >
+                  <BookmarkIcon className="size-[18px]" aria-hidden="true" />
+                </button>
+              }
+            />
+          }
+        />
 
-        <RailItemFrame active={false}>
-          <QuickPromptsPopover
-            side="right"
-            align="end"
-            trigger={
-              <SharedTooltipTrigger
-                side="right"
-                label={quickPromptsLabel}
-                render={
-                  <button
-                    type="button"
-                    aria-label={quickPromptsLabel}
-                    data-rail-item="quick-prompts"
-                    className={railItemButtonClass(false)}
-                  >
-                    <BookmarkIcon className="size-4" aria-hidden="true" />
-                  </button>
-                }
-              />
-            }
-          />
-        </RailItemFrame>
+        <SharedTooltipTrigger
+          side="right"
+          label={usageLabel}
+          render={
+            <Link
+              to="/usage"
+              aria-label={usageLabel}
+              aria-current={isUsage ? "page" : undefined}
+              data-rail-item="usage"
+              className={railItemButtonClass(isUsage)}
+            >
+              <ChartNoAxesColumnIcon className="size-[18px]" aria-hidden="true" />
+            </Link>
+          }
+        />
 
-        <RailItemFrame active={isUsage}>
-          <SharedTooltipTrigger
-            side="right"
-            label={usageLabel}
-            render={
-              <Link
-                to="/usage"
-                aria-label={usageLabel}
-                aria-current={isUsage ? "page" : undefined}
-                data-rail-item="usage"
-                className={railItemButtonClass(isUsage)}
-              >
-                <ChartNoAxesColumnIcon className="size-4" aria-hidden="true" />
-              </Link>
-            }
-          />
-        </RailItemFrame>
-
-        <RailItemFrame active={isSettings}>
-          <SharedTooltipTrigger
-            side="right"
-            label={settingsLabel}
-            render={
-              <Link
-                to="/settings"
-                aria-label={settingsLabel}
-                aria-current={isSettings ? "page" : undefined}
-                data-rail-item="settings"
-                className={railItemButtonClass(isSettings)}
-              >
-                <SettingsIcon className="size-4" aria-hidden="true" />
-              </Link>
-            }
-          />
-        </RailItemFrame>
+        <SharedTooltipTrigger
+          side="right"
+          label={settingsLabel}
+          render={
+            <Link
+              to="/settings"
+              aria-label={settingsLabel}
+              aria-current={isSettings ? "page" : undefined}
+              data-rail-item="settings"
+              className={railItemButtonClass(isSettings)}
+            >
+              <SettingsIcon className="size-[18px]" aria-hidden="true" />
+            </Link>
+          }
+        />
       </div>
     </nav>
   );

@@ -3,20 +3,16 @@ import type { CSSProperties, PointerEvent } from "react";
 export const PIERRE_TREE_UNSAFE_CSS = `
   :host {
     --trees-bg-override: transparent;
-    --trees-selected-bg-override: color-mix(in srgb, currentColor 12%, transparent);
-    --trees-hover-bg-override: color-mix(in srgb, currentColor 7%, transparent);
-    --trees-border-color-override: color-mix(in srgb, currentColor 14%, transparent);
-    --trees-font-family-override: var(--font-sans);
-    --trees-font-size-override: 0.75rem;
+    --trees-selected-bg-override: light-dark(rgba(14, 26, 32, 0.06), rgba(255, 255, 255, 0.075));
+    --trees-hover-bg-override: light-dark(rgba(14, 26, 32, 0.045), rgba(255, 255, 255, 0.045));
+    --trees-border-color-override: light-dark(rgba(14, 26, 32, 0.1), rgba(255, 255, 255, 0.085));
+    --trees-font-family-override: var(--font-mono);
+    --trees-font-size-override: 0.78125rem;
   }
   [data-truncate-content='visible'] { overflow: hidden; text-overflow: ellipsis; }
   [data-truncate-marker] { display: none; }
-  button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }
+  button[data-type='item'], button[data-type='item']::before { border-radius: 7px; }
   svg[data-icon-name='t3-tree-icon-loading'] { opacity: 0.6; }
-  @media (prefers-reduced-motion: no-preference) {
-    svg[data-icon-name='t3-tree-icon-loading'] { animation: t3-tree-spin 1s linear infinite; }
-  }
-  @keyframes t3-tree-spin { to { transform: rotate(360deg); } }
 `;
 
 export function pierreTreeStyle(colorScheme: "light" | "dark"): CSSProperties {

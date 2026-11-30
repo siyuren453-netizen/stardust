@@ -1,5 +1,5 @@
 import type { AssistantPreset } from "@t3tools/contracts";
-import { useId, useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 
 import { cn } from "../lib/utils";
 import { useAssistantText } from "./i18n/assistantText";
@@ -89,36 +89,28 @@ interface BotPalette {
 
 const BOT_PALETTES = {
   violet: {
-    toneClass:
-      "[--bot-from:#7692FF] [--bot-to:#4D68EE] dark:[--bot-from:#809BFF] dark:[--bot-to:#526DF0]",
+    toneClass: "[--bot-fill:#8676E2] dark:[--bot-fill:#A99CF5]",
   },
   amber: {
-    toneClass:
-      "[--bot-from:#FFD15C] [--bot-to:#F59E0B] dark:[--bot-from:#FFC947] dark:[--bot-to:#E89008]",
+    toneClass: "[--bot-fill:#96A43C] dark:[--bot-fill:#B7C36D]",
   },
   emerald: {
-    toneClass:
-      "[--bot-from:#9BE44D] [--bot-to:#4EBD34] dark:[--bot-from:#8EDD3F] dark:[--bot-to:#43AE2B]",
+    toneClass: "[--bot-fill:#3EAA75] dark:[--bot-fill:#73C99A]",
   },
   sky: {
-    toneClass:
-      "[--bot-from:#65C5FF] [--bot-to:#2592EE] dark:[--bot-from:#56BFFF] dark:[--bot-to:#1D84E0]",
+    toneClass: "[--bot-fill:#4B90E2] dark:[--bot-fill:#7FB6F1]",
   },
   rose: {
-    toneClass:
-      "[--bot-from:#FF7FBD] [--bot-to:#EB4690] dark:[--bot-from:#FF70B5] dark:[--bot-to:#DC3A84]",
+    toneClass: "[--bot-fill:#DB6491] dark:[--bot-fill:#EC8FB4]",
   },
   indigo: {
-    toneClass:
-      "[--bot-from:#9384FF] [--bot-to:#5C4CE6] dark:[--bot-from:#8C7CFF] dark:[--bot-to:#5242D8]",
+    toneClass: "[--bot-fill:#7A78DC] dark:[--bot-fill:#9D9AF0]",
   },
   teal: {
-    toneClass:
-      "[--bot-from:#58D8E6] [--bot-to:#1CA3BA] dark:[--bot-from:#48CEE0] dark:[--bot-to:#1792AA]",
+    toneClass: "[--bot-fill:#2EA49C] dark:[--bot-fill:#62C6C0]",
   },
   coral: {
-    toneClass:
-      "[--bot-from:#FF8578] [--bot-to:#E44D5A] dark:[--bot-from:#FF776A] dark:[--bot-to:#D63F4C]",
+    toneClass: "[--bot-fill:#E26C52] dark:[--bot-fill:#F0917B]",
   },
 } as const satisfies Record<string, BotPalette>;
 
@@ -251,7 +243,7 @@ function BotEyes({ shape, mood }: { shape: BotShapeSpec; mood: AssistantAvatarMo
   const rightOffsetY = mood === "waiting" ? -0.8 : 0;
 
   return (
-    <g className="assistant-bot-working-scan">
+    <g>
       <rect
         x={leftX - eyeW / 2}
         y={cy - leftH / 2}
@@ -300,7 +292,6 @@ export function AssistantAvatar({
   className?: string;
 }) {
   const t = useAssistantText();
-  const id = useId();
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const [pokeTick, setPokeTick] = useState(0);
   const [poking, setPoking] = useState(false);
@@ -310,9 +301,6 @@ export function AssistantAvatar({
   const shape = BOT_SHAPES[shapeId];
   const palette = BOT_PALETTES[paletteId];
   const effectiveMood: AssistantAvatarMood = poking ? "happy" : mood;
-  const gradId = `bot-grad-${id}`;
-  const sheenId = `bot-sheen-${id}`;
-  const clipId = `bot-clip-${id}`;
 
   const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
     if (!interactive && !pokeable) return;
@@ -363,25 +351,15 @@ export function AssistantAvatar({
         }
         className={cn("grid size-full place-items-center", poking && "assistant-bot-hop")}
       >
-        <span className="assistant-bot-working-body grid size-full place-items-center">
+        <span className="grid size-full place-items-center">
           <span className="assistant-bot-stage grid size-full place-items-center">
-            <svg viewBox="0 0 40 40" aria-hidden className="size-full overflow-visible text-white">
-              <defs>
-                <linearGradient id={gradId} x1="14%" y1="6%" x2="86%" y2="94%">
-                  <stop offset="0%" stopColor="var(--bot-from)" />
-                  <stop offset="100%" stopColor="var(--bot-to)" />
-                </linearGradient>
-                <radialGradient id={sheenId} cx="32%" cy="22%" r="64%">
-                  <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
-                  <stop offset="70%" stopColor="currentColor" stopOpacity="0" />
-                </radialGradient>
-                <clipPath id={clipId}>
-                  <path d={shape.path} />
-                </clipPath>
-              </defs>
+            <svg
+              viewBox="0 0 40 40"
+              aria-hidden
+              className="size-full overflow-visible text-(--glimmer-desk)"
+            >
               <g transform={`rotate(${shape.tiltDeg} 20 20)`}>
-                <path d={shape.path} fill={`url(#${gradId})`} />
-                <path d={shape.path} fill={`url(#${sheenId})`} clipPath={`url(#${clipId})`} />
+                <path d={shape.path} fill="var(--bot-fill)" />
                 <g className="assistant-bot-eyes-gaze">
                   <g className="assistant-bot-eyes-lid">
                     <BotEyes shape={shape} mood={effectiveMood} />
@@ -395,17 +373,17 @@ export function AssistantAvatar({
       {hideStatusDot ? null : mood === "working" ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background bg-info"
+          className="glimmer-lamp-sm pointer-events-none absolute -right-0.5 -bottom-0.5"
         />
       ) : mood === "waiting" ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background bg-warning"
+          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-(--glimmer-inv) ring-2 ring-background"
         />
       ) : mood === "error" ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-background bg-destructive"
+          className="pointer-events-none absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-(--glimmer-bad) ring-2 ring-background"
         />
       ) : null}
     </span>

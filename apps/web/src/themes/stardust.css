@@ -1,38 +1,97 @@
+/* Fable 5.2 desktop tokens & chat surface calibration for the Glimmer ("stardust") theme. */
 html:root[data-theme-id="stardust"] {
-  --stardust-accent: #5b4be0;
-  --stardust-accent-hover: #4a3bc8;
-  --stardust-focus: color-mix(in srgb, var(--stardust-accent) 16%, transparent);
-  --info: #0a84ff;
-  --info-foreground: #0062cc;
-  accent-color: var(--stardust-accent);
+  --fable-desk: var(--glimmer-desk, #ffffff);
+  --fable-raise: var(--glimmer-raise, #f1f3f6);
+  --fable-raise2: #ffffff;
+  --fable-composer: #ffffff;
+  --fable-line: var(--glimmer-line, rgba(14, 26, 32, 0.1));
+  --fable-line2: rgba(14, 26, 32, 0.16);
+  --fable-hover: rgba(14, 26, 32, 0.045);
+  --fable-seg: rgba(14, 26, 32, 0.06);
+  --fable-seg-on: rgba(14, 26, 32, 0.12);
+  --fable-lamp: var(--glimmer-lamp, #0e90a8);
+  --fable-lamp-ring: var(--glimmer-lamp-ring, rgba(14, 144, 168, 0.2));
+  --fable-lamp-glow: var(--glimmer-lamp-glow, rgba(14, 144, 168, 0.42));
+  --fable-lamp-text: var(--glimmer-lamp-text, #0a6c80);
+  --fable-inv: var(--glimmer-inv, #0e1a20);
+  --fable-inv-ink: var(--glimmer-inv-ink, #ffffff);
+  --fable-inv-ink2: rgba(255, 255, 255, 0.7);
+  --fable-inv-tint: rgba(255, 255, 255, 0.12);
+  --fable-inv-tint-hover: rgba(255, 255, 255, 0.2);
+  --fable-bad: var(--glimmer-bad, #c4321f);
+  --fable-composer-shadow:
+    0 0 0 1px rgba(14, 26, 32, 0.1), 0 12px 28px -16px rgba(20, 40, 54, 0.28);
+  --fable-composer-shadow-focused:
+    0 0 0 1px rgba(14, 26, 32, 0.16), 0 14px 30px -16px rgba(20, 40, 54, 0.34);
+  --fable-diff-add: rgba(14, 144, 168, 0.09);
+  --fable-diff-add-num: rgba(14, 144, 168, 0.14);
+  --fable-diff-del: rgba(196, 50, 31, 0.07);
+  --fable-diff-del-num: rgba(196, 50, 31, 0.12);
+
+  --stardust-accent: var(--fable-lamp);
+  --stardust-accent-hover: var(--fable-lamp-text);
+  --stardust-focus: var(--fable-lamp-ring);
+  --info: var(--fable-lamp);
+  --info-foreground: var(--fable-lamp-text);
+  --error: var(--fable-bad);
+  --error-foreground: var(--fable-bad);
+  --destructive: var(--fable-bad);
+  --apple-fill: var(--fable-seg);
+  --apple-fill-hover: var(--fable-seg-on);
+  --apple-line: var(--fable-line);
+  --apple-hair: var(--fable-line);
+  --apple-glass-strong: rgba(255, 255, 255, 0.96);
+  --apple-secondary: var(--fable-raise);
+  --apple-card-shadow: 0 0 0 1px var(--fable-line), 0 12px 28px -16px rgba(20, 40, 54, 0.22);
+  --apple-float-shadow: var(--fable-composer-shadow);
+  accent-color: var(--fable-lamp);
 }
+
 html:root[data-theme-id="stardust"].dark {
-  --stardust-accent: #6a5af0;
-  --stardust-accent-hover: #7c6dfa;
-  --stardust-focus: color-mix(in srgb, #8d7dff 25%, transparent);
-  --info: #0a84ff;
-  --info-foreground: #64b5ff;
-  --apple-fill: rgba(160, 150, 210, 0.13);
-  --apple-fill-hover: rgba(160, 150, 210, 0.21);
-  --apple-line: rgba(235, 232, 255, 0.11);
-  --apple-hair: rgba(235, 232, 255, 0.07);
-  --apple-glass-strong: rgba(30, 29, 39, 0.96);
-  --apple-secondary: #25232f;
+  --fable-desk: var(--glimmer-desk, #101216);
+  --fable-raise: var(--glimmer-raise, #181b20);
+  --fable-raise2: #21252c;
+  --fable-composer: #181b20;
+  --fable-line: var(--glimmer-line, rgba(255, 255, 255, 0.085));
+  --fable-line2: rgba(255, 255, 255, 0.14);
+  --fable-hover: rgba(255, 255, 255, 0.045);
+  --fable-seg: rgba(255, 255, 255, 0.06);
+  --fable-seg-on: rgba(255, 255, 255, 0.14);
+  --fable-lamp: var(--glimmer-lamp, #ffffff);
+  --fable-lamp-ring: var(--glimmer-lamp-ring, rgba(255, 255, 255, 0.18));
+  --fable-lamp-glow: var(--glimmer-lamp-glow, rgba(255, 255, 255, 0.58));
+  --fable-lamp-text: var(--glimmer-lamp-text, #e4e8ee);
+  --fable-inv: var(--glimmer-inv, #f3f5f7);
+  --fable-inv-ink: var(--glimmer-inv-ink, #0b0d10);
+  --fable-inv-ink2: rgba(11, 13, 16, 0.62);
+  --fable-inv-tint: rgba(11, 13, 16, 0.07);
+  --fable-inv-tint-hover: rgba(11, 13, 16, 0.12);
+  --fable-bad: var(--glimmer-bad, #ff6f61);
+  --fable-composer-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.085), 0 14px 32px -18px rgba(0, 0, 0, 0.75);
+  --fable-composer-shadow-focused:
+    0 0 0 1px rgba(255, 255, 255, 0.14), 0 16px 36px -18px rgba(0, 0, 0, 0.82);
+  --fable-diff-add: rgba(115, 201, 154, 0.09);
+  --fable-diff-add-num: rgba(115, 201, 154, 0.14);
+  --fable-diff-del: rgba(255, 111, 97, 0.08);
+  --fable-diff-del-num: rgba(255, 111, 97, 0.13);
+
+  --stardust-accent: var(--fable-lamp-text);
+  --stardust-accent-hover: #ffffff;
+  --stardust-focus: var(--fable-lamp-ring);
+  --info: var(--fable-lamp-text);
+  --info-foreground: var(--fable-lamp-text);
+  --apple-fill: var(--fable-seg);
+  --apple-fill-hover: var(--fable-seg-on);
+  --apple-line: var(--fable-line);
+  --apple-hair: var(--fable-line);
+  --apple-glass-strong: rgba(24, 27, 32, 0.96);
+  --apple-secondary: var(--fable-raise);
+  --apple-card-shadow: 0 0 0 1px var(--fable-line), 0 14px 32px -18px rgba(0, 0, 0, 0.72);
+  --apple-float-shadow: var(--fable-composer-shadow);
 }
+
 html:root[data-theme-id="stardust"] {
-  [data-approval-id] button[data-decision="accept"] {
-    color: white;
-  }
-  .trail-approval-actions button[data-decision="accept"] {
-    color: white;
-    background: var(--stardust-accent);
-    border-color: var(--stardust-accent);
-    box-shadow: none;
-  }
-  .trail-approval-actions button[data-decision="accept"]:hover:not(:disabled) {
-    background: var(--stardust-accent-hover);
-    border-color: var(--stardust-accent-hover);
-  }
   [data-inbox-done-thread] .text-sidebar-foreground {
     color: var(--sidebar-muted-foreground);
   }
@@ -41,11 +100,11 @@ html:root[data-theme-id="stardust"] {
     [data-slot="checkbox-indicator"],
     [data-slot="radio-indicator"]
   )[data-checked] {
-    background-color: var(--stardust-accent);
-    color: white;
+    background-color: var(--fable-inv);
+    color: var(--fable-inv-ink);
   }
   [data-slot="radio-indicator"][data-checked]::before {
-    background: white;
+    background: var(--fable-inv-ink);
   }
 }
 
@@ -67,92 +126,322 @@ html:is([data-theme-id="harbor"], [data-theme-id="mist"], [data-theme-id="grove"
   z-index: 1;
 }
 
-/* The workbench can have a Stardust palette while the composer uses its Apple materials. */
+/* Floating composer, inverted send button, and neutral footer controls. */
 html:root[data-theme-id="stardust"]
   :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
-  --composer-send-accent: #5b4be0;
-  --primary: #e34717;
-  --v9-ac: var(--primary);
-  --v9-ac-soft: color-mix(in srgb, var(--primary) 10%, transparent);
-  --v9-ac-glow: color-mix(in srgb, var(--primary) 24%, transparent);
-  --muted-foreground: #64646c;
-  --contrast-muted-foreground: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--muted-foreground) var(--appearance-contrast-base), var(--background)),
-    var(--appearance-contrast-target) var(--appearance-contrast-boost)
-  );
+  --composer-send-accent: var(--fable-inv);
+  --v9-ac: var(--fable-lamp-text);
+  --v9-ac-soft: var(--fable-lamp-ring);
+  --v9-ac-glow: var(--fable-lamp-glow);
+  --v9-surface: var(--fable-composer);
+  --v9-surface-2: var(--fable-raise);
+  --v9-logo-bg: var(--fable-seg);
+  --v9-glass-strong: var(--apple-glass-strong);
+  --v9-fg: var(--foreground);
+  --v9-fg-2: var(--muted-foreground);
+  --v9-fg-3: var(--icon-muted);
+  --v9-line: var(--fable-line);
+  --v9-hair: var(--fable-line);
+  --v9-fill: var(--fable-seg);
+  --v9-fill-hover: var(--fable-seg-on);
+  --v9-sel-surface: var(--fable-seg);
+  --v9-bad: var(--fable-bad);
+  --v9-bad-bg: color-mix(in srgb, var(--fable-bad) 12%, transparent);
+  --v9-shadow-float: var(--fable-composer-shadow);
 }
 
-html:root[data-theme-id="stardust"].dark
-  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
-  --primary: #ff6734;
-  --background: #1c1c1e;
-  --card: #2a2a2d;
-  --surface-raised: #2a2a2d;
-  --foreground: #f5f5f7;
-  --muted-foreground: #aaaab3;
-  --apple-fill: rgba(255, 255, 255, 0.085);
-  --apple-fill-hover: rgba(255, 255, 255, 0.145);
-  --apple-line: rgba(255, 255, 255, 0.11);
-  --apple-hair: rgba(255, 255, 255, 0.07);
-  --apple-glass-strong: rgba(30, 30, 34, 0.96);
-  --apple-secondary: #2c2c32;
-}
-
-html:root[data-theme-id="stardust"][data-stardust-composer-border="b0"]
-  [data-slot="composer-host"]:focus-within {
-  transform: none;
-  box-shadow:
-    var(--apple-float-shadow),
-    0 0 0 3px var(--stardust-focus);
-}
-
-html:root[data-theme-id="stardust"]:not([data-stardust-composer-border="b0"]) {
-  --stardust-composer-line-width: 1px;
-  --stardust-composer-line: rgb(0 0 0 / 6%);
-  --stardust-composer-line-focused: rgb(0 0 0 / 10%);
-  --stardust-composer-shadow: 0 2px 9px rgb(0 0 0 / 5%);
-  --stardust-composer-shadow-focused: 0 3px 14px rgb(0 0 0 / 8%);
-
-  &.dark {
-    --stardust-composer-line: rgb(255 255 255 / 8%);
-    --stardust-composer-line-focused: rgb(255 255 255 / 13%);
-    --stardust-composer-shadow: 0 3px 12px rgb(0 0 0 / 20%);
-    --stardust-composer-shadow-focused: 0 4px 16px rgb(0 0 0 / 28%);
-  }
-
-  @media (min-resolution: 2dppx) {
-    --stardust-composer-line-width: 0.5px;
+html:root[data-theme-id="stardust"] {
+  [data-slot="composer-shell"],
+  [data-chat-composer-form] {
+    --chat-composer-glass-surface: var(--fable-composer);
+    --glass-opacity: 100%;
+    --chat-composer-surface: var(--fable-composer);
+    --chat-composer-outline: transparent;
   }
 
   [data-slot="composer-host"] {
-    box-shadow: none;
+    border-radius: 16px;
+    border: 0;
+    background: var(--fable-composer);
+    box-shadow: var(--fable-composer-shadow);
     transform: none;
+    transition: box-shadow 160ms var(--motion-ease-standard, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
-  /* An attached banner moves the card outline from the host to the main surface. */
+  [data-slot="composer-host"]::after {
+    display: none;
+  }
+
+  [data-slot="composer-host"]:focus-within {
+    background: var(--fable-composer);
+    --chat-composer-surface: var(--fable-composer);
+    --chat-composer-glass-surface: var(--fable-composer);
+    box-shadow: var(--fable-composer-shadow-focused);
+    transform: none;
+    outline: none;
+  }
+
+  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"]) {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
+    [data-chat-composer-main-surface] {
+    border-radius: 16px;
+    background: var(--fable-composer);
+    box-shadow: var(--fable-composer-shadow);
+  }
+
+  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
+    [data-chat-composer-main-surface]::after {
+    display: none;
+  }
+
+  [data-chat-composer-form] button[type="submit"] {
+    background: var(--fable-inv);
+    color: var(--fable-inv-ink);
+    border-radius: 50%;
+    box-shadow: none;
+  }
+
+  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+    filter: none;
+    opacity: 0.9;
+  }
+
+  [data-chat-composer-form] button[type="submit"]:disabled {
+    background: var(--fable-seg);
+    color: var(--muted-foreground);
+    opacity: 0.65;
+    box-shadow: none;
+  }
+
+  [data-composer-perm-mode],
+  [data-composer-perm-mode="auto"],
+  [data-composer-perm-mode="approval-required"],
+  [data-composer-perm-mode="auto-accept-edits"] {
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted-foreground);
+    box-shadow: none;
+  }
+
+  [data-composer-perm-mode="approval-required"] {
+    color: var(--foreground);
+  }
+
+  [data-composer-perm-mode]:hover {
+    background: var(--fable-hover);
+    color: var(--foreground);
+  }
+
+  /* Inverted focus blocks for pending approvals and structured questions. */
+  .combo-decision,
+  .trail-approval,
+  [data-fable-inverted-ask="true"] {
+    border-radius: 14px;
+    border: 0;
+    background: var(--fable-inv);
+    color: var(--fable-inv-ink);
+    box-shadow: none;
+  }
+
+  [data-composer-banner-surface][data-variant="inverted"] {
+    color: var(--fable-inv-ink);
+  }
+
+  [data-composer-banner-surface][data-variant="inverted"]::before {
+    border: 0;
+    border-radius: 14px;
+    background: var(--fable-inv);
+    box-shadow: none;
+  }
+
+  [data-fable-inverted-ask="true"] [data-slot="kbd"] {
+    background: var(--fable-inv-tint);
+    border-color: transparent;
+    color: var(--fable-inv-ink2);
+  }
+
+  [data-fable-inverted-ask="true"] [data-slot="button"] {
+    color: var(--fable-inv-ink2);
+  }
+
+  [data-fable-inverted-ask="true"] [data-slot="button"]:hover {
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+  }
+
+  [data-fable-inverted-ask="true"] [data-approval-detail="push-hooks"] dt {
+    color: var(--fable-inv-ink2);
+  }
+
+  [data-fable-inverted-ask="true"] [data-approval-detail="push-hooks"] code {
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+  }
+
+  .live-activity-focus {
+    display: none;
+  }
+
+  .trail-approval p,
+  .trail-approval small,
+  .trail-approval-heading > span,
+  .trail-approval-risk,
+  .trail-approval-expand,
+  [data-task-trail-decision] .combo-options small,
+  [data-task-trail-decision] .combo-decision-more,
+  [data-fable-inverted-ask="true"] [data-fable-ask-muted="true"] {
+    color: var(--fable-inv-ink2);
+  }
+
+  .trail-approval-risk {
+    background: var(--fable-inv-tint);
+  }
+
+  .trail-approval-code,
+  [data-fable-inverted-ask="true"] [data-fable-ask-code="true"] {
+    border: 0;
+    border-radius: 8px;
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+  }
+
+  .trail-approval-actions button,
+  [data-fable-inverted-ask="true"] [data-fable-ask-secondary="true"] {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  .trail-approval-actions button:hover:not(:disabled),
+  [data-fable-inverted-ask="true"] [data-fable-ask-secondary="true"]:hover:not(:disabled) {
+    background: var(--fable-inv-tint-hover);
+  }
+
+  .trail-approval-actions button[data-decision="accept"],
+  [data-fable-inverted-ask="true"] [data-fable-ask-primary="true"] {
+    height: 28px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--fable-inv-ink);
+    color: var(--fable-inv);
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: none;
+  }
+
+  .trail-approval-actions button[data-decision="accept"]:hover:not(:disabled),
+  [data-fable-inverted-ask="true"] [data-fable-ask-primary="true"]:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+
+  .trail-approval-actions button:is([data-decision="decline"], [data-decision="cancel"]),
+  [data-fable-inverted-ask="true"] [data-fable-ask-decline="true"] {
+    background: transparent;
+    color: var(--fable-inv-ink2);
+  }
+
+  .trail-approval-actions
+    button:is([data-decision="decline"], [data-decision="cancel"]):hover:not(:disabled),
+  [data-fable-inverted-ask="true"] [data-fable-ask-decline="true"]:hover:not(:disabled) {
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+  }
+
+  [data-task-trail-decision] .combo-options button {
+    border: 0;
+    border-radius: 10px;
+    background: var(--fable-inv-tint);
+    color: var(--fable-inv-ink);
+  }
+
+  [data-task-trail-decision] .combo-options button:hover:not(:disabled) {
+    background: var(--fable-inv-tint-hover);
+  }
+
+  [data-task-trail-decision] .combo-options button[aria-pressed="true"] {
+    background: var(--fable-inv-ink);
+    color: var(--fable-inv);
+    outline: 0;
+  }
+
+  [data-task-trail-decision] .combo-options button[aria-pressed="true"] small {
+    color: var(--fable-inv);
+    opacity: 0.72;
+  }
+
+  /* User bubbles & assistant prose typography (14px / 22-23px, clean 16px bubble radius). */
+  [data-message-role="user"] .bg-message,
+  [data-message-role="user"] [data-user-message-bubble].bg-message {
+    background: var(--fable-raise);
+    color: var(--foreground);
+    border-radius: 16px;
+    box-shadow: none;
+  }
+
+  [data-message-role="user"] [data-user-message-bubble] .chat-markdown {
+    font-size: 14px;
+    line-height: 22px;
+    text-wrap: pretty;
+  }
+
+  [data-message-role="assistant"] .chat-markdown {
+    font-size: 14px;
+    line-height: 23px;
+    text-wrap: pretty;
+  }
+
+  .chat-markdown :not(pre) > code {
+    font-size: 12.5px;
+    line-height: 18px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--fable-raise);
+  }
+
+  /* Diff panel hairline & restrained red-deletion / soft-addition palette. */
+  .diff-render-surface {
+    --fable-diff-add-bg: var(--fable-diff-add);
+    --fable-diff-add-num-bg: var(--fable-diff-add-num);
+    --fable-diff-del-bg: var(--fable-diff-del);
+    --fable-diff-del-num-bg: var(--fable-diff-del-num);
+  }
+}
+
+/* Preserve user custom wallpaper translucency without opaque workspace covers. */
+html[data-stardust-wallpaper="on"]
   :is(
-    [data-slot="composer-host"]:not(:has([data-composer-banner-surface="attached"])),
-    [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
-      [data-chat-composer-main-surface]
+    [data-chat-workspace-root],
+    [data-chat-header],
+    [data-chat-conversation-area],
+    [data-diff-panel-shell],
+    [data-diff-panel-body],
+    [data-diff-file-tree],
+    [data-surface-subheader]
   ) {
-    --stardust-composer-edge: var(--stardust-composer-line);
-    box-shadow: var(--stardust-composer-shadow);
+  background-color: transparent;
+}
 
-    &:focus-within {
-      --stardust-composer-edge: var(--stardust-composer-line-focused);
-      box-shadow: var(--stardust-composer-shadow-focused);
-      outline: var(--stardust-composer-focus-outline, none);
-    }
-    &::after {
-      border-width: var(--stardust-composer-line-width);
-      border-color: var(--stardust-composer-edge);
-      box-shadow: none;
-    }
-  }
+html[data-stardust-wallpaper="on"] [data-session-stats-dock]::before {
+  background: none;
+}
 
-  &[data-stardust-composer-border="b2"] {
-    --stardust-composer-focus-outline: 1px solid
-      color-mix(in srgb, var(--stardust-accent) 14%, transparent);
-  }
+html[data-stardust-wallpaper="on"][data-theme-id="stardust"] [data-slot="composer-host"] {
+  background: color-mix(in srgb, var(--fable-composer) 86%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.12);
+  backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.12);
+}
+
+html[data-stardust-wallpaper="on"] .diff-render-surface {
+  --code-background: color-mix(in srgb, var(--background) 80%, transparent);
 }

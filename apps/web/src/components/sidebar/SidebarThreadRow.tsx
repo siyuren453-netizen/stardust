@@ -207,19 +207,50 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+const GLIMMER_LAMP_DOT_CLASS = "glimmer-lamp";
+
+const GLIMMER_LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
+
+const GLIMMER_ATTENTION_DOT_CLASS =
+  "inline-block size-1.75 shrink-0 rounded-full bg-(--glimmer-inv)";
+
+const GLIMMER_ATTENTION_PILL_CLASS =
+  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+
+const GLIMMER_ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
+
+function WorkingDuration(props: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+  tone?: "lamp" | "muted";
+}) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
-  return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+  return (
+    <WorkingDurationLabel
+      environmentId={props.environmentId}
+      startedMs={startedMs}
+      tone={props.tone}
+    />
+  );
 }
 
 // Self-ticking so only this span re-renders each second, not the whole row;
 // the shared tick lands every working row's update in the same frame.
-function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: number }) {
+function WorkingDurationLabel(props: {
+  environmentId: EnvironmentId;
+  startedMs: number;
+  tone?: "lamp" | "muted" | undefined;
+}) {
   const nowMs = useNowSecond();
   const messages = useMessages();
   return (
-    <span className="tabular-nums">
+    <span
+      className={cn(
+        GLIMMER_ROUNDED_NUM_CLASS,
+        props.tone === "lamp" && "text-xs font-medium text-(--glimmer-lamp-text)",
+      )}
+    >
       {formatWorkingDurationLabel(
         toServerClock(props.environmentId, nowMs) - props.startedMs,
         messages,
@@ -592,7 +623,7 @@ function SidebarRowQuickActions(props: {
             data-sidebar-quick-action="open"
             onClick={props.onOpen}
             onDoubleClick={(event) => event.stopPropagation()}
-            className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-1.5 text-xs font-medium text-warning-foreground outline-none hover:bg-warning/12 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink) outline-none transition-opacity duration-(--motion-hover) hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {text("Handle")}
           </button>
@@ -971,7 +1002,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 ? gt("Goal", { $context: "thread status: working on a goal" })
                 : gt("Working", { $context: "thread status" }),
           icon: "working" as const,
-          className: "text-info-foreground",
+          className: "text-(--glimmer-lamp-text)",
         }
       : status === "waiting"
         ? {
@@ -983,46 +1014,49 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ? {
               label: gt("Approval", { $context: "thread status: needs approval" }),
               icon: "approval" as const,
-              className: "text-warning-foreground",
+              className: "text-sidebar-foreground",
             }
           : status === "input"
             ? {
                 label: gt("Input", { $context: "thread status: needs user input" }),
                 icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
+                className: "text-sidebar-foreground",
               }
             : status === "request"
               ? {
                   label: gt("Request", { $context: "thread status: guest request" }),
                   icon: "request" as const,
-                  className: "text-guest-foreground",
+                  className: "text-sidebar-foreground",
                 }
               : status === "limited"
                 ? {
                     label: gt("Limited", { $context: "thread status: usage limited" }),
                     icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    className: "text-(--glimmer-bad)",
                   }
                 : status === "failed"
                   ? {
                       label: gt("Failed", { $context: "thread status" }),
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-(--glimmer-bad)",
                     }
                   : isWoke
                     ? {
                         label: gt("Woke", { $context: "thread status: woke from snooze" }),
                         icon: "woke" as const,
-                        className: "text-warning-foreground",
+                        className: "text-sidebar-foreground",
                       }
                     : isUnread
                       ? {
                           label: gt("Done", { $context: "thread status" }),
                           icon: "done" as const,
-                          className: "text-success-foreground",
+                          className: "text-sidebar-muted-foreground",
                         }
                       : null;
   const isWokeStatus = topStatus?.icon === "woke";
+  const isRunningStatus = status === "preparing" || status === "working";
+  const isNeedsAttentionStatus =
+    status === "approval" || status === "input" || status === "request";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1239,24 +1273,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
 
   const rowSurfaceClassName = cn(
-    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-lg text-left outline-none select-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+      ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
       : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
         : hasUnsentDraft
           ? cn(draftSurfaceClassName, "text-sidebar-foreground")
           : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+            ? "text-sidebar-muted-foreground/80 hover:bg-(--glimmer-hover) hover:text-sidebar-foreground"
+            : "bg-transparent text-sidebar-foreground hover:bg-(--glimmer-hover)",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
-      "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
+      "opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
-    isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
+    isFileDragOver && !props.isActive && !isSelected && "bg-(--glimmer-hover)",
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
@@ -1310,8 +1344,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
-        shouldRecede ? "font-normal" : "font-medium",
+        "min-w-0 flex-1 text-start text-stardust-body leading-4.5 transition-opacity motion-reduce:transition-none",
+        isUnread && !props.isActive && !isRunningStatus
+          ? "font-semibold"
+          : shouldRecede
+            ? "font-normal"
+            : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -1330,8 +1368,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   : props.isActive || isWoke || status === "input" || status === "request"
                     ? "text-foreground"
                     : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
+                      ? "text-foreground"
+                      : "text-secondary-label/75",
               ),
       )}
       dir={textDirection(thread.title)}
@@ -1538,8 +1576,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_30px]",
+          metaLine !== null && multiline && "[contain-intrinsic-size:auto_50px]",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1560,8 +1598,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               className={cn(
                 rowSurfaceClassName,
                 multiline
-                  ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                  ? "flex min-h-11.5 flex-col justify-center px-2 py-1.5"
+                  : "flex h-7.5 items-center gap-2 px-2",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1577,7 +1615,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
+            {inFolder ? (
+              isUnread && !props.isActive && !isRunningStatus && !isNeedsAttentionStatus ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute start-6.5 top-1/2 size-1.25 -translate-y-1/2 rounded-full bg-sidebar-foreground"
+                />
+              ) : null
+            ) : (
               <span
                 className={cn(
                   "flex shrink-0 items-center transition-opacity",
@@ -1646,6 +1691,20 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         <T>Dismiss Woke notification</T>
                       </TooltipPopup>
                     </Tooltip>
+                  ) : inFolder && isRunningStatus ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={GLIMMER_LAMP_DOT_SM_CLASS} />
+                      <WorkingDuration
+                        environmentId={thread.environmentId}
+                        startedAt={resolveWorkingStartedAt(thread)}
+                        tone="lamp"
+                      />
+                    </span>
+                  ) : inFolder && isNeedsAttentionStatus ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true" className={GLIMMER_ATTENTION_DOT_CLASS} />
+                      <span className={GLIMMER_ATTENTION_PILL_CLASS}>{translateUi("Handle")}</span>
+                    </span>
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span
@@ -1728,8 +1787,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
-        metaLineEmpty && "[contain-intrinsic-size:auto_60px]",
+        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_68px]",
+        metaLineEmpty && "[contain-intrinsic-size:auto_48px]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -1758,12 +1817,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           />
         }
       >
-        <div
-          className={cn(
-            "relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
-            metaLineEmpty && "h-auto",
-          )}
-        >
+        <div className={cn("relative z-10 min-h-11.5 px-2 py-1.5", !metaLineEmpty && "min-h-16")}>
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             {draftIndicator}
             {props.project ? (
@@ -1825,6 +1879,29 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           <T>Dismiss Woke notification</T>
                         </TooltipPopup>
                       </Tooltip>
+                    ) : isRunningStatus ? (
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1.5 font-medium",
+                          topStatus.className,
+                        )}
+                      >
+                        <span aria-hidden="true" className={GLIMMER_LAMP_DOT_CLASS} />
+                        <span aria-hidden>
+                          <WorkingDuration
+                            environmentId={thread.environmentId}
+                            startedAt={resolveWorkingStartedAt(thread)}
+                            tone="lamp"
+                          />
+                        </span>
+                      </span>
+                    ) : isNeedsAttentionStatus ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span aria-hidden="true" className={GLIMMER_ATTENTION_DOT_CLASS} />
+                        <span className={GLIMMER_ATTENTION_PILL_CLASS}>
+                          {translateUi("Handle")}
+                        </span>
+                      </span>
                     ) : (
                       <span
                         className={cn(
@@ -1832,23 +1909,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                           topStatus.className,
                         )}
                       >
-                        <TopStatusIcon icon={topStatus.icon} className="size-4" />
+                        <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
                         {/* Not a live region: a collapsed sidebar is inert, so
                             BackgroundThreadAnnouncer and the open thread's
                             timeline speak status changes instead. */}
                         {translateUi(topStatus.label)}
-                        {status === "preparing" || status === "working" ? (
-                          <span aria-hidden>
-                            <WorkingDuration
-                              environmentId={thread.environmentId}
-                              startedAt={resolveWorkingStartedAt(thread)}
-                            />
-                          </span>
-                        ) : status === "waiting" ? (
+                        {status === "waiting" ? (
                           <span aria-hidden>
                             <WorkingDuration
                               environmentId={thread.environmentId}
                               startedAt={thread.latestRun?.completedAt ?? null}
+                              tone="muted"
                             />
                           </span>
                         ) : null}
@@ -2083,12 +2154,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none",
+              "group/sidebar-row group/v2-row flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover)",
               props.isHighlighted || props.isRouteActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
+                : "text-sidebar-muted-foreground/80 hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
               isFileDragOver && "ring-1 ring-inset ring-primary/70",
-              isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              isFileDragOver && !props.isRouteActive && "bg-(--glimmer-hover)",
             )}
           />
         }

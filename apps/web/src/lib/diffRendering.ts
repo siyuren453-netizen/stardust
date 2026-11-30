@@ -348,46 +348,51 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
      body sits on. Mixing from the canvas leaves the gutter looking unthemed
      when a palette separates the two. */
   --diffs-bg-context-override: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
-  --diffs-bg-hover-override: color-mix(in srgb, var(--code-background) 94%, var(--code-foreground));
+  --diffs-bg-hover-override: light-dark(
+    color-mix(in srgb, #0e1a20 4.5%, var(--code-background)),
+    color-mix(in srgb, #ffffff 4.5%, var(--code-background))
+  );
   --diffs-bg-separator-override: color-mix(
     in srgb,
-    var(--code-background) 95%,
+    var(--code-background) 96%,
     var(--code-foreground)
   );
-  --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 90%, var(--code-foreground));
+  --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 94%, var(--code-foreground));
 
+  /* Restrained Fable 5.2 addition & faint-red deletion tints: clear at a glance, never glaring. */
   --diffs-bg-addition-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
+    color-mix(in srgb, #0e90a8 calc(9% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
+    color-mix(in srgb, #73c99a calc(9% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
   --diffs-bg-addition-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
+    color-mix(in srgb, #0e90a8 calc(13% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
+    color-mix(in srgb, #73c99a calc(13% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
-  --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
+  --diffs-bg-addition-hover-override: light-dark(
+    color-mix(in srgb, #0e90a8 14%, var(--code-background)),
+    color-mix(in srgb, #73c99a 14%, var(--code-background))
+  );
   /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
-  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
   --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
-    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+    rgb(14 144 168 / 16%),
+    rgb(115 201 154 / calc(18% + var(--appearance-contrast-boost, 0%) / 6))
   );
 
   --diffs-bg-deletion-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
+    color-mix(in srgb, #c4321f calc(7% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
+    color-mix(in srgb, #ff6f61 calc(8% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
   --diffs-bg-deletion-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
+    color-mix(in srgb, #c4321f calc(10% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background)),
+    color-mix(in srgb, #ff6f61 calc(12% + var(--appearance-contrast-boost, 0%) / 8), var(--code-background))
   );
-  --diffs-bg-deletion-hover-override: color-mix(
-    in srgb,
-    var(--code-background) 85%,
-    var(--diff-deletion)
+  --diffs-bg-deletion-hover-override: light-dark(
+    color-mix(in srgb, #c4321f 11%, var(--code-background)),
+    color-mix(in srgb, #ff6f61 12%, var(--code-background))
   );
   --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
-    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
+    rgb(196 50 31 / 14%),
+    rgb(255 111 97 / calc(16% + var(--appearance-contrast-boost, 0%) / 6))
   );
 
   background-color: var(--diffs-bg) !important;
