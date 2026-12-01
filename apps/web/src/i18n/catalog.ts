@@ -1,5 +1,17 @@
 // Adapted from ZhiweiXiao98/t3code b604575 (MIT). Application UI copy only.
 export const zhCN: Readonly<Record<string, string>> = {
+  "Quick navigation": "快捷导航",
+  "Back to threads": "返回会话",
+  "Transfer box": "中转箱",
+  "Panoramic view": "全景",
+  "Active waits": "等待中的协作",
+  "Active waits · {count}": "等待中 · {count} 项",
+  Dispatched: "已派发",
+  Waking: "唤醒中",
+  "Waited {duration}": "已等 {duration}",
+  "Cancel wait": "取消等待",
+  "Cancelling wait": "取消中",
+  "Could not cancel wait": "无法取消等待",
   "Build progress": "打包进度",
   "Build records": "打包记录",
   "Building · {count}": "正在打包 · {count} 项",

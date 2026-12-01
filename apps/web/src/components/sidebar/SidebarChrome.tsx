@@ -82,6 +82,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarQuotaSummaryCard } from "../usage/QuotaTopbar";
+import { ActiveWaitsBar } from "../../custom/ActiveWaitsBar";
 import { BuildProgressCard } from "../../custom/BuildProgressCard";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
@@ -804,7 +805,12 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           <SidebarUpdateArchitectureWarning />
         </>
       ) : null}
-      {sidebarVisible ? <BuildProgressCard /> : null}
+      {sidebarVisible ? (
+        <>
+          <ActiveWaitsBar />
+          <BuildProgressCard />
+        </>
+      ) : null}
       <SidebarQuotaSummaryCard active={isOnUsagePage} onOpenUsage={handleOpenUsage} />
       <SidebarHostStatusRow />
       <SidebarUtilityMenu

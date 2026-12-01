@@ -231,7 +231,16 @@ function SidebarProvider({
     setOpen: store.setOpen,
     setOpenMobile: store.setOpenMobile,
     state,
-    toggleSidebar: suspended ? () => onResume?.() : store.toggle,
+    toggleSidebar: suspended
+      ? () => {
+          onResume?.();
+          if (isMobileViewport()) {
+            store.setOpenMobile(true);
+          } else if (!store.getSnapshot().open) {
+            store.setOpen(true);
+          }
+        }
+      : store.toggle,
     onCollapse: store.onCollapse,
   };
 

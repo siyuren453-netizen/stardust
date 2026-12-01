@@ -58,6 +58,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
+import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
 import { BuildProgressBanner } from "../../custom/BuildProgressBanner";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
@@ -1454,6 +1455,14 @@ export function HomeScreen(props: HomeScreenProps) {
       visible={props.visible}
     />
   );
+  const activeWaitsCard = (
+    <ActiveWaitsBanner
+      variant="card"
+      environmentId={buildProgressEnvironment?.environmentId ?? null}
+      appearance={themeAppearance}
+      visible={props.visible}
+    />
+  );
   const v2ListHeader = isRainyWindow ? (
     <>
       {listHeader}
@@ -1466,6 +1475,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onOpenEnvironments={props.onOpenEnvironments}
       />
       {buildProgressCard}
+      {activeWaitsCard}
       {showGlimmerHero ? (
         <>
           <HomeGlimmerHeroSection
@@ -1521,6 +1531,7 @@ export function HomeScreen(props: HomeScreenProps) {
       {listHeader}
       {statusBarRow}
       {buildProgressCard}
+      {activeWaitsCard}
       {!hasSearchQuery ? (
         <HomeGlimmerActiveAssistantsCard
           visible={props.visible}

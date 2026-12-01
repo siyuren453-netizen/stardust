@@ -55,7 +55,8 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
+import { UtilityQuickNavBar } from "./sidebar/UtilityQuickNavBar";
+import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -373,9 +374,11 @@ function NarrowViewportRightPanelSidebarGuard({
 function SidebarControl({
   showSidebar,
   hideDesktopTrigger = false,
+  hideMobileTrigger = false,
 }: {
   readonly showSidebar: boolean;
   readonly hideDesktopTrigger?: boolean;
+  readonly hideMobileTrigger?: boolean;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -450,6 +453,7 @@ function SidebarControl({
   // When expanded on desktop, SidebarChromeHeader hosts the collapse button on the right;
   // when collapsed, this fixed top-left trigger always stays reachable on every platform.
   const hideTriggerOnDesktop = hideDesktopTrigger || isSidebarVisible;
+  const renderFloatingTrigger = showSidebar && !(hideDesktopTrigger && hideMobileTrigger);
 
   return (
     <div
@@ -460,7 +464,7 @@ function SidebarControl({
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {renderFloatingTrigger ? (
         <SharedTooltipTrigger
           render={
             <SidebarTrigger
@@ -468,6 +472,7 @@ function SidebarControl({
               className={cn(
                 "pointer-events-auto",
                 hideTriggerOnDesktop && "md:hidden",
+                hideMobileTrigger && "max-md:hidden",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt("Toggle main sidebar")}
@@ -539,20 +544,46 @@ export function AppSidebarLayout({
     ...sidebarHeaderInsetStyle,
   } as CSSProperties;
 
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const isUtilityPage = isSidebarUtilityPage(pathname);
+  const isModalPage = isAppModalPage(pathname);
+  const [lastNonModalWasUtility, setLastNonModalWasUtility] = useState(isUtilityPage);
+  const [utilitySidebarPinnedOpen, setUtilitySidebarPinnedOpen] = useState(false);
+
+  if (!isModalPage && lastNonModalWasUtility !== isUtilityPage) {
+    setLastNonModalWasUtility(isUtilityPage);
+    if (!isUtilityPage && utilitySidebarPinnedOpen) {
+      setUtilitySidebarPinnedOpen(false);
+    }
+  }
+
+  const effectiveUtilityPage = isUtilityPage || (isModalPage && lastNonModalWasUtility);
+  const utilitySuspended = effectiveUtilityPage && !utilitySidebarPinnedOpen;
   const focusSuspended = workbenchMode === "focus" && !pathname.startsWith("/settings");
+  const sidebarSuspended = focusSuspended || utilitySuspended;
+  const utilitySidebarShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+    context: { usagePageOpen: pathname === "/usage" },
+  });
+  const utilitySidebarToggleTooltip = utilitySidebarShortcut
+    ? gt("Toggle main sidebar ({shortcut})", { shortcut: utilitySidebarShortcut })
+    : gt("Toggle main sidebar");
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        suspended={focusSuspended}
+        suspended={sidebarSuspended}
         onResume={() => {
           if (focusSuspended) {
             useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
+          }
+          if (utilitySuspended) {
+            setUtilitySidebarPinnedOpen(true);
           }
         }}
         className="h-dvh! min-h-0!"
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-utility-topbar={effectiveUtilityPage ? "true" : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -588,9 +619,30 @@ export function AppSidebarLayout({
             </Sidebar>
           </>
         ) : null}
-        {children}
+        {effectiveUtilityPage ? (
+          <div
+            data-slot="utility-workspace-shell"
+            className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <UtilityQuickNavBar
+              showSidebar={showSidebar}
+              sidebarToggleLabel={gt("Toggle main sidebar")}
+              sidebarToggleTooltip={utilitySidebarToggleTooltip}
+              macosCollapsedInset={isMacosDesktop && !isWindowFullscreen}
+            />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&>[data-slot=sidebar-inset]]:h-full! [&>[data-slot=sidebar-inset]]:min-h-0!">
+              {children}
+            </div>
+          </div>
+        ) : (
+          children
+        )}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} hideDesktopTrigger={false} />
+        <SidebarControl
+          showSidebar={showSidebar}
+          hideDesktopTrigger={effectiveUtilityPage}
+          hideMobileTrigger={effectiveUtilityPage}
+        />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

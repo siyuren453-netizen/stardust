@@ -115,6 +115,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as BarkPushRoute from "./custom/barkPushRoute.ts";
 import * as BarkPushService from "./custom/barkPushService.ts";
+import * as BuildCommandObserver from "./custom/buildCommandObserver.ts";
 import * as BuildProgressRoute from "./custom/buildProgressRoute.ts";
 import * as BuildProgressService from "./custom/buildProgressService.ts";
 import * as CustomApiBalanceRoute from "./custom/customApiBalanceRoute.ts";
@@ -124,6 +125,8 @@ import * as FileTransferRoute from "./custom/fileTransferRoute.ts";
 import * as FileTransferService from "./custom/fileTransferService.ts";
 import * as HeavyLoadQueueRoute from "./custom/heavyLoadQueueRoute.ts";
 import * as HeavyLoadQueueService from "./custom/heavyLoadQueueService.ts";
+import * as PeerThreadDispatchRoute from "./custom/peerThreadDispatchRoute.ts";
+import * as PeerThreadDispatchService from "./custom/peerThreadDispatchService.ts";
 import * as PersonalSyncRoute from "./custom/personalSyncRoute.ts";
 import * as PersonalSyncService from "./custom/personalSyncService.ts";
 import * as ProfileSubRoute from "./custom/profileSubRoute.ts";
@@ -832,7 +835,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
-  Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
+  Layer.provideMerge(
+    Layer.mergeAll(layerTerminal, layerPreview, layerDevice, PeerThreadDispatchService.layer),
+  ),
   Layer.provideMerge(layerPersistence),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
@@ -858,58 +863,63 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 );
 
-const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
-  Layer.provideMerge(layerPtyAdapter),
-  Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      layerProviderEventLoggers,
-      ModelManifest.layerLocal,
-      ResetCreditCoordinator.layer,
-      ProviderLatestVersions.layer,
-      McpProviderSessions.layer,
+const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase
+  .pipe(
+    Layer.provideMerge(layerPtyAdapter),
+    Layer.provideMerge(
+      AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
-  ),
-  Layer.provideMerge(
-    OpenCodeRuntime.layer.pipe(
-      Layer.provide(
-        Layer.unwrap(
-          Effect.gen(function* () {
-            const config = yield* ServerConfig.ServerConfig;
-            return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
-          }),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerProviderEventLoggers,
+        ModelManifest.layerLocal,
+        ResetCreditCoordinator.layer,
+        ProviderLatestVersions.layer,
+        McpProviderSessions.layer,
+      ),
+    ),
+    Layer.provideMerge(
+      OpenCodeRuntime.layer.pipe(
+        Layer.provide(
+          Layer.unwrap(
+            Effect.gen(function* () {
+              const config = yield* ServerConfig.ServerConfig;
+              return OpenCodeServerLedger.layer({ stateDir: config.stateDir });
+            }),
+          ),
         ),
       ),
     ),
-  ),
-  Layer.provideMerge(layerWorkspace),
-  Layer.provideMerge(ProjectEnrichmentService.layer),
-  Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
-  Layer.provideMerge(layerRepositoryIdentityResolver),
-  Layer.provideMerge(CodexManagedTokenBroker.layer),
-  Layer.provideMerge(layerServerEnvironment),
-  Layer.provideMerge(layerAuth),
-  Layer.provideMerge(WebPushService.layer),
-  Layer.provideMerge(BarkPushService.layer),
-  Layer.provideMerge(BuildProgressService.layer),
-  Layer.provideMerge(FileTransferService.layer),
-  Layer.provideMerge(HeavyLoadQueueService.layer),
-  Layer.provideMerge(PersonalSyncService.layer),
-  Layer.provideMerge(SystemMetricsService.layer),
-  Layer.provideMerge(
-    Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
-  ),
-  Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      CloudCliTokenManager.layer.pipe(
-        Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ExternalLauncher.layer),
-      ),
-      layerCloudManagedEndpointRuntime,
+    Layer.provideMerge(layerWorkspace),
+    Layer.provideMerge(ProjectEnrichmentService.layer),
+    Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
+    Layer.provideMerge(layerRepositoryIdentityResolver),
+    Layer.provideMerge(CodexManagedTokenBroker.layer),
+    Layer.provideMerge(layerServerEnvironment),
+    Layer.provideMerge(layerAuth),
+  )
+  .pipe(
+    Layer.provideMerge(WebPushService.layer),
+    Layer.provideMerge(BarkPushService.layer),
+    Layer.provideMerge(BuildProgressService.layer),
+    Layer.provideMerge(FileTransferService.layer),
+    Layer.provideMerge(HeavyLoadQueueService.layer),
+    Layer.provideMerge(PersonalSyncService.layer),
+    Layer.provideMerge(SystemMetricsService.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
     ),
-  ),
-);
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        CloudCliTokenManager.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ExternalLauncher.layer),
+        ),
+        layerCloudManagedEndpointRuntime,
+      ),
+    ),
+  );
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // Load usage caches on demand instead of pulling full 30-day history into heap 45 s after boot.
@@ -974,6 +984,7 @@ const layerMakeRoutes = Layer.mergeAll(
     BuildProgressRoute.layer,
     FileTransferRoute.layerFileTransferRoute,
     HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
+    PeerThreadDispatchRoute.layerPeerThreadDispatchRoute,
     PersonalSyncRoute.layerPersonalSyncRoute,
     ProfileSubRoute.layerProfileSubRoute,
     SystemMetricsRoute.layerSystemMetricsRoute,
@@ -997,6 +1008,8 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   WebPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
   BarkPushService.layerMilestoneDispatcher.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  PeerThreadDispatchService.layerWakeRecovery.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  BuildCommandObserver.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

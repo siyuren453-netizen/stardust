@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -160,7 +161,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
       .map((job) => estimate(job, nowMs)),
     historyAvgDurationMs: Object.fromEntries(history),
     serverNowMs: nowMs,
-    updatedAt: new Date(updatedAtMs).toISOString(),
+    updatedAt: DateTime.formatIso(DateTime.makeUnsafe(updatedAtMs)),
   });
   const notify = (nowMs: number) => {
     updatedAtMs = nowMs;

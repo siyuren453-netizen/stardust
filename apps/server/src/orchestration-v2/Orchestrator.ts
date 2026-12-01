@@ -18,6 +18,7 @@ import {
   rankCodexFallbackCandidates,
 } from "./providerFallback.ts";
 import * as ClaudeUsageProtection from "./ClaudeUsageProtection.ts";
+import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -1761,6 +1762,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const usageProtection = Option.getOrUndefined(
     yield* Effect.serviceOption(ClaudeUsageProtection.ClaudeUsageProtection),
   );
+  const peerThreadDispatchFromLayer = Option.getOrUndefined(
+    yield* Effect.serviceOption(PeerThreadDispatchService.PeerThreadDispatchService),
+  );
+  const cancelPeerDispatchesForThread = (threadId: ThreadId) =>
+    (peerThreadDispatchFromLayer !== undefined
+      ? Effect.succeed(peerThreadDispatchFromLayer)
+      : Effect.map(
+          Effect.serviceOption(PeerThreadDispatchService.PeerThreadDispatchService),
+          Option.getOrUndefined,
+        )
+    ).pipe(
+      Effect.flatMap((service) =>
+        service === undefined
+          ? Effect.void
+          : service.cancelAllForThread(threadId, "thread_stop").pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to cancel peer thread dispatches on thread.stop", {
+                  threadId,
+                  cause,
+                }),
+              ),
+              Effect.asVoid,
+            ),
+      ),
+    );
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -17453,6 +17479,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return yield* replayCommandReceipt(command, receipt.value);
       }
+      if (command.type === "thread.stop") {
+        yield* cancelPeerDispatchesForThread(command.threadId);
+      }
       return {
         sequence: resultSequence,
         storedEvents: [],
@@ -17554,6 +17583,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
+    }
+    if (command.type === "thread.stop" && committed.committed) {
+      yield* cancelPeerDispatchesForThread(command.threadId);
     }
 
     return {

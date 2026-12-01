@@ -111,7 +111,9 @@ describe("buildProgressService & buildProgressRoute", () => {
         );
         try {
           const alivePids = new Set<number>([1001]);
-          const service = yield* BuildProgressService.make(tempDir, (pid) => alivePids.has(pid));
+          const service = yield* BuildProgressService.make(tempDir, (pid: number) =>
+            alivePids.has(pid),
+          );
 
           yield* TestClock.adjust("10 seconds");
           yield* service.report({
