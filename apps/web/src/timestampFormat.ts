@@ -194,19 +194,21 @@ export function formatShortTimestamp(
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
 }
 
-const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
+const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 export function formatDateTimeTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
-  let formatter = dateTimeFormatterCache.get(timestampFormat);
+  const locale = readUiLocale() === "zh-CN" ? "zh-CN" : timestampLocale;
+  const key = `${timestampFormat}:${locale ?? ""}`;
+  let formatter = dateTimeFormatterCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(timestampLocale, {
+    formatter = new Intl.DateTimeFormat(locale, {
       dateStyle: "medium",
       timeStyle: "short",
       ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
     });
-    dateTimeFormatterCache.set(timestampFormat, formatter);
+    dateTimeFormatterCache.set(key, formatter);
   }
   return formatter.format(date);
 }
@@ -234,6 +236,16 @@ const numericDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
   ...numericDateWithYearOptions,
   timeZone: "UTC",
 });
+const chineseDateOptions: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const chineseDateFormatter = new Intl.DateTimeFormat("zh-CN", {
+  ...chineseDateOptions,
+  timeZone: "UTC",
+});
+const chineseDateWithYearFormatter = new Intl.DateTimeFormat("zh-CN", {
+  ...chineseDateOptions,
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 interface CalendarDay {
   year: number;
@@ -259,12 +271,24 @@ function calendarDay(date: Date, timeZone: string | undefined): CalendarDay {
 }
 
 function formatNumericDate(date: Date, sameYear: boolean, timeZone: string | undefined): string {
+  if (readUiLocale() === "zh-CN") {
+    if (!timeZone) {
+      return (sameYear ? chineseDateFormatter : chineseDateWithYearFormatter).format(
+        wallClockAsUtc(date),
+      );
+    }
+    return new Intl.DateTimeFormat("zh-CN", {
+      ...chineseDateOptions,
+      ...(sameYear ? {} : { year: "numeric" }),
+      timeZone,
+    }).format(date);
+  }
   if (!timeZone) {
     return (sameYear ? numericDateFormatter : numericDateWithYearFormatter).format(
       wallClockAsUtc(date),
     );
   }
-  return new Intl.DateTimeFormat(readUiLocale() === "zh-CN" ? "zh-CN" : timestampLocale, {
+  return new Intl.DateTimeFormat(timestampLocale, {
     ...(sameYear ? numericDateOptions : numericDateWithYearOptions),
     timeZone,
   }).format(date);

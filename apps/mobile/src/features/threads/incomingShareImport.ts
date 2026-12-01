@@ -106,6 +106,7 @@ export interface ShareImportDeps {
   readonly onCancelFailure: (target: ShareImportTarget, error: unknown) => void;
   /** Leaves the draft route once its import is cancelled. */
   readonly leave: (target: ShareImportTarget) => void;
+  readonly onThreadImported?: (destination: IncomingShareDestination) => void;
 }
 
 interface Entry {
@@ -134,6 +135,7 @@ function keyOf(target: ShareImportTarget): string {
     target.draftKey,
     target.destination.environmentId,
     target.destination.projectId,
+    target.destination.threadId,
     target.shareId,
   ]);
 }
@@ -217,6 +219,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       if (selected.status === "pending") {
         throw new Error(m(msg("Server attachment support is still loading.")));
       }
+      entry.backup ??= deps.readDraft(draftKey);
       entry.needsRestore = true;
       let skippedAttachmentCount: number;
       try {
@@ -243,14 +246,20 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       deps.releaseUnusedAttachments(
         share.attachments.filter((attachment) => !retainedIds.has(attachment.id)),
       );
-      deps.registry.set(importedAtom, [
-        ...deps.registry.get(importedAtom),
-        { flowKey: entry.target.flowKey, shareId },
-      ]);
+      if (destination.threadId === undefined) {
+        deps.registry.set(importedAtom, [
+          ...deps.registry.get(importedAtom),
+          { flowKey: entry.target.flowKey, shareId },
+        ]);
+      }
       advance(entry, "consumed");
       entry.backup = null;
       settle(key, entry);
       if (stopped()) return;
+      if (destination.threadId !== undefined) {
+        entries.delete(key);
+        deps.onThreadImported?.(destination);
+      }
       const warnings = [...share.warnings, ...selected.warnings];
       if (skippedAttachmentCount > 0) {
         warnings.push(
@@ -271,7 +280,6 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
   }
 
   function begin(key: string, entry: Entry): void {
-    entry.backup ??= deps.readDraft(entry.target.draftKey);
     advance(entry, "start");
     const { flowKey } = entry.target;
     deps.registry.set(runningAtom, [...deps.registry.get(runningAtom), flowKey]);
@@ -344,6 +352,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
         entry.reservedFor = null;
       }
       advance(entry, "cancelled");
+      if (entry.target.destination.threadId !== undefined) entries.delete(key);
       if (entry.detached) settle(key, entry);
       else deps.leave(entry.target);
     } catch (error) {
@@ -353,6 +362,9 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
   }
 
   return {
+    startThreadImport(target: ShareImportTarget): Promise<void> {
+      return start(target).run;
+    },
     phaseAtom: Atom.family((target: ShareImportTarget) =>
       Atom.make((get): ShareImportPhase => {
         const entry = start(target);
@@ -390,6 +402,7 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     prune(liveFlowKeys: ReadonlySet<string>): Promise<void> {
       const stopping: Array<Promise<void>> = [];
       for (const [key, entry] of entries) {
+        if (entry.target.destination.threadId !== undefined) continue;
         if (liveFlowKeys.has(entry.target.flowKey)) continue;
         if (entry.phase === "failed" || entry.phase === "cancelling") {
           entry.detached = true;

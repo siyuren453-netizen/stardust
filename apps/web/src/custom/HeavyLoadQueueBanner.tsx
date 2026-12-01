@@ -146,11 +146,31 @@ export function HeavyLoadQueueBanner({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the live elapsed wait timer only while the active thread is queued
   useEffect(() => {
     if (!snapshot.enabled || queuedEntry === null) return;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1_000);
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer === null && !document.hidden) {
+        timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else {
+        setNowMs(Date.now());
+        startTimer();
+      }
+    };
+    startTimer();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearInterval(timer);
+      stopTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [queuedEntry, snapshot.enabled]);
 

@@ -488,15 +488,35 @@ export function useAutoCustomApiBalances(
   useEffect(() => {
     if (providerListKey.length === 0) return;
     const run = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (document.hidden) return;
       fetchAll(false);
     };
     run();
-    const timer = window.setInterval(run, CUSTOM_API_BALANCE_TTL_MS);
-    document.addEventListener("visibilitychange", run);
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer === null && !document.hidden) {
+        timer = window.setInterval(run, CUSTOM_API_BALANCE_TTL_MS);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else {
+        run();
+        startTimer();
+      }
+    };
+    startTimer();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", run);
+      stopTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [providerListKey, fetchAll]);
 

@@ -160,4 +160,31 @@ describe("PixelPetStage gating and loop controller", () => {
     expect(snapshots).toHaveLength(2);
     expect(controller.hasActiveTimers()).toBe(false);
   });
+
+  it("pauses an idle loop after 30 seconds and resumes it after interaction", () => {
+    vi.useFakeTimers();
+    const start = 80_000;
+    vi.setSystemTime(start);
+    const engine = createSyncedEngine(start, "idle");
+    const snapshots: PetStageRenderSnapshot[] = [];
+    const controller = createPixelPetLoopController({
+      getEngine: () => engine,
+      onSnapshot: (snapshot) => snapshots.push(snapshot),
+    });
+
+    controller.setActive(true);
+    controller.schedule();
+    vi.advanceTimersByTime(30_000);
+    expect(controller.hasActiveTimers()).toBe(false);
+    const beforePause = snapshots.length;
+    vi.advanceTimersByTime(15_000);
+    expect(snapshots).toHaveLength(beforePause);
+
+    engine.pokePet("cat", start + 45_000);
+    controller.schedule();
+    expect(controller.hasActiveTimers()).toBe(true);
+    expect(snapshots.length).toBeGreaterThan(beforePause);
+
+    controller.dispose();
+  });
 });

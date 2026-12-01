@@ -15,16 +15,32 @@ import {
 const CODEX_SAFETY_THRESHOLD_PERCENT = 90;
 const CODEX_BOTTLENECK_TIE_BAND_PERCENT = 5;
 
+const ACCOUNT_USAGE_LIMIT_PATTERN =
+  /usage[_-]limit[_-](?:reached|exceeded)|\busageLimitExceeded\b|\binsufficient_quota\b|\b(?:hit|reached) (?:your |the )?usage limit\b|\busage limit (?:has been |was )?(?:reached|exceeded)\b|已达到用量上限|额度已用完/i;
+
 const MODEL_CAPACITY_FAILURE_PATTERN =
   /selected\s+model\s+is\s+at\s+capacity|(?:^|[^a-z0-9])(?:at\s+capacity|capacity(?:[\s_-]+(?:exceeded|exhausted|limit|reached|full))?|insufficient[\s_-]*capacity|model[\s_-]*capacity|overloaded(?:[\s_-]*error)?|overload|temporarily[\s_-]+unavailable|(?:service|model)[\s_-]+unavailable|rate[\s_-]*limit(?:ed|s|\s+exceeded)?|too[\s_-]+many[\s_-]+requests|resource[\s_-]+exhausted|(?:http\s*)?(?:429|503|529)|cooldown|cooling[\s_-]+down|high[\s_-]+(?:demand|load)|(?:model|server)[\s_-]+is[\s_-]+busy)(?:$|[^a-z0-9])|模型满载|当前满载|容量已满|服务过载|过载|冷却中/i;
+
+export function isAccountUsageLimitFailure(
+  failure: OrchestrationV2ProviderFailure | null | undefined,
+): boolean {
+  if (!failure) return false;
+  if (failure.class === "permission_error" || failure.class === "validation_error") return false;
+  return (
+    ACCOUNT_USAGE_LIMIT_PATTERN.test(failure.message) ||
+    (failure.code !== null && ACCOUNT_USAGE_LIMIT_PATTERN.test(failure.code))
+  );
+}
 
 export function isModelCapacityFailure(
   failure: OrchestrationV2ProviderFailure | null | undefined,
 ): boolean {
   if (!failure) return false;
   if (failure.class === "permission_error" || failure.class === "validation_error") return false;
+  if (isAccountUsageLimitFailure(failure)) return false;
   return (
     MODEL_CAPACITY_FAILURE_PATTERN.test(failure.message) ||
+    failure.code === "rateLimitExceeded" ||
     (failure.code !== null && MODEL_CAPACITY_FAILURE_PATTERN.test(failure.code))
   );
 }
@@ -33,7 +49,11 @@ export function isModelFallbackTriggerFailure(
   failure: OrchestrationV2ProviderFailure | null | undefined,
 ): boolean {
   if (!failure) return false;
-  return failure.class === "usage_limit" || isModelCapacityFailure(failure);
+  return (
+    failure.class === "usage_limit" ||
+    isAccountUsageLimitFailure(failure) ||
+    isModelCapacityFailure(failure)
+  );
 }
 
 export function fallbackTargetKey(instanceId: ProviderInstanceId, model: string): string {
@@ -163,6 +183,7 @@ export function planFallbackCandidates(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly modelCandidates: ReadonlyArray<string>;
   readonly providerCandidates: ReadonlyArray<ProviderInstanceId>;
+  readonly preferProviders?: boolean;
 }): ReadonlyArray<FallbackPlanEntry> {
   const { attemptedTargets } = attemptedFallbackTargets(input.source, input.runs);
   const modelEntries: FallbackPlanEntry[] = [];
@@ -186,10 +207,10 @@ export function planFallbackCandidates(input: {
     providerEntries.push({ kind: "provider", instanceId });
   }
 
-  // Capacity/overloaded failures hit the same model across accounts, so switch models first.
-  return isModelCapacityFailure(input.failure)
-    ? [...modelEntries, ...providerEntries]
-    : [...providerEntries, ...modelEntries];
+  if (!isModelCapacityFailure(input.failure)) return providerEntries;
+  return input.preferProviders
+    ? [...providerEntries, ...modelEntries]
+    : [...modelEntries, ...providerEntries];
 }
 
 export function formatProviderFallbackNoticeMessage(input: {
@@ -380,6 +401,10 @@ function evaluateCodexFallbackHealth(
     bottleneckRemainingPercent: minRemaining,
     soonestResetMs,
   };
+}
+
+export function isCodexFallbackQuotaExhausted(provider: ServerProvider, now: number): boolean {
+  return provider.driver === "codex" && evaluateCodexFallbackHealth(provider, 0, 0, now).exhausted;
 }
 
 function orderKnownCodexCandidates(

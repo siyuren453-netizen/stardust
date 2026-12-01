@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createMessageTimeFormatter, formatMessageTimestamp } from "./messageTimestamp";
+import {
+  createMessageTimeFormatter,
+  formatMessageTimestamp,
+  formatThreadDateTime,
+} from "./messageTimestamp";
 
 describe("formatMessageTimestamp", () => {
   const now = new Date(2026, 10, 8, 20, 0).getTime();
@@ -60,5 +64,13 @@ describe("createMessageTimeFormatter", () => {
     expect(format24(new Date(2026, 0, 1, 0, 7).toISOString(), now)).toBe("00:07");
     const format12 = createMessageTimeFormatter(false, "en-GB");
     expect(format12(new Date(2026, 0, 1, 15, 7).toISOString(), now)).toMatch(/^3:07\spm$/i);
+  });
+
+  it("uses the interface language for both the message date and the work log timestamp", () => {
+    const timestamp = new Date(2025, 11, 1, 16, 30).toISOString();
+    const later = new Date(2025, 11, 3, 12).getTime();
+    expect(createMessageTimeFormatter(undefined, "zh")(timestamp, later)).toBe("12月1日 16:30");
+    expect(formatThreadDateTime(timestamp, "zh")).toBe("12月1日 16:30");
+    expect(formatThreadDateTime(timestamp, "en-US")).toMatch(/^Dec 1(?:,| at) 4:30\sPM$/);
   });
 });

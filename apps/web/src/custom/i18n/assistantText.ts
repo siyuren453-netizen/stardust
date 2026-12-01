@@ -52,6 +52,8 @@ const chinese = {
     "填写助手必须遵守的边界、审批要求或交付标准。",
   "Edit settings": "编辑设定",
   "New conversation": "新开对话",
+  "Open full thread": "完整会话",
+  "Open full thread view": "打开真实完整会话",
   "Conversation history": "历史对话",
   "First conversation": "初次对话",
   "Could not load conversation history": "历史对话读取失败",

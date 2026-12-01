@@ -29,6 +29,7 @@ import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
 import {
+  IncomingShareDestinationHost,
   presentPendingIncomingShare,
   pruneIncomingShareImports,
   startIncomingShareInbox,
@@ -329,6 +330,7 @@ function AppContent() {
                   theme={navigationTheme}
                   onStateChange={handleNavigationStateChange}
                 />
+                <IncomingShareDestinationHost />
                 <Dialog.Host />
                 <ThreadArrangementHost />
                 <ProjectChipIconRasterizer />

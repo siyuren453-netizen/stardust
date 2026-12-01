@@ -11,6 +11,7 @@ import {
   ThreadId,
   type AuthEnvironmentScope,
   type OrchestrationV2ServerCommand,
+  type ProviderSessionId,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -161,7 +162,7 @@ describe("sessionDataService helpers", () => {
 
 describe("cleanProviderSessionData safety guards", () => {
   it.live(
-    "never deletes protected files, symlinks/junctions, active native threads, or files modified within 6 hours while cleaning expired items",
+    "cleans expired items while both providers are live and protects native threads, recent directories, and links",
     () =>
       Effect.gen(function* () {
         const fixture = yield* Effect.promise(() => makeTempFixtureDir());
@@ -192,7 +193,11 @@ describe("cleanProviderSessionData safety guards", () => {
             const cacheProtectedSecrets = NodePath.join(codexCacheDir, "secrets", "nested.key");
             const cacheProtectedDb = NodePath.join(codexCacheDir, "statev2.sqlite-wal");
             const cacheRecent = NodePath.join(codexCacheDir, "recent.bin");
-            const cacheExpired = NodePath.join(codexCacheDir, "expired.bin");
+            const cacheExpiredDir = NodePath.join(codexCacheDir, "expired-directory");
+            const cacheExpired = NodePath.join(cacheExpiredDir, "expired.bin");
+            const cacheActive = NodePath.join(codexCacheDir, "codex-active-456", "cached.bin");
+            const cacheRecentDir = NodePath.join(codexCacheDir, "recent-directory");
+            const cacheOldMember = NodePath.join(cacheRecentDir, "old.bin");
             const outsideImportantFile = NodePath.join(outsideDir, "important.txt");
             const linkedCacheDir = NodePath.join(codexCacheDir, "linked-outside");
 
@@ -246,6 +251,11 @@ describe("cleanProviderSessionData safety guards", () => {
               await createFileWithMtime(cacheProtectedDb, "keep", oldTime);
               await createFileWithMtime(cacheRecent, "recent-cache", recentTime);
               await createFileWithMtime(cacheExpired, "expired-cache-payload", oldTime);
+              await NodeFSP.utimes(cacheExpiredDir, oldTimeSec, oldTimeSec);
+              await createFileWithMtime(cacheActive, "active-cache-payload", oldTime);
+              await NodeFSP.utimes(NodePath.dirname(cacheActive), oldTimeSec, oldTimeSec);
+              await createFileWithMtime(cacheOldMember, "old-cache-payload", oldTime);
+              await NodeFSP.utimes(cacheRecentDir, recentTimeSec, recentTimeSec);
               await createFileWithMtime(outsideImportantFile, "do-not-delete", oldTime);
               await NodeFSP.symlink(outsideDir, linkedCacheDir, linkType);
 
@@ -271,7 +281,7 @@ describe("cleanProviderSessionData safety guards", () => {
 
             const dbLayer = makeFileSqliteLayer(config.dbPath);
             const sessionManagerLayer = Layer.succeed(ProviderSessionManagerV2, {
-              isLive: () => Effect.succeed(false),
+              isLive: (id: ProviderSessionId) => Effect.succeed(id === "ps-1" || id === "ps-codex"),
             } as unknown as ProviderSessionManagerV2["Service"]);
 
             const result = yield* Effect.gen(function* () {
@@ -280,10 +290,22 @@ describe("cleanProviderSessionData safety guards", () => {
               yield* sql`
                 INSERT INTO orchestration_v2_projection_threads (
                   thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-                  created_at, updated_at, payload_json
+                  created_at, updated_at, archived_at, payload_json
                 ) VALUES (
                   'thread-keep', 'proj-1', 'Kept Thread', 'antigravity', 'full-access', 'default',
-                  ${nowIso}, ${nowIso}, '{}'
+                  ${nowIso}, ${nowIso}, NULL, '{}'
+                ), (
+                  'thread-codex', 'proj-1', 'Live archived thread', 'codex', 'full-access', 'default',
+                  ${nowIso}, ${nowIso}, ${nowIso}, '{}'
+                )
+              `;
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_provider_sessions (
+                  provider_session_id, thread_id, provider, status, updated_at, payload_json
+                ) VALUES (
+                  'ps-1', 'thread-keep', 'antigravity', 'idle', ${nowIso}, '{}'
+                ), (
+                  'ps-codex', 'thread-codex', 'codex', 'idle', ${nowIso}, '{}'
                 )
               `;
               yield* sql`
@@ -293,6 +315,9 @@ describe("cleanProviderSessionData safety guards", () => {
                 ) VALUES (
                   'pt-1', 'thread-keep', 'node-1', 'antigravity', 'ps-1',
                   'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"native-active-123"}}'
+                ), (
+                  'pt-codex', 'thread-codex', 'node-1', 'codex', 'ps-codex',
+                  'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"codex-active-456"}}'
                 )
               `;
 
@@ -319,7 +344,7 @@ describe("cleanProviderSessionData safety guards", () => {
 
             yield* Effect.promise(async () => {
               for (const removed of [
-                cacheExpired,
+                cacheExpiredDir,
                 agConvOldDir,
                 agBrainOldDir,
                 agTmpOldDir,
@@ -343,6 +368,8 @@ describe("cleanProviderSessionData safety guards", () => {
                 cacheProtectedSecrets,
                 cacheProtectedDb,
                 cacheRecent,
+                cacheActive,
+                cacheOldMember,
                 linkedCacheDir,
                 outsideImportantFile,
                 agConvRecentFile,
@@ -444,6 +471,107 @@ describe("Session Data HTTP routes", () => {
         startHandler,
       };
     });
+
+  it.live("scans and cleans only local Codex account leftovers", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeRouteHarness();
+      const isWin = yield* HostProcess.isWindows;
+      const now = yield* Clock.currentTimeMillis;
+      yield* Effect.promise(async () => {
+        const { fixture, startHandler } = harness;
+        const accounts = NodePath.join(fixture.stateDir, "codex-accounts");
+        const account = NodePath.join(accounts, "local");
+        const oldTime = now - 10 * DAY_MS;
+        const oldSeconds = oldTime / 1000;
+        const backups = [
+          "state_5.sqlite.orphaned-2026-11-01",
+          "state_5.sqlite-wal.orphaned-2026-11-01",
+          "state_5.sqlite-shm.orphaned-2026-11-01",
+          "config.toml.bak",
+        ].map((name) => NodePath.join(account, name));
+        const directories = ["db-backups", "tmp", "log"].map((name) =>
+          NodePath.join(account, name),
+        );
+        const retained = [
+          "auth.json",
+          "state_5.sqlite",
+          "state_5.sqlite-wal",
+          "state_5.sqlite-shm",
+        ].map((name) => NodePath.join(account, name));
+        const recentBackup = NodePath.join(account, "recent.bak");
+        const outsideFiles = ["log/important.log", "tmp/important.tmp", "config.bak"].map((name) =>
+          NodePath.join(fixture.outsideDir, name),
+        );
+        for (const path of [...backups, ...retained, ...outsideFiles]) {
+          await createFileWithMtime(path, "old", oldTime);
+        }
+        for (const directory of directories) {
+          await createFileWithMtime(NodePath.join(directory, "data"), "old", oldTime);
+          await NodeFSP.utimes(directory, oldSeconds, oldSeconds);
+        }
+        await createFileWithMtime(recentBackup, "new", now - HOUR_MS);
+        const linkedAccount = NodePath.join(accounts, "linked-account");
+        const linkedItems = NodePath.join(accounts, "linked-items");
+        const nestedBackupDir = NodePath.join(linkedItems, "db-backups");
+        await NodeFSP.mkdir(nestedBackupDir, { recursive: true });
+        const links = [
+          [fixture.outsideDir, linkedAccount],
+          [NodePath.join(fixture.outsideDir, "log"), NodePath.join(linkedItems, "log")],
+          [NodePath.join(fixture.outsideDir, "tmp"), NodePath.join(linkedItems, "tmp")],
+          [fixture.outsideDir, NodePath.join(nestedBackupDir, "nested-link")],
+        ] as const;
+        for (const [target, link] of links) {
+          await NodeFSP.symlink(target, link, isWin ? "junction" : "dir");
+        }
+        await NodeFSP.utimes(nestedBackupDir, oldSeconds, oldSeconds);
+        const { handler, dispose } = startHandler();
+        try {
+          const overview = await handler(
+            new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`),
+          );
+          expect(overview.status).toBe(200);
+          const { buckets } = (await overview.json()) as {
+            buckets: {
+              id: string;
+              cleanableItemCount: number;
+              cleanableBytes: number;
+              totalBytes: number;
+            }[];
+          };
+          const eligibleCount = backups.length + directories.length;
+          expect(buckets.find(({ id }) => id === "codex-cache")).toMatchObject({
+            cleanableItemCount: eligibleCount,
+            cleanableBytes: eligibleCount * 3,
+            totalBytes: (eligibleCount + 1) * 3,
+          });
+          const clean = await handler(
+            new Request(`http://127.0.0.1:3773${SESSION_DATA_CLEAN_PROVIDER_PATH}`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ bucketIds: ["codex-cache"], olderThanDays: 0 }),
+            }),
+          );
+          expect(clean.status).toBe(200);
+          expect(await clean.json()).toMatchObject({
+            removedCount: eligibleCount,
+            freedBytes: eligibleCount * 3,
+          });
+          for (const path of [...backups, ...directories]) {
+            expect(await exists(path), path).toBe(false);
+          }
+          for (const path of [...retained, ...outsideFiles]) {
+            expect(await NodeFSP.readFile(path, "utf8"), path).toBe("old");
+          }
+          expect(await NodeFSP.readFile(recentBackup, "utf8")).toBe("new");
+          for (const [, link] of links) {
+            expect((await NodeFSP.lstat(link)).isSymbolicLink(), link).toBe(true);
+          }
+        } finally {
+          await dispose();
+        }
+      }).pipe(Effect.ensuring(Effect.promise(() => harness.fixture.cleanup())));
+    }),
+  );
 
   it.live(
     "enforces auth/scopes and serves GET /overview, POST /delete-threads (skipping pinned/active), POST /compact-database, and POST /clean-provider-data",

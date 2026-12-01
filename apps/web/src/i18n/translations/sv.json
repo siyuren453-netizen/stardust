@@ -960,6 +960,7 @@
   "c89f26f6281ae8e3": "Kunde inte skicka ljud från mikrofonen.",
   "a632405c369fa0cb": "Kunde inte slutföra livetranskriberingen.",
   "4236c0d288853bf7": "Kontextkomprimeringen misslyckades",
+  "80ab45a8c366b5ef": "Konversationen har återupptagits",
   "3277065a791a0e06": "Kontextkomprimeringen stoppades",
   "2605da0149cd15f1": "Komprimerar kontext",
   "39a82db18ca50c21": "Kontexten komprimerades {before} → {after} token",

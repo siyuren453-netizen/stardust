@@ -54,7 +54,7 @@ const bucketLabels: Record<SessionDataBucketId, readonly [string, string]> = {
   "antigravity-conversations": ["Antigravity 对话记录", "供应商本地持久化的历史对话上下文文件"],
   "antigravity-brain": ["Antigravity 产物与脑图目录", "供应商会话产生的历史日志、截图与过程产物"],
   "antigravity-tmp": ["Antigravity 临时文件", "受管运行时产生的临时缓存目录"],
-  "codex-cache": ["Codex 本地缓存", "受管 Codex 目录下的可重建缓存文件"],
+  "codex-cache": ["Codex 缓存与残留文件", "受管 Codex 缓存与账号目录中遗留的备份、临时文件和日志"],
   attachments: ["未引用附件", "仅清理不再属于任何有效会话的孤立附件"],
   logs: ["历史轮转日志", "仅清理已轮转的旧日志文件，保留当前活动日志"],
   "file-transfer": ["文件互传（受保护）", "中转箱文件永久保护，不在此页面清理"],
@@ -161,14 +161,17 @@ async function bucketRoots(config: SessionDataConfig) {
       NodePath.join(codex, name, "shadow", "cache"),
     );
   }
-  return { stateDir, roots };
+  const codexAccounts = NodePath.join(stateDir, "codex-accounts");
+  for (const name of await managed(codexAccounts)) {
+    if (!sessionDataProtectedName(name))
+      roots["codex-cache"].push(NodePath.join(codexAccounts, name));
+  }
+  return { stateDir, roots, codexAccounts };
 }
 
 interface FileProtection {
   readonly nativeIds: ReadonlyArray<string>;
   readonly attachmentSegments: ReadonlySet<string>;
-  readonly liveAntigravity: boolean;
-  readonly liveCodex: boolean;
 }
 
 // Keep attachment files for all non-deleted threads and tombstones (their files may still be
@@ -176,34 +179,34 @@ interface FileProtection {
 const fileProtection = Effect.fnUntraced(function* () {
   const sql = yield* SqlClient.SqlClient;
   const manager = yield* ProviderSessionManagerV2;
-  const [threads, sessions, native] = yield* Effect.all([
+  const [threads, native] = yield* Effect.all([
     sql<{ id: string }>`SELECT thread_id AS id FROM orchestration_v2_projection_threads`.pipe(
       NodeSqliteClient.readOnly,
     ),
     sql<{
       id: string;
-      provider: string;
-    }>`SELECT provider_session_id AS id, provider FROM orchestration_v2_projection_provider_sessions WHERE status <> 'stopped'`.pipe(
-      NodeSqliteClient.readOnly,
-    ),
-    sql<{ id: string }>`SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS id
+      sessionId: string | null;
+    }>`SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS id,
+        CASE WHEN t.deleted_at IS NULL AND t.archived_at IS NULL THEN NULL
+          ELSE s.provider_session_id END AS sessionId
       FROM orchestration_v2_projection_provider_threads p
       LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
-      WHERE p.provider = 'antigravity' AND t.deleted_at IS NULL AND t.archived_at IS NULL
+      LEFT JOIN orchestration_v2_projection_provider_sessions s
+        ON s.provider_session_id = p.provider_session_id AND s.status <> 'stopped'
+      WHERE p.provider IN ('antigravity', 'codex')
+        AND ((t.deleted_at IS NULL AND t.archived_at IS NULL) OR s.provider_session_id IS NOT NULL)
         AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'`.pipe(
       NodeSqliteClient.readOnly,
     ),
   ]);
-  const live = yield* Effect.filter(sessions, (session) =>
-    manager.isLive(ProviderSessionId.make(session.id)),
+  const protectedNative = yield* Effect.filter(native, ({ sessionId }) =>
+    sessionId === null ? Effect.succeed(true) : manager.isLive(ProviderSessionId.make(sessionId)),
   );
   return {
-    nativeIds: native.map(({ id }) => id.toLowerCase()).filter(Boolean),
+    nativeIds: protectedNative.map(({ id }) => id.toLowerCase()).filter(Boolean),
     attachmentSegments: new Set(
       threads.flatMap(({ id }) => toSafeThreadAttachmentSegment(id) ?? []),
     ),
-    liveAntigravity: live.some(({ provider }) => provider === "antigravity"),
-    liveCodex: live.some(({ provider }) => provider === "codex"),
   } satisfies FileProtection;
 });
 
@@ -218,9 +221,13 @@ function fileCanBeCleaned(id: SessionDataBucketId, relative: string, protection:
     );
     return segment !== null && segment !== "pending" && !protection.attachmentSegments.has(segment);
   }
-  if (id === "codex-cache") return !protection.liveCodex;
-  if (protection.liveAntigravity) return false;
   return !protection.nativeIds.some((nativeId) => relative.toLowerCase().includes(nativeId));
+}
+
+function codexAccountLeftover(name: string) {
+  if (/^(?:db-backups|tmp|log)$/i.test(name)) return "directory";
+  if (/(?:\.sqlite(?:-wal|-shm)?\.orphaned-.+|\.bak)$/i.test(name)) return "file";
+  return null;
 }
 
 type Candidate = {
@@ -234,7 +241,7 @@ type Candidate = {
   eligible: boolean;
 };
 
-// Session directories are indivisible: a recent/protected member protects the entire item.
+// Session and cache directories are indivisible: a recent/protected member protects the entire item.
 // Non-session buckets enumerate files instead, so recent files do not hide unrelated old ones.
 async function* scanBucket(
   id: SessionDataBucketId,
@@ -243,7 +250,7 @@ async function* scanBucket(
   layout: Awaited<ReturnType<typeof bucketRoots>>,
 ) {
   let remaining = MAX_NODES;
-  const atomic = id.startsWith("antigravity-");
+  const atomic = id.startsWith("antigravity-") || id === "codex-cache";
   for (const root of layout.roots[id]) {
     if (
       !isInside(root, layout.stateDir) ||
@@ -255,7 +262,11 @@ async function* scanBucket(
     }
     const rootStat = await checkedStat(root);
     if (!rootStat?.isDirectory()) continue;
-    const pending = (await readDirNames(root)).map((name) => NodePath.join(root, name));
+    const isCodexAccount =
+      id === "codex-cache" && samePath(NodePath.dirname(root), layout.codexAccounts);
+    const pending = (await readDirNames(root))
+      .filter((name) => !isCodexAccount || codexAccountLeftover(name) !== null)
+      .map((name) => NodePath.join(root, name));
     while (pending.length && remaining > 0) {
       const target = pending.pop()!;
       const files: Candidate["files"][number][] = [];
@@ -277,6 +288,14 @@ async function* scanBucket(
         }
         const st = await checkedStat(item);
         if (!st || st.dev !== rootStat.dev) {
+          eligible = false;
+          continue;
+        }
+        if (
+          isCodexAccount &&
+          item === target &&
+          st.isDirectory() !== (codexAccountLeftover(NodePath.basename(item)) === "directory")
+        ) {
           eligible = false;
           continue;
         }
@@ -357,16 +376,13 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
         // separately protected by the original owner segment and the recent-file floor.
         if (id !== "logs") {
           const current = yield* fileProtection();
+          const parent = NodePath.dirname(candidate.path);
           if (
-            !fileCanBeCleaned(id, NodePath.basename(candidate.path), current) ||
-            candidate.files.some(
-              (file) =>
-                !fileCanBeCleaned(
-                  id,
-                  NodePath.relative(NodePath.dirname(candidate.path), file.path),
-                  current,
-                ),
-            )
+            [
+              candidate.path,
+              ...candidate.directories,
+              ...candidate.files.map((file) => file.path),
+            ].some((path) => !fileCanBeCleaned(id, NodePath.relative(parent, path), current))
           ) {
             skippedCount++;
             continue;

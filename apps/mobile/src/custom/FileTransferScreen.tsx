@@ -4,6 +4,7 @@ import { useIsFocused } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
+import { useGT } from "gt-react-native";
 import { use, useEffect, useRef, useState } from "react";
 import {
   AppState,
@@ -89,10 +90,12 @@ import {
   applyFileTransferCompletionToDropboxStates,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
+  dismissFailedFileTransfer,
   doesFileTransferCompletionMatchHost,
   mergeDropboxItemsForHost,
   resolveFileTransferEnvironmentId,
   resolveFileTransferHostKey,
+  retryFailedFileTransfer,
   startDropboxDownload,
   startDropboxUploadBatch,
   startHostFsDownload,
@@ -2065,6 +2068,7 @@ function TransferListPaginationFooter(props: {
 }
 
 export function FileTransferScreen(props: FileTransferScreenProps) {
+  const gt = useGT();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const screenBottomInset = use(ScreenScrollViewBottomInset);
@@ -2502,7 +2506,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       : null;
   const displayFeedback: StatusBanner | null =
     scopedFeedback ??
-    (transferLifecycle.lastNotice
+    (transferLifecycle.lastNotice?.status !== "failed" && transferLifecycle.lastNotice
       ? {
           tone: transferLifecycle.lastNotice.tone,
           message: transferLifecycle.lastNotice.message,
@@ -3800,6 +3804,40 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         surface={surface}
         onCancel={handleCancelActiveTransfer}
       />
+      {transferLifecycle.failedTransfers.length > 0 ? (
+        <View className="mx-4 gap-2 pb-3">
+          {transferLifecycle.failedTransfers.map((failure) => (
+            <View
+              key={failure.id}
+              className="gap-1 rounded-xl border border-border-subtle bg-card px-3 py-2"
+            >
+              <AppText textRole="body" numberOfLines={1}>
+                {failure.direction === "upload"
+                  ? gt("Upload failed: {name}", { name: failure.fileName })
+                  : gt("Download failed: {name}", { name: failure.fileName })}
+              </AppText>
+              <AppText textRole="caption" className="text-danger-foreground" numberOfLines={2}>
+                {failure.reason}
+              </AppText>
+              <View className="flex-row gap-2">
+                <Button
+                  label={gt("Retry")}
+                  size="compact"
+                  disabled={!isConnected || transferBusy}
+                  onPress={() => retryFailedFileTransfer(hostKey, failure.id, connection)}
+                />
+                <Button
+                  label={gt("Dismiss")}
+                  tone="text"
+                  size="compact"
+                  disabled={transferBusy}
+                  onPress={() => dismissFailedFileTransfer(hostKey, failure.id)}
+                />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 

@@ -116,6 +116,8 @@ import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { startShimmerSteps } from "./work-shimmer-steps";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatThreadDateTime } from "./messageTimestamp";
 
 const SHIMMER_WIDTH = 72;
 const SHIMMER_ICON_AND_GAP_WIDTH = 30;
@@ -917,6 +919,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const openLinkedThread = useOpenLinkedThread();
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
@@ -959,17 +962,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           )
       : failureItem.failure.message;
     const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
+    const timestamp = formatThreadDateTime(row.createdAt, locale);
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
-    const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
-      : null;
+    const resetTime = resetAt ? formatThreadDateTime(resetAt, locale, true) : null;
     const label = warning
       ? resetTime
         ? gt("Usage limit reached. Retry after {resetTime}.", { resetTime })
@@ -1012,15 +1008,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={
+                timestamp ? new Date(row.createdAt).toLocaleString(locale) : undefined
+              }
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
+              {timestamp}
             </Text>
           </View>
           {!warning ? (

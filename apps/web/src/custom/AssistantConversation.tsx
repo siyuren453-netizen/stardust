@@ -5,11 +5,13 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
   CheckIcon,
   EllipsisIcon,
+  ExternalLinkIcon,
   HistoryIcon,
   PencilIcon,
   PlusIcon,
@@ -25,6 +27,7 @@ import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn, newThreadId } from "../lib/utils";
 import { threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantSettingsDialog } from "./AssistantSettingsDialog";
@@ -249,6 +252,18 @@ export function AssistantConversation({
                     <PlusIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <span>{t("New conversation")}</span>
                   </button>
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(threadRef)}
+                    onClick={() => setMenuOpen(false)}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-foreground outline-none transition-colors hover:bg-accent/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <ExternalLinkIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <span>{t("Open full thread view")}</span>
+                  </Link>
                 </div>
 
                 {historyItems.length > 1 ? (
@@ -260,33 +275,49 @@ export function AssistantConversation({
                     <div className="max-h-44 space-y-0.5 overflow-y-auto">
                       {historyItems.map((item) => {
                         const isCurrent = item.id === active.id;
+                        const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
                         return (
-                          <button
+                          <div
                             key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setMenuOpen(false);
-                              onSelect(item.id);
-                            }}
                             className={cn(
-                              "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                              isCurrent
-                                ? "bg-accent/80 text-foreground"
-                                : "text-foreground/85 hover:bg-accent/55",
+                              "flex w-full items-center gap-1 rounded-lg transition-colors",
+                              isCurrent ? "bg-accent/80 text-foreground" : "hover:bg-accent/55",
                             )}
                           >
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-xs font-medium leading-tight">
-                                {item.title}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuOpen(false);
+                                onSelect(item.id);
+                              }}
+                              className={cn(
+                                "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                isCurrent ? "text-foreground" : "text-foreground/85",
+                              )}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-xs font-medium leading-tight">
+                                  {item.title}
+                                </span>
+                                <span className="block truncate text-3xs tabular-nums text-muted-foreground/75">
+                                  {item.time}
+                                </span>
                               </span>
-                              <span className="block truncate text-3xs tabular-nums text-muted-foreground/75">
-                                {item.time}
-                              </span>
-                            </span>
-                            {isCurrent ? (
-                              <CheckIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
-                            ) : null}
-                          </button>
+                              {isCurrent ? (
+                                <CheckIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+                              ) : null}
+                            </button>
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={buildThreadRouteParams(itemThreadRef)}
+                              onClick={() => setMenuOpen(false)}
+                              title={t("Open full thread view")}
+                              aria-label={`${t("Open full thread view")} · ${item.title}`}
+                              className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <ExternalLinkIcon className="size-3" aria-hidden />
+                            </Link>
+                          </div>
                         );
                       })}
                     </div>
@@ -298,6 +329,16 @@ export function AssistantConversation({
         </div>
 
         <div className="absolute end-0 flex items-center gap-1.5 [-webkit-app-region:no-drag]">
+          <Link
+            to="/$environmentId/$threadId"
+            params={buildThreadRouteParams(threadRef)}
+            data-assistant-open-full-thread=""
+            title={t("Open full thread view")}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/55 bg-card/85 px-2.5 text-xs font-medium text-foreground/85 shadow-2xs backdrop-blur-md outline-none transition-colors hover:bg-accent/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:border-border/50 dark:bg-card/80"
+          >
+            <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="hidden sm:inline">{t("Open full thread")}</span>
+          </Link>
           <ThreadSwarmBoardDrawer
             environmentId={active.environmentId}
             candidateIds={[

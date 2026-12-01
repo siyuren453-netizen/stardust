@@ -47,6 +47,8 @@ const MODE_OPTIONS: ReadonlyArray<{ readonly id: PetMotionMode; readonly label: 
   { id: "off", label: "隐藏" },
 ];
 
+const IDLE_PAUSE_MS = 30_000;
+
 export interface PetSpriteAvatarProps {
   readonly petId: PetId;
   readonly pose?: PetPose | undefined;
@@ -166,6 +168,7 @@ export function createPixelPetLoopController(
   let disposed = false;
   let intervalId: ReturnType<typeof setInterval> | null = null;
   let wakeTimerId: ReturnType<typeof setTimeout> | null = null;
+  let idleDeadline = 0;
 
   const clearTimers = () => {
     if (intervalId !== null) {
@@ -179,22 +182,16 @@ export function createPixelPetLoopController(
   };
 
   const scheduleWake = (engine: PixelPetLoopEngineLike, atMs: number) => {
-    if (disposed || !active) {
-      return;
-    }
     const wakeDelay = engine.nextWakeDelayMs(atMs);
-    if (wakeDelay !== null) {
+    if (wakeDelay !== null && atMs + wakeDelay < idleDeadline) {
       wakeTimerId = setTimeout(() => {
         wakeTimerId = null;
-        if (disposed || !active) {
-          return;
-        }
-        schedule();
+        scheduleFrames();
       }, wakeDelay);
     }
   };
 
-  const schedule = () => {
+  const scheduleFrames = () => {
     clearTimers();
     if (disposed || !active) {
       return;
@@ -205,6 +202,7 @@ export function createPixelPetLoopController(
     }
 
     const currentNow = now();
+    if (currentNow >= idleDeadline) return;
     engine.step(currentNow);
     deps.onSnapshot(engine.getSnapshot(currentNow));
 
@@ -220,6 +218,12 @@ export function createPixelPetLoopController(
           return;
         }
         const tickNow = now();
+        if (tickNow >= idleDeadline) {
+          clearTimers();
+          const snapshot = currentEngine.getSnapshot(tickNow);
+          deps.onSnapshot({ ...snapshot, particles: [], bubble: null });
+          return;
+        }
         currentEngine.step(tickNow);
         deps.onSnapshot(currentEngine.getSnapshot(tickNow));
         if (!currentEngine.needsAnimation(tickNow)) {
@@ -233,22 +237,24 @@ export function createPixelPetLoopController(
     scheduleWake(engine, currentNow);
   };
 
+  const stop = () => {
+    active = false;
+    clearTimers();
+  };
+
   return {
     setActive: (nextActive) => {
-      active = !disposed && nextActive;
-      if (!active) {
-        clearTimers();
-      }
+      if (nextActive && !disposed) active = true;
+      else stop();
     },
-    schedule,
-    stop: () => {
-      active = false;
-      clearTimers();
+    schedule: () => {
+      idleDeadline = now() + IDLE_PAUSE_MS;
+      scheduleFrames();
     },
+    stop,
     dispose: () => {
       disposed = true;
-      active = false;
-      clearTimers();
+      stop();
     },
     hasActiveTimers: () => intervalId !== null || wakeTimerId !== null,
   };
@@ -383,7 +389,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
 
     if (!isLoopActive) {
       controller.stop();
-      setSnapshot(engine.getSnapshot(now));
+      if (appActive) setSnapshot(engine.getSnapshot(now));
       return;
     }
 
@@ -393,6 +399,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
       controller.stop();
     };
   }, [
+    appActive,
     ensureEngine,
     ensureLoopController,
     factionPetId,
@@ -454,7 +461,7 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
   const handleDismissBubble = () => {
     const engine = ensureEngine();
     engine.dismissBubble();
-    setSnapshot(engine.getSnapshot(Date.now()));
+    if (isLoopActive) ensureLoopController().schedule();
   };
 
   const handleSelectMode = (nextMode: PetMotionMode) => {

@@ -56,6 +56,8 @@ import {
 
 const LONG_PRESS_MS = 350;
 const DRAG_THRESHOLD_PX = 6;
+const IDLE_PAUSE_MS = 30_000;
+const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 
 interface PixelPetStageContentProps {
   readonly provider?: string | null | undefined;
@@ -114,9 +116,13 @@ class PixelPetStageController {
   private intervalId: number | null = null;
   private wakeTimer: number | null = null;
   private bubbleSyncTimer: number | null = null;
+  private idlePauseTimer: number | null = null;
   private stageWidth = 560;
   private stageVisible = true;
   private windowFocused = typeof document !== "undefined" ? document.hasFocus() : true;
+  private sessionRunning = false;
+  private lastInteractionAt = performance.now();
+  private idlePaused = false;
   private lastBubble: PetBubbleState | null = null;
   private lastHitboxLayerKey = "";
 
@@ -153,6 +159,10 @@ class PixelPetStageController {
     if (this.bubbleSyncTimer !== null) {
       window.clearTimeout(this.bubbleSyncTimer);
       this.bubbleSyncTimer = null;
+    }
+    if (this.idlePauseTimer !== null) {
+      window.clearTimeout(this.idlePauseTimer);
+      this.idlePauseTimer = null;
     }
   }
 
@@ -222,20 +232,32 @@ class PixelPetStageController {
   }
 
   private isAnimationActive(): boolean {
-    return (
-      this.stageVisible &&
-      this.windowFocused &&
-      (typeof document === "undefined" || !document.hidden)
-    );
+    return this.stageVisible && this.windowFocused && document.visibilityState !== "hidden";
+  }
+
+  private scheduleIdlePause(now: number): void {
+    if (this.sessionRunning) return;
+    const remaining = this.lastInteractionAt + IDLE_PAUSE_MS - now;
+    if (remaining <= 0) {
+      this.idlePaused = true;
+      this.stopSchedulers();
+      return;
+    }
+    this.idlePauseTimer = window.setTimeout(() => {
+      this.idlePauseTimer = null;
+      this.scheduleIdlePause(performance.now());
+    }, remaining);
   }
 
   private schedule(forceImmediatePaint: boolean, syncBubbleNow: boolean): void {
     this.stopSchedulers();
-    if (!this.isAnimationActive()) {
+    if (!this.isAnimationActive() || this.idlePaused) {
       return;
     }
 
     const now = performance.now();
+    this.scheduleIdlePause(now);
+    if (this.idlePaused) return;
     this.engine.step(now);
 
     if (forceImmediatePaint) {
@@ -271,9 +293,19 @@ class PixelPetStageController {
 
   public sync(input: PetEngineSyncInput, stageVisible: boolean): void {
     this.stageWidth = input.stageWidth;
+    const wasStageVisible = this.stageVisible;
     this.stageVisible = stageVisible;
     const now = performance.now();
-    this.engine.sync(input, now);
+    const wasSessionRunning = this.sessionRunning;
+    this.sessionRunning = input.sessionActivity === "running";
+    if (
+      this.engine.sync(input, now) ||
+      wasSessionRunning !== this.sessionRunning ||
+      (!wasStageVisible && stageVisible)
+    ) {
+      this.idlePaused = false;
+      this.lastInteractionAt = now;
+    }
 
     if (!stageVisible) {
       this.stopSchedulers();
@@ -285,6 +317,7 @@ class PixelPetStageController {
     }
 
     this.schedule(true, false);
+    if (!this.isAnimationActive() || this.idlePaused) return;
     this.bubbleSyncTimer = window.setTimeout(() => {
       this.bubbleSyncTimer = null;
       this.publishBubble(performance.now());
@@ -292,10 +325,11 @@ class PixelPetStageController {
   }
 
   public handleVisibilityChange(): void {
+    this.windowFocused = document.hasFocus();
     if (!this.isAnimationActive()) {
       this.stopSchedulers();
     } else {
-      this.schedule(true, true);
+      this.resume();
     }
   }
 
@@ -305,8 +339,23 @@ class PixelPetStageController {
     if (!this.isAnimationActive()) {
       this.stopSchedulers();
     } else {
-      this.schedule(true, true);
+      this.resume();
     }
+  }
+
+  public handleUserInteraction(): void {
+    if (!this.isAnimationActive()) return;
+    if (this.idlePaused) {
+      this.resume();
+    } else if (!this.sessionRunning) {
+      this.lastInteractionAt = performance.now();
+    }
+  }
+
+  private resume(): void {
+    this.idlePaused = false;
+    this.lastInteractionAt = performance.now();
+    this.schedule(true, true);
   }
 
   public poke(petId: PetId): void {
@@ -334,6 +383,7 @@ class PixelPetStageController {
   }
 
   public moveDrag(petId: PetId, stageX: number, stageY: number): void {
+    if (!this.isAnimationActive() || this.idlePaused) return;
     const now = performance.now();
     this.engine.moveDrag(petId, stageX, stageY, now);
     this.paintFrame(now);
@@ -498,23 +548,41 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
     }
     controllerRef.current = controller;
 
+    const cancelGesture = () => {
+      const gesture = gestureRef.current;
+      if (gesture === null) return;
+      gestureRef.current = null;
+      if (gesture.longPressTimer !== null) window.clearTimeout(gesture.longPressTimer);
+      if (gesture.dragged) controller.endDrag(gesture.petId);
+    };
     const handleVisibilityChange = () => {
       controller.handleVisibilityChange();
+      if (document.visibilityState === "hidden") cancelGesture();
     };
     const handleWindowFocus = () => {
       controller.handleFocusChange(true);
     };
     const handleWindowBlur = () => {
       controller.handleFocusChange(false);
+      cancelGesture();
+    };
+    const handleUserInteraction = () => {
+      controller.handleUserInteraction();
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleWindowFocus);
     window.addEventListener("blur", handleWindowBlur);
+    for (const type of ACTIVITY_EVENTS) {
+      window.addEventListener(type, handleUserInteraction, { capture: true, passive: true });
+    }
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("blur", handleWindowBlur);
+      for (const type of ACTIVITY_EVENTS) {
+        window.removeEventListener(type, handleUserInteraction, true);
+      }
       const activeGesture = gestureRef.current;
       if (activeGesture?.longPressTimer != null) {
         window.clearTimeout(activeGesture.longPressTimer);

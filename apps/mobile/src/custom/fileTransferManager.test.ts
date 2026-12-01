@@ -16,12 +16,14 @@ import {
   applyFileTransferCompletionToDropboxStates,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
+  dismissFailedFileTransfer,
   doesFileTransferCompletionMatchHost,
   getFileTransferLifecycleSnapshot,
   getFileTransferLifecycleSnapshotForHost,
   getFileTransferManagerSnapshot,
   getFileTransferManagerSnapshotForHost,
   resolveFileTransferHostKey,
+  retryFailedFileTransfer,
   startDropboxDownload,
   startDropboxUploadBatch,
   startHostFsDownload,
@@ -359,13 +361,18 @@ describe("fileTransferManager", () => {
     unsubCompletion();
   });
 
-  it("records danger notice and cleans up active task on transfer failure so next transfer can start", async () => {
+  it("retains a failed download across transfers and retries the same remote file", async () => {
+    const hostKey = resolveFileTransferHostKey(null, CONNECTION);
+    const transport = vi
+      .fn(async (_input: MobileFileTransferDownloadTransportInput) => ({
+        localUri: "file:///doc/glimmer-downloads/missing-1/expired.zip",
+      }))
+      .mockRejectedValueOnce(new Error("Server returned HTTP 404"))
+      .mockRejectedValueOnce(new Error("Network unavailable"));
     const failedStart = startDropboxDownload({
       connection: CONNECTION,
       item: makeDropboxFileItem({ id: "missing-1", name: "expired.zip" }),
-      transport: async () => {
-        throw new Error("Server returned HTTP 404");
-      },
+      transport,
     });
     expect(failedStart).not.toBeNull();
 
@@ -377,6 +384,12 @@ describe("fileTransferManager", () => {
       tone: "danger",
       status: "failed",
       message: "文件已不存在或已过期清理。",
+    });
+    const [firstFailure] = getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers;
+    expect(firstFailure).toMatchObject({
+      direction: "download",
+      fileName: "expired.zip",
+      reason: "文件已不存在或已过期清理。",
     });
 
     // A subsequent transfer can start immediately and clears the old failure notice.
@@ -393,6 +406,80 @@ describe("fileTransferManager", () => {
     expect(nextOutcome.status).toBe("completed");
     expect(getFileTransferManagerSnapshot().activeTask).toBeNull();
     expect(getFileTransferManagerSnapshot().lastNotice?.tone).toBe("default");
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([
+      firstFailure,
+    ]);
+
+    await retryFailedFileTransfer(hostKey, firstFailure!.id, CONNECTION)!.promise;
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toMatchObject([
+      { id: firstFailure!.id, fileName: "expired.zip" },
+    ]);
+    const retry = retryFailedFileTransfer(hostKey, firstFailure!.id, CONNECTION);
+    expect((await retry!.promise).refreshDownloads).toBe(true);
+    const [originalInput, secondInput, thirdInput] = transport.mock.calls.map(([input]) => input);
+    expect(secondInput?.url).toBe(originalInput?.url);
+    expect(thirdInput?.url).toBe(originalInput?.url);
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([]);
+  });
+
+  it("retries only the failed uploads in a mixed batch with their original local files", async () => {
+    const hostKey = resolveFileTransferHostKey(null, CONNECTION);
+    const seen: string[] = [];
+    const start = startHostFsUploadBatch({
+      connection: CONNECTION,
+      targetDir: "D:\\Uploads",
+      entries: [
+        { uri: "file:///cache/sent.pdf", name: "sent.pdf" },
+        { uri: "file:///cache/retry.pdf", name: "retry.pdf" },
+        { uri: "file:///cache/ignore.pdf", name: "ignore.pdf" },
+      ],
+      transport: async ({ fileUri }) => {
+        const firstAttempt = !seen.includes(fileUri);
+        seen.push(fileUri);
+        if (firstAttempt && !fileUri.endsWith("sent.pdf")) {
+          const error = new Error("Transfer interrupted");
+          error.name = "AbortError";
+          throw error;
+        }
+        const name = fileUri.split("/").at(-1)!;
+        return {
+          status: 201,
+          body: JSON.stringify({
+            ok: true,
+            entry: {
+              name,
+              path: `D:\\Uploads\\${name}`,
+              kind: "file",
+              size: 1024,
+              mtimeMs: 1_760_000_000_000,
+              isImage: false,
+            },
+          }),
+        };
+      },
+    });
+    expect(await start!.promise).toMatchObject({ status: "failed", refreshHostDir: "D:\\Uploads" });
+    const [retry, ignore] = getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers;
+    expect(retry).toMatchObject({
+      direction: "upload",
+      fileName: "retry.pdf",
+      reason: "上传中断，请重试。",
+    });
+
+    dismissFailedFileTransfer(hostKey, ignore!.id);
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([retry]);
+    const retried = retryFailedFileTransfer(hostKey, retry!.id, CONNECTION);
+    expect(await retried!.promise).toMatchObject({
+      status: "completed",
+      refreshHostDir: "D:\\Uploads",
+    });
+    expect(seen).toEqual([
+      "file:///cache/sent.pdf",
+      "file:///cache/retry.pdf",
+      "file:///cache/ignore.pdf",
+      "file:///cache/retry.pdf",
+    ]);
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([]);
   });
 
   it("throttles high-frequency progress updates (<1% within 120ms) while keeping lifecycle subscribers isolated and terminal transitions immediate", async () => {

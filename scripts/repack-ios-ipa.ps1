@@ -10,8 +10,8 @@
 
     常用参数：
       -BaseIpa      可选，基座 .ipa 路径（未传时自动从 build\base、.build\base 与 Downloads 查找最新基座并缓存到 build\base）
-      -OutIpa       可选，输出 .ipa 路径（默认 $env:USERPROFILE\Downloads\Glimmer-iOS-v<版本号>.ipa）
-      -Version      可选，显式指定输出文件名里的版本号（未传时自动读取本地构建号生成 2.4.<BuildNumber>）
+      -OutIpa       可选，输出 .ipa 路径（默认 D:\ai\releases\Glimmer\Glimmer-iOS-v<版本号>.ipa）
+      -Version      可选，更新 Info.plist 中的版本号和构建号，并用于默认文件名。两项都未传时沿用本地构建号生成 2.4.<BuildNumber>。
       -ResetCache   可选，透传 --reset-cache 给 expo export:embed
       -SkipBundle   可选，跳过 expo export:embed（调试替换打包时配合 -BundlePath 与可选 -AssetsDir）
       -BundlePath   可选，已有 JS bundle 或 Hermes 字节码路径（配合 -SkipBundle 使用）
@@ -320,8 +320,8 @@ try {
     }
 
     $ResolvedBaseIpa = Resolve-BaseIpaPath -ExplicitPath $BaseIpa -RootDir $RepoRoot
+    $ResolvedVersion = $Version.Trim() -replace '^v', ''
     if ([string]::IsNullOrWhiteSpace($OutIpa)) {
-        $ResolvedVersion = $Version.Trim()
         if ([string]::IsNullOrWhiteSpace($ResolvedVersion)) {
             $CounterFile = Join-Path $env:USERPROFILE ".stardust-custom\android-local-build-number.txt"
             $BuildNum = 100
@@ -334,7 +334,7 @@ try {
             }
             $ResolvedVersion = "2.4.$BuildNum"
         }
-        $ResolvedOutIpa = Join-Path $env:USERPROFILE ("Downloads\Glimmer-iOS-v{0}.ipa" -f $ResolvedVersion)
+        $ResolvedOutIpa = Join-Path "D:\ai\releases\Glimmer" ("Glimmer-iOS-v{0}.ipa" -f $ResolvedVersion)
     } else {
         $ResolvedOutIpa = Resolve-InputPath -PathValue $OutIpa -BaseDir $RepoRoot
     }
@@ -529,6 +529,9 @@ try {
     )
     if (-not [string]::IsNullOrWhiteSpace($ResolvedAssetsDir)) {
         $RepackArgs += @("--assets-dir", $ResolvedAssetsDir)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ResolvedVersion)) {
+        $RepackArgs += @("--version", $ResolvedVersion)
     }
 
     $RepackTimer = [System.Diagnostics.Stopwatch]::StartNew()

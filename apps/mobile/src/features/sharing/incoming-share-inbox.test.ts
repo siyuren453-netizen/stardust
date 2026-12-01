@@ -174,6 +174,23 @@ describe("IncomingShareInbox", () => {
     expect(persisted.get("share-stable")?.destination?.projectId).toBe("project-1");
   });
 
+  it("keeps a thread reservation scoped to that thread within the same project", async () => {
+    const { inbox, persisted } = createHarness();
+    persisted.set("share-stable", draft("share-stable"));
+    const project = { environmentId: "environment-1", projectId: "project-1" };
+    const destination = { ...project, threadId: "thread-1" };
+    await inbox.reserve("share-stable", destination);
+
+    await expect(inbox.reserve("share-stable", project)).rejects.toThrow("already reserved");
+    await expect(
+      inbox.reserve("share-stable", { ...project, threadId: "thread-2" }),
+    ).rejects.toThrow("already reserved");
+    await expect(inbox.releaseReservation("share-stable", project)).rejects.toThrow(
+      "reservation changed",
+    );
+    expect(persisted.get("share-stable")?.destination).toEqual(destination);
+  });
+
   it("conditionally releases a reservation when its project is unavailable", async () => {
     const { inbox, persisted } = createHarness();
     const destination = { environmentId: "environment-1", projectId: "project-1" };

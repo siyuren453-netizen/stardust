@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile in-thread Swarm sheet intentionally renders concise Chinese UI copy */
-import type { EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
@@ -11,6 +11,7 @@ import { AppText } from "../components/ui/AppText";
 import { Sheet } from "../components/ui/Sheet";
 import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import { useThreadShell } from "../state/entities";
 import { usePreparedConnection } from "../state/session";
 import {
   resolveCustomServerConnectionFromPrepared,
@@ -25,7 +26,6 @@ import {
   type MobileSwarmBoardSummary,
 } from "./threadSwarm";
 
-export const SWARM_IDLE_POLL_MS = 10_000;
 export const SWARM_OPEN_POLL_MS = 4_000;
 const SWARM_MESSAGE_COLLAPSED_LINES = 4;
 const SWARM_LONG_MESSAGE_CHAR_THRESHOLD = 96;
@@ -38,10 +38,6 @@ export function shouldPollThreadSwarm(input: {
   readonly hasConnection: boolean;
 }): boolean {
   return input.enabled && input.active !== false && input.appActive && input.hasConnection;
-}
-
-export function resolveThreadSwarmPollIntervalMs(sheetOpen: boolean): number {
-  return sheetOpen ? SWARM_OPEN_POLL_MS : SWARM_IDLE_POLL_MS;
 }
 
 export interface ThreadSwarmPollTarget {
@@ -148,9 +144,11 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
       currentTarget = target;
       running = true;
       void refresh();
-      timerId = setInterval(() => {
-        void refresh();
-      }, resolveThreadSwarmPollIntervalMs(target.sheetOpen));
+      if (target.sheetOpen) {
+        timerId = setInterval(() => {
+          void refresh();
+        }, SWARM_OPEN_POLL_MS);
+      }
     },
     refresh,
     stop,
@@ -193,6 +191,12 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const bearerToken = connection?.bearerToken ?? null;
   const authorizationHeader = connection?.authorizationHeader ?? null;
   const [sheetOpen, setSheetOpen] = useState(false);
+  const latestRun = useThreadShell({
+    environmentId: props.environmentId,
+    threadId: ThreadId.make(props.threadId),
+  })?.latestRun;
+  const closedRunId = sheetOpen ? null : latestRun?.runId;
+  const closedRunStatus = sheetOpen ? null : latestRun?.status;
   const pollerRef = useRef<ThreadSwarmPoller | null>(null);
   const appActive = useAppActive();
   const [payload, setPayload] = useState<{
@@ -261,7 +265,7 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     hasConnection: connection !== null && connectionKey !== null,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the server's Swarm board endpoint while this thread is active and aborts requests on pause or unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discovers boards for the pill as the run changes and polls only while the sheet is open
   useEffect(() => {
     if (!shouldPoll || connection === null || connectionKey === null) {
       pollerRef.current?.stop();
@@ -278,7 +282,16 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     return () => {
       poller.stop();
     };
-  }, [connection, connectionKey, sheetOpen, shouldPoll]);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- task transitions trigger one fresh board discovery while the sheet is closed
+    closedRunId,
+    closedRunStatus,
+    connection,
+    connectionKey,
+    props.threadId,
+    sheetOpen,
+    shouldPoll,
+  ]);
 
   const boards =
     payload !== null && connectionKey !== null && payload.connectionKey === connectionKey

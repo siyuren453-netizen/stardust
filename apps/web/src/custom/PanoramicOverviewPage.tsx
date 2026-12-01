@@ -380,10 +380,15 @@ export function PanoramicOverviewPage() {
       }
     };
 
-    const lastFetchedAt = swarmLastFetchedAtRef.current;
+    const fetchIfStale = () => {
+      const lastFetchedAt = swarmLastFetchedAtRef.current;
+      if (lastFetchedAt === null || Date.now() - lastFetchedAt >= SWARM_POLL_INTERVAL_MS) {
+        triggerFetch();
+      }
+    };
 
     if (activeTab !== "swarm") {
-      if (lastFetchedAt !== null) {
+      if (swarmLastFetchedAtRef.current !== null) {
         return;
       }
       if (isDocumentVisible()) {
@@ -402,30 +407,31 @@ export function PanoramicOverviewPage() {
       };
     }
 
-    const isFresh = lastFetchedAt !== null && Date.now() - lastFetchedAt < SWARM_POLL_INTERVAL_MS;
-
-    if (isDocumentVisible() && (lastFetchedAt === null || !isFresh)) {
-      triggerFetch();
-    }
-
-    if (!swarmAutoRefresh) {
-      return;
-    }
-
-    const tick = () => {
-      if (isDocumentVisible()) {
-        triggerFetch();
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
       }
     };
-    const timer = window.setInterval(tick, SWARM_POLL_INTERVAL_MS);
     const handleVisibilityChange = () => {
-      if (isDocumentVisible()) {
-        triggerFetch();
+      if (!isDocumentVisible()) {
+        stopTimer();
+        return;
+      }
+      fetchIfStale();
+      if (!swarmAutoRefresh) {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      } else if (timer === null) {
+        timer = window.setInterval(() => {
+          if (isDocumentVisible()) triggerFetch();
+        }, SWARM_POLL_INTERVAL_MS);
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    handleVisibilityChange();
     return () => {
-      window.clearInterval(timer);
+      stopTimer();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [activeTab, swarmAutoRefresh]);

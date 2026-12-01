@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""流式重打包与校验 iOS .ipa，仅替换 main.jsbundle 与 assets/，原样保留其余条目元数据。"""
+"""流式重打包与校验 iOS .ipa，可更新 bundle、资源和版本号，同时保留条目元数据。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import plistlib
+import re
 import shutil
 import struct
 import sys
@@ -155,17 +156,23 @@ def detect_app_dir(infos: list[zipfile.ZipInfo]) -> str:
     return f"Payload/{app_name}/"
 
 
+def decode_info_plist(raw: bytes, plist_name: str) -> dict[str, Any]:
+    try:
+        data = plistlib.loads(raw)
+    except Exception as exc:
+        raise RepackError(f"解析 {plist_name} 失败：{exc}") from exc
+    if not isinstance(data, dict):
+        raise RepackError(f"{plist_name} 的根节点必须是字典。")
+    return data
+
+
 def read_info_plist(zf: zipfile.ZipFile, app_dir: str) -> dict[str, Any]:
     plist_name = f"{app_dir}Info.plist"
     try:
         raw = zf.read(plist_name)
     except KeyError:
         return {}
-    try:
-        data = plistlib.loads(raw)
-    except Exception as exc:
-        raise RepackError(f"解析 {plist_name} 失败：{exc}") from exc
-    return data if isinstance(data, dict) else {}
+    return decode_info_plist(raw, plist_name)
 
 
 def resolve_executable_arcname(app_dir: str, info_plist: dict[str, Any]) -> str:
@@ -324,6 +331,7 @@ def verify_ipa(
     base_ipa: pathlib.Path | None = None,
     expected_preserved_attrs: dict[str, tuple[int, int]] | None = None,
     expected_asset_files: list[str] | None = None,
+    expected_version: str | None = None,
 ) -> dict[str, Any]:
     if not ipa_path.is_file():
         raise RepackError(f"待校验 IPA 不存在：{ipa_path}")
@@ -385,6 +393,11 @@ def verify_ipa(
 
         app_dir = detect_app_dir(infos)
         info_plist = read_info_plist(zf, app_dir)
+        if expected_version is not None and any(
+            info_plist.get(key) != expected_version
+            for key in ("CFBundleShortVersionString", "CFBundleVersion")
+        ):
+            raise RepackError(f"输出 IPA 的 Info.plist 版本号与 {expected_version} 不一致。")
         executable_arcname = resolve_executable_arcname(app_dir, info_plist)
 
         try:
@@ -484,7 +497,10 @@ def repack_ipa(
     out_ipa: pathlib.Path,
     assets_dir: pathlib.Path | None = None,
     allow_empty_assets: bool = False,
+    version: str | None = None,
 ) -> dict[str, Any]:
+    if version is not None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise RepackError("--version 必须是主版本.次版本.修订号，例如 2.5.5。")
     if not base_ipa.is_file():
         raise RepackError(f"基座 IPA 不存在：{base_ipa}")
     if not bundle_path.is_file():
@@ -510,6 +526,18 @@ def repack_ipa(
         base_infos = zin.infolist()
         app_dir = detect_app_dir(base_infos)
         bundle_arcname = f"{app_dir}main.jsbundle"
+        plist_arcname = f"{app_dir}Info.plist"
+        updated_plist = None
+        if version is not None:
+            try:
+                raw_plist = zin.read(plist_arcname)
+            except KeyError as exc:
+                raise RepackError(f"基座 IPA 缺少 {plist_arcname}，无法更新版本号。") from exc
+            info_plist = decode_info_plist(raw_plist, plist_arcname)
+            info_plist["CFBundleShortVersionString"] = version
+            info_plist["CFBundleVersion"] = version
+            plist_format = plistlib.FMT_BINARY if raw_plist.startswith(b"bplist00") else plistlib.FMT_XML
+            updated_plist = plistlib.dumps(info_plist, fmt=plist_format, sort_keys=False)
 
         try:
             base_bundle_info = zin.getinfo(bundle_arcname)
@@ -556,7 +584,9 @@ def repack_ipa(
                         continue
 
                     cloned = clone_zip_info(info)
-                    if info.is_dir():
+                    if updated_plist is not None and info.filename == plist_arcname:
+                        zout.writestr(cloned, updated_plist)
+                    elif info.is_dir():
                         cloned.compress_type = zipfile.ZIP_STORED
                         zout.writestr(cloned, b"")
                     else:
@@ -595,6 +625,7 @@ def repack_ipa(
                 expected_hbc_header=base_header,
                 expected_preserved_attrs=preserved_attrs,
                 expected_asset_files=[rel for rel, _ in asset_files] if replace_assets else None,
+                expected_version=version,
             )
             os.replace(tmp_out, out_ipa)
         except Exception:
@@ -648,6 +679,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="新 assets 目录路径（对应 Payload/<App>.app/assets/；省略时保留基座原有 assets）",
     )
     parser.add_argument("--out-ipa", type=pathlib.Path, help="输出（或待校验）的 .ipa 文件路径")
+    parser.add_argument("--version", help="更新主应用 Info.plist 中的版本号和构建号，例如 2.5.5")
     parser.add_argument("--verify-only", action="store_true", help="仅校验 IPA 完整性、权限与 HBC 魔数")
     parser.add_argument(
         "--allow-empty-assets",
@@ -708,6 +740,7 @@ def main(argv: list[str] | None = None) -> int:
             out_ipa=args.out_ipa,
             assets_dir=args.assets_dir,
             allow_empty_assets=args.allow_empty_assets,
+            version=args.version,
         )
         print_verify_summary(summary, "IPA 重打包并校验通过")
         return 0

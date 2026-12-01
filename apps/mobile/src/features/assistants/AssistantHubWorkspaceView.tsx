@@ -10,6 +10,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
@@ -23,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
@@ -47,7 +49,11 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { AppText } from "../../components/ui/AppText";
+import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
+import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlimmerHeaderTitle } from "../../components/ui/GlimmerHeaderTitle";
@@ -92,12 +98,26 @@ import {
   type ThreadFeedEntry,
 } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { projectEnvironment } from "../../state/projects";
-import { environmentSession, usePreparedConnection } from "../../state/session";
+import {
+  environmentSession,
+  useEnvironmentScopeDenied,
+  usePreparedConnection,
+} from "../../state/session";
+import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
+import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
+import {
+  clearComposerDraftContent,
+  getComposerDraftSnapshot,
+  removeComposerDraftAttachment,
+  setComposerDraftText,
+  useComposerDraft,
+} from "../../state/use-composer-drafts";
 import {
   startOpeningEnvironmentThread,
   threadEnvironment,
@@ -106,6 +126,8 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import { prepareAssistantMessage } from "./assistant-message";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -597,8 +619,23 @@ export function MobileAssistantConversationView(props: {
   const threadState = useEnvironmentThread(props.chat.environmentId, threadId);
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
-  const [draft, setDraft] = useState("");
+  const environmentId = props.chat.environmentId;
+  const draftKey = scopedThreadKey(environmentId, threadId);
+  const draft = useComposerDraft(draftKey);
+  const serverConfig = useServerConfigs().get(environmentId);
+  const capabilities = serverConfig?.environment.capabilities;
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const editorRef = useRef<ComposerEditorHandle>(null);
+  const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
+  const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
+  const attachmentActions = useComposerAttachmentActions({
+    draftKey,
+    serverConfig,
+    locked: sending || operateDenied,
+  });
+  const navigation = useNavigation();
   const [followUpMode, setFollowUpMode] = useState<AssistantFollowUpMode>("steer");
   const [feedCache] = useState(() => createThreadFeedCache());
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
@@ -633,7 +670,7 @@ export function MobileAssistantConversationView(props: {
   const canSteerActiveTurn =
     runtimeActive && activeRunStatus !== "preparing" && activeRunStatus !== "starting";
   const effectiveFollowUpMode: AssistantFollowUpMode = canSteerActiveTurn ? followUpMode : "queue";
-  const hasDraft = draft.trim().length > 0;
+  const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
   const pendingRuntimeRequest =
     projection?.runtimeRequests.find((req) => req.status === "pending") ?? null;
   const pendingRequestKind: "approval" | "user_input" | null =
@@ -757,8 +794,7 @@ export function MobileAssistantConversationView(props: {
   };
 
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
-    const trimmed = draft.trim();
-    if (trimmed.length === 0 || sending) return;
+    if (sendingRef.current || operateDenied) return;
     const modelSelection: ModelSelection | undefined = projection?.thread.modelSelection;
     const runtimeMode: RuntimeMode = projection?.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE;
     if (!modelSelection) {
@@ -770,35 +806,57 @@ export function MobileAssistantConversationView(props: {
       activeRunStatus,
       preferredFollowUp: overrideMode ?? effectiveFollowUpMode,
     });
-    void Haptics.selectionAsync();
+    sendingRef.current = true;
     setSending(true);
-    setDraft("");
-    stickToBottomRef.current = true;
-    userDraggingRef.current = false;
-    scheduleScrollToBottom(true);
-    const result = await startTurn({
-      environmentId: props.chat.environmentId,
-      input: {
-        creationSource: "mobile",
-        threadId,
-        message: {
-          messageId: MessageId.make(uuidv4()),
-          role: "user",
-          text: trimmed,
-          attachments: [],
+    try {
+      await editorRef.current?.flushPendingInput();
+      const snapshot = getComposerDraftSnapshot(draftKey);
+      if (!snapshot.text.trim() && snapshot.attachments.length === 0) return;
+      void Haptics.selectionAsync();
+      const message = await Effect.runPromise(
+        prepareAssistantMessage(snapshot, {
+          environmentId,
+          supportsImageUploads: capabilities !== undefined,
+          uploadAttachment: (attachment) =>
+            uploadComposerAttachmentShared(environmentId, attachment),
+        }),
+      );
+      if (message === null) return;
+      const result = await startTurn({
+        environmentId,
+        input: {
+          creationSource: "mobile",
+          threadId,
+          message: { messageId: MessageId.make(uuidv4()), role: "user", ...message },
+          modelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          ...(dispatchMode ? { dispatchMode } : {}),
+          createdAt: new Date().toISOString(),
         },
-        modelSelection,
-        runtimeMode,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        ...(dispatchMode ? { dispatchMode } : {}),
-        createdAt: new Date().toISOString(),
-      },
-    });
-    setSending(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      setDraft(trimmed);
-      const error = squashAtomCommandFailure(result);
+      });
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) throw squashAtomCommandFailure(result);
+        return;
+      }
+      const current = getComposerDraftSnapshot(draftKey);
+      if (
+        current.text === snapshot.text &&
+        current.attachments.length === snapshot.attachments.length &&
+        current.attachments.every(
+          (attachment, index) => attachment.id === snapshot.attachments[index]?.id,
+        )
+      ) {
+        clearComposerDraftContent(draftKey);
+      }
+      stickToBottomRef.current = true;
+      userDraggingRef.current = false;
+      scheduleScrollToBottom(true);
+    } catch (error) {
       Dialog.alert("发送失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -1212,6 +1270,30 @@ export function MobileAssistantConversationView(props: {
               </Pressable>
             </View>
           ) : null}
+          {draft.attachments.length > 0 ? (
+            <View className="mb-2">
+              <ComposerAttachmentStrip
+                environmentId={environmentId}
+                attachments={draft.attachments}
+                onRemove={(id) => {
+                  if (!sendingRef.current) removeComposerDraftAttachment(draftKey, id);
+                }}
+                onPressPreview={setPreviewFile}
+                onPressVideo={(attachment, sourceIdentifier) =>
+                  setPreviewVideo({ type: "local", attachment, sourceIdentifier })
+                }
+                onPressDocument={(attachment) =>
+                  setPreviewFile({
+                    kind: "document",
+                    attachment,
+                    name: attachment.name,
+                    mimeType: attachment.mimeType,
+                    sourceIdentifier: `draft-file:${attachment.id}`,
+                  })
+                }
+              />
+            </View>
+          ) : null}
           <View
             className={cn(
               "flex-row items-end gap-2 rounded-3xl border px-3 py-2",
@@ -1219,26 +1301,39 @@ export function MobileAssistantConversationView(props: {
             )}
             style={props.inputStyle}
           >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="更多功能或附件（打开完整会话）"
-              onPress={props.onOpenFullThread}
-              hitSlop={6}
-              className="mb-0.5 h-8 w-8 items-center justify-center rounded-full active:opacity-65"
-            >
-              <SymbolView name="plus" size={17} tintColorClassName="accent-icon-muted" />
-            </Pressable>
-            <AppTextInput
+            <ComposerAttachmentButton
+              disabled={sending || operateDenied}
+              supportsFiles={capabilities?.fileAttachments !== undefined}
+              onPickMedia={attachmentActions.onPickDraftMedia}
+              onTakePhoto={attachmentActions.onTakeDraftPhoto}
+              onPickFiles={attachmentActions.onPickDraftFiles}
+            />
+            <ComposerEditor
+              ref={editorRef}
+              draftKey={draftKey}
+              environmentId={environmentId}
               multiline
-              accessibilityLabel={`发消息到 ${props.chat.name}`}
-              value={draft}
-              onChangeText={setDraft}
+              readOnly={sending || operateDenied}
+              value={draft.text}
+              onChangeText={(text) => setComposerDraftText(draftKey, text)}
+              onOpenAttachment={(attachment) => {
+                Keyboard.dismiss();
+                navigation.navigate("ThreadAttachment", {
+                  environmentId,
+                  threadId,
+                  attachmentId: attachment.attachmentId,
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  sizeBytes: String(attachment.sizeBytes),
+                  draftKey,
+                });
+              }}
               placeholder={
                 runtimeActive
                   ? `继续引导或插话给 ${props.chat.name}`
                   : `发消息到 ${props.chat.name}`
               }
-              className="max-h-28 min-h-8 flex-1 border-0 bg-transparent px-0 py-1 text-sm"
+              style={{ flex: 1, minHeight: 36, maxHeight: 112 }}
             />
             <View className="mb-0.5 flex-row items-center gap-1.5">
               {runtimeActive && activeRunId ? (
@@ -1261,7 +1356,7 @@ export function MobileAssistantConversationView(props: {
                         : "排队发送"
                       : "发送消息"
                   }
-                  disabled={sending || !hasDraft}
+                  disabled={sending || operateDenied || !hasDraft}
                   onPress={() => void handleSend()}
                   className={cn(
                     "h-8 w-8 items-center justify-center rounded-full active:opacity-75",
@@ -1290,6 +1385,8 @@ export function MobileAssistantConversationView(props: {
             </View>
           </View>
         </Animated.View>
+        <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
+        <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
       </View>
     </View>
   );

@@ -63,8 +63,28 @@ vi.mock("../../components/ui/AppSymbol", () => ({
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: () => null,
-  AppTextInput: () => null,
 }));
+vi.mock("../../components/ComposerAttachmentStrip", () => ({
+  ComposerAttachmentStrip: () => null,
+}));
+vi.mock("../../components/ComposerEditor", () => ({ ComposerEditor: () => null }));
+vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+vi.mock("../threads/ComposerAttachmentButton", () => ({ ComposerAttachmentButton: () => null }));
+vi.mock("../../state/composer-attachment-uploads", () => ({
+  uploadComposerAttachmentShared: vi.fn(),
+}));
+vi.mock("../../state/use-composer-attachment-actions", () => ({
+  useComposerAttachmentActions: vi.fn(),
+}));
+vi.mock("../../state/use-composer-drafts", () => ({
+  clearComposerDraftContent: vi.fn(),
+  getComposerDraftSnapshot: vi.fn(),
+  removeComposerDraftAttachment: vi.fn(),
+  setComposerDraftText: vi.fn(),
+  useComposerDraft: vi.fn(),
+}));
+vi.mock("./assistant-message", () => ({ prepareAssistantMessage: vi.fn() }));
 vi.mock("../../components/ui/Chip", () => ({
   Chip: () => null,
 }));
@@ -111,6 +131,7 @@ vi.mock("../../state/session", () => ({
     preparedConnectionValueAtom: vi.fn(),
   },
   usePreparedConnection: () => ({ _tag: "None" }),
+  useEnvironmentScopeDenied: () => false,
 }));
 vi.mock("../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),

@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import type { HeavyLoadQueueSnapshot } from "./heavyLoadQueueClient";
 
 const harness = vi.hoisted(() => {
@@ -141,6 +141,8 @@ describe("HeavyLoadQueueBanner on-demand SSE gating", () => {
     // Idle/completed session never opens an SSE subscription.
     expect(harness.subscribeSpy).toHaveBeenCalledTimes(0);
     expect(screen.container.querySelector('[data-heavy-load-queue-banner="true"]')).toBeNull();
+    using _timers = fakeTimers();
+    using hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
 
     // Starting a run subscribes to SSE and renders the queued banner when snapshot arrives.
     await screen.rerender(
@@ -178,6 +180,20 @@ describe("HeavyLoadQueueBanner on-demand SSE gating", () => {
       });
     });
     expect(screen.container.querySelector('[data-heavy-load-queue-banner="true"]')).not.toBeNull();
+    const elapsedText = () => screen.container.textContent;
+    const beforeHiding = elapsedText();
+    hidden.mockReturnValue(true);
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(elapsedText()).toBe(beforeHiding);
+
+    hidden.mockReturnValue(false);
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(elapsedText()).not.toBe(beforeHiding);
 
     // Once the thread finishes and becomes idle, the banner hides and SSE disconnects automatically.
     await screen.rerender(

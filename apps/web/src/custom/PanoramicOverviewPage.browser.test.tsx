@@ -718,6 +718,7 @@ describe("PanoramicOverviewPage", () => {
   });
 
   it("stops 8s swarm/subagent polling on non-swarm tabs after initial load and resumes only on the swarm tab", async () => {
+    using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const swarmCalls: string[] = [];
     const subagentCalls: string[] = [];
     mockState.projects = [makeProject(PROJ_ALPHA, "Glimmer Repo")];
@@ -781,6 +782,8 @@ describe("PanoramicOverviewPage", () => {
       expect(subagentCalls).toHaveLength(1);
 
       // Switching to the Swarm tab triggers a fresh fetch (stale > 8s) and starts 8s polling.
+      using setInterval = vi.spyOn(window, "setInterval");
+      using clearInterval = vi.spyOn(window, "clearInterval");
       const swarmTab = screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[2]!;
       await act(async () => {
         swarmTab.click();
@@ -788,6 +791,9 @@ describe("PanoramicOverviewPage", () => {
       });
       expect(swarmCalls).toHaveLength(2);
       expect(subagentCalls).toHaveLength(2);
+      const pollTimerIndex = setInterval.mock.calls.findIndex(([, delay]) => delay === 8_000);
+      expect(pollTimerIndex).toBeGreaterThanOrEqual(0);
+      const pollTimer = setInterval.mock.results[pollTimerIndex]?.value;
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(8_100);
@@ -795,14 +801,31 @@ describe("PanoramicOverviewPage", () => {
       expect(swarmCalls).toHaveLength(3);
       expect(subagentCalls).toHaveLength(3);
 
+      visibility.mockReturnValue("hidden");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(24_000);
+      });
+      expect(swarmCalls).toHaveLength(3);
+      expect(subagentCalls).toHaveLength(3);
+      expect(clearInterval).toHaveBeenCalledWith(pollTimer);
+
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(swarmCalls).toHaveLength(4);
+      expect(subagentCalls).toHaveLength(4);
+
       // Returning to Sessions stops active polling immediately.
       const sessionsTab = screen.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0]!;
       await act(async () => {
         sessionsTab.click();
         await vi.advanceTimersByTimeAsync(24_000);
       });
-      expect(swarmCalls).toHaveLength(3);
-      expect(subagentCalls).toHaveLength(3);
+      expect(swarmCalls).toHaveLength(4);
+      expect(subagentCalls).toHaveLength(4);
     } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];

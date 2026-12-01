@@ -7783,123 +7783,149 @@ it.live.each([
     }).pipe(Effect.scoped),
 );
 
-it.effect("continues a mentioned assistant through a Codex quota switch", () =>
-  Effect.gen(function* () {
-    const cwd = yield* checkpointWorkspace("codex-assistant-quota");
-    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-    const source = CODEX_MODEL_SELECTION;
-    const backup = { ...source, instanceId: ProviderInstanceId.make("codex-assistant-backup") };
-    const defaultSelection = { ...source, model: "thread-default" };
-    const assistantId = ThreadId.make("quota-specialist-assistant");
-    const profile = {
-      kind: "assistant",
-      role: "Research",
-      instructions: "Cite each source.",
-    } as const;
-    const adapters = ProviderAdapterRegistry.layerFromAdapters(
-      [source, backup].map((modelSelection) =>
-        makeTestAdapter({
-          instanceId: modelSelection.instanceId,
-          driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
-          modelSelection,
-          responseByRunOrdinal: { 2: "Research complete" },
-          capturedTurns,
-          ...(modelSelection === source
-            ? {
-                failedRunOrdinals: new Set([1]),
-                failure: makeProviderFailure({
-                  class: "usage_limit",
-                  message: "Test quota exhausted",
-                }),
-              }
-            : {}),
-        }),
-      ),
-    );
-    const now = yield* DateTime.now;
-    const liveProviders = [source, backup].map((selection): ServerProvider => ({
-      instanceId: selection.instanceId,
-      driver: CODEX_DRIVER,
-      continuation: { groupKey: "codex:assistant" },
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: DateTime.formatIso(now),
-      models: [{ slug: source.model, name: source.model, isCustom: false, capabilities: null }],
-      slashCommands: [],
-      skills: [],
-    }));
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      for (const id of [threadId, assistantId]) {
+it.effect.each([
+  { scenario: "account quota exhausted", accountError: true, exhaustedSnapshot: false },
+  { scenario: "single model rate limited", accountError: false, exhaustedSnapshot: false },
+  { scenario: "rate limited with exhausted quota", accountError: false, exhaustedSnapshot: true },
+] as const)(
+  "continues a mentioned assistant when Codex reports $scenario",
+  ({ accountError, exhaustedSnapshot }) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("codex-assistant-quota");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const sourceUsedPercent = yield* Ref.make(30);
+      const source = { ...CODEX_MODEL_SELECTION, model: "gpt-6.2-sol" };
+      const backup = { ...source, instanceId: ProviderInstanceId.make("codex-assistant-backup") };
+      const defaultSelection = { ...source, model: "thread-default" };
+      const assistantId = ThreadId.make("quota-specialist-assistant");
+      const profile = {
+        kind: "assistant",
+        role: "Research",
+        instructions: "Cite each source.",
+      } as const;
+      const adapters = ProviderAdapterRegistry.layerFromAdapters(
+        [source, backup].map((modelSelection) =>
+          makeTestAdapter({
+            instanceId: modelSelection.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection,
+            responseByRunOrdinal: { 2: "Research complete" },
+            capturedTurns,
+            ...(modelSelection === source
+              ? {
+                  failedRunOrdinals: new Set([1]),
+                  ...(exhaustedSnapshot
+                    ? { beforeTurnTerminal: () => Ref.set(sourceUsedPercent, 100) }
+                    : {}),
+                  failure: makeProviderFailure({
+                    class: "usage_limit",
+                    code: accountError ? "usage_limit_reached" : "rateLimitExceeded",
+                    message: "HTTP 429 Too Many Requests",
+                  }),
+                }
+              : {}),
+          }),
+        ),
+      );
+      const now = yield* DateTime.now;
+      const checkedAt = DateTime.formatIso(now);
+      const liveProvider = (selection: ModelSelection, usedPercent: number): ServerProvider => ({
+        instanceId: selection.instanceId,
+        driver: CODEX_DRIVER,
+        continuation: { groupKey: "codex:assistant" },
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: [{ slug: source.model, name: source.model, isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "primary", kind: "session", label: "Session", usedPercent }],
+        },
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        for (const id of [threadId, assistantId]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`quota-assistant:create:${id}`),
+            threadId: id,
+            projectId,
+            title: id === assistantId ? "Researcher" : "Source",
+            modelSelection: id === assistantId ? source : defaultSelection,
+            ...(id === assistantId ? { assistantProfile: profile } : {}),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const afterSequence = yield* eventSink.latestSequence();
         yield* orchestrator.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make(`quota-assistant:create:${id}`),
-          threadId: id,
-          projectId,
-          title: id === assistantId ? "Researcher" : "Source",
-          modelSelection: id === assistantId ? source : defaultSelection,
-          ...(id === assistantId ? { assistantProfile: profile } : {}),
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
+          type: "message.dispatch",
+          commandId: CommandId.make("quota-assistant:send"),
+          threadId,
+          messageId: MessageId.make("quota-assistant:message"),
+          text: `@bot:${assistantId} Find the report`,
+          attachments: [],
           createdBy: "user",
           creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
         });
-      }
-      const afterSequence = yield* eventSink.latestSequence();
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("quota-assistant:send"),
-        threadId,
-        messageId: MessageId.make("quota-assistant:message"),
-        text: `@bot:${assistantId} Find the report`,
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* eventSink.stream({ afterSequence, eventType: "run.updated" }).pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "run.updated" &&
-            event.threadId === threadId &&
-            event.payload.ordinal === 2 &&
-            event.payload.status === "completed",
-        ),
-        Stream.runHead,
-      );
-      yield* worker.drain();
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      const [failed, retried] = projection.runs;
-      assert.equal(failed?.status, "failed");
-      assert.deepEqual(failed?.modelSelection, source);
-      assert.deepEqual(retried?.modelSelection, backup);
-      assert.equal(retried?.providerFallbackOfRunId, failed?.id);
-      assert.deepEqual(retried?.respondingAssistant, failed?.respondingAssistant);
-      assert.equal(retried?.respondingAssistant?.threadId, assistantId);
-      assert.deepEqual(projection.thread.modelSelection, defaultSelection);
-      assert.lengthOf((yield* orchestrator.getThreadProjection(assistantId)).runs, 0);
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "codex-assistant-quota", runtimePolicyOverride: { cwd } },
-          adapters,
-          {
-            runContinuationWorker: true,
-            liveProviders: Effect.succeed(liveProviders),
-            settingsOverrides: {
-              providerInstances: { [backup.instanceId]: { driver: "codex", enabled: true } },
+        yield* eventSink.stream({ afterSequence, eventType: "run.updated" }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.threadId === threadId &&
+              event.payload.ordinal === 2 &&
+              event.payload.status === "completed",
+          ),
+          Stream.runHead,
+        );
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const [failed, retried] = projection.runs;
+        assert.lengthOf(projection.runs, 2);
+        assert.equal(failed?.status, "failed");
+        assert.deepEqual(failed?.modelSelection, source);
+        assert.deepEqual(
+          retried?.modelSelection,
+          accountError || exhaustedSnapshot ? backup : { ...source, model: "gpt-6.1-terra" },
+        );
+        assert.equal(retried?.providerFallbackOfRunId, failed?.id);
+        assert.deepEqual(retried?.respondingAssistant, failed?.respondingAssistant);
+        assert.equal(retried?.respondingAssistant?.threadId, assistantId);
+        assert.deepEqual(projection.thread.modelSelection, defaultSelection);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(assistantId)).runs, 0);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "codex-assistant-quota", runtimePolicyOverride: { cwd } },
+            adapters,
+            {
+              runContinuationWorker: true,
+              liveProviders: Ref.get(sourceUsedPercent).pipe(
+                Effect.map((usedPercent) => [
+                  liveProvider(source, usedPercent),
+                  liveProvider(backup, 10),
+                ]),
+              ),
+              settingsOverrides: {
+                providerFallbackEnabled: true,
+                providerInstances: { [backup.instanceId]: { driver: "codex", enabled: true } },
+              },
             },
-          },
+          ),
         ),
-      ),
-    );
-  }).pipe(Effect.scoped),
+      );
+    }).pipe(Effect.scoped),
 );

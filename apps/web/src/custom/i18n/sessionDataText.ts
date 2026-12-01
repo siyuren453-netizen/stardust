@@ -34,7 +34,7 @@ const SESSION_DATA_COPY = {
   "antigravity-conversations": ["Antigravity 对话缓存", "Antigravity conversation cache"],
   "antigravity-brain": ["Antigravity 思考与产物", "Antigravity work and artifacts"],
   "antigravity-tmp": ["Antigravity 临时文件", "Antigravity temporary files"],
-  "codex-cache": ["Codex 缓存", "Codex cache"],
+  "codex-cache": ["Codex 缓存与残留文件", "Codex cache and leftover files"],
   logs: ["轮转日志", "Rotated logs"],
   "orphan-attachments": ["未被会话引用的附件", "Unreferenced attachments"],
   ranking: ["会话占用排行", "Session storage ranking"],

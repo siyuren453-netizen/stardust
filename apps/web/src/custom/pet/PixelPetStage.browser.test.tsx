@@ -7,6 +7,7 @@ import { ComposerSurface } from "~/components/chat/ComposerSurface";
 import { TaskPlanCapsule } from "~/components/chat/TaskPlanCapsule";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { PixelPetStage } from "./PixelPetStage";
+import { PixelPetEngine, VIVID_FRAME_INTERVAL_MS } from "./petEngine";
 import { DEFAULT_PET_PREFERENCES, usePetPreferences } from "./petPreferences";
 
 vi.mock(import("./petPreferences"), async (importOriginal) => ({
@@ -14,7 +15,13 @@ vi.mock(import("./petPreferences"), async (importOriginal) => ({
   usePetPreferences: vi.fn(),
 }));
 
-function RunningComposer({ width }: { readonly width: number }) {
+function RunningComposer({
+  width,
+  phase = "running",
+}: {
+  readonly width: number;
+  readonly phase?: "ready" | "running";
+}) {
   const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
   return (
     <div className="absolute bottom-10" style={{ width }}>
@@ -38,7 +45,7 @@ function RunningComposer({ width }: { readonly width: number }) {
           <form className="relative">
             <PixelPetStage
               overlayHost={overlayHost}
-              phase="running"
+              phase={phase}
               pendingApprovalCount={0}
               pendingUserInputCount={0}
               isSendBusy={false}
@@ -60,6 +67,7 @@ it.each([
   "keeps pets and the running panel operable in $mode mode with reduced motion $reducedMotion",
   async ({ mode, reducedMotion, width }) => {
     vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode });
+    using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const matchMedia = window.matchMedia.bind(window);
     using _media = stubGlobal("matchMedia", (query: string) => {
       const result = matchMedia(query);
@@ -68,6 +76,7 @@ it.each([
       }
       return result;
     });
+
     await using screen = await render(<RunningComposer width={width} />);
     using _timers = fakeTimers();
     const stage = screen.container.querySelector<HTMLElement>("[data-pixel-pet-stage]")!;
@@ -98,15 +107,14 @@ it.each([
     await userEvent.click(screen.getByRole("button", { name: "Feed donut" }));
     expect(bubble()).not.toBeNull();
 
-    const dragStart = pet.getBoundingClientRect().left;
-    const stageBounds = stage.getBoundingClientRect();
+    const dragStart = pet.getBoundingClientRect();
     try {
       await userEvent.pointer([
         { target: pet, keys: "[MouseLeft>]" },
-        { coords: { x: stageBounds.left + 130, y: stageBounds.top + 40 } },
+        { coords: { x: dragStart.x + dragStart.width / 2 + 36, y: dragStart.y + 15 } },
       ]);
       expect(pet.dataset.dragging).toBe("true");
-      expect(pet.getBoundingClientRect().left).not.toBe(dragStart);
+      expect(pet.getBoundingClientRect().left).not.toBe(dragStart.left);
     } finally {
       await userEvent.pointer("[/MouseLeft]");
     }
@@ -126,3 +134,54 @@ it.each([
     await expect.element(editor).toHaveValue("hello");
   },
 );
+
+it("pauses the idle pet after 30 seconds and resumes it after interaction", async () => {
+  vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode: "vivid" });
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using _timers = fakeTimers();
+  await using screen = await render(<RunningComposer width={600} phase="ready" />);
+  using paint = vi.spyOn(PixelPetEngine.prototype, "render");
+
+  await act(() => vi.advanceTimersByTime(30_000));
+  paint.mockClear();
+  await act(() => vi.advanceTimersByTime(15_000));
+  expect(paint).not.toHaveBeenCalled();
+
+  await act(() =>
+    screen
+      .getByRole("textbox", { name: "Composer" })
+      .element()
+      .dispatchEvent(new KeyboardEvent("keydown", { bubbles: true })),
+  );
+  expect(paint).toHaveBeenCalledTimes(1);
+});
+
+it("pauses pet redraws on blur and in hidden tabs and resumes on focus or visibility", async () => {
+  vi.mocked(usePetPreferences).mockReturnValue({ ...DEFAULT_PET_PREFERENCES, mode: "vivid" });
+  using _focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using _timers = fakeTimers();
+  await using _screen = await render(<RunningComposer width={600} />);
+  using paint = vi.spyOn(PixelPetEngine.prototype, "render");
+
+  await act(() => {
+    window.dispatchEvent(new Event("blur"));
+    vi.advanceTimersByTime(VIVID_FRAME_INTERVAL_MS * 2);
+  });
+  expect(paint).not.toHaveBeenCalled();
+
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(paint).toHaveBeenCalledTimes(1);
+
+  visibility.mockReturnValue("hidden");
+  paint.mockClear();
+  await act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(VIVID_FRAME_INTERVAL_MS * 2);
+  });
+  expect(paint).not.toHaveBeenCalled();
+
+  visibility.mockReturnValue("visible");
+  await act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(paint).toHaveBeenCalledTimes(1);
+});

@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
-import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
+import {
+  mergeComposerDraftContentState,
+  undoComposerDraftMergeState,
+  type ComposerDraft,
+} from "../../state/use-composer-drafts";
 import {
   makeIncomingShareImports,
   type ShareImportDeps,
@@ -135,6 +139,34 @@ describe("transitionShareImport", () => {
 });
 
 describe("incoming share imports", () => {
+  it("merges into the chosen existing thread, survives route changes and opens it after saving", async () => {
+    const chosenDestination = { ...destination, threadId: "chosen" };
+    const target = importTarget({ draftKey: "env-1:chosen", destination: chosenDestination });
+    const attachment = fileAttachment("shared");
+    const onThreadImported = vi.fn();
+    const { imports, deps, drafts, inbox } = setup({ onThreadImported });
+    drafts.set(target.draftKey, { text: "Unsent notes", attachments: [fileAttachment("kept")] });
+    inbox.set(target.shareId, share([attachment]));
+    vi.mocked(deps.mergeIntoDraft).mockImplementation(async (key, content) => {
+      const merged = mergeComposerDraftContentState(Object.fromEntries(drafts), key, content);
+      drafts.set(key, merged[key]!);
+      return { skippedAttachmentCount: 0 };
+    });
+
+    const importing = imports.startThreadImport(target);
+    await imports.prune(new Set());
+    await importing;
+
+    expect(drafts.get("draft-a")?.text).toBe("mine");
+    expect(drafts.get(target.draftKey)?.text).toMatch(/^Unsent notes\n\nshared text/);
+    expect(drafts.get(target.draftKey)?.attachments.map(({ id }) => id)).toEqual([
+      "kept",
+      "shared",
+    ]);
+    expect(drafts.get(target.draftKey)?.importedShareIds).toEqual([target.shareId]);
+    expect(deps.consume).toHaveBeenCalledOnce();
+    expect(onThreadImported).toHaveBeenCalledWith(chosenDestination);
+  });
   it("reserves, attaches and consumes once, releasing files the draft did not keep", async () => {
     const kept = fileAttachment("kept");
     const skipped = fileAttachment("skipped");

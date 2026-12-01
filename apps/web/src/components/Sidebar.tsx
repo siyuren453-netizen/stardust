@@ -1206,8 +1206,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const { activeOnlyFilter } = usePersonalPreferences();
+  const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const rawThreads = useQuietThreadShells();
-  const threads = rawThreads.filter((thread) => !isAssistantHubOnlyThread(thread));
+  const threads = rawThreads.filter(
+    (thread) =>
+      !isAssistantHubOnlyThread(thread) ||
+      isSearchingThreads ||
+      (routeThreadKey !== null && threadShellKey(thread) === routeThreadKey),
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1224,7 +1230,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
-  const isSearchingThreads = threadSearchQuery.trim().length > 0;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;

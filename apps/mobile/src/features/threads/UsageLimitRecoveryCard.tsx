@@ -12,6 +12,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
 import { T, useGT } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m } from "../../i18n/messages";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -21,6 +22,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { formatThreadDateTime } from "./messageTimestamp";
 
 export function UsageLimitRecoveryCard({
   thread,
@@ -30,6 +32,7 @@ export function UsageLimitRecoveryCard({
   environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,14 +71,7 @@ export function UsageLimitRecoveryCard({
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
-  const resetDate = shownAt
-    ? new Date(shownAt).toLocaleString(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : null;
+  const resetDate = shownAt ? formatThreadDateTime(shownAt, locale) : null;
   const resetText =
     resetDate === null
       ? null

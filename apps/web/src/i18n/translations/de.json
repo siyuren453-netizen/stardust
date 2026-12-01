@@ -960,6 +960,7 @@
   "c89f26f6281ae8e3": "Mikrofonaudio konnte nicht gesendet werden.",
   "a632405c369fa0cb": "Die Live-Transkription konnte nicht abgeschlossen werden.",
   "4236c0d288853bf7": "Komprimieren des Kontexts fehlgeschlagen",
+  "80ab45a8c366b5ef": "Unterhaltung fortgesetzt",
   "3277065a791a0e06": "Komprimieren des Kontexts gestoppt",
   "2605da0149cd15f1": "Kontext wird komprimiert",
   "39a82db18ca50c21": "Kontext komprimiert: {before} → {after} Tokens",

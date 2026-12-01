@@ -57,6 +57,7 @@ def build_mini_ipa(
     hbc_version: int = 99,
     exec_attr: int = MODE_EXEC_0755,
     include_backslash_entry: bool = False,
+    plist_format: plistlib.PlistFormat = plistlib.FMT_BINARY,
 ) -> None:
     exec_name = executable_name or app_name
     app_dir = f"Payload/{app_name}.app/"
@@ -67,8 +68,10 @@ def build_mini_ipa(
             "CFBundleIdentifier": bundle_id,
             "CFBundleExecutable": exec_name,
             "CFBundleShortVersionString": "2.4.0",
+            "CFBundleVersion": "42",
+            "ExampleExtra": {"data": b"\x00\xff", "enabled": True, "names": ["微光"]},
         },
-        fmt=plistlib.FMT_BINARY,
+        fmt=plist_format,
     )
     ut_extra = b"UT\x05\x00\x03\x11\x22\x33\x44"
     zip64_extra = struct.pack("<HHQQ", 0x0001, 16, 128, 128)
@@ -252,6 +255,38 @@ class RepackIosIpaTest(unittest.TestCase):
         verify_res = self.run_repack_py("--verify-only", "--base-ipa", str(base_ipa), "--out-ipa", str(out_ipa))
         self.assertEqual(verify_res.returncode, 0, verify_res.stderr)
 
+    def test_repack_updates_both_versions_and_preserves_plist_format_and_metadata(self) -> None:
+        new_bundle = self.tmp / "new.jsbundle"
+        new_bundle.write_bytes(make_fake_hbc(99))
+        plist_path = "Payload/Glimmer.app/Info.plist"
+        for name, plist_format, header in (
+            ("binary", plistlib.FMT_BINARY, b"bplist00"),
+            ("xml", plistlib.FMT_XML, b"<?xml"),
+        ):
+            with self.subTest(format=name):
+                base_ipa = self.tmp / f"base-{name}.ipa"
+                out_ipa = self.tmp / f"out-{name}.ipa"
+                build_mini_ipa(base_ipa, plist_format=plist_format)
+                result = self.run_repack_py(
+                    "--base-ipa", str(base_ipa),
+                    "--bundle", str(new_bundle),
+                    "--out-ipa", str(out_ipa),
+                    "--version", "2.5.5",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with zipfile.ZipFile(base_ipa) as source, zipfile.ZipFile(out_ipa) as output:
+                    original = source.getinfo(plist_path)
+                    updated = output.getinfo(plist_path)
+                    self.assertEqual(updated.compress_type, original.compress_type)
+                    self.assertEqual(updated.external_attr, original.external_attr)
+                    self.assertEqual(updated.date_time, original.date_time)
+                    raw = output.read(updated)
+                    self.assertTrue(raw.startswith(header))
+                    expected = plistlib.loads(source.read(original))
+                    expected["CFBundleShortVersionString"] = "2.5.5"
+                    expected["CFBundleVersion"] = "2.5.5"
+                    self.assertEqual(plistlib.loads(raw), expected)
+
     def test_detects_custom_app_name_without_hardcoding(self) -> None:
         base_ipa = self.tmp / "custom-base.ipa"
         out_ipa = self.tmp / "custom-out.ipa"
@@ -384,6 +419,8 @@ class RepackIosIpaTest(unittest.TestCase):
                 str(base_ipa),
                 "-OutIpa",
                 str(out_ipa),
+                "-Version",
+                "v2.5.5",
                 "-SkipBundle",
                 "-BundlePath",
                 str(plain_js),
@@ -402,6 +439,9 @@ class RepackIosIpaTest(unittest.TestCase):
 
         with zipfile.ZipFile(out_ipa, "r") as zf:
             self.assertIsNone(zf.testzip())
+            info = plistlib.loads(zf.read("Payload/Glimmer.app/Info.plist"))
+            self.assertEqual(info["CFBundleShortVersionString"], "2.5.5")
+            self.assertEqual(info["CFBundleVersion"], "2.5.5")
             header = zf.read("Payload/Glimmer.app/main.jsbundle")[:12]
             self.assertEqual(header, HERMES_MAGIC + struct.pack("<I", 99))
             self.assertEqual(zf.getinfo("Payload/Glimmer.app/Glimmer").external_attr, MODE_EXEC_0755)

@@ -6,6 +6,9 @@ import {
   codexQuotaPoolStartCandidates,
   fallbackTargetKey,
   formatProviderFallbackNoticeMessage,
+  isAccountUsageLimitFailure,
+  isCodexFallbackQuotaExhausted,
+  isModelCapacityFailure,
   isModelFallbackTriggerFailure,
   modelFallbackCandidates,
   modelFallbackModelSelection,
@@ -2673,7 +2676,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projection: OrchestrationV2ThreadProjection,
     source: OrchestrationV2Run,
     message: OrchestrationV2ConversationMessage,
-    includeCodexQuotaPool = true,
+    failure: OrchestrationV2ProviderFailure | null,
   ) {
     const manualCandidates =
       message.notification === undefined && message.idleCompaction === undefined
@@ -2690,8 +2693,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sourceInstanceId: source.providerInstanceId,
       candidates: manualCandidates.filter((id) => !context.blockedInstanceIds.has(id)),
     });
-    if (!includeCodexQuotaPool) {
-      return manual;
+    const accountUsageLimit = isAccountUsageLimitFailure(failure);
+    const sourceProvider = context.providers.find(
+      (provider) => provider.instanceId === source.providerInstanceId,
+    );
+    const preferProviders =
+      accountUsageLimit ||
+      (sourceProvider !== undefined && isCodexFallbackQuotaExhausted(sourceProvider, context.now));
+    if (failure?.class !== "usage_limit" && !preferProviders) {
+      return { providerCandidates: manual, preferProviders };
     }
     const { attempted, root } = attemptedFallbackInstanceIds(source, projection.runs);
     const automatic =
@@ -2700,10 +2710,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : rankCodexFallbackCandidates({
             ...context,
             sourceInstanceId: source.providerInstanceId,
-            candidates: context.candidates.filter((id) => !context.blockedInstanceIds.has(id)),
+            candidates: context.candidates.filter((id) => {
+              if (context.blockedInstanceIds.has(id)) return false;
+              const models = context.providers.find(
+                (provider) => provider.instanceId === id,
+              )?.models;
+              return (
+                !models?.length ||
+                models.some((model) => model.slug === source.modelSelection.model)
+              );
+            }),
             attemptedInstanceIds: attempted,
           });
-    return [...new Set([...manual, ...automatic])];
+    return {
+      providerCandidates: [
+        ...new Set(preferProviders ? [...automatic, ...manual] : [...manual, ...automatic]),
+      ],
+      preferProviders,
+    };
   });
 
   const fallbackPlanForRun = Effect.fn("Orchestrator.fallbackPlanForRun")(function* (
@@ -2718,27 +2742,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       settings.providerFallbackEnabled &&
       message.notification === undefined &&
       message.idleCompaction === undefined;
-    const isUsageLimit = failure?.class === "usage_limit";
+    const accountUsageLimit = isAccountUsageLimitFailure(failure);
+    const isUsageLimit = accountUsageLimit || failure?.class === "usage_limit";
     if (!isUsageLimit && !allowManualFallback) return [];
+    const allowModelFallback = allowManualFallback && isModelCapacityFailure(failure);
     const sourceModels =
-      allowManualFallback && providerAdapters.getMetadata !== undefined
+      allowModelFallback && providerAdapters.getMetadata !== undefined
         ? (yield* providerAdapters
             .getMetadata(source.providerInstanceId)
             .pipe(Effect.orElseSucceed(() => undefined)))?.models
         : undefined;
-    const modelCandidates = allowManualFallback
+    const modelCandidates = allowModelFallback
       ? modelFallbackCandidates(settings, source, projection.runs, sourceModels)
       : [];
-    const providerCandidates =
-      isUsageLimit || allowManualFallback
-        ? yield* fallbackCandidatesForRun(settings, projection, source, message, isUsageLimit)
-        : [];
+    const providerPlan = yield* fallbackCandidatesForRun(
+      settings,
+      projection,
+      source,
+      message,
+      failure,
+    );
     return planFallbackCandidates({
       failure,
       source,
       runs: projection.runs,
       modelCandidates,
-      providerCandidates,
+      ...providerPlan,
     });
   });
 

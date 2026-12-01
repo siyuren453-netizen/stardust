@@ -106,11 +106,31 @@ function LiveTaskTimer({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates running task elapsed text every second without triggering CSS repaint animations.
   useEffect(() => {
     if (!hasStart) return;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer === null && !document.hidden) {
+        timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopTimer();
+      } else {
+        setNowMs(Date.now());
+        startTimer();
+      }
+    };
+    startTimer();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearInterval(timer);
+      stopTimer();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [hasStart]);
 

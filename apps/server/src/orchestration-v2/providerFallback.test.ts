@@ -727,6 +727,7 @@ describe("model-level fallback", () => {
       makeFailure({ class: "provider_error", message: "Model overloaded, please retry later" }),
       makeFailure({ class: "transport_error", message: "HTTP 429 Too Many Requests" }),
       makeFailure({ class: "provider_error", message: "Rate limit exceeded for gpt-6.2-sol" }),
+      makeFailure({ class: "usage_limit", message: "Request failed", code: "rateLimitExceeded" }),
       makeFailure({
         class: "provider_error",
         message: "Upstream error",
@@ -739,13 +740,25 @@ describe("model-level fallback", () => {
       expect(isModelFallbackTriggerFailure(failure)).toBe(true);
     }
 
-    const quotaExhausted = makeFailure({
-      class: "usage_limit",
-      message: "Test quota exhausted",
-      code: "insufficient_quota",
-    });
-    expect(isModelCapacityFailure(quotaExhausted)).toBe(false);
-    expect(isModelFallbackTriggerFailure(quotaExhausted)).toBe(true);
+    for (const quotaExhausted of [
+      makeFailure({
+        class: "usage_limit",
+        message: "HTTP 429 Too Many Requests",
+        code: "usage_limit_reached",
+      }),
+      makeFailure({
+        class: "provider_error",
+        message:
+          'HTTP 429: {"type":"usage_limit_reached","message":"The usage limit has been reached"}',
+      }),
+      makeFailure({
+        class: "usage_limit",
+        message: "HTTP 429：已达到用量上限",
+      }),
+    ]) {
+      expect(isModelCapacityFailure(quotaExhausted)).toBe(false);
+      expect(isModelFallbackTriggerFailure(quotaExhausted)).toBe(true);
+    }
 
     const nonTriggerCases: ReadonlyArray<OrchestrationV2ProviderFailure> = [
       makeFailure({ class: "provider_error", message: "Invalid JSON payload" }),
@@ -833,7 +846,8 @@ describe("model-level fallback", () => {
     });
     const quotaFailure = makeFailure({
       class: "usage_limit",
-      message: "Test quota exhausted",
+      code: "usage_limit_reached",
+      message: "HTTP 429 Too Many Requests",
     });
 
     expect(
@@ -859,10 +873,16 @@ describe("model-level fallback", () => {
         modelCandidates: ["gpt-6.1-terra"],
         providerCandidates: [id("codex-b")],
       }),
-    ).toEqual([
-      { kind: "provider", instanceId: id("codex-b") },
-      { kind: "model", instanceId: id("codex-a"), model: "gpt-6.1-terra" },
-    ]);
+    ).toEqual([{ kind: "provider", instanceId: id("codex-b") }]);
+    expect(
+      planFallbackCandidates({
+        failure: quotaFailure,
+        source: first,
+        runs: [first],
+        modelCandidates: ["gpt-6.1-terra"],
+        providerCandidates: [],
+      }),
+    ).toEqual([]);
 
     // Once same-account models are exhausted, capacity failure falls back to alternate providers.
     const second = run("codex-a", 2, first, "gpt-6.1-terra");

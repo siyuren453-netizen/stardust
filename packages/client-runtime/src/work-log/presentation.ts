@@ -87,6 +87,15 @@ export function contextCompactionLabel(
     : resolve(msg("Context compacted"));
 }
 
+export function notificationSummaryLabel(
+  item: Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+  resolve: MFunctionType,
+): string {
+  return item.source.kind === "system" && item.summary === "Resumed thread"
+    ? resolve(msg("Resumed thread"))
+    : item.summary;
+}
+
 export interface WorkLogPresentationEntry {
   readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;

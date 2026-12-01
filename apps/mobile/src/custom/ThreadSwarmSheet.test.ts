@@ -26,6 +26,9 @@ vi.mock("../components/ui/Sheet", () => ({
 vi.mock("../lib/appState", () => ({
   useAppActive: () => true,
 }));
+vi.mock("../state/entities", () => ({
+  useThreadShell: () => null,
+}));
 vi.mock("../state/session", () => ({
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
@@ -33,10 +36,8 @@ vi.mock("../state/session", () => ({
 import type { CustomServerConnection } from "./customHttp";
 import type { FetchMobileSwarmBoardsResult, MobileSwarmBoardSummary } from "./threadSwarm";
 import {
-  SWARM_IDLE_POLL_MS,
   SWARM_OPEN_POLL_MS,
   createThreadSwarmPoller,
-  resolveThreadSwarmPollIntervalMs,
   shouldPollThreadSwarm,
 } from "./ThreadSwarmSheet";
 
@@ -107,9 +108,6 @@ describe("ThreadSwarmSheet gating and poller", () => {
     expect(
       shouldPollThreadSwarm({ enabled: true, active: true, appActive: true, hasConnection: false }),
     ).toBe(false);
-
-    expect(resolveThreadSwarmPollIntervalMs(false)).toBe(SWARM_IDLE_POLL_MS);
-    expect(resolveThreadSwarmPollIntervalMs(true)).toBe(SWARM_OPEN_POLL_MS);
   });
 
   it("stops polling, aborts in-flight requests on pause, and triggers a smooth refresh on resume", async () => {
@@ -136,7 +134,7 @@ describe("ThreadSwarmSheet gating and poller", () => {
 
     const connection = makeConnection("https://host.local");
     poller.start({ connection, connectionKey: "k1", sheetOpen: false });
-    expect(poller.isRunning()).toBe(true);
+    expect(poller.isRunning()).toBe(false);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.activeOnly).toBe(true);
     expect(calls[0]?.limit).toBe(8);
@@ -150,8 +148,11 @@ describe("ThreadSwarmSheet gating and poller", () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.boards[0]?.swarmId).toBe("s1");
 
-    // Advances 10s to trigger the next idle poll, then pauses while that request is still in-flight.
-    vi.advanceTimersByTime(SWARM_IDLE_POLL_MS);
+    vi.advanceTimersByTime(SWARM_OPEN_POLL_MS * 3);
+    expect(calls).toHaveLength(1);
+
+    poller.start({ connection, connectionKey: "k1", sheetOpen: true });
+    expect(poller.isRunning()).toBe(true);
     expect(calls).toHaveLength(2);
     expect(calls[1]?.signal.aborted).toBe(false);
 
@@ -169,7 +170,7 @@ describe("ThreadSwarmSheet gating and poller", () => {
     expect(delivered).toHaveLength(1);
 
     // While paused, no interval ticks should fire.
-    vi.advanceTimersByTime(SWARM_IDLE_POLL_MS * 3);
+    vi.advanceTimersByTime(SWARM_OPEN_POLL_MS * 3);
     expect(calls).toHaveLength(2);
 
     // Resuming with sheet open triggers an immediate refresh and switches to the 4s cadence.

@@ -2,6 +2,7 @@ import { EnvironmentId, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/cont
 import * as Option from "effect/Option";
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach, vi } from "vite-plus/test";
+import { prepareAssistantMessage } from "../features/assistants/assistant-message";
 
 const mocks = vi.hoisted(() => ({
   canOperate: true,
@@ -824,6 +825,33 @@ describe("prepareTurnAttachments", () => {
     }),
   );
 });
+
+it.effect(
+  "prepares an assistant message with both attachment types and supports attachment-only sends",
+  () =>
+    Effect.gen(function* () {
+      const attachments = [image, file];
+      const uploadAttachment = (attachment: DraftComposerAttachment) =>
+        Effect.succeed(`uploaded-${attachment.id}`);
+      const options = { environmentId, supportsImageUploads: true, uploadAttachment };
+
+      const message = yield* prepareAssistantMessage(
+        { text: "  Compare these  ", attachments },
+        options,
+      );
+      expect(message).toMatchObject({
+        text: "Compare these",
+        attachments: [
+          { type: "image", id: "uploaded-image-1", name: image.name },
+          { type: "file", id: "uploaded-file-1", name: file.name },
+        ],
+      });
+      expect(yield* prepareAssistantMessage({ text: "", attachments }, options)).toMatchObject({
+        text: expect.stringMatching(/\S/),
+        attachments: message?.attachments,
+      });
+    }),
+);
 
 describe("releasePendingAttachmentUploads", () => {
   beforeEach(() => {

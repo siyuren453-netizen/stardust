@@ -960,6 +960,7 @@
   "c89f26f6281ae8e3": "Impossible d’envoyer l’audio du microphone.",
   "a632405c369fa0cb": "Impossible de terminer la transcription en direct.",
   "4236c0d288853bf7": "Échec du compactage du contexte",
+  "80ab45a8c366b5ef": "Conversation reprise",
   "3277065a791a0e06": "Compactage du contexte arrêté",
   "2605da0149cd15f1": "Compactage du contexte",
   "39a82db18ca50c21": "Contexte compacté de {before} → {after} tokens",

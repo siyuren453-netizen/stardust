@@ -960,6 +960,7 @@
   "c89f26f6281ae8e3": "Could not send microphone audio.",
   "a632405c369fa0cb": "Could not finish live transcription.",
   "4236c0d288853bf7": "Context compaction failed",
+  "80ab45a8c366b5ef": "Resumed thread",
   "3277065a791a0e06": "Context compaction stopped",
   "2605da0149cd15f1": "Compacting context",
   "39a82db18ca50c21": "Context compacted {before} → {after} tokens",

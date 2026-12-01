@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { readCustomLocale, syncCustomLocale } from "./i18n/customLocale";
 import {
   formatChatTimestampTooltip,
+  formatDateTimeTimestamp,
   formatDayAwareTimestamp,
   formatUpcomingTimestamp,
 } from "./timestampFormat";
@@ -47,6 +49,22 @@ describe("timestamps in an explicit time zone", () => {
     expect(formatDayAwareTimestamp("2026-07-01T03:30:00.000Z", "12-hour", now, zone)).toMatch(
       /^yesterday at /,
     );
+  });
+
+  it("uses the Chinese interface language for timeline and reset dates", () => {
+    using _zone = useTimeZone("UTC");
+    const previous = readCustomLocale();
+    syncCustomLocale("zh");
+    try {
+      const timestamp = "2026-12-01T16:30:00.000Z";
+      expect(formatDayAwareTimestamp(timestamp, "24-hour", Date.parse("2026-12-05"), "UTC")).toBe(
+        "12月1日 16:30",
+      );
+      expect(formatUpcomingTimestamp(timestamp, "24-hour", now, "UTC")).toBe("12月1日 16:30");
+      expect(formatDateTimeTimestamp(timestamp, "24-hour")).toBe("2026年12月1日 16:30");
+    } finally {
+      syncCustomLocale(previous);
+    }
   });
 });
 

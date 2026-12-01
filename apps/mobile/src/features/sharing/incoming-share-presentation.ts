@@ -1,3 +1,7 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+
+import type { IncomingShareDestination } from "./incoming-share-model";
+
 export interface IncomingSharePresentationState {
   readonly presentedShareId: string | null;
   readonly dismissedShareId: string | null;
@@ -63,4 +67,45 @@ export function transitionIncomingSharePresentation(
     },
     shareIdToPresent: input.pendingShareId,
   };
+}
+
+type ShareThread = Pick<
+  EnvironmentThreadShell,
+  | "id"
+  | "environmentId"
+  | "projectId"
+  | "title"
+  | "archivedAt"
+  | "settledOverride"
+  | "opens"
+  | "lastVisitedAt"
+  | "updatedAt"
+>;
+
+export function recentIncomingShareThreads<T extends ShareThread>(
+  threads: ReadonlyArray<T>,
+  currentThread: { readonly environmentId: string; readonly threadId: string } | null,
+  reserved?: IncomingShareDestination,
+): ReadonlyArray<T> {
+  const isCurrent = (thread: T) =>
+    thread.environmentId === currentThread?.environmentId && thread.id === currentThread.threadId;
+  const lastOpenedAt = (thread: T) =>
+    thread.opens?.openedAt ?? (Date.parse(thread.lastVisitedAt ?? "") || 0);
+  return threads
+    .filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        (reserved === undefined
+          ? thread.settledOverride !== "settled"
+          : thread.environmentId === reserved.environmentId &&
+            thread.projectId === reserved.projectId &&
+            thread.id === reserved.threadId),
+    )
+    .sort(
+      (a, b) =>
+        Number(isCurrent(b)) - Number(isCurrent(a)) ||
+        lastOpenedAt(b) - lastOpenedAt(a) ||
+        Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    )
+    .slice(0, 8);
 }

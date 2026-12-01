@@ -3,7 +3,14 @@ import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ThreadId,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   clearSharedPayloads,
   getResolvedSharedPayloadsAsync,
@@ -11,10 +18,11 @@ import {
   type ResolvedSharePayload,
   type SharePayload,
 } from "expo-sharing";
-import { msg } from "gt-react-native";
+import { msg, useGT } from "gt-react-native";
 import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { Keyboard, Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CommonActions } from "@react-navigation/native";
 
 import {
@@ -30,20 +38,28 @@ import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
+import { AppText } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { SheetHeader } from "../../components/ui/SheetHeader";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { isDraftThreadRoute } from "../threads/thread-route-state";
 import { makeIncomingShareImports } from "../threads/incomingShareImport";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-state";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScopeDenied } from "../../state/session";
+import { environmentThreadShells, startOpeningEnvironmentThread } from "../../state/threads";
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
   scheduleUnusedComposerAttachmentCleanup,
   undoComposerDraftMerge,
+  waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import {
   EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+  recentIncomingShareThreads,
   transitionIncomingSharePresentation,
 } from "./incoming-share-presentation";
 import {
@@ -222,6 +238,11 @@ interface IncomingShareSnapshot {
 let snapshot: IncomingShareSnapshot = { drafts: [], isLoading: true };
 const snapshotListeners = new Set<() => void>();
 let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+let appendingShareId: string | null = null;
+const shareDestinationAtom = Atom.make<{
+  readonly share: IncomingShareDraft;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("mobile:incoming-share-destination"));
 
 // A share that arrives while a new-task draft is on screen goes into that draft, by its flow key.
 const handedSharesAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(
@@ -244,19 +265,28 @@ function isPendingShare(shareId: string | undefined): boolean {
   return shareId !== undefined && snapshot.drafts.some((draft) => draft.id === shareId);
 }
 
-/** Hands the oldest pending share to the draft on screen once that draft's own imports finished. */
-function handPendingShareToOpenDraft(route: { readonly key: string; readonly params?: object }) {
-  const pendingShareId = snapshot.drafts[0]?.id;
-  const flowKey = newTaskFlowKey(route);
-  if (pendingShareId === undefined || flowKey === undefined) return;
+function openDraftHasPendingShare(route: { readonly key: string; readonly params?: object }) {
   const draft = (route.params as { draft?: { incomingShareId?: string | string[] } }).draft;
   const routeShareId = Array.isArray(draft?.incomingShareId)
     ? draft.incomingShareId[0]
     : draft?.incomingShareId;
+  const flowKey = newTaskFlowKey(route);
+  return (
+    isPendingShare(routeShareId) ||
+    (flowKey !== undefined && isPendingShare(appAtomRegistry.get(handedSharesAtom)[flowKey]))
+  );
+}
+
+function handShareToOpenDraft(
+  route: { readonly key: string; readonly params?: object },
+  shareId: string,
+): boolean {
+  const flowKey = newTaskFlowKey(route);
+  if (flowKey === undefined || openDraftHasPendingShare(route)) return false;
   const handed = appAtomRegistry.get(handedSharesAtom);
-  if (isPendingShare(routeShareId) || isPendingShare(handed[flowKey])) return;
-  if (Object.values(handed).includes(pendingShareId)) return;
-  appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: pendingShareId });
+  if (Object.values(handed).includes(shareId)) return false;
+  appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: shareId });
+  return true;
 }
 
 function publish(drafts: ReadonlyArray<IncomingShareDraft>) {
@@ -303,27 +333,137 @@ const refreshIncomingShares = coalescedRun(async () => {
   }
 });
 
-/**
- * Opens the oldest pending share as a new-task draft unless the user already
- * dismissed it. Runs whenever the inbox or the root navigation state changes.
- */
 export function presentPendingIncomingShare(): void {
-  if (!rootNavigationRef.isReady()) return;
+  if (!rootNavigationRef.isReady() || appendingShareId !== null) return;
   const state = rootNavigationRef.getRootState();
   if (!state) return;
   const route = state.routes[state.index];
-  if (route && isDraftThreadRoute(route)) handPendingShareToOpenDraft(route);
+  const share = snapshot.drafts[0] ?? null;
+  const choice = appAtomRegistry.get(shareDestinationAtom);
+  if (choice && choice.share.id === share?.id) return;
+  if (choice) appAtomRegistry.set(shareDestinationAtom, null);
   const transition = transitionIncomingSharePresentation(presentation, {
-    isShareSheetPresented: isDraftThreadRoute(state.routes[state.index]),
-    pendingShareId: snapshot.drafts[0]?.id ?? null,
+    isShareSheetPresented: Boolean(
+      route && isDraftThreadRoute(route) && openDraftHasPendingShare(route),
+    ),
+    pendingShareId: share?.id ?? null,
   });
   presentation = transition.state;
-  if (!transition.shareIdToPresent) return;
+  if (!share || transition.shareIdToPresent === null) return;
+  const currentThread = state.routes
+    .slice(0, state.index + 1)
+    .findLast(
+      (entry) =>
+        entry.name === "AssistantChat" || (entry.name === "Thread" && !isDraftThreadRoute(entry)),
+    );
+  const params = currentThread?.params as
+    | { environmentId?: string; threadId?: string; conversationThreadId?: string }
+    | undefined;
+  const threadId = params?.conversationThreadId ?? params?.threadId;
+  const threads = recentIncomingShareThreads(
+    appAtomRegistry
+      .get(environmentThreadShells.visibleThreadShellsAtom)
+      .filter(
+        (thread) =>
+          !readEnvironmentScopeDenied(thread.environmentId, AuthOrchestrationOperateScope),
+      ),
+    params?.environmentId && threadId ? { environmentId: params.environmentId, threadId } : null,
+    share.destination,
+  );
+  if (threads.length > 0) {
+    Keyboard.dismiss();
+    appAtomRegistry.set(shareDestinationAtom, { share, threads });
+    return;
+  }
+  if (share.destination?.threadId !== undefined) {
+    presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+    return;
+  }
+  openNewTaskForShare(share.id);
+}
+
+function openNewTaskForShare(shareId: string) {
+  presentation = { presentedShareId: shareId, dismissedShareId: null };
+  const route = rootNavigationRef.getCurrentRoute();
+  if (route && isDraftThreadRoute(route) && handShareToOpenDraft(route, shareId)) return;
   rootNavigationRef.dispatch(
     selectWorkspaceDetail({
       name: "Thread",
-      params: { draft: { incomingShareId: transition.shareIdToPresent } },
+      params: { draft: { incomingShareId: shareId } },
     }),
+  );
+}
+
+export function IncomingShareDestinationHost() {
+  const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const choice = useAtomValue(shareDestinationAtom);
+  if (choice === null) return null;
+  const { share, threads } = choice;
+  const append = (thread: EnvironmentThreadShell) => {
+    if (appendingShareId !== null || appAtomRegistry.get(shareDestinationAtom) !== choice) return;
+    appendingShareId = share.id;
+    appAtomRegistry.set(shareDestinationAtom, null);
+    void incomingShareImports.startThreadImport({
+      flowKey: `incoming-share:${share.id}`,
+      routeKey: rootNavigationRef.getCurrentRoute()?.key ?? "",
+      draftKey: scopedThreadKey(thread.environmentId, thread.id),
+      destination: {
+        environmentId: thread.environmentId,
+        projectId: thread.projectId,
+        threadId: thread.id,
+      },
+      shareId: share.id,
+    });
+  };
+  const close = () => {
+    presentation = { presentedShareId: null, dismissedShareId: share.id };
+    appAtomRegistry.set(shareDestinationAtom, null);
+  };
+  return (
+    <Modal transparent animationType="fade" onRequestClose={close}>
+      <View className="flex-1 justify-end bg-black/40">
+        <View
+          className="max-h-[85%] rounded-t-3xl bg-screen"
+          style={{ paddingBottom: insets.bottom + 12 }}
+        >
+          <SheetHeader presentation="inline" title={gt("Shared content")} onClose={close} />
+          <ScrollView className="grow-0 px-4" keyboardShouldPersistTaps="handled">
+            {threads.map((thread, index) => (
+              <Pressable
+                key={scopedThreadKey(thread.environmentId, thread.id)}
+                accessibilityRole="button"
+                accessibilityLabel={gt("Append to {title}", { title: thread.title })}
+                onPress={() => append(thread)}
+                className="min-h-[48px] justify-center gap-0.5 rounded-xl px-3 py-2 active:bg-subtle"
+              >
+                {index === 0 ? (
+                  <AppText textRole="caption" className="text-foreground-muted">
+                    {gt("Append to existing thread")}
+                  </AppText>
+                ) : null}
+                <AppText textRole="body" numberOfLines={2}>
+                  {thread.title}
+                </AppText>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {share.destination === undefined ? (
+            <View className="px-4 pt-3">
+              <Button
+                fullWidth
+                label={gt("New task")}
+                onPress={() => {
+                  if (appAtomRegistry.get(shareDestinationAtom) !== choice) return;
+                  appAtomRegistry.set(shareDestinationAtom, null);
+                  openNewTaskForShare(share.id);
+                }}
+              />
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -340,6 +480,7 @@ async function consumeShare(shareId: string) {
 }
 
 async function reserveShare(shareId: string, destination: IncomingShareDestination) {
+  await waitForComposerDraftsLoaded();
   publish(await incomingShareInbox.reserve(shareId, destination));
 }
 
@@ -350,7 +491,7 @@ async function releaseShareReservation(
   publish(await incomingShareInbox.releaseReservation(shareId, expectedDestination));
 }
 
-/** Moves shares into new-task drafts; see makeIncomingShareImports. */
+/** Moves shares into composer drafts; see makeIncomingShareImports. */
 export const incomingShareImports = makeIncomingShareImports({
   registry: appAtomRegistry,
   getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
@@ -402,11 +543,31 @@ export const incomingShareImports = makeIncomingShareImports({
     );
   },
   leave: (target) => {
+    if (target.destination.threadId !== undefined) {
+      appendingShareId = null;
+      presentation = { presentedShareId: null, dismissedShareId: target.shareId };
+      return;
+    }
     rootNavigationRef.dispatch({
       ...CommonActions.goBack(),
       source: target.routeKey,
       target: rootNavigationRef.getRootState()?.key,
     });
+  },
+  onThreadImported: (destination) => {
+    appendingShareId = null;
+    if (destination.threadId === undefined) return;
+    startOpeningEnvironmentThread(
+      EnvironmentId.make(destination.environmentId),
+      ThreadId.make(destination.threadId),
+    );
+    rootNavigationRef.dispatch(
+      selectWorkspaceDetail({
+        name: "Thread",
+        params: { environmentId: destination.environmentId, threadId: destination.threadId },
+      }),
+    );
+    presentPendingIncomingShare();
   },
 });
 
