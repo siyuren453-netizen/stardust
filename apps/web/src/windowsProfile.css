@@ -38,7 +38,6 @@ html:root[data-interface-style="windows"] [data-slot="sidebar-inset"] {
 }
 
 /* The doubled attribute outranks apple.css's dark reduced-transparency capsule fill. */
-html:root[data-platform="windows"] [data-quota-topbar][data-quota-topbar],
 html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-panel-layout-controls] {
   background: var(--background);
@@ -56,10 +55,8 @@ html:root[data-platform="windows"] [data-slot="sheet-popup"][data-sidebar="sideb
   -webkit-backdrop-filter: none;
 }
 
-/* The Windows caption strip is 40px: quota chips and panel toggles share one 32px row
-   in the capsule themes, centred on the native minimize/maximize/close buttons. */
-html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-quota-topbar],
+/* The Windows caption strip is 40px: quota capsule and panel toggles share one centred row
+   with the native minimize/maximize/close buttons. */
 html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-panel-layout-controls] {
   height: 32px;
@@ -70,7 +67,7 @@ html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-them
 
 html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-quota-topbar] {
-  padding-block: 1px;
+  align-self: center;
 }
 
 html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
@@ -85,20 +82,8 @@ html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-them
 html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-panel-layout-controls]
   [data-layout-thumb],
-html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-quota-topbar]
-  :is([data-quota-id], [data-slot="popover-trigger"]),
 html:root[data-interface-style="windows"] [data-right-panel-maximize] {
   border-radius: 4px;
-}
-
-/* The quota menu button (shown when no chips are pinned) fits the 28px row inside the capsule. */
-html:root[data-interface-style="windows"]:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-quota-topbar]
-  [data-slot="popover-trigger"] {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
 }
 
 /* 1px border + 2px padding + 26px toggles = 32px. */

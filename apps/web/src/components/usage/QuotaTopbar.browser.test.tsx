@@ -950,4 +950,87 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       sessionMocks.readPreparedConnection.mockReset();
     }
   });
+
+  it.each(["stardust", "apple"])(
+    "expands cleanly on Windows desktop without crushing rings or overlapping adjacent controls (%s)",
+    async (themeId) => {
+      const root = document.documentElement;
+      const previous = {
+        platform: root.dataset.platform,
+        interfaceStyle: root.dataset.interfaceStyle,
+        themeId: root.dataset.themeId,
+      };
+      root.dataset.platform = "windows";
+      root.dataset.interfaceStyle = "windows";
+      root.dataset.themeId = themeId;
+
+      try {
+        await page.viewport(1280, 800);
+        await using screen = await render(
+          <div className="flex items-center gap-2" style={{ width: "100%" }}>
+            <div
+              style={{
+                containerType: "inline-size",
+                containerName: "quota-header",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                width: "100%",
+              }}
+            >
+              <QuotaTopbarView
+                accounts={accounts}
+                now={now}
+                preferences={DEFAULT_QUOTA_PREFERENCES}
+                onPreferences={noop}
+                onRefresh={noop}
+                onUsage={noop}
+              />
+              <button
+                type="button"
+                data-sibling-control=""
+                style={{ width: 28, height: 28, flex: "none" }}
+              >
+                Next
+              </button>
+            </div>
+          </div>,
+        );
+
+        const topbar = screen.container.querySelector<HTMLElement>("[data-quota-topbar]")!;
+        const trigger = screen.container.querySelector<HTMLButtonElement>(
+          "[data-quota-capsule-trigger]",
+        )!;
+        const sibling =
+          screen.container.querySelector<HTMLButtonElement>("[data-sibling-control]")!;
+        const items = [...screen.container.querySelectorAll<HTMLElement>("[data-quota-id]")];
+
+        expect(items.length).toBeGreaterThanOrEqual(2);
+        const triggerRect = trigger.getBoundingClientRect();
+        const siblingRect = sibling.getBoundingClientRect();
+
+        // Trigger must fit all ring items without collapsing to a 28px square or overflowing onto siblings.
+        expect(Math.round(triggerRect.height)).toBe(26);
+        expect(triggerRect.width).toBeGreaterThan(80);
+        expect(trigger.scrollWidth).toBeLessThanOrEqual(Math.ceil(triggerRect.width) + 1);
+        expect(triggerRect.right).toBeLessThanOrEqual(siblingRect.left + 0.5);
+        expect(getComputedStyle(topbar).borderTopWidth).toBe("0px");
+
+        for (let i = 0; i < items.length; i += 1) {
+          const itemRect = items[i]!.getBoundingClientRect();
+          expect(itemRect.left).toBeGreaterThanOrEqual(triggerRect.left - 0.5);
+          expect(itemRect.right).toBeLessThanOrEqual(triggerRect.right + 0.5);
+          if (i > 0) {
+            const prevRect = items[i - 1]!.getBoundingClientRect();
+            expect(itemRect.left).toBeGreaterThanOrEqual(prevRect.right - 0.5);
+          }
+        }
+      } finally {
+        for (const key of ["platform", "interfaceStyle", "themeId"] as const) {
+          if (previous[key] === undefined) delete root.dataset[key];
+          else root.dataset[key] = previous[key];
+        }
+      }
+    },
+  );
 });
