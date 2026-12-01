@@ -18,7 +18,7 @@ export function StardustHeroMark() {
     <span
       aria-hidden
       data-stardust-hero-mark={variant}
-      className="mb-3 block size-14 text-foreground dark:[--stardust-mark-accent:#6a5af0]"
+      className="mb-3 block size-14 text-foreground dark:[--stardust-mark-accent:#3b9eff]"
     >
       {variant === "h3" ? (
         <img alt="" src={softStar} className="size-full" />

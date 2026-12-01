@@ -30,7 +30,9 @@ const isAndroidCustomPackageBuild = rawCustomAndroidPackage !== undefined;
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 const glimmerIcon = fromRepoRoot(BRAND_ASSET_PATHS.productionLinuxIconPng);
-const GLIMMER_ADAPTIVE_ICON_BACKGROUND = "#1a1734";
+const glimmerIosIcon = fromRepoRoot(BRAND_ASSET_PATHS.productionIosIconPng);
+const glimmerAndroidAdaptiveForeground = "./assets/glimmer-android-adaptive-1024.png";
+const GLIMMER_ADAPTIVE_ICON_BACKGROUND = "#0a5fd2";
 const isGlimmerBrand =
   isIosPersonalTeamBuild || isAndroidCustomPackageBuild || APP_VARIANT === "production";
 
@@ -81,9 +83,9 @@ const PREVIEW_ASSETS = {
 
 const RELEASE_ASSETS = {
   appIcon: glimmerIcon,
-  iosIcon: glimmerIcon,
+  iosIcon: glimmerIosIcon,
   splashIcon: glimmerIcon,
-  androidAdaptiveForeground: glimmerIcon,
+  androidAdaptiveForeground: glimmerAndroidAdaptiveForeground,
   androidAdaptiveBackgroundColor: GLIMMER_ADAPTIVE_ICON_BACKGROUND,
   androidAdaptiveBackgroundImage: undefined,
   androidSplashIcon: glimmerIcon,
@@ -455,7 +457,7 @@ const config: ExpoConfig = {
         imageWidth: 220,
         dark: {
           image: assets.splashIcon,
-          backgroundColor: "#0a0a0a",
+          backgroundColor: "#0c0d10",
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
