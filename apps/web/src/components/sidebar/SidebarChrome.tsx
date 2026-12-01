@@ -52,6 +52,7 @@ import {
   SidebarMenuItem,
   SidebarTrigger,
   useSidebar,
+  useSidebarVisibility,
 } from "../ui/sidebar";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
@@ -81,6 +82,7 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarQuotaSummaryCard } from "../usage/QuotaTopbar";
+import { BuildProgressCard } from "../../custom/BuildProgressCard";
 import { QuickPromptsPopover } from "../../custom/QuickPromptsPopover";
 import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
@@ -781,6 +783,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
+  const sidebarVisible = useSidebarVisibility();
   const isOnUsagePage = useLocation({
     select: (location) => location.pathname === "/usage",
   });
@@ -801,6 +804,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           <SidebarUpdateArchitectureWarning />
         </>
       ) : null}
+      {sidebarVisible ? <BuildProgressCard /> : null}
       <SidebarQuotaSummaryCard active={isOnUsagePage} onOpenUsage={handleOpenUsage} />
       <SidebarHostStatusRow />
       <SidebarUtilityMenu

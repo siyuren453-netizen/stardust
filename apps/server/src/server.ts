@@ -115,6 +115,8 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as BarkPushRoute from "./custom/barkPushRoute.ts";
 import * as BarkPushService from "./custom/barkPushService.ts";
+import * as BuildProgressRoute from "./custom/buildProgressRoute.ts";
+import * as BuildProgressService from "./custom/buildProgressService.ts";
 import * as CustomApiBalanceRoute from "./custom/customApiBalanceRoute.ts";
 import * as CustomApiBridgeRoute from "./custom/customApiBridgeRoute.ts";
 import * as CustomApiScanRoute from "./custom/customApiScanRoute.ts";
@@ -889,6 +891,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(WebPushService.layer),
   Layer.provideMerge(BarkPushService.layer),
+  Layer.provideMerge(BuildProgressService.layer),
   Layer.provideMerge(FileTransferService.layer),
   Layer.provideMerge(HeavyLoadQueueService.layer),
   Layer.provideMerge(PersonalSyncService.layer),
@@ -968,6 +971,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ThoughtTranslateRoute.layerThoughtTranslateRoute,
     WebPushRoute.layerWebPushRoute,
     BarkPushRoute.layerBarkPushRoute,
+    BuildProgressRoute.layer,
     FileTransferRoute.layerFileTransferRoute,
     HeavyLoadQueueRoute.layerHeavyLoadQueueRoute,
     PersonalSyncRoute.layerPersonalSyncRoute,

@@ -1,0 +1,329 @@
+// @effect-diagnostics nodeBuiltinImport:off - Build progress shares atomic JSON files with standalone Node scripts.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import * as ServerConfig from "../config.ts";
+
+const MAX_IDLE_MS = 25 * 60_000;
+const SUCCESS_VISIBLE_MS = 45_000;
+const FAILURE_VISIBLE_MS = 5 * 60_000;
+const SWEEP_INTERVAL = "2 seconds";
+const MIN_REMAINING_MS = 5_000;
+
+const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
+const timestamp = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8.64e15 }));
+
+export const BuildProgressReport = Schema.Struct({
+  jobId: nonEmptyText,
+  project: nonEmptyText,
+  platform: Schema.Literals(["windows", "ios", "android", "web", "macos", "linux", "other"]),
+  version: nonEmptyText,
+  label: Schema.optionalKey(nonEmptyText),
+  stage: nonEmptyText,
+  percent: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  status: Schema.Literals(["running", "succeeded", "failed"]),
+  startedAtMs: Schema.optionalKey(timestamp),
+  updatedAtMs: Schema.optionalKey(timestamp),
+  pid: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2 ** 31 - 1 }))),
+  error: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_000))),
+});
+type Report = typeof BuildProgressReport.Type;
+type Job = Report & {
+  readonly startedAtMs: number;
+  readonly updatedAtMs: number;
+  readonly finishedAtMs?: number;
+};
+type EstimatedJob = Job & ReturnType<typeof estimateBuildProgress>;
+type Snapshot = {
+  readonly jobs: ReadonlyArray<EstimatedJob>;
+  readonly historyAvgDurationMs: Readonly<Record<string, number>>;
+  readonly serverNowMs: number;
+  readonly updatedAt: string;
+};
+
+const decodeReport = Schema.decodeUnknownOption(BuildProgressReport);
+const decodeHistory = Schema.decodeUnknownOption(
+  Schema.Struct({
+    historyAvgDurationMs: Schema.Record(Schema.String, timestamp),
+    completedAtMs: Schema.Record(Schema.String, timestamp),
+    dismissedAtMs: Schema.Record(Schema.String, timestamp),
+  }),
+);
+
+const BASELINE_MS = { windows: 420_000, ios: 150_000, android: 660_000 };
+
+export function estimateBuildProgress(
+  job: Pick<Job, "platform" | "percent" | "status" | "startedAtMs" | "finishedAtMs">,
+  nowMs: number,
+  historyAvgDurationMs?: number,
+): { estimatedTotalMs: number | null; estimatedRemainingMs: number | null } {
+  const elapsedMs = Math.max(0, (job.finishedAtMs ?? nowMs) - job.startedAtMs);
+  if (job.status === "succeeded") {
+    return { estimatedTotalMs: elapsedMs, estimatedRemainingMs: 0 };
+  }
+  if (job.status === "failed") {
+    return { estimatedTotalMs: null, estimatedRemainingMs: null };
+  }
+  const baselineMs =
+    historyAvgDurationMs ||
+    (job.platform in BASELINE_MS ? BASELINE_MS[job.platform as keyof typeof BASELINE_MS] : 300_000);
+  const fraction = job.percent / 100;
+  const liveWeight = Math.max(0, (fraction - 0.05) / 0.95);
+  const projectedTotalMs =
+    job.percent <= 5
+      ? baselineMs
+      : baselineMs * (1 - liveWeight) + (elapsedMs / fraction) * liveWeight;
+  const ceiling = job.percent >= 98 ? 30_000 : Infinity;
+  const remainingMs = Math.max(MIN_REMAINING_MS, Math.min(ceiling, projectedTotalMs - elapsedMs));
+  return {
+    estimatedTotalMs: elapsedMs + Math.round(remainingMs),
+    estimatedRemainingMs: Math.round(remainingMs),
+  };
+}
+
+export class BuildProgressService extends Context.Service<
+  BuildProgressService,
+  {
+    readonly getStatus: Effect.Effect<Snapshot>;
+    readonly report: (input: Report) => Effect.Effect<Snapshot & { readonly job: EstimatedJob }>;
+    readonly dismiss: (jobId: string) => Effect.Effect<Snapshot & { readonly removed: boolean }>;
+    readonly subscribe: (listener: (snapshot: Snapshot) => void, nowMs: number) => () => void;
+  }
+>()("t3/custom/buildProgressService") {}
+
+async function readJson(file: string): Promise<unknown> {
+  try {
+    return JSON.parse((await NodeFSP.readFile(file, "utf8")).replace(/^\uFEFF/u, ""));
+  } catch {
+    return null;
+  }
+}
+
+async function writeHistory(file: string, history: unknown) {
+  const temp = `${file}.${NodeCrypto.randomUUID()}.tmp`;
+  try {
+    await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
+    await NodeFSP.writeFile(temp, JSON.stringify(history), { mode: 0o600 });
+    await NodeFSP.rename(temp, file);
+    return true;
+  } catch {
+    await NodeFSP.rm(temp, { force: true }).catch(() => undefined);
+    return false;
+  }
+}
+
+function processExists(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+const historyKey = (job: Pick<Job, "project" | "platform">) => `${job.project}:${job.platform}`;
+
+export const make = Effect.fn("BuildProgressService.make")(function* (
+  stateDir?: string,
+  isProcessAlive = processExists,
+) {
+  const historyFile = stateDir && NodePath.join(stateDir, "build-progress-history.json");
+  const fallbackFile = stateDir && NodePath.join(stateDir, "build-progress.json");
+  const stored = historyFile
+    ? Option.getOrUndefined(decodeHistory(yield* Effect.promise(() => readJson(historyFile))))
+    : undefined;
+  const history = new Map(Object.entries(stored?.historyAvgDurationMs ?? {}));
+  const completed = new Map(Object.entries(stored?.completedAtMs ?? {}));
+  const dismissed = new Map(Object.entries(stored?.dismissedAtMs ?? {}));
+  const jobs = new Map<string, Job>();
+  const listeners = new Set<(snapshot: Snapshot) => void>();
+  const gate = yield* Semaphore.make(1);
+  let updatedAtMs = yield* Clock.currentTimeMillis;
+  let historyDirty = false;
+
+  const estimate = (job: Job, nowMs: number): EstimatedJob => ({
+    ...job,
+    ...estimateBuildProgress(job, nowMs, history.get(historyKey(job))),
+  });
+  const snapshot = (nowMs: number): Snapshot => ({
+    jobs: [...jobs.values()]
+      .sort((left, right) => right.startedAtMs - left.startedAtMs)
+      .map((job) => estimate(job, nowMs)),
+    historyAvgDurationMs: Object.fromEntries(history),
+    serverNowMs: nowMs,
+    updatedAt: new Date(updatedAtMs).toISOString(),
+  });
+  const notify = (nowMs: number) => {
+    updatedAtMs = nowMs;
+    if (listeners.size === 0) return;
+    const next = snapshot(nowMs);
+    for (const listener of listeners) listener(next);
+  };
+
+  const applyReport = (input: Report, nowMs: number): Job => {
+    const previous = jobs.get(input.jobId);
+    const timestamp = Math.min(input.updatedAtMs ?? nowMs, nowMs);
+    if (
+      previous &&
+      (timestamp < previous.updatedAtMs ||
+        (timestamp === previous.updatedAtMs && input.status === previous.status) ||
+        (previous.status !== "running" && input.status === "running"))
+    ) {
+      return previous;
+    }
+    const startedAtMs = Math.min(
+      previous?.startedAtMs ?? input.startedAtMs ?? timestamp,
+      timestamp,
+    );
+    const pid = input.pid ?? previous?.pid;
+    const label = input.label ?? previous?.label;
+    const job: Job = {
+      ...input,
+      ...(pid === undefined ? {} : { pid }),
+      ...(label === undefined ? {} : { label }),
+      percent: input.status === "succeeded" ? 100 : Math.max(input.percent, previous?.percent ?? 0),
+      startedAtMs,
+      updatedAtMs: timestamp,
+      ...(input.status === "running" ? {} : { finishedAtMs: previous?.finishedAtMs ?? timestamp }),
+    };
+    if (dismissed.has(job.jobId)) return job;
+    jobs.set(job.jobId, job);
+    if (job.status === "succeeded" && !completed.has(job.jobId)) {
+      const key = historyKey(job);
+      const previousAverage = history.get(key);
+      const durationMs = (job.finishedAtMs ?? timestamp) - startedAtMs;
+      history.set(
+        key,
+        previousAverage ? Math.round(previousAverage * 0.6 + durationMs * 0.4) : durationMs,
+      );
+      completed.set(job.jobId, timestamp);
+      historyDirty = true;
+    }
+    return job;
+  };
+
+  const sweep = (nowMs: number) => {
+    let changed = false;
+    for (const [id, job] of jobs) {
+      if (job.status === "running") {
+        const idle = nowMs - job.updatedAtMs >= MAX_IDLE_MS;
+        const exited = job.pid !== undefined && !isProcessAlive(job.pid);
+        if (!idle && !exited) continue;
+        jobs.set(id, {
+          ...job,
+          status: "failed",
+          stage: "打包中断",
+          error: exited ? "打包进程已退出。" : "打包进度超过 25 分钟未更新。",
+          finishedAtMs: nowMs,
+        });
+      } else {
+        const visibleMs = job.status === "succeeded" ? SUCCESS_VISIBLE_MS : FAILURE_VISIBLE_MS;
+        if (nowMs - (job.finishedAtMs ?? job.updatedAtMs) < visibleMs) continue;
+        jobs.delete(id);
+        dismissed.set(id, nowMs);
+      }
+      changed = true;
+    }
+    for (const entries of [completed, dismissed]) {
+      for (const [id, at] of entries) {
+        if (nowMs - at >= MAX_IDLE_MS + FAILURE_VISIBLE_MS) entries.delete(id);
+      }
+    }
+    return changed;
+  };
+
+  const persistHistory = Effect.fn("BuildProgressService.persistHistory")(function* () {
+    if (!historyFile || !historyDirty) return;
+    historyDirty = !(yield* Effect.promise(() =>
+      writeHistory(historyFile, {
+        historyAvgDurationMs: Object.fromEntries(history),
+        completedAtMs: Object.fromEntries(completed),
+        dismissedAtMs: Object.fromEntries(dismissed),
+      }),
+    ));
+  });
+
+  const refresh = Effect.fn("BuildProgressService.refresh")(function* () {
+    const raw = fallbackFile ? yield* Effect.promise(() => readJson(fallbackFile)) : null;
+    const nowMs = yield* Clock.currentTimeMillis;
+    let changed = false;
+    const reports = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
+    for (const entry of Array.isArray(reports) ? reports : [reports]) {
+      const input = Option.getOrUndefined(decodeReport(entry));
+      if (!input || input.updatedAtMs === undefined || dismissed.has(input.jobId)) continue;
+      const visibleMs =
+        input.status === "running"
+          ? MAX_IDLE_MS
+          : input.status === "succeeded"
+            ? SUCCESS_VISIBLE_MS
+            : FAILURE_VISIBLE_MS;
+      if (nowMs - input.updatedAtMs >= visibleMs) continue;
+      const previous = jobs.get(input.jobId);
+      changed = applyReport(input, nowMs) !== previous || changed;
+    }
+    if (sweep(nowMs) || changed) notify(nowMs);
+    yield* persistHistory();
+    return nowMs;
+  });
+
+  const getStatus = Effect.fn("BuildProgressService.getStatus")(function* () {
+    return snapshot(yield* refresh());
+  }, gate.withPermit);
+
+  const report = Effect.fn("BuildProgressService.report")(function* (input: Report) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const previous = jobs.get(input.jobId);
+    const job = applyReport(input, nowMs);
+    if (jobs.get(job.jobId) !== previous) notify(nowMs);
+    yield* persistHistory();
+    return { ...snapshot(nowMs), job: estimate(job, nowMs) };
+  }, gate.withPermit);
+
+  const dismiss = Effect.fn("BuildProgressService.dismiss")(function* (jobId: string) {
+    const nowMs = yield* refresh();
+    const job = jobs.get(jobId);
+    const removed = job !== undefined && job.status !== "running";
+    if (removed) {
+      jobs.delete(jobId);
+      dismissed.set(jobId, nowMs);
+      historyDirty = true;
+      notify(nowMs);
+      yield* persistHistory();
+    }
+    return { ...snapshot(nowMs), removed };
+  }, gate.withPermit);
+
+  yield* refresh();
+  yield* Effect.forever(
+    Effect.sleep(SWEEP_INTERVAL).pipe(Effect.andThen(gate.withPermit(refresh()))),
+  ).pipe(Effect.forkScoped);
+  return BuildProgressService.of({
+    getStatus: getStatus(),
+    report,
+    dismiss,
+    subscribe: (listener, nowMs) => {
+      listeners.add(listener);
+      listener(snapshot(Math.max(updatedAtMs, nowMs)));
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  });
+});
+
+export const layer = Layer.effect(
+  BuildProgressService,
+  Effect.gen(function* () {
+    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    return yield* make(Option.getOrUndefined(config)?.stateDir);
+  }),
+);

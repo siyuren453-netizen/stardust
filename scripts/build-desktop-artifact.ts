@@ -44,6 +44,7 @@ import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
+import { reportBuildProgress } from "./report-build-progress.mjs";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -3768,6 +3769,8 @@ export const validateLinuxPackagedPayload = Effect.fn(
 
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
   options: ResolvedBuildOptions,
+  appVersion: string,
+  report: (percent: number, stage: string) => Effect.Effect<void>,
 ) {
   const repoRoot = yield* RepoRoot;
   const path = yield* Path.Path;
@@ -3842,8 +3845,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       }),
   });
 
-  const appVersion =
-    options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
   const iconAssets = resolveDesktopBuildIconAssets(appVersion);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
@@ -3861,10 +3862,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
 
   if (!options.skipBuild) {
+    yield* report(15, "编译桌面应用");
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
     yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
   }
 
+  yield* report(40, "核对编译产物");
   const requiredBuildInputs = [
     { artifact: "desktop-dist", artifactPath: distDirs.desktopDist },
     { artifact: "desktop-resources", artifactPath: distDirs.desktopResources },
@@ -3947,6 +3950,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
   }
 
+  yield* report(50, "准备打包文件");
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
@@ -4148,6 +4152,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(path.join(repoRoot, "patches"), path.join(stageAppDir, "patches"));
   }
 
+  yield* report(60, "安装打包依赖");
   yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
   const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
   yield* runCommand(
@@ -4164,6 +4169,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
 
   if (options.platform === "win" && windowsServerAsarPath) {
+    yield* report(70, "打包服务端");
     yield* stageWindowsServerSidecar({
       stageRoot,
       repoRoot,
@@ -4261,6 +4267,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     "--publish",
     "never",
   ];
+  yield* report(80, options.target === "dir" ? "生成应用目录" : "生成安装包");
   const builderCommand = yield* resolveSpawnCommand("vp", builderArgs, { env: buildEnv });
   yield* runCommand(
     ChildProcess.make(builderCommand.command, builderCommand.args, {
@@ -4274,6 +4281,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     },
   );
 
+  yield* report(92, "校验打包产物");
   const stageDistDir = path.join(stageAppDir, "dist");
   if (!(yield* fs.exists(stageDistDir))) {
     return yield* new DesktopBuildDistDirectoryMissingError({
@@ -4309,6 +4317,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
 
+  yield* report(97, "复制打包产物");
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
@@ -4332,7 +4341,45 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   options: ResolvedBuildOptions,
 ) {
   const repoRoot = yield* RepoRoot;
-  return yield* withDesktopBuildLock(repoRoot, buildDesktopArtifactUnlocked(options));
+  const version =
+    options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
+  const jobId = NodeCrypto.randomUUID();
+  const startedAtMs = Date.now();
+  let percent = 0;
+  const report = (
+    nextPercent: number,
+    stage: string,
+    status: "running" | "succeeded" | "failed" = "running",
+  ) => {
+    if (options.platform !== "win") return Effect.void;
+    return Effect.promise(() => {
+      percent = nextPercent;
+      return reportBuildProgress({
+        jobId,
+        project: "Glimmer",
+        platform: "windows",
+        version,
+        label: options.target === "dir" ? "应用目录" : "安装包",
+        stage,
+        percent,
+        status,
+        startedAtMs,
+        pid: process.pid,
+        ...(status === "failed" ? { error: "请查看 Windows 打包日志。" } : {}),
+      });
+    });
+  };
+  yield* report(5, "准备打包");
+  return yield* withDesktopBuildLock(
+    repoRoot,
+    buildDesktopArtifactUnlocked(options, version, report),
+  ).pipe(
+    Effect.onExit((exit) =>
+      Exit.isSuccess(exit)
+        ? report(100, "打包完成", "succeeded")
+        : report(percent, "打包失败", "failed"),
+    ),
+  );
 });
 
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (

@@ -47,12 +47,28 @@ $TotalTimer = [System.Diagnostics.Stopwatch]::StartNew()
 $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $MobileDir = Join-Path $RepoRoot "apps\mobile"
 $RepackPy = Join-Path $PSScriptRoot "repack-ios-ipa.py"
+$BuildProgressJobId = [guid]::NewGuid().ToString()
+$BuildProgressStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$BuildProgressVersion = if ([string]::IsNullOrWhiteSpace($Version)) { "待确认" } else { $Version.Trim().TrimStart('v', 'V') }
+$BuildProgressPercent = 5
 
-if (-not (Test-Path -LiteralPath $RepackPy -PathType Leaf)) {
-    throw "未找到打包脚本：$RepackPy"
-}
-if (-not (Test-Path -LiteralPath $MobileDir -PathType Container)) {
-    throw "未找到移动端目录：$MobileDir"
+function Send-BuildProgress {
+    param([int]$Percent, [string]$Stage, [string]$Status = "running")
+    $script:BuildProgressPercent = $Percent
+    try {
+        $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+        if ($null -eq $Node) { return }
+        $ReportArgs = @(
+            (Join-Path $PSScriptRoot "report-build-progress.mjs"),
+            "--job-id=$BuildProgressJobId", "--project=Glimmer", "--platform=ios",
+            "--version=$BuildProgressVersion", "--stage=$Stage", "--percent=$Percent",
+            "--status=$Status", "--started-at-ms=$BuildProgressStartedAt", "--pid=$PID"
+        )
+        if ($Status -eq "failed") { $ReportArgs += "--error=请查看 iOS 打包日志。" }
+        & $Node.Source @ReportArgs *> $null
+    } catch {
+        # 上报失败不影响打包。
+    }
 }
 
 function Resolve-InputPath {
@@ -296,6 +312,13 @@ $WorkDir = ""
 $ResolvedTempRoot = ""
 
 try {
+    Send-BuildProgress 5 "检查基座与工具"
+    if (-not (Test-Path -LiteralPath $RepackPy -PathType Leaf)) {
+        throw "未找到打包脚本：$RepackPy"
+    }
+    if (-not (Test-Path -LiteralPath $MobileDir -PathType Container)) {
+        throw "未找到移动端目录：$MobileDir"
+    }
     $MobileBin = Join-Path $MobileDir "node_modules\.bin"
     $RootBin = Join-Path $RepoRoot "node_modules\.bin"
     $PathParts = @()
@@ -339,6 +362,8 @@ try {
         $ResolvedOutIpa = Resolve-InputPath -PathValue $OutIpa -BaseDir $RepoRoot
     }
 
+    $BuildProgressVersion = if ($ResolvedVersion) { $ResolvedVersion } else { "沿用基座版本" }
+    Send-BuildProgress 15 "准备导出应用代码"
     if ([string]::IsNullOrWhiteSpace($TempDir)) {
         $RepoParent = Split-Path -Path $RepoRoot -Parent
         if (-not [string]::IsNullOrWhiteSpace($RepoParent)) {
@@ -494,6 +519,7 @@ try {
         Write-Host "[1/3] 已跳过 Metro 导出（-SkipBundle），使用指定 bundle：$ResolvedInputBundle" -ForegroundColor Yellow
     }
 
+    Send-BuildProgress 65 "准备编译 Hermes 字节码"
     $FinalHbcPath = $ResolvedInputBundle
     $HermesElapsedSec = 0.0
     if (-not (Test-IsHermesBytecode -FilePath $ResolvedInputBundle)) {
@@ -520,6 +546,7 @@ try {
         Write-Host "[2/3] 检测到 bundle 已是 Hermes 字节码，跳过 hermesc 编译。" -ForegroundColor DarkGray
     }
 
+    Send-BuildProgress 85 "重打包并校验 IPA"
     Write-Host "[3/3] 正在流式重打包并校验输出 IPA..." -ForegroundColor Cyan
     $RepackArgs = @(
         $RepackPy,
@@ -547,6 +574,10 @@ try {
     Write-Host ("[完成] 微光 iOS 重打包成功：{0}" -f $OutItem.FullName) -ForegroundColor Green
     Write-Host ("  文件大小：{0:N2} MB | 总耗时：{1:N1} 秒（Metro {2:N1}s + Hermes {3:N1}s + ZIP {4:N1}s）" -f ($OutItem.Length / 1MB), $TotalTimer.Elapsed.TotalSeconds, $BundleElapsedSec, $HermesElapsedSec, $RepackTimer.Elapsed.TotalSeconds)
     Write-Host "  提示：直接将该 .ipa 导入 SideStore / AltStore / Sideloadly 侧载即可。" -ForegroundColor DarkGray
+    Send-BuildProgress 100 "打包完成" "succeeded"
+} catch {
+    Send-BuildProgress $BuildProgressPercent "打包失败" "failed"
+    throw
 } finally {
     foreach ($Key in $EnvKeysToRestore) {
         [System.Environment]::SetEnvironmentVariable($Key, $OriginalEnv[$Key], "Process")

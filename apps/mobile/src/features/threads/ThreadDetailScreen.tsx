@@ -243,6 +243,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
+import { BuildProgressBanner } from "../../custom/BuildProgressBanner";
 import {
   buildMobileFailureRetryTurnInput,
   findMobileRetrySourceUserMessage,
@@ -1953,6 +1954,15 @@ function ThreadDetailBody(
       ) : (
         <View className="flex-1" />
       )}
+
+      {showContent && !props.draftMode ? (
+        <BuildProgressBanner
+          variant="strip"
+          environmentId={props.environmentId}
+          appearance={themeAppearance}
+          top={navigationHeaderHeight + 4}
+        />
+      ) : null}
 
       {showContent ? (
         <ThreadBrowserFloat

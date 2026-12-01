@@ -56,12 +56,28 @@ $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $MobileDir = Join-Path $RepoRoot "apps\mobile"
 $AndroidDir = Join-Path $MobileDir "android"
 $CustomHomeDir = Join-Path $env:USERPROFILE ".stardust-custom"
+$BuildProgressJobId = [guid]::NewGuid().ToString()
+$BuildProgressStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$BuildProgressVersion = if ([string]::IsNullOrWhiteSpace($Version)) { "待确认" } else { $Version.Trim().TrimStart('v', 'V') }
+$BuildProgressPercent = 5
 
-if (-not (Test-Path -LiteralPath $MobileDir -PathType Container)) {
-    throw "未找到移动端目录：$MobileDir"
-}
-if ($PackageId -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$') {
-    throw "无效的 Android 包名：$PackageId"
+function Send-BuildProgress {
+    param([int]$Percent, [string]$Stage, [string]$Status = "running")
+    $script:BuildProgressPercent = $Percent
+    try {
+        $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+        if ($null -eq $Node) { return }
+        $ReportArgs = @(
+            (Join-Path $PSScriptRoot "report-build-progress.mjs"),
+            "--job-id=$BuildProgressJobId", "--project=Glimmer", "--platform=android",
+            "--version=$BuildProgressVersion", "--stage=$Stage", "--percent=$Percent",
+            "--status=$Status", "--started-at-ms=$BuildProgressStartedAt", "--pid=$PID"
+        )
+        if ($Status -eq "failed") { $ReportArgs += "--error=请查看 Android 打包日志。" }
+        & $Node.Source @ReportArgs *> $null
+    } catch {
+        # 上报失败不影响打包。
+    }
 }
 
 function Resolve-ToolDir {
@@ -128,15 +144,6 @@ function Resolve-ExpoCommand {
     $Cmd = Get-Command expo.cmd -ErrorAction SilentlyContinue
     if ($null -ne $Cmd) { return $Cmd.Source }
     throw "未找到 expo.cmd，请先在仓库目录安装依赖。"
-}
-
-$ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @("D:\ai\tools\jdk21", "D:\ai\tools\jdk17") -Label "JDK"
-$ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("D:\ai\tools\android-sdk", "$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
-$ResolvedGradleHome = ""
-if (-not [string]::IsNullOrWhiteSpace($GradleHome)) {
-    $ResolvedGradleHome = $GradleHome
-} elseif (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
-    $ResolvedGradleHome = "D:\ai\tools\gradle-home"
 }
 
 function Resolve-LatestChangelogVersion {
@@ -403,6 +410,22 @@ foreach ($Key in $EnvKeys) {
 }
 
 try {
+    $BuildProgressVersion = $ResolvedVersion
+    Send-BuildProgress 5 "检查构建工具"
+    if (-not (Test-Path -LiteralPath $MobileDir -PathType Container)) {
+        throw "未找到移动端目录：$MobileDir"
+    }
+    if ($PackageId -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$') {
+        throw "无效的 Android 包名：$PackageId"
+    }
+    $ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @("D:\ai\tools\jdk21", "D:\ai\tools\jdk17") -Label "JDK"
+    $ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("D:\ai\tools\android-sdk", "$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
+    $ResolvedGradleHome = ""
+    if (-not [string]::IsNullOrWhiteSpace($GradleHome)) {
+        $ResolvedGradleHome = $GradleHome
+    } elseif (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
+        $ResolvedGradleHome = "D:\ai\tools\gradle-home"
+    }
     $UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
     $MachinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
     $PathParts = @(
@@ -517,6 +540,7 @@ try {
         }
     }
 
+    Send-BuildProgress 15 "准备编译 Android 应用"
     if ($SkipGradle) {
         Write-Host "[3/4] 跳过 Gradle 编译，复用已有 Release APK (-SkipGradle)。" -ForegroundColor Yellow
     } else {
@@ -750,22 +774,41 @@ gradle.projectsEvaluated { g ->
 
     [System.Environment]::SetEnvironmentVariable("NODE_ENV", "production", "Process")
     Push-Location $AndroidDir
+    $PriorGradleErrorAction = $ErrorActionPreference
     try {
+        $ErrorActionPreference = "Continue"
         & ".\gradlew.bat" ":app:assembleRelease" `
             "--init-script" $ShortCxxInitGradle `
             "-x" "lintVitalAnalyzeRelease" `
             "-x" "lintVitalRelease" `
             "-PreactNativeArchitectures=$AndroidAbis" `
             "--no-daemon" `
-            "--stacktrace"
+            "--stacktrace" `
+            "--console=plain" 2>&1 | ForEach-Object {
+                $Line = $_.ToString()
+                Write-Host $Line
+                $Milestone = switch -Regex ($Line) {
+                    '^> Task :app:(preReleaseBuild|generateReleaseBuildConfig)\b' { @(22, "准备 Release 编译"); break }
+                    '^> Task :app:createBundleReleaseJsAndAssets\b' { @(35, "编译应用代码与资源"); break }
+                    '^> Task :app:(processReleaseResources|mergeReleaseResources)\b' { @(45, "处理 Android 资源"); break }
+                    '^> Task .*:(configureCMake|buildCMake|compileReleaseKotlin|compileReleaseJavaWithJavac)' { @(58, "编译 Android 代码"); break }
+                    '^> Task :app:(merge.*ReleaseDex|mergeReleaseNativeLibs|stripReleaseDebugSymbols)\b' { @(72, "合并编译产物"); break }
+                    '^> Task :app:packageRelease\b' { @(82, "生成 Release APK"); break }
+                }
+                if ($null -ne $Milestone -and $Milestone[0] -gt $BuildProgressPercent) {
+                    Send-BuildProgress $Milestone[0] $Milestone[1]
+                }
+            }
         if ($LASTEXITCODE -ne 0) {
             throw "Gradle :app:assembleRelease 失败，退出码：$LASTEXITCODE"
         }
         } finally {
+            $ErrorActionPreference = $PriorGradleErrorAction
             Pop-Location
         }
     }
 
+    Send-BuildProgress 85 "核对 Release APK"
     Write-Host "[4/4] 正在对齐、签名并校验 Release APK..." -ForegroundColor Cyan
     $ApkOutDir = Join-Path $AndroidDir "app\build\outputs\apk\release"
     $RawApk = ""
@@ -821,6 +864,7 @@ gradle.projectsEvaluated { g ->
         $ZipArchive.Dispose()
     }
 
+    Send-BuildProgress 90 "对齐、签名并校验 APK"
     & $ZipalignBin -f -P 16 4 $UnsignedApk $AlignedApk
     if ($LASTEXITCODE -ne 0) { throw "zipalign 失败，退出码：$LASTEXITCODE" }
     & $ZipalignBin -c -P 16 4 $AlignedApk
@@ -894,6 +938,10 @@ gradle.projectsEvaluated { g ->
     Write-Host ""
     Write-Host ("[完成] 微光 Android APK 本地构建成功：{0} ({1:N2} MB，耗时 {2:N1} 秒)" -f $FinalItem.FullName, ($FinalItem.Length / 1MB), $TotalTimer.Elapsed.TotalSeconds) -ForegroundColor Green
     Write-Host "  $Badging"
+    Send-BuildProgress 100 "打包完成" "succeeded"
+} catch {
+    Send-BuildProgress $BuildProgressPercent "打包失败" "failed"
+    throw
 } finally {
     foreach ($Key in $EnvKeys) {
         [System.Environment]::SetEnvironmentVariable($Key, $OriginalEnv[$Key], "Process")
