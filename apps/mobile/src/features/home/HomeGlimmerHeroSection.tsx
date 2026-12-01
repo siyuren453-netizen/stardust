@@ -9,9 +9,8 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { memo, useId, useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import { Menu } from "../../components/ui/Menu";
@@ -120,14 +119,32 @@ const GlimmerHeroLiveClock = memo(function GlimmerHeroLiveClock(props: {
   readonly appearance: MobileThemeAppearance;
   readonly size: "large" | "compact";
 }) {
+  const gt = useGT();
   const appActive = useAppActive();
   const active = props.visible && appActive && props.startedAtMs !== null;
   const nowMs = useVisibleSecondClock(active);
   const elapsedMs =
     props.startedAtMs === null
-      ? 0
+      ? null
       : Math.max(0, toServerClock(props.environmentId, nowMs) - props.startedAtMs);
   const baseStyle = getGlimmerHeroTimerStyle(props.appearance, props.size);
+
+  if (elapsedMs === null) {
+    return (
+      <RNText
+        numberOfLines={1}
+        style={{
+          fontSize: props.size === "large" ? 13 : 12,
+          lineHeight: 18,
+          fontWeight: "600",
+          color: "rgba(255, 255, 255, 0.88)",
+          includeFontPadding: false,
+        }}
+      >
+        {gt("进行中")}
+      </RNText>
+    );
+  }
 
   return (
     <RNText
@@ -148,7 +165,7 @@ const GlimmerHeroLiveClock = memo(function GlimmerHeroLiveClock(props: {
               lineHeight: 20,
               fontWeight: "600",
               letterSpacing: -0.2,
-              color: "rgba(255, 255, 255, 0.92)",
+              color: "rgba(255, 255, 255, 0.94)",
             },
       ]}
     >
@@ -156,21 +173,6 @@ const GlimmerHeroLiveClock = memo(function GlimmerHeroLiveClock(props: {
     </RNText>
   );
 });
-
-function CobaltHeroBackdrop(props: { readonly gradient: readonly [string, string] }) {
-  const gradientId = `${useId().replaceAll(":", "")}-cobalt-hero`;
-  return (
-    <Svg pointerEvents="none" width="100%" height="100%" style={StyleSheet.absoluteFill}>
-      <Defs>
-        <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor={props.gradient[0]} />
-          <Stop offset="100%" stopColor={props.gradient[1]} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
-    </Svg>
-  );
-}
 
 function resolveHeroProjectLabel(
   project: EnvironmentProject | null,
@@ -279,53 +281,350 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
     return childCount > 0 ? childCount : thread.pendingBackgroundTasks.length;
   };
 
-  const cardSurfaceStyle = {
+  // Plain View with solid Cobalt fallback + native linear-gradient resizes synchronously when
+  // active task count grows; react-native-svg <Svg height="100%"> freezes initial bounds on iOS Fabric.
+  const cardShadowWrapperStyle = {
     marginHorizontal: 16,
     marginTop: 12,
     borderRadius: 20,
-    overflow: "hidden" as const,
     ...(tokens.isDark
-      ? {
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: "rgba(130, 185, 255, 0.16)",
-        }
+      ? null
       : {
           shadowColor: "#0A56B8",
-          shadowOpacity: 0.18,
+          shadowOpacity: 0.2,
           shadowRadius: 14,
           shadowOffset: { width: 0, height: 6 },
           elevation: 3,
         }),
   };
 
+  const cardSurfaceStyle = {
+    borderRadius: 20,
+    overflow: "hidden" as const,
+    backgroundColor: tokens.heroGradient[0],
+    experimental_backgroundImage: `linear-gradient(135deg, ${tokens.heroGradient[0]} 0%, ${tokens.heroGradient[1]} 100%)`,
+    ...(tokens.isDark
+      ? {
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: "rgba(130, 185, 255, 0.18)",
+        }
+      : null),
+  };
+
   const primaryRunning = props.runningThreads[0] ?? null;
-  const extraRunning = props.runningThreads.slice(1, 3);
+  const extraRunning = props.runningThreads.slice(1);
   const primaryAttention = props.attentionThreads[0] ?? null;
+  const extraAttention = props.attentionThreads.slice(1);
 
   if (primaryRunning !== null) {
     const subagentCount = resolveSubagentCount(primaryRunning);
     const pillLabel =
-      subagentCount > 0
-        ? gt("{count} 个子任务", { count: subagentCount })
-        : props.runningThreads.length > 1
-          ? gt("{count} 个任务", { count: props.runningThreads.length })
+      props.runningThreads.length > 1
+        ? gt("{count} 个任务", { count: props.runningThreads.length })
+        : subagentCount > 0
+          ? gt("{count} 个子任务", { count: subagentCount })
           : null;
 
     return (
+      <View style={cardShadowWrapperStyle}>
+        <View style={cardSurfaceStyle}>
+          <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
+            <Menu
+              actions={buildMenuActions(primaryRunning)}
+              onPressAction={({ nativeEvent }) =>
+                handleMenuAction(primaryRunning, nativeEvent.event)
+              }
+              shouldOpenOnLongPress
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${gt("进行中")}，${primaryRunning.title}`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onSelectThread(primaryRunning);
+                }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                  }}
+                >
+                  <View
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                    <RNText
+                      numberOfLines={1}
+                      style={{
+                        flexShrink: 1,
+                        fontSize: 12,
+                        lineHeight: 16,
+                        fontWeight: "500",
+                        color: "rgba(255, 255, 255, 0.86)",
+                        includeFontPadding: false,
+                      }}
+                    >
+                      {gt("{project} · 进行中", { project: resolveProjectText(primaryRunning) })}
+                    </RNText>
+                  </View>
+                  {pillLabel !== null ? (
+                    <View
+                      style={{
+                        paddingHorizontal: 10,
+                        paddingVertical: 3,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(255, 255, 255, 0.2)",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <RNText
+                        numberOfLines={1}
+                        style={[
+                          GLIMMER_TABULAR_NUM_STYLE,
+                          {
+                            fontSize: 11,
+                            lineHeight: 15,
+                            fontWeight: "600",
+                            color: "#FFFFFF",
+                          },
+                        ]}
+                      >
+                        {pillLabel}
+                      </RNText>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View
+                  style={{
+                    marginTop: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  }}
+                >
+                  <RNText
+                    numberOfLines={2}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 15.5,
+                      lineHeight: 21,
+                      fontWeight: "600",
+                      color: "#FFFFFF",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {primaryRunning.title}
+                  </RNText>
+                  <GlimmerHeroLiveClock
+                    environmentId={primaryRunning.environmentId}
+                    startedAtMs={resolveGlimmerHeroStartedAtMs(primaryRunning)}
+                    visible={props.visible}
+                    appearance={props.appearance}
+                    size="large"
+                  />
+                </View>
+              </Pressable>
+            </Menu>
+
+            {extraRunning.map((thread) => (
+              <Menu
+                key={`run:${thread.environmentId}:${thread.id}`}
+                actions={buildMenuActions(thread)}
+                onPressAction={({ nativeEvent }) => handleMenuAction(thread, nativeEvent.event)}
+                shouldOpenOnLongPress
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${gt("进行中")}，${thread.title}`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    props.onSelectThread(thread);
+                  }}
+                  style={({ pressed }) => ({
+                    marginTop: 11,
+                    paddingTop: 10,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: "rgba(255, 255, 255, 0.22)",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    opacity: pressed ? 0.78 : 1,
+                  })}
+                >
+                  <View
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                    }}
+                  >
+                    <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <RNText
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 14,
+                          lineHeight: 19,
+                          fontWeight: "500",
+                          color: "#FFFFFF",
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {thread.title}
+                      </RNText>
+                      <RNText
+                        numberOfLines={1}
+                        style={{
+                          marginTop: 1,
+                          fontSize: 11.5,
+                          lineHeight: 15,
+                          fontWeight: "500",
+                          color: "rgba(255, 255, 255, 0.74)",
+                          includeFontPadding: false,
+                        }}
+                      >
+                        {resolveProjectText(thread)}
+                      </RNText>
+                    </View>
+                  </View>
+                  <GlimmerHeroLiveClock
+                    environmentId={thread.environmentId}
+                    startedAtMs={resolveGlimmerHeroStartedAtMs(thread)}
+                    visible={props.visible}
+                    appearance={props.appearance}
+                    size="compact"
+                  />
+                </Pressable>
+              </Menu>
+            ))}
+
+            {props.attentionThreads.map((attentionThread) => (
+              <View
+                key={`attn:${attentionThread.environmentId}:${attentionThread.id}`}
+                style={{
+                  marginTop: 11,
+                  paddingTop: 10,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: "rgba(255, 255, 255, 0.22)",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 13.5,
+                      lineHeight: 18,
+                      fontWeight: "500",
+                      color: "#FFFFFF",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {attentionThread.title}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    style={{
+                      marginTop: 1,
+                      fontSize: 11.5,
+                      lineHeight: 15,
+                      fontWeight: "500",
+                      color: "rgba(255, 255, 255, 0.78)",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {gt("{project} · 等你确认", { project: resolveProjectText(attentionThread) })}
+                  </RNText>
+                </View>
+                <Menu
+                  actions={buildMenuActions(attentionThread)}
+                  onPressAction={({ nativeEvent }) =>
+                    handleMenuAction(attentionThread, nativeEvent.event)
+                  }
+                  shouldOpenOnLongPress
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${gt("去处理")}，${attentionThread.title}`}
+                    hitSlop={6}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      props.onSelectThread(attentionThread);
+                    }}
+                    style={({ pressed }) => ({
+                      minHeight: 28,
+                      paddingHorizontal: 14,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      backgroundColor: "#FFFFFF",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                      opacity: pressed ? 0.82 : 1,
+                    })}
+                  >
+                    <RNText
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 12.5,
+                        lineHeight: 17,
+                        fontWeight: "600",
+                        color: "#111317",
+                        includeFontPadding: false,
+                      }}
+                    >
+                      {gt("去处理")}
+                    </RNText>
+                  </Pressable>
+                </Menu>
+              </View>
+            ))}
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  if (primaryAttention === null) {
+    return null;
+  }
+
+  return (
+    <View style={cardShadowWrapperStyle}>
       <View style={cardSurfaceStyle}>
-        <CobaltHeroBackdrop gradient={tokens.heroGradient} />
         <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
           <Menu
-            actions={buildMenuActions(primaryRunning)}
-            onPressAction={({ nativeEvent }) => handleMenuAction(primaryRunning, nativeEvent.event)}
+            actions={buildMenuActions(primaryAttention)}
+            onPressAction={({ nativeEvent }) =>
+              handleMenuAction(primaryAttention, nativeEvent.event)
+            }
             shouldOpenOnLongPress
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${gt("进行中")}，${primaryRunning.title}`}
+              accessibilityLabel={`${gt("等你确认")}，${primaryAttention.title}`}
               onPress={() => {
                 void Haptics.selectionAsync();
-                props.onSelectThread(primaryRunning);
+                props.onSelectThread(primaryAttention);
               }}
               style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
             >
@@ -354,20 +653,20 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                       fontSize: 12,
                       lineHeight: 16,
                       fontWeight: "500",
-                      color: "rgba(255, 255, 255, 0.84)",
+                      color: "rgba(255, 255, 255, 0.86)",
                       includeFontPadding: false,
                     }}
                   >
-                    {gt("{project} · 进行中", { project: resolveProjectText(primaryRunning) })}
+                    {gt("{project} · 等你确认", { project: resolveProjectText(primaryAttention) })}
                   </RNText>
                 </View>
-                {pillLabel !== null ? (
+                {props.attentionThreads.length > 1 ? (
                   <View
                     style={{
                       paddingHorizontal: 10,
                       paddingVertical: 3,
                       borderRadius: 999,
-                      backgroundColor: "rgba(255, 255, 255, 0.16)",
+                      backgroundColor: "rgba(255, 255, 255, 0.2)",
                       flexShrink: 0,
                     }}
                   >
@@ -378,12 +677,12 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                         {
                           fontSize: 11,
                           lineHeight: 15,
-                          fontWeight: "500",
-                          color: "rgba(255, 255, 255, 0.94)",
+                          fontWeight: "600",
+                          color: "#FFFFFF",
                         },
                       ]}
                     >
-                      {pillLabel}
+                      {gt("{count} 项待确认", { count: props.attentionThreads.length })}
                     </RNText>
                   </View>
                 ) : null}
@@ -403,120 +702,17 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                   style={{
                     flex: 1,
                     minWidth: 0,
-                    fontSize: 15,
+                    fontSize: 15.5,
                     lineHeight: 21,
-                    fontWeight: "500",
+                    fontWeight: "600",
                     color: "#FFFFFF",
                     includeFontPadding: false,
                   }}
                 >
-                  {primaryRunning.title}
+                  {primaryAttention.title}
                 </RNText>
-                <GlimmerHeroLiveClock
-                  environmentId={primaryRunning.environmentId}
-                  startedAtMs={resolveGlimmerHeroStartedAtMs(primaryRunning)}
-                  visible={props.visible}
-                  appearance={props.appearance}
-                  size="large"
-                />
-              </View>
-            </Pressable>
-          </Menu>
-
-          {extraRunning.map((thread) => (
-            <Menu
-              key={`run:${thread.environmentId}:${thread.id}`}
-              actions={buildMenuActions(thread)}
-              onPressAction={({ nativeEvent }) => handleMenuAction(thread, nativeEvent.event)}
-              shouldOpenOnLongPress
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${gt("进行中")}，${thread.title}`}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  props.onSelectThread(thread);
-                }}
-                style={({ pressed }) => ({
-                  marginTop: 10,
-                  paddingTop: 9,
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderTopColor: "rgba(255, 255, 255, 0.14)",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  opacity: pressed ? 0.78 : 1,
-                })}
-              >
-                <RNText
-                  numberOfLines={1}
+                <View
                   style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 13.5,
-                    lineHeight: 19,
-                    fontWeight: "500",
-                    color: "rgba(255, 255, 255, 0.9)",
-                    includeFontPadding: false,
-                  }}
-                >
-                  {thread.title}
-                </RNText>
-                <GlimmerHeroLiveClock
-                  environmentId={thread.environmentId}
-                  startedAtMs={resolveGlimmerHeroStartedAtMs(thread)}
-                  visible={props.visible}
-                  appearance={props.appearance}
-                  size="compact"
-                />
-              </Pressable>
-            </Menu>
-          ))}
-
-          {primaryAttention !== null ? (
-            <View
-              style={{
-                marginTop: 12,
-                paddingTop: 11,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: "rgba(255, 255, 255, 0.16)",
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <RNText
-                numberOfLines={1}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: 12.5,
-                  lineHeight: 17,
-                  fontWeight: "500",
-                  color: "rgba(255, 255, 255, 0.88)",
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("另有 {count} 项等你确认", { count: props.attentionThreads.length })}
-              </RNText>
-              <Menu
-                actions={buildMenuActions(primaryAttention)}
-                onPressAction={({ nativeEvent }) =>
-                  handleMenuAction(primaryAttention, nativeEvent.event)
-                }
-                shouldOpenOnLongPress
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${gt("去处理")}，${primaryAttention.title}`}
-                  hitSlop={6}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    props.onSelectThread(primaryAttention);
-                  }}
-                  style={({ pressed }) => ({
                     minHeight: 28,
                     paddingHorizontal: 14,
                     paddingVertical: 5,
@@ -525,8 +721,7 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                     alignItems: "center",
                     justifyContent: "center",
                     flexShrink: 0,
-                    opacity: pressed ? 0.82 : 1,
-                  })}
+                  }}
                 >
                   <RNText
                     numberOfLines={1}
@@ -540,181 +735,93 @@ export const HomeGlimmerHeroSection = memo(function HomeGlimmerHeroSection(
                   >
                     {gt("去处理")}
                   </RNText>
-                </Pressable>
-              </Menu>
-            </View>
-          ) : null}
-        </View>
-      </View>
-    );
-  }
-
-  if (primaryAttention === null) {
-    return null;
-  }
-
-  const remainingAttention = props.attentionThreads[1] ?? null;
-
-  return (
-    <View style={cardSurfaceStyle}>
-      <CobaltHeroBackdrop gradient={tokens.heroGradient} />
-      <View style={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 14 }}>
-        <Menu
-          actions={buildMenuActions(primaryAttention)}
-          onPressAction={({ nativeEvent }) => handleMenuAction(primaryAttention, nativeEvent.event)}
-          shouldOpenOnLongPress
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${gt("等你确认")}，${primaryAttention.title}`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onSelectThread(primaryAttention);
-            }}
-            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <View
-                style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
-              >
-                <GlimmerLampDot appearance={props.appearance} size="sm" tone="hero" />
-                <RNText
-                  numberOfLines={1}
-                  style={{
-                    flexShrink: 1,
-                    fontSize: 12,
-                    lineHeight: 16,
-                    fontWeight: "500",
-                    color: "rgba(255, 255, 255, 0.84)",
-                    includeFontPadding: false,
-                  }}
-                >
-                  {gt("{project} · 等你确认", { project: resolveProjectText(primaryAttention) })}
-                </RNText>
+                </View>
               </View>
-              {props.attentionThreads.length > 1 ? (
+            </Pressable>
+          </Menu>
+
+          {extraAttention.map((thread) => (
+            <Menu
+              key={`attn-only:${thread.environmentId}:${thread.id}`}
+              actions={buildMenuActions(thread)}
+              onPressAction={({ nativeEvent }) => handleMenuAction(thread, nativeEvent.event)}
+              shouldOpenOnLongPress
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${gt("等你确认")}，${thread.title}`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onSelectThread(thread);
+                }}
+                style={({ pressed }) => ({
+                  marginTop: 11,
+                  paddingTop: 10,
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: "rgba(255, 255, 255, 0.22)",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  opacity: pressed ? 0.78 : 1,
+                })}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <RNText
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 14,
+                      lineHeight: 19,
+                      fontWeight: "500",
+                      color: "#FFFFFF",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {thread.title}
+                  </RNText>
+                  <RNText
+                    numberOfLines={1}
+                    style={{
+                      marginTop: 1,
+                      fontSize: 11.5,
+                      lineHeight: 15,
+                      fontWeight: "500",
+                      color: "rgba(255, 255, 255, 0.74)",
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {resolveProjectText(thread)}
+                  </RNText>
+                </View>
                 <View
                   style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 3,
+                    minHeight: 26,
+                    paddingHorizontal: 12,
+                    paddingVertical: 4,
                     borderRadius: 999,
-                    backgroundColor: "rgba(255, 255, 255, 0.16)",
+                    backgroundColor: "rgba(255, 255, 255, 0.22)",
+                    alignItems: "center",
+                    justifyContent: "center",
                     flexShrink: 0,
                   }}
                 >
                   <RNText
                     numberOfLines={1}
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      {
-                        fontSize: 11,
-                        lineHeight: 15,
-                        fontWeight: "500",
-                        color: "rgba(255, 255, 255, 0.94)",
-                      },
-                    ]}
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 16,
+                      fontWeight: "600",
+                      color: "#FFFFFF",
+                      includeFontPadding: false,
+                    }}
                   >
-                    {gt("{count} 项待确认", { count: props.attentionThreads.length })}
+                    {gt("去处理")}
                   </RNText>
                 </View>
-              ) : null}
-            </View>
-
-            <View
-              style={{
-                marginTop: 10,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <RNText
-                numberOfLines={2}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: 15,
-                  lineHeight: 21,
-                  fontWeight: "500",
-                  color: "#FFFFFF",
-                  includeFontPadding: false,
-                }}
-              >
-                {primaryAttention.title}
-              </RNText>
-              <View
-                style={{
-                  minHeight: 28,
-                  paddingHorizontal: 14,
-                  paddingVertical: 5,
-                  borderRadius: 999,
-                  backgroundColor: "#FFFFFF",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <RNText
-                  numberOfLines={1}
-                  style={{
-                    fontSize: 12.5,
-                    lineHeight: 17,
-                    fontWeight: "600",
-                    color: "#111317",
-                    includeFontPadding: false,
-                  }}
-                >
-                  {gt("去处理")}
-                </RNText>
-              </View>
-            </View>
-          </Pressable>
-        </Menu>
-
-        {remainingAttention !== null ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${gt("等你确认")}，${remainingAttention.title}`}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onSelectThread(remainingAttention);
-            }}
-            style={({ pressed }) => ({
-              marginTop: 11,
-              paddingTop: 10,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: "rgba(255, 255, 255, 0.16)",
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              opacity: pressed ? 0.78 : 1,
-            })}
-          >
-            <RNText
-              numberOfLines={1}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: 12.5,
-                lineHeight: 17,
-                fontWeight: "500",
-                color: "rgba(255, 255, 255, 0.86)",
-                includeFontPadding: false,
-              }}
-            >
-              {gt("另有 {count} 项等你确认", { count: props.attentionThreads.length - 1 })}
-            </RNText>
-          </Pressable>
-        ) : null}
+              </Pressable>
+            </Menu>
+          ))}
+        </View>
       </View>
     </View>
   );

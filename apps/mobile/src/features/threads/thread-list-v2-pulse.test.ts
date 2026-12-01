@@ -74,6 +74,18 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(heroSectionSource).toContain("extractHomeGlimmerHeroThreads");
   });
 
+  it("uses native View backgroundColor + linear-gradient (never react-native-svg) and renders all active tasks without truncating", () => {
+    // react-native-svg <Svg width="100%" height="100%"> freezes initial height on iOS Fabric when
+    // multi-session hero cards grow, leaving white text unreadable over the pale light page background.
+    expect(heroSectionSource).not.toMatch(/from\s+["']react-native-svg["']/);
+    expect(heroSectionSource).not.toContain("<Svg");
+    expect(heroSectionSource).toContain("backgroundColor: tokens.heroGradient[0]");
+    expect(heroSectionSource).toContain("experimental_backgroundImage:");
+    expect(heroSectionSource).toContain("props.runningThreads.slice(1)");
+    expect(heroSectionSource).not.toContain("props.runningThreads.slice(1, 3)");
+    expect(heroSectionSource).toContain("props.attentionThreads.slice(1)");
+  });
+
   it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, and inline threads filter header in HomeScreen", () => {
     expect(homeScreenSource).not.toContain("HomeGlassFilterBar");
     expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
