@@ -1,8 +1,10 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftRightIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -12,6 +14,7 @@ import { toastManager } from "../components/ui/toast";
 import { useUiText } from "../i18n/useUiText";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
+import { buildThreadRouteParams } from "../threadRoutes";
 import {
   formatWaitElapsed,
   subscribeSharedPeerWaits,
@@ -37,6 +40,7 @@ function ActiveWaitRow({
   readonly canUnwatch: boolean;
 }) {
   const text = useUiText();
+  const navigate = useNavigate();
   const [cancelling, setCancelling] = useState(false);
   const sourceLabel = wait.sourceTitle.trim() || wait.sourceThreadId;
   const targetLabel = wait.targetTitle.trim() || wait.targetThreadId;
@@ -47,6 +51,18 @@ function ActiveWaitRow({
     duration: formatWaitElapsed(wait.createdAtMs, liveServerNowMs, text),
   });
   const hopBadgeVariant = wait.maxDepth > 0 && wait.depth >= wait.maxDepth ? "warning" : "info";
+
+  const openThread = (rawThreadId: string) => {
+    const trimmed = rawThreadId.trim();
+    if (!trimmed) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams({
+        environmentId,
+        threadId: ThreadId.make(trimmed),
+      }),
+    });
+  };
 
   const handleUnwatch = async () => {
     if (cancelling) return;
@@ -61,7 +77,25 @@ function ActiveWaitRow({
     <li className="min-w-0 space-y-1.5 border-sidebar-border border-t pt-2">
       <div className="flex items-start justify-between gap-2">
         <p className="min-w-0 wrap-anywhere font-medium text-sidebar-foreground">
-          {`${sourceLabel} → ${targetLabel}`}
+          <button
+            type="button"
+            data-wait-thread="source"
+            aria-label={text("Open source thread {title}", { title: sourceLabel })}
+            onClick={() => openThread(wait.sourceThreadId)}
+            className="inline cursor-pointer text-left underline-offset-2 transition-colors hover:text-(--glimmer-accent) hover:underline focus-visible:rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {sourceLabel}
+          </button>
+          <span aria-hidden>{" → "}</span>
+          <button
+            type="button"
+            data-wait-thread="target"
+            aria-label={text("Open target thread {title}", { title: targetLabel })}
+            onClick={() => openThread(wait.targetThreadId)}
+            className="inline cursor-pointer text-left underline-offset-2 transition-colors hover:text-(--glimmer-accent) hover:underline focus-visible:rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {targetLabel}
+          </button>
         </p>
         <Badge size="sm" variant={hopBadgeVariant}>
           <span className="font-mono tabular-nums">{`${wait.depth}/${wait.maxDepth}`}</span>

@@ -572,7 +572,7 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
 });
 
 describe("MilestoneHub Bark Push dispatcher", () => {
-  it("maps settled and needs_input milestones to glimmer:// thread deep links and ignores subagents", () => {
+  it("maps actionable milestones to thread links and skips intermediate workflow and child results", () => {
     const base = {
       id: MilestoneId.make("m-bark-1"),
       occurredAt: "2026-11-29T04:00:00.000Z",
@@ -636,6 +636,30 @@ describe("MilestoneHub Bark Push dispatcher", () => {
       { environmentId: "env-main", threadTitle: "子代理任务" },
     );
     expect(subagent).toBeNull();
+    expect(
+      mapMilestoneToBarkNotification(
+        {
+          ...base,
+          workflowRunId: "workflow",
+          type: "thread.run_settled",
+          runId: RunId.make("step"),
+          outcome: "completed",
+        },
+        { environmentId: "env-main", threadTitle: "工作流中的步骤" },
+      ),
+    ).toBeNull();
+    expect(
+      mapMilestoneToBarkNotification(
+        {
+          ...base,
+          isSubagentChild: true,
+          type: "thread.needs_input",
+          requestId: RuntimeRequestId.make("child-input"),
+          kind: "user_input",
+        },
+        { environmentId: "env-main", threadTitle: "子任务" },
+      )?.title,
+    ).toBe("等待你的回复");
   });
 
   it.effect(
@@ -719,7 +743,7 @@ describe("MilestoneHub Bark Push dispatcher", () => {
             threadId,
             parentThreadId: null,
             actor: { type: "agent" },
-            isSubagentChild: false,
+            isSubagentChild: true,
             type: "thread.needs_input",
             requestId: RuntimeRequestId.make("req-live"),
             kind: "approval",

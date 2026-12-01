@@ -39,6 +39,7 @@ export interface SessionDataThread {
   readonly pinned: boolean;
   readonly active: boolean;
   readonly isSubagent: boolean;
+  readonly protectedAssistant?: boolean;
   readonly messageCount: number;
   readonly turnItemCount: number;
   readonly estimatedBytes: number;
@@ -191,7 +192,7 @@ export type SessionThreadFilter = "all" | "archived" | "subagents";
 export type SessionThreadSort = "size" | "recent";
 
 export function isProtectedSessionThread(thread: SessionDataThread): boolean {
-  return thread.pinned || thread.active;
+  return thread.pinned || thread.active || thread.protectedAssistant === true;
 }
 
 export function sessionThreadBytes(thread: SessionDataThread): number {

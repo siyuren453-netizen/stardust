@@ -76,6 +76,50 @@ export function resolveMobilePeerWaitsPollIntervalMs(waits: readonly ActivePeerW
   return waits.length > 0 ? PEER_DISPATCH_ACTIVE_POLL_MS : PEER_DISPATCH_IDLE_POLL_MS;
 }
 
+export interface WaitJumpTarget {
+  readonly threadId: string;
+  readonly label: string;
+  readonly role: "source" | "target";
+}
+
+export function resolveWaitJumpTargets(
+  wait: ActivePeerWait,
+  currentThreadId?: string | null,
+): readonly WaitJumpTarget[] {
+  const current = currentThreadId?.trim() ?? "";
+  const sourceId = wait.sourceThreadId.trim();
+  const targetId = wait.targetThreadId.trim();
+  const sourceLabel = wait.sourceTitle.trim() || sourceId;
+  const targetLabel = wait.targetTitle.trim() || targetId;
+  const targets: WaitJumpTarget[] = [];
+
+  const pushUnique = (entry: WaitJumpTarget) => {
+    if (!entry.threadId || entry.threadId === current) return;
+    if (targets.some((item) => item.threadId === entry.threadId)) return;
+    targets.push(entry);
+  };
+
+  if (current && current === sourceId) {
+    pushUnique({ threadId: targetId, label: targetLabel, role: "target" });
+    return targets;
+  }
+  if (current && current === targetId) {
+    pushUnique({ threadId: sourceId, label: sourceLabel, role: "source" });
+    return targets;
+  }
+
+  pushUnique({ threadId: targetId, label: targetLabel, role: "target" });
+  pushUnique({ threadId: sourceId, label: sourceLabel, role: "source" });
+  return targets;
+}
+
+export function resolvePrimaryWaitJumpThreadId(
+  wait: ActivePeerWait,
+  currentThreadId?: string | null,
+): string | null {
+  return resolveWaitJumpTargets(wait, currentThreadId)[0]?.threadId ?? null;
+}
+
 export function filterWaitsForThread(
   waits: readonly ActivePeerWait[],
   threadId: string | null | undefined,

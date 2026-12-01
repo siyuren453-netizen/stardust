@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CustomApiProtocol, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useLocale } from "gt-react";
-import { Loader2Icon, RefreshCwIcon, WalletIcon } from "lucide-react";
+import { RefreshCwIcon, WalletIcon } from "lucide-react";
 
 import { readUiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
@@ -9,6 +9,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import type { CustomApiBalanceProviderEntry } from "../components/usage/quotaTopbarModel";
 import { cn } from "../lib/utils";
 import {
@@ -365,7 +366,7 @@ export function CustomApiBalanceButton({
       onClick={onClick}
     >
       {checking ? (
-        <Loader2Icon className="animate-spin" aria-hidden="true" />
+        <Spinner aria-hidden="true" />
       ) : hasResult ? (
         <RefreshCwIcon aria-hidden="true" />
       ) : (

@@ -24,6 +24,10 @@ import type { ModelOption } from "../../lib/modelOptions";
 import {
   buildComposerModelItems,
   buildComposerSlashCommandItems,
+  detectMobileComposerTrigger,
+  isMobileClearComposerCommand,
+  normalizeMobileSlashCommandText,
+  parseMobileSideChatCommand,
   resolveComposerCommandSelection,
   resolveComposerMenuSelection,
 } from "./use-composer-command-menu";
@@ -104,6 +108,66 @@ describe("mobile slash commands", () => {
     expect(build(true)).toEqual(["cmd:clear"]);
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
+  });
+});
+
+describe("mobile CJK-adjacent slash command parsing", () => {
+  it("triggers slash command candidates when known commands are immediately followed by Chinese or fullwidth punctuation", () => {
+    expect(
+      detectMobileComposerTrigger("/boost请帮我全面排查", "/boost请帮我全面排查".length),
+    ).toEqual({
+      kind: "slash-command",
+      query: "boost",
+      rangeStart: 0,
+      rangeEnd: 6,
+    });
+    expect(detectMobileComposerTrigger("/plan：先出方案", "/plan：先出方案".length)).toEqual({
+      kind: "slash-command",
+      query: "plan",
+      rangeStart: 0,
+      rangeEnd: 5,
+    });
+    expect(detectMobileComposerTrigger("/side，顺便问一句", "/side，顺便问一句".length)).toEqual({
+      kind: "slash-command",
+      query: "side",
+      rangeStart: 0,
+      rangeEnd: 5,
+    });
+    expect(
+      detectMobileComposerTrigger("/custom自定义指令", "/custom自定义指令".length, ["custom"]),
+    ).toEqual({
+      kind: "slash-command",
+      query: "custom",
+      rangeStart: 0,
+      rangeEnd: 7,
+    });
+    // Filesystem paths must not trigger; unknown prefixes must not be split prematurely.
+    expect(detectMobileComposerTrigger("/usr/local/bin", 14)).toBeNull();
+    expect(detectMobileComposerTrigger("/notacommand中文", 14)).toEqual({
+      kind: "slash-command",
+      query: "notacommand中文",
+      rangeStart: 0,
+      rangeEnd: 14,
+    });
+  });
+
+  it("normalizes CJK-adjacent slash commands by inserting a separator space on submit", () => {
+    expect(normalizeMobileSlashCommandText("/boost请帮我重构登录模块")).toBe(
+      "/boost 请帮我重构登录模块",
+    );
+    expect(normalizeMobileSlashCommandText("/compact，整理上下文")).toBe("/compact ，整理上下文");
+    expect(normalizeMobileSlashCommandText("/plan 请帮我规划")).toBe("/plan 请帮我规划");
+    expect(normalizeMobileSlashCommandText("/usr/bin/env")).toBe("/usr/bin/env");
+  });
+
+  it("parses CJK-adjacent /side, /btw, and /clear commands", () => {
+    expect(parseMobileSideChatCommand("/side顺便查下接口")).toEqual({ prompt: "顺便查下接口" });
+    expect(parseMobileSideChatCommand("/btw：报错原因是什么")).toEqual({
+      prompt: "：报错原因是什么",
+    });
+    expect(isMobileClearComposerCommand("/clear")).toBe(true);
+    expect(isMobileClearComposerCommand("/clear！")).toBe(true);
+    expect(isMobileClearComposerCommand("/clear重新开始")).toBe(false);
   });
 });
 

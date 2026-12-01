@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { normalizeAttachedCjkSlashCommandPrompt } from "./slashCommandCjk";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -405,7 +406,9 @@ export function useComposerSend(input: ComposerSendInput) {
     e?.preventDefault();
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
-    let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    let promptAtSend = normalizeAttachedCjkSlashCommandPrompt(
+      detachedOverride ? detachedOverride.prompt : promptRef.current,
+    );
     if (
       usageLimitsOffered &&
       usageLimitsKey !== null &&

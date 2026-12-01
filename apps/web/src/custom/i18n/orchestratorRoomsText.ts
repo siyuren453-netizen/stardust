@@ -273,6 +273,13 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "System member deleted error": "该成员绑定的线程已被删除，可解绑后重试。",
   "System run failed fallback": "成员执行失败，请打开原线程查看详情。",
   "Send failed offline": "所属项目环境已离线，无法启动成员发言。",
+  "Approval required inline": "需要你审批后继续",
+  "Question required inline": "需要你回答后继续",
+  "Custom answer placeholder": "输入自定义回答…",
+  "Submit answer": "提交回答",
+  "Submitting answer": "提交中…",
+  "Failed to submit response": "提交失败，请重试",
+  "Interrupted by page reload": "页面刷新前该轮回复未完成",
 
   // Room prompt assembly (sent to models)
   "Prompt header":
@@ -424,6 +431,13 @@ const ORCHESTRATOR_ROOMS_EN_OVERRIDES: Partial<Record<OrchestratorRoomsCopyKey, 
   "System member deleted error": "The member's bound thread was deleted. Unbind it and try again.",
   "System run failed fallback": "Member run failed. Open the source thread for details.",
   "Send failed offline": "The room project's environment is offline.",
+  "Approval required inline": "Approval required to continue",
+  "Question required inline": "Input required to continue",
+  "Custom answer placeholder": "Type a custom answer…",
+  "Submit answer": "Submit answer",
+  "Submitting answer": "Submitting…",
+  "Failed to submit response": "Failed to submit response",
+  "Interrupted by page reload": "Reply interrupted before completion on page reload",
   "Prompt header":
     'You are participating in multi-model room "{roomName}" (mode: {mode}, round {round}/{maxRounds}).',
   "Prompt identity": "Your identity: {name} (@{handle}, model {model}).",

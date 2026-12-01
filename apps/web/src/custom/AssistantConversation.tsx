@@ -19,6 +19,7 @@ import {
 import { useRef, useState } from "react";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
+import { useUtilityTopbarActive } from "../components/sidebar/utilityTopbarContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { toastManager } from "../components/ui/toast";
@@ -84,6 +85,7 @@ export function AssistantConversation({
   onSelect: (id: ThreadId) => void;
 }) {
   const t = useAssistantText();
+  const utilityTopbarActive = useUtilityTopbarActive();
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
     (settings) => settings.timestampFormat,
@@ -153,7 +155,9 @@ export function AssistantConversation({
     <header
       className={cn(
         "relative z-20 flex shrink-0 flex-col items-center px-3 pt-2.5 pb-1 sm:px-5",
-        isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+        isElectron &&
+          !utilityTopbarActive &&
+          "drag-region wco:pr-(--workspace-native-controls-inset)",
       )}
     >
       <div className="relative flex w-full items-center justify-center">
@@ -170,7 +174,7 @@ export function AssistantConversation({
           </div>
         ) : null}
 
-        <div className="inline-flex max-w-[min(22rem,calc(100%-5.5rem))] items-center gap-1 rounded-full border border-border/55 bg-card/85 py-1 ps-1.5 pe-1.5 shadow-2xs backdrop-blur-md [-webkit-app-region:no-drag] dark:border-border/50 dark:bg-card/80">
+        <div className="inline-flex max-w-[min(22rem,calc(100%-5.5rem))] items-center gap-1 rounded-full border border-border/55 bg-card/95 py-1 ps-1.5 pe-1.5 shadow-2xs [-webkit-app-region:no-drag] dark:border-border/50 dark:bg-card/90">
           <AssistantAvatar
             preset={preset}
             seed={assistant.id}
@@ -334,13 +338,14 @@ export function AssistantConversation({
             params={buildThreadRouteParams(threadRef)}
             data-assistant-open-full-thread=""
             title={t("Open full thread view")}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/55 bg-card/85 px-2.5 text-xs font-medium text-foreground/85 shadow-2xs backdrop-blur-md outline-none transition-colors hover:bg-accent/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:border-border/50 dark:bg-card/80"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border/55 bg-card/95 px-2.5 text-xs font-medium text-foreground/85 shadow-2xs outline-none transition-colors hover:bg-accent/65 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:border-border/50 dark:bg-card/90"
           >
             <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="hidden sm:inline">{t("Open full thread")}</span>
           </Link>
           <ThreadSwarmBoardDrawer
             environmentId={active.environmentId}
+            watchActive={activeMood === "working"}
             candidateIds={[
               active.id,
               active.lineage?.rootThreadId,

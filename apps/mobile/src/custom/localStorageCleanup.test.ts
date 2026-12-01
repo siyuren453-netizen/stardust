@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
+  cleanupDocumentPickerSandboxFile,
   clearMobileTempCaches,
   inspectMobileTempCacheSummary,
+  isDocumentPickerSandboxUri,
   type TempCacheStorageAdapter,
   type TempCacheStorageEntry,
 } from "./localStorageCleanup";
@@ -121,5 +123,50 @@ describe("localStorageCleanup", () => {
     const after = await inspectMobileTempCacheSummary({ adapter: harness.adapter });
     expect(after).toEqual({ fileCount: 0, totalBytes: 0 });
     expect(harness.hasPath(["other-system-cache", "keep.bin"])).toBe(true);
+  });
+
+  it("includes DocumentPicker sandbox copies in temp cache cleanup and deletes only verified sandbox URIs", async () => {
+    const harness = createMemoryCacheAdapter();
+    harness.putFile(["DocumentPicker", "big-video.mp4"], 45_000);
+    harness.putFile(["other-dir", "important.txt"], 1_000);
+
+    expect(
+      isDocumentPickerSandboxUri(
+        "file:///sandbox/Caches/DocumentPicker/big-video.mp4",
+        harness.adapter.cacheRootUri,
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentPickerSandboxUri(
+        "file:///sandbox/Caches/other-dir/important.txt",
+        harness.adapter.cacheRootUri,
+      ),
+    ).toBe(false);
+    expect(
+      isDocumentPickerSandboxUri(
+        "file:///sandbox/Caches/DocumentPicker/../other-dir/important.txt",
+        harness.adapter.cacheRootUri,
+      ),
+    ).toBe(false);
+
+    expect(
+      await cleanupDocumentPickerSandboxFile("file:///sandbox/Caches/other-dir/important.txt", {
+        adapter: harness.adapter,
+      }),
+    ).toBe(false);
+    expect(harness.hasPath(["other-dir", "important.txt"])).toBe(true);
+
+    expect(await inspectMobileTempCacheSummary({ adapter: harness.adapter })).toEqual({
+      fileCount: 1,
+      totalBytes: 45_000,
+    });
+
+    expect(
+      await cleanupDocumentPickerSandboxFile(
+        "file:///sandbox/Caches/DocumentPicker/big-video.mp4",
+        { adapter: harness.adapter },
+      ),
+    ).toBe(true);
+    expect(harness.hasPath(["DocumentPicker", "big-video.mp4"])).toBe(false);
   });
 });

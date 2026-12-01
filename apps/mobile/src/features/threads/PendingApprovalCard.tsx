@@ -16,6 +16,7 @@ import { T, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { PendingApproval } from "../../lib/threadActivity";
 
@@ -48,12 +49,26 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
+  const primaryOption =
+    options.length === 3 && options[0]?.decision === "accept" ? options[0] : null;
+  const secondaryOptions = primaryOption ? options.slice(1) : options;
+  const optionTone = (decision: ProviderApprovalDecision) =>
+    decision === "accept" ? "primary" : decision === "decline" ? "danger" : "secondary";
+
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
+    <View className="gap-2 rounded-[18px] border border-warning-border bg-card-alt p-3.5">
+      <View className="flex-row items-center gap-1.5 self-start rounded-full bg-warning/15 px-2.5 py-0.5">
+        <SymbolView
+          name="exclamationmark.triangle"
+          size={11}
+          tintColorClassName="accent-warning-foreground"
+          type="monochrome"
+        />
+        <Text className="font-t3-bold text-2xs uppercase tracking-[0.9px] text-warning-foreground">
+          <T>Approval needed</T>
+        </Text>
+      </View>
+      <Text className="font-t3-bold text-base text-foreground">
         {pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
           : (props.approval.appName ?? props.approval.requestKind)}
@@ -121,23 +136,46 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
-      <View className="gap-2">
-        {options.map((option) => (
+      <View className="gap-2 pt-0.5">
+        {primaryOption ? (
           <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
+            key={primaryOption.decision}
+            label={primaryOption.label}
+            tone={optionTone(primaryOption.decision)}
+            size="compact"
             disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+            onPress={() => void props.onRespond(props.approval.requestId, primaryOption.decision)}
             fullWidth
           />
-        ))}
+        ) : null}
+        {secondaryOptions.length === 2 ? (
+          <View className="flex-row gap-2">
+            {secondaryOptions.map((option) => (
+              <View key={option.decision} className="min-w-0 flex-1">
+                <Button
+                  label={option.label}
+                  tone={optionTone(option.decision)}
+                  size="compact"
+                  disabled={disabled || !props.canOperateThread}
+                  onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+                  fullWidth
+                />
+              </View>
+            ))}
+          </View>
+        ) : (
+          secondaryOptions.map((option) => (
+            <Button
+              key={option.decision}
+              label={option.label}
+              tone={optionTone(option.decision)}
+              size="compact"
+              disabled={disabled || !props.canOperateThread}
+              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+              fullWidth
+            />
+          ))
+        )}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
@@ -160,7 +198,7 @@ function ApprovalTextScroll(props: {
   return (
     <ScrollView
       ref={box}
-      className="max-h-40"
+      className="max-h-28"
       nestedScrollEnabled
       onContentSizeChange={
         props.fromEnd ? () => box.current?.scrollToEnd({ animated: false }) : undefined

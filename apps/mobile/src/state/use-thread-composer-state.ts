@@ -105,7 +105,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isMobileClearComposerCommand,
+  normalizeMobileSlashCommandText,
+  parseMobileSideChatCommand,
+} from "../features/threads/use-composer-command-menu";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -532,7 +536,7 @@ export function useThreadComposerState(input: {
       return;
     }
     // A queued message stays in its thread, so saving `/side` would send it to main.
-    if (parseSideChatCommand(text)) {
+    if (parseMobileSideChatCommand(text)) {
       Dialog.alert(
         m(msg("Queued message not updated")),
         m(
@@ -701,7 +705,7 @@ export function useThreadComposerState(input: {
     }
 
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
-    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    const sideChatCommand = beforeDispatch === undefined ? parseMobileSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
@@ -785,7 +789,7 @@ export function useThreadComposerState(input: {
       thread.latestRun != null &&
       attachments.length === 0 &&
       draft.context === undefined &&
-      isClearComposerCommand(text)
+      isMobileClearComposerCommand(text)
     ) {
       setFreshSessionPending(threadKey, true);
       clearComposerDraftContent(threadKey);
@@ -799,9 +803,16 @@ export function useThreadComposerState(input: {
     const provider = serverConfig?.providers.find(
       (entry) => entry.instanceId === modelSelection.instanceId,
     );
+    const normalizedText =
+      beforeDispatch === undefined
+        ? normalizeMobileSlashCommandText(
+            text,
+            provider?.slashCommands.map((command) => command.name),
+          )
+        : text;
     const feedbackCommand =
       attachments.length === 0 && provider?.driver === "codex"
-        ? parseCodexFeedbackCommand(text)
+        ? parseCodexFeedbackCommand(normalizedText)
         : null;
     if (feedbackCommand) {
       if (!readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope))
@@ -818,7 +829,7 @@ export function useThreadComposerState(input: {
         {
           submission: {
             id: MessageId.make(metadata.messageId),
-            command: text,
+            command: normalizedText,
             createdAt: metadata.createdAt,
           },
           clearDraft: () => clearComposerDraftContent(threadKey),
@@ -898,7 +909,7 @@ export function useThreadComposerState(input: {
       !freshContext &&
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
-      resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+      resumeCompactionTokens(modelSelection, normalizedText, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -907,7 +918,7 @@ export function useThreadComposerState(input: {
       threadId: selectedThreadShell.id,
       messageId,
       commandId: CommandId.make(metadata.commandId),
-      text,
+      text: normalizedText,
       attachments,
       context: draft.context,
       modelSelection,

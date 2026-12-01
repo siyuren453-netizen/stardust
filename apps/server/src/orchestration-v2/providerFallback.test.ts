@@ -22,6 +22,7 @@ import {
   formatProviderFallbackNoticeMessage,
   isModelCapacityFailure,
   isModelFallbackTriggerFailure,
+  antigravityCrossPoolCandidates,
   modelFallbackCandidates,
   modelFallbackModelSelection,
   planFallbackCandidates,
@@ -993,4 +994,17 @@ describe("model-level fallback", () => {
       }),
     ).toBe("已从 Codex 主号 自动切换到 Codex 备用");
   });
+});
+
+it("only offers the independent Antigravity pool after quota exhaustion", () => {
+  const candidates = ["claude-sonnet", "gpt-oss", "gemini-flash", "gemini-pro", "unknown"];
+  expect(antigravityCrossPoolCandidates("claude-opus", candidates)).toEqual([
+    "gemini-flash",
+    "gemini-pro",
+  ]);
+  expect(antigravityCrossPoolCandidates("gemini-pro", candidates)).toEqual([
+    "claude-sonnet",
+    "gpt-oss",
+  ]);
+  expect(antigravityCrossPoolCandidates("unknown", candidates)).toEqual([]);
 });

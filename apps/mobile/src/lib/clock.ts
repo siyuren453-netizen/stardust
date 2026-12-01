@@ -30,9 +30,15 @@ export function minuteTickToEpochMs(minute: string): number {
   return Date.parse(`${minute}:00Z`);
 }
 
-/** Epoch ms floored to the minute, advancing each wall-clock minute. */
-export function useNowMinuteMs(): number {
+const NOOP_SUBSCRIBE = () => () => {};
+
+/** Epoch ms floored to the minute, advancing each wall-clock minute while enabled. */
+export function useNowMinuteMs(enabled = true): number {
   return minuteTickToEpochMs(
-    useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot, minuteTick.getSnapshot),
+    useSyncExternalStore(
+      enabled ? minuteTick.subscribe : NOOP_SUBSCRIBE,
+      minuteTick.getSnapshot,
+      minuteTick.getSnapshot,
+    ),
   );
 }

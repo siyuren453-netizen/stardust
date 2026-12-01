@@ -157,10 +157,13 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     state = next;
     for (const listener of listeners) listener();
   };
+  const notifyCollapse = () => {
+    for (const listener of collapseListeners) listener();
+    moveFocusOutOfCollapsingSidebar();
+  };
   const setOpen = (open: boolean) => {
     if (!open && state.open) {
-      for (const listener of collapseListeners) listener();
-      moveFocusOutOfCollapsingSidebar();
+      notifyCollapse();
     }
     if (open !== state.open) {
       if (!isMobileViewport()) announceSidebarVisibility(open);
@@ -181,6 +184,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     getSnapshot: () => state,
     setOpen,
     setOpenMobile,
+    notifyCollapse,
     toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
     onCollapse: (listener: () => void) => {
       collapseListeners.add(listener);
@@ -195,6 +199,8 @@ function SidebarProvider({
   defaultOpen = true,
   suspended = false,
   onResume,
+  ephemeralDesktopOpen,
+  onEphemeralDesktopOpenChange,
   storageKey,
   className,
   style,
@@ -204,12 +210,15 @@ function SidebarProvider({
   defaultOpen?: boolean;
   suspended?: boolean;
   onResume?: () => void;
+  ephemeralDesktopOpen?: boolean | undefined;
+  onEphemeralDesktopOpenChange?: ((open: boolean) => void) | undefined;
   storageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
   const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey));
   const stored = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const open = !suspended && stored.open;
+  const isEphemeralDesktop = ephemeralDesktopOpen !== undefined;
+  const open = !suspended && (isEphemeralDesktop ? ephemeralDesktopOpen : stored.open);
   const openMobile = !suspended && stored.openMobile;
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
   if (openMobile && !mobileSheetMounted) {
@@ -221,6 +230,20 @@ function SidebarProvider({
   }
 
   const state = resolveSidebarState({ isMobile, open, openMobile });
+  const setOpen = isEphemeralDesktop
+    ? (next: boolean) => {
+        if (!next && open) {
+          store.notifyCollapse();
+        }
+        if (next && suspended) {
+          onResume?.();
+        }
+        if (next !== open && !isMobileViewport()) {
+          announceSidebarVisibility(next);
+        }
+        onEphemeralDesktopOpenChange?.(next);
+      }
+    : store.setOpen;
 
   const contextValue: SidebarContextProps = {
     isMobile,
@@ -228,7 +251,7 @@ function SidebarProvider({
     openMobile,
     mobileSheetMounted,
     setMobileSheetMounted,
-    setOpen: store.setOpen,
+    setOpen,
     setOpenMobile: store.setOpenMobile,
     state,
     toggleSidebar: suspended
@@ -236,11 +259,24 @@ function SidebarProvider({
           onResume?.();
           if (isMobileViewport()) {
             store.setOpenMobile(true);
+          } else if (isEphemeralDesktop) {
+            if (!ephemeralDesktopOpen) {
+              announceSidebarVisibility(true);
+              onEphemeralDesktopOpenChange?.(true);
+            }
           } else if (!store.getSnapshot().open) {
             store.setOpen(true);
           }
         }
-      : store.toggle,
+      : isEphemeralDesktop
+        ? () => {
+            if (isMobileViewport()) {
+              store.setOpenMobile(!store.getSnapshot().openMobile);
+            } else {
+              setOpen(!ephemeralDesktopOpen);
+            }
+          }
+        : store.toggle,
     onCollapse: store.onCollapse,
   };
 

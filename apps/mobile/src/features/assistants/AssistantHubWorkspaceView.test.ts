@@ -14,8 +14,18 @@ import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations"
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => null,
+}));
 vi.mock("expo-haptics", () => ({
   selectionAsync: vi.fn(),
+  impactAsync: vi.fn(),
+  notificationAsync: vi.fn(),
+  ImpactFeedbackStyle: { Light: "light" },
+  NotificationFeedbackType: { Success: "success" },
+}));
+vi.mock("expo-image", () => ({
+  Image: () => null,
 }));
 vi.mock("react-native", () => ({
   AppState: { currentState: "active", addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
@@ -25,6 +35,7 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   Pressable: () => null,
   ScrollView: () => null,
+  TextInput: () => null,
   useColorScheme: () => "light",
   View: () => null,
 }));
@@ -85,11 +96,15 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraft: vi.fn(),
 }));
 vi.mock("./assistant-message", () => ({ prepareAssistantMessage: vi.fn() }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: () => null,
+}));
 vi.mock("../../components/ui/Chip", () => ({
   Chip: () => null,
 }));
 vi.mock("../../components/ui/Dialog", () => ({
   alert: vi.fn(),
+  confirm: vi.fn(),
 }));
 vi.mock("../../components/ui/GlimmerLampDot", () => ({
   GlimmerLampDot: () => null,
@@ -111,6 +126,12 @@ vi.mock("../../lib/threadActivity", () => ({
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: () => null,
+}));
+vi.mock("../../native/v5-workspace-context", () => ({
+  NativeWorkspaceTabActivityContext: { Provider: () => null },
+}));
+vi.mock("../../state/assets", () => ({
+  useAssetUrl: () => null,
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {},
@@ -135,7 +156,15 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
-  threadEnvironment: { create: {}, interruptTurn: {}, startTurn: {} },
+  threadEnvironment: {
+    create: {},
+    delete: {},
+    dismissUserInput: {},
+    interruptTurn: {},
+    respondToApproval: {},
+    respondToUserInput: {},
+    startTurn: {},
+  },
   threadFamilies: { mount: vi.fn(), refresh: vi.fn() },
   useEnvironmentThread: () => ({ data: { _tag: "None" } }),
 }));
@@ -164,8 +193,26 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 vi.mock("../settings/scheduledTaskDraft", () => ({
   scheduledTaskDefaultModel: () => null,
 }));
+vi.mock("../threads/ComposerCommandPopover", () => ({
+  ComposerCommandPopover: () => null,
+}));
+vi.mock("../threads/PendingApprovalCard", () => ({
+  PendingApprovalCard: () => null,
+}));
 vi.mock("../threads/RainyWindowBackground", () => ({
   RainyWindowBackground: () => null,
+}));
+vi.mock("../threads/use-composer-command-menu", () => ({
+  normalizeMobileSlashCommandText: (text: string) => text,
+  useComposerCommandMenu: () => ({
+    trigger: null,
+    items: [],
+    isLoading: false,
+    error: null,
+    activeIndex: 0,
+    onSelectionChange: vi.fn(),
+    onSelectItem: vi.fn(),
+  }),
 }));
 
 import {
@@ -190,6 +237,8 @@ import {
   resolveButlerHeroPresentation,
   resolveButlerRunningStartedAtMs,
   selectAssistantChatBubbles,
+  selectAssistantPendingSubagentTasks,
+  shouldRunAssistantElapsedClock,
 } from "./AssistantHubWorkspaceView";
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
@@ -913,10 +962,13 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       },
     ];
 
+    // Pre-tool narration `a1-mid` is collapsed because `a1-final` provides a later non-empty text
+    // reply in the same run; `a2-mid` is preserved because run2 has not produced a later text reply yet.
     expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual([
       "u1",
       "a1-final",
       "u2",
+      "a2-mid",
     ]);
 
     const workspaceSource = NodeFS.readFileSync(
@@ -926,6 +978,170 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).not.toContain("正在思考");
     expect(workspaceSource).not.toContain("正在执行工具");
     expect(workspaceSource).not.toContain("处理了 ");
+    expect(workspaceSource).toContain("<PendingApprovalCard");
+    expect(workspaceSource).toContain("<ComposerCommandPopover");
+    expect(workspaceSource).toContain("threadEnvironment.delete");
+    expect(workspaceSource).toContain("assistantConversationOf");
+  });
+
+  it("preserves attachment-only user/assistant messages and never collapses attachment replies", () => {
+    const run1 = RunId.make("run-attach-1");
+    const feed: ThreadFeedEntry[] = [
+      {
+        type: "message",
+        id: "u-img-only",
+        createdAt: "2026-12-01T04:30:00.000Z",
+        message: {
+          id: MessageId.make("u-img-only"),
+          role: "user",
+          text: "   ",
+          attachments: [
+            {
+              type: "image",
+              id: "img-1",
+              name: "screenshot.png",
+              mimeType: "image/png",
+              sizeBytes: 2048,
+            },
+          ],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:30:00.000Z",
+          updatedAt: "2026-12-01T04:30:00.000Z",
+        },
+      },
+      {
+        type: "message",
+        id: "a-file-only",
+        createdAt: "2026-12-01T04:30:05.000Z",
+        message: {
+          id: MessageId.make("a-file-only"),
+          role: "assistant",
+          text: "",
+          attachments: [
+            {
+              type: "file",
+              id: "file-1",
+              name: "report.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 4096,
+            },
+          ],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:30:05.000Z",
+          updatedAt: "2026-12-01T04:30:05.000Z",
+        },
+      },
+      {
+        type: "message",
+        id: "a-after-file",
+        createdAt: "2026-12-01T04:30:09.000Z",
+        message: {
+          id: MessageId.make("a-after-file"),
+          role: "assistant",
+          text: "已生成报告 PDF。",
+          attachments: [],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:30:09.000Z",
+          updatedAt: "2026-12-01T04:30:09.000Z",
+        },
+      },
+    ];
+
+    expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual([
+      "u-img-only",
+      "a-file-only",
+      "a-after-file",
+    ]);
+  });
+
+  it("detects pending subagent tasks and gates the 1s elapsed clock when leaving or backgrounding", () => {
+    const parentId = ThreadId.make("assistant-root");
+    const childApproval = makeShell({
+      id: ThreadId.make("child-approval"),
+      title: "部署子任务",
+      lineage: {
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+        rootThreadId: parentId,
+        sideChat: false,
+        workflowStep: false,
+      },
+      hasPendingApprovals: true,
+    });
+    const childInput = makeShell({
+      id: ThreadId.make("child-input"),
+      title: "配置确认",
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: parentId,
+        title: "常驻管家",
+      },
+      hasPendingUserInput: true,
+    });
+
+    expect(
+      selectAssistantPendingSubagentTasks({
+        environmentId: EnvironmentId.make("env-1"),
+        assistantThreadId: parentId,
+        conversationThreadId: parentId,
+        threads: [childApproval, childInput],
+      }),
+    ).toEqual([
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: "child-approval",
+        title: "部署子任务",
+        kind: "approval",
+      },
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: "child-input",
+        title: "配置确认",
+        kind: "user_input",
+      },
+    ]);
+
+    expect(
+      shouldRunAssistantElapsedClock({
+        focused: true,
+        appActive: true,
+        hasLiveRunningClock: true,
+        connectionPhase: "connected",
+      }),
+    ).toBe(true);
+    expect(
+      shouldRunAssistantElapsedClock({
+        focused: false,
+        appActive: true,
+        hasLiveRunningClock: true,
+        connectionPhase: "connected",
+      }),
+    ).toBe(false);
+    expect(
+      shouldRunAssistantElapsedClock({
+        focused: true,
+        appActive: false,
+        hasLiveRunningClock: true,
+        connectionPhase: "connected",
+      }),
+    ).toBe(false);
+    expect(
+      shouldRunAssistantElapsedClock({
+        focused: true,
+        appActive: true,
+        hasLiveRunningClock: true,
+        connectionPhase: "offline",
+      }),
+    ).toBe(false);
   });
 
   it("pushes AssistantChat onto the native navigation stack so iOS swipe-back and Android predictive back work natively", () => {

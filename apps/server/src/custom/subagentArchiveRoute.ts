@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { ServerConfig } from "../config.ts";
@@ -24,6 +25,7 @@ import {
 
 export const SUBAGENT_ARCHIVES_PATH = "/api/custom/subagent-archives";
 export const SUBAGENT_ARCHIVE_ACTION_PATH = "/api/custom/subagent-archives/archive";
+export const SUBAGENT_DELETE_ACTION_PATH = "/api/custom/subagent-archives/delete";
 export const SUBAGENT_RESTORE_ACTION_PATH = "/api/custom/subagent-archives/restore";
 
 const DAY_MS = 86_400_000;
@@ -734,12 +736,10 @@ async function archiveSubagentCandidate(input: {
   }
 }
 
-async function restoreSubagentArchive(input: {
+async function readStoredArchive(input: {
   readonly archiveId: string;
-  readonly scanRoots: ReadonlyArray<string>;
   readonly archiveRoot: string;
-  readonly movePath?: ((source: string, destination: string) => Promise<void>) | undefined;
-}): Promise<SubagentArchiveManifest> {
+}) {
   if (!/^arc-[a-z0-9-]+$/.test(input.archiveId)) {
     throw new SubagentArchiveRouteError(400, "invalid_archive_id", "Invalid archiveId.");
   }
@@ -790,7 +790,30 @@ async function restoreSubagentArchive(input: {
       "Archive manifest schema is invalid.",
     );
   }
-  const manifest = decoded.value;
+  if (
+    NodePath.dirname(archiveDirReal) !== archiveRootReal ||
+    NodePath.dirname(payloadReal) !== archiveDirReal ||
+    NodePath.basename(payloadReal) !== "payload"
+  ) {
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "Archive paths are invalid.");
+  }
+  return {
+    archiveRootReal,
+    archiveDirReal,
+    manifestPath,
+    payloadReal,
+    manifest: decoded.value,
+  };
+}
+
+async function restoreSubagentArchive(input: {
+  readonly archiveId: string;
+  readonly scanRoots: ReadonlyArray<string>;
+  readonly archiveRoot: string;
+  readonly movePath?: ((source: string, destination: string) => Promise<void>) | undefined;
+}): Promise<SubagentArchiveManifest> {
+  const { archiveRootReal, archiveDirReal, manifestPath, payloadReal, manifest } =
+    await readStoredArchive(input);
 
   if (
     !NodePath.isAbsolute(manifest.originalPath) ||
@@ -849,7 +872,8 @@ async function restoreSubagentArchive(input: {
       });
       if (
         target.ok &&
-        normalizePathForCompare(target.realPath) === normalizePathForCompare(manifest.originalPath) &&
+        normalizePathForCompare(target.realPath) ===
+          normalizePathForCompare(manifest.originalPath) &&
         target.fileCount === manifest.fileCount &&
         target.totalBytes === manifest.totalBytes &&
         target.sha256Sample === manifest.sha256Sample
@@ -1076,6 +1100,7 @@ export function createSubagentArchiveRouteLayer(options?: {
     ),
   );
 
+  const archiveMutation = Semaphore.makeUnsafe(1);
   const restoreRoute = HttpRouter.add(
     "POST",
     SUBAGENT_RESTORE_ACTION_PATH,
@@ -1113,6 +1138,7 @@ export function createSubagentArchiveRouteLayer(options?: {
       });
       return HttpServerResponse.jsonUnsafe({ restored }, { status: 200, headers: JSON_HEADERS });
     }).pipe(
+      archiveMutation.withPermits(1),
       Effect.catchTags({
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
@@ -1129,7 +1155,57 @@ export function createSubagentArchiveRouteLayer(options?: {
     ),
   );
 
-  return Layer.mergeAll(getRoute, archiveRoute, restoreRoute);
+  const deleteRoute = HttpRouter.add(
+    "POST",
+    SUBAGENT_DELETE_ACTION_PATH,
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const raw = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
+      const decoded = yield* decodeRestoreBody(raw).pipe(Effect.option);
+      if (Option.isNone(decoded))
+        return jsonError(400, "Provide a valid archiveId.", "invalid_body");
+      const { archiveRoot } = yield* resolveRoots;
+      if (!archiveRoot)
+        return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
+      const archiveId = decoded.value.archiveId;
+      invalidateScanCache();
+      const deletedManifest = yield* Effect.tryPromise({
+        try: async () => {
+          const { archiveDirReal, manifest } = await readStoredArchive({ archiveId, archiveRoot });
+          await NodeFSP.rm(archiveDirReal, { recursive: true });
+          return manifest;
+        },
+        catch: (cause) =>
+          cause instanceof SubagentArchiveRouteError
+            ? cause
+            : new SubagentArchiveRouteError(500, "delete_failed", "Failed to delete archive."),
+      }).pipe(Effect.ensuring(Effect.sync(invalidateScanCache)));
+      return HttpServerResponse.jsonUnsafe(
+        {
+          deleted: archiveId,
+          archiveId,
+          freedBytes: deletedManifest.totalBytes,
+          deletedFiles: deletedManifest.fileCount,
+        },
+        { status: 200, headers: JSON_HEADERS },
+      );
+    }).pipe(
+      archiveMutation.withPermits(1),
+      Effect.catchTags({
+        SubagentArchiveRouteError: (cause) =>
+          Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
+        EnvironmentAuthInvalidError: () =>
+          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+        EnvironmentScopeRequiredError: () =>
+          Effect.succeed(
+            jsonError(403, "Missing required orchestration:operate permission.", "forbidden"),
+          ),
+      }),
+    ),
+  );
+
+  return Layer.mergeAll(getRoute, archiveRoute, restoreRoute, deleteRoute);
 }
 
 export const layerSubagentArchiveRoute = createSubagentArchiveRouteLayer();

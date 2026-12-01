@@ -20,7 +20,7 @@ import Animated, {
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ControlPill } from "../../components/ui/ControlPill";
+import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -173,23 +173,26 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   }));
   const overlayHeightStyle = useAnimatedStyle(() => ({ height: maxHeight.value }));
 
-  const stopButton = props.onStopThread ? (
-    <ControlPill
-      accessibilityLabel={gt("Stop", { $context: "verb, stops the thread" })}
-      icon="stop.fill"
-      variant="danger"
-      className="h-9 w-9"
-      disabled={!props.canOperateThread}
-      onPress={props.onStopThread}
-    />
-  ) : null;
+  const confirmStopThread = () => {
+    const onStop = props.onStopThread;
+    if (!onStop || !props.canOperateThread) return;
+    Dialog.confirm({
+      title: gt("Stop current run?"),
+      message: gt("This interrupts the running turn and dismisses the pending question."),
+      confirmText: gt("Stop", { $context: "verb, confirm button" }),
+      destructive: true,
+      onConfirm: () => {
+        onStop();
+      },
+    });
+  };
   const bar = (
     <View
       onLayout={handleBarLayout}
       pointerEvents={props.collapsed ? "auto" : "none"}
       accessibilityElementsHidden={!props.collapsed}
       importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
-      className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
+      className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-3.5"
     >
       <Pressable
         accessibilityRole="button"
@@ -228,7 +231,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           type="monochrome"
         />
       </Pressable>
-      {stopButton}
     </View>
   );
   const card = (
@@ -264,7 +266,6 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             />
           </View>
         </Pressable>
-        {stopButton}
       </View>
       <ScrollView
         bounces={false}
@@ -390,9 +391,24 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         <Button
           label={gt("Dismiss without answering")}
           tone="text"
+          size="compact"
           disabled={isResponding}
           onPress={() => void props.onDismiss()}
         />
+      ) : null}
+      {props.onStopThread ? (
+        <View className="border-t border-border pt-2">
+          <Button
+            label={gt("Stop run")}
+            accessibilityLabel={gt("Stop", { $context: "verb, stops the thread" })}
+            icon="stop.fill"
+            tone="danger"
+            size="compact"
+            fullWidth
+            disabled={!props.canOperateThread || isResponding}
+            onPress={confirmStopThread}
+          />
+        </View>
       ) : null}
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-tertiary">

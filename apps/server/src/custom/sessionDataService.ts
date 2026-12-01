@@ -22,7 +22,10 @@ import {
 } from "../attachmentStore.ts";
 import { type ServerConfig } from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { ProjectionMaintenanceV2 } from "../orchestration-v2/ProjectionMaintenance.ts";
+import {
+  ProjectionMaintenanceV2,
+  pruneCompletedTurnItemHistory,
+} from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { isInside, isProtectedSystemPath, normalizePathForCompare } from "../storageTidyFs.ts";
@@ -459,6 +462,7 @@ interface ThreadPayloadSummary {
   readonly pinned: boolean;
   readonly active: boolean;
   readonly isSubagent: boolean;
+  readonly protectedAssistant: boolean;
 }
 
 const ACTIVE_THREAD_STATUSES = new Set(["running", "starting", "preparing", "queued", "waiting"]);
@@ -479,7 +483,7 @@ function parseThreadPayloadSummary(payloadJson: string): ThreadPayloadSummary {
   try {
     const parsed = JSON.parse(payloadJson) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object") {
-      return { pinned: false, active: false, isSubagent: false };
+      return { pinned: false, active: false, isSubagent: false, protectedAssistant: false };
     }
     const status = typeof parsed.status === "string" ? parsed.status : "";
     const activeRunId = parsed.activeRunId;
@@ -516,9 +520,15 @@ function parseThreadPayloadSummary(payloadJson: string): ThreadPayloadSummary {
       },
       ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
     });
-    return { pinned, active, isSubagent };
+    const profile = parsed.assistantProfile;
+    const protectedAssistant =
+      profile !== null &&
+      typeof profile === "object" &&
+      "kind" in profile &&
+      (profile.kind === "butler" || profile.kind === "assistant");
+    return { pinned, active, isSubagent, protectedAssistant };
   } catch {
-    return { pinned: false, active: false, isSubagent: false };
+    return { pinned: false, active: false, isSubagent: false, protectedAssistant: false };
   }
 }
 
@@ -698,6 +708,7 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
         pinned: summary.pinned,
         active: summary.active || activeThreadIds.has(row.thread_id),
         isSubagent: summary.isSubagent,
+        protectedAssistant: summary.protectedAssistant,
         messageCount: msg?.cnt ?? 0,
         turnItemCount: item?.cnt ?? 0,
         estimatedBytes,
@@ -861,6 +872,10 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
     const matchesArchiveAge = archiveCutoff !== null && matchesArchiveCutoff(row, archiveCutoff);
 
     if (!matchesExplicit && !matchesArchiveAge) continue;
+    if (summary.protectedAssistant) {
+      skippedCount++;
+      continue;
+    }
     if (input.includeSubagentsOnly === true && !summary.isSubagent) {
       if (matchesExplicit) skippedCount++;
       continue;
@@ -878,6 +893,7 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
     const live = yield* loadLiveThreadDeletionState(candidate.threadId);
     if (
       live === null ||
+      live.summary.protectedAssistant ||
       live.summary.pinned ||
       live.summary.active ||
       live.hasActiveWork ||
@@ -960,6 +976,8 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     (yield* tryFs(() => safeFileSize(`${config.dbPath}-wal`)));
 
   const pruned = yield* projectionMaintenance.pruneEventStore();
+  const completedTurnItemDeleted = yield* pruneCompletedTurnItemHistory();
+  const deletedEventCount = pruned.deletedEventCount + completedTurnItemDeleted;
 
   const [freelistBeforeRows, autoVacuumRows] = yield* Effect.all([
     sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`,
@@ -968,11 +986,14 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
   const freelistBefore = freelistBeforeRows[0]?.freelist_count ?? 0;
   const autoVacuum = autoVacuumRows[0]?.auto_vacuum ?? 0;
 
-  if (autoVacuum === 2) {
-    yield* sql`PRAGMA incremental_vacuum`.pipe(Effect.ignore);
-  } else if (freelistBefore > 0 || pruned.deletedEventCount > 0 || pruned.purgedRowCount > 0) {
-    // Enable incremental auto-vacuum on legacy databases and compact them once so disk space shrinks.
-    yield* sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(Effect.andThen(sql`VACUUM`), Effect.ignore);
+  if (freelistBefore > 0 || deletedEventCount > 0 || pruned.purgedRowCount > 0) {
+    if (autoVacuum !== 2) {
+      yield* sql`PRAGMA auto_vacuum = INCREMENTAL`.pipe(Effect.ignore);
+    }
+    yield* sql`VACUUM`.pipe(
+      Effect.catch(() => sql`PRAGMA incremental_vacuum`),
+      Effect.ignore,
+    );
   }
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.ignore);
 
@@ -988,7 +1009,7 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     beforeBytes,
     afterBytes,
     freedBytes: Math.max(0, beforeBytes - afterBytes),
-    deletedEventCount: pruned.deletedEventCount,
+    deletedEventCount,
     purgedRowCount: pruned.purgedRowCount,
     reclaimedPages: Math.max(0, freelistBefore - freelistAfter),
   };

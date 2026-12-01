@@ -251,12 +251,16 @@ export function mapMilestoneToBarkNotification(
     readonly threadTitle: string | null;
   },
 ): BarkNotification | null {
-  if (event.isSubagentChild || event.threadId === null) {
+  if (event.threadId === null) {
     return null;
   }
 
   let title: string | null = null;
-  if (event.type === "thread.run_settled") {
+  if (
+    event.type === "thread.run_settled" &&
+    !event.isSubagentChild &&
+    event.workflowRunId === undefined
+  ) {
     if (event.outcome === "completed") {
       title = "任务已完成";
     } else if (event.outcome === "failed") {
@@ -939,7 +943,7 @@ const startBarkMilestoneDispatcher = Effect.fn("BarkPushService.startMilestoneDi
       yield* barkPush.send(payload);
     });
 
-    const events = yield* hub.subscribe();
+    const events = yield* hub.subscribe({ includeSubagentChildren: true });
 
     yield* forkParked(
       events.pipe(

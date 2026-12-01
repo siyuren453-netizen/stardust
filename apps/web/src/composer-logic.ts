@@ -20,6 +20,10 @@ import {
 } from "./composer-editor-mentions";
 
 import {
+  BUILTIN_SLASH_COMMAND_NAMES,
+  splitAttachedCjkSlashCommand,
+} from "./components/chat/slashCommandCjk";
+import {
   resolveShortcutCommand,
   type ShortcutEventLike,
   type ShortcutMatchContext,
@@ -34,6 +38,8 @@ export interface ComposerTrigger {
   query: string;
   rangeStart: number;
   rangeEnd: number;
+  /** True when a known slash command is immediately followed by CJK/full-width text without a space. */
+  hasAttachedTrailingText?: boolean;
 }
 
 export function isPathSuggestionCurrent(
@@ -259,12 +265,26 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
-export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
+export function detectComposerTrigger(
+  text: string,
+  cursorInput: number,
+  knownSlashCommands: ReadonlySet<string> = BUILTIN_SLASH_COMMAND_NAMES,
+): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
     if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
+    const attachedCjk = splitAttachedCjkSlashCommand(token, knownSlashCommands);
+    if (attachedCjk) {
+      return {
+        kind: "slash-command",
+        query: attachedCjk.commandName,
+        rangeStart: tokenStart,
+        rangeEnd: tokenStart + attachedCjk.commandEndOffset,
+        hasAttachedTrailingText: true,
+      };
+    }
     return {
       kind: "slash-command",
       query: token.slice(1),

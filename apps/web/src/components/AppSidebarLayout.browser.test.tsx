@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,10 +22,13 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 vi.mock(import("./LegacySidebar"), () => ({ default: (() => null) as never }));
 
+import { AppRouteModal } from "./AppRouteModal";
 import { AppSidebarLayout } from "./AppSidebarLayout";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { SidebarInset } from "./ui/sidebar";
 import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { useLocation } from "@tanstack/react-router";
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
@@ -262,5 +266,106 @@ describe("unified single sidebar layout", () => {
     await act(() => {
       useRightPanelStore.getState().close(PULL_REQUESTS_PANEL_REF);
     });
+  });
+
+  it("never unmounts children when switching to /bots and back, preserves stardust rounded sheet, and keeps utility sidebar toggles isolated", async () => {
+    window.localStorage.removeItem("chat_thread_sidebar_open");
+    const previousThemeId = document.documentElement.getAttribute("data-theme-id");
+    document.documentElement.setAttribute("data-theme-id", "stardust");
+    using _restoreTheme = {
+      [Symbol.dispose]: () => {
+        if (previousThemeId === null) {
+          document.documentElement.removeAttribute("data-theme-id");
+        } else {
+          document.documentElement.setAttribute("data-theme-id", previousThemeId);
+        }
+      },
+    };
+
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+
+    let mountCount = 0;
+    let unmountCount = 0;
+    function SubtreeProbe() {
+      const pathname = useLocation({ select: (location) => location.pathname });
+      useEffect(() => {
+        mountCount += 1;
+        return () => {
+          unmountCount += 1;
+        };
+      }, []);
+      return (
+        <>
+          <SidebarInset className="h-dvh">
+            <WorkspacePageHeader electron data-testid="utility-header">
+              <span>{pathname}</span>
+            </WorkspacePageHeader>
+          </SidebarInset>
+          {pathname === "/usage" ? (
+            <AppRouteModal label="Usage">
+              <p>Usage modal body</p>
+            </AppRouteModal>
+          ) : null}
+        </>
+      );
+    }
+
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SubtreeProbe />
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const router = screen.router!;
+    const main = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+    expect(getComputedStyle(main).borderRadius).toBe("10px");
+
+    // Enter /bots: children must NOT unmount/remount, stardust sheet stays rounded, and header drops drag-region.
+    await act(async () => {
+      await router.navigate({ to: "/bots" as never });
+    });
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+    expect(getComputedStyle(main).borderRadius).toBe("10px");
+
+    const pageHeader = screen.getByTestId("utility-header").element();
+    expect(pageHeader.getAttribute("data-utility-page-header")).toBe("true");
+    expect(pageHeader.className).not.toContain("drag-region");
+
+    const quickNav = screen.container.querySelector<HTMLElement>("[data-utility-quick-nav]")!;
+    expect(quickNav.querySelector('[data-utility-nav-item="metrics"]')).not.toBeNull();
+    expect(quickNav.className).not.toContain("backdrop-blur");
+
+    // Expand AND collapse sidebar inside /bots; localStorage must stay clean so returning to chat restores expanded state.
+    const utilityTrigger = quickNav.querySelector<HTMLButtonElement>('[data-sidebar="trigger"]')!;
+    await userEvent.click(utilityTrigger);
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    await userEvent.keyboard("{Control>}b{/Control}");
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    expect(window.localStorage.getItem("chat_thread_sidebar_open")).toBeNull();
+
+    // Open /usage modal from /bots: UtilityQuickNavBar must stay clickable and switch to /metrics in one click.
+    await userEvent.click(
+      quickNav.querySelector<HTMLButtonElement>('[data-utility-nav-item="usage"]')!,
+    );
+    await expect.element(page.getByRole("dialog", { name: "Usage" })).toBeVisible();
+    await userEvent.click(
+      quickNav.querySelector<HTMLButtonElement>('[data-utility-nav-item="metrics"]')!,
+    );
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+
+    // Return to main session: sidebar restores to expanded and subtree was never remounted.
+    await userEvent.click(quickNav.querySelector<HTMLButtonElement>("[data-utility-nav-back]")!);
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(mountCount).toBe(1);
+    expect(unmountCount).toBe(0);
+    expect(getComputedStyle(main).borderRadius).toBe("10px");
   });
 });

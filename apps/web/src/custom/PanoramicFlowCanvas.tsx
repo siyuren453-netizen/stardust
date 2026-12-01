@@ -89,6 +89,68 @@ function formatElapsedSeconds(totalSec: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+const sharedSecondTickListeners = new Set<(nowMs: number) => void>();
+let sharedSecondTickTimer: number | null = null;
+let sharedSecondTickVisibilityBound = false;
+
+function isPanoramicDocumentHidden(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.hidden === true || document.visibilityState === "hidden";
+}
+
+function stopSharedSecondTickTimer(): void {
+  if (sharedSecondTickTimer !== null) {
+    window.clearInterval(sharedSecondTickTimer);
+    sharedSecondTickTimer = null;
+  }
+}
+
+function notifySharedSecondTickListeners(): void {
+  const now = Date.now();
+  for (const listener of sharedSecondTickListeners) {
+    listener(now);
+  }
+}
+
+function syncSharedSecondTickTimer(): void {
+  if (typeof window === "undefined") return;
+  if (sharedSecondTickListeners.size === 0 || isPanoramicDocumentHidden()) {
+    stopSharedSecondTickTimer();
+    return;
+  }
+  if (sharedSecondTickTimer === null) {
+    sharedSecondTickTimer = window.setInterval(notifySharedSecondTickListeners, 1000);
+  }
+}
+
+function handleSharedSecondTickVisibilityChange(): void {
+  if (isPanoramicDocumentHidden()) {
+    stopSharedSecondTickTimer();
+    return;
+  }
+  notifySharedSecondTickListeners();
+  syncSharedSecondTickTimer();
+}
+
+function subscribeSharedSecondTick(listener: (nowMs: number) => void): () => void {
+  sharedSecondTickListeners.add(listener);
+  if (!sharedSecondTickVisibilityBound && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleSharedSecondTickVisibilityChange);
+    sharedSecondTickVisibilityBound = true;
+  }
+  syncSharedSecondTickTimer();
+  return () => {
+    sharedSecondTickListeners.delete(listener);
+    if (sharedSecondTickListeners.size === 0) {
+      stopSharedSecondTickTimer();
+      if (sharedSecondTickVisibilityBound && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleSharedSecondTickVisibilityChange);
+        sharedSecondTickVisibilityBound = false;
+      }
+    }
+  };
+}
+
 function RunningElapsedText({
   startedAt,
   fallbackNowMs,
@@ -104,15 +166,10 @@ function RunningElapsedText({
   const hasValidStart = Number.isFinite(startedMs);
   const [tickNowMs, setTickNowMs] = useState<number>(() => Math.max(Date.now(), fallbackNowMs));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates only the running elapsed text every second without triggering layout animations.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Share one visibility-aware 1s clock across all running cards and pause when hidden.
   useEffect(() => {
     if (!hasValidStart) return;
-    const timer = window.setInterval(() => {
-      setTickNowMs(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return subscribeSharedSecondTick(setTickNowMs);
   }, [hasValidStart]);
 
   if (!hasValidStart) {
@@ -1235,7 +1292,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
             >
               <div
                 className={cn(
-                  "sticky top-0 z-20 h-8 items-center border-b border-(--glimmer-line) bg-background/90 px-5 text-2xs font-semibold text-muted-foreground backdrop-blur-xs select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/60",
+                  "sticky top-0 z-20 h-8 items-center border-b border-(--glimmer-line) bg-background/95 px-5 text-2xs font-semibold text-muted-foreground select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80",
                   outerGridClassName,
                 )}
               >
@@ -1575,7 +1632,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             )}
           >
             <div className="relative flex min-h-full w-full min-w-[900px] flex-1 flex-col">
-              <div className="sticky top-0 z-20 grid h-8 grid-cols-[204px_256px_minmax(340px,552px)] items-center gap-x-8 border-b border-(--glimmer-line) bg-background/90 px-5 text-2xs font-semibold text-muted-foreground backdrop-blur-xs select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/60">
+              <div className="sticky top-0 z-20 grid h-8 grid-cols-[204px_256px_minmax(340px,552px)] items-center gap-x-8 border-b border-(--glimmer-line) bg-background/95 px-5 text-2xs font-semibold text-muted-foreground select-none sm:px-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
                 <span>{t("Col initiator")}</span>
                 <span className="pl-0.5">{t("Col assistants")}</span>
                 <span className="glimmer-num pl-0.5">

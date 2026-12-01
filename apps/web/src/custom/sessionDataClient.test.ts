@@ -61,14 +61,18 @@ describe("session data helpers", () => {
     expect(formatBytes(sessionThreadBytes(result[0]!))).toBe("120 B");
   });
 
-  it("excludes pinned and active sessions from deletion totals", () => {
+  it("excludes pinned, active, and protected assistant sessions from deletion totals", () => {
     const threads = [
       thread({ threadId: "safe" }),
       thread({ threadId: "pinned", pinned: true }),
       thread({ threadId: "active", active: true }),
+      thread({ threadId: "butler", protectedAssistant: true }),
     ];
     expect(isProtectedSessionThread(threads[1]!)).toBe(true);
-    expect(summarizeSelectedSessions(threads, new Set(["safe", "pinned", "active"]))).toEqual({
+    expect(isProtectedSessionThread(threads[3]!)).toBe(true);
+    expect(
+      summarizeSelectedSessions(threads, new Set(["safe", "pinned", "active", "butler"])),
+    ).toEqual({
       threadIds: ["safe"],
       count: 1,
       bytes: 120,

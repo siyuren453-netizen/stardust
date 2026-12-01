@@ -868,11 +868,11 @@ export function resolveMentionedParticipants<
       mentionAll = true;
       break;
     }
-    const exactMatch = participants.find(
+    const exactMatches = participants.filter(
       (member) =>
         member.handle.toLowerCase() === lowered || member.name.trim().toLowerCase() === lowered,
     );
-    if (exactMatch) {
+    for (const exactMatch of exactMatches) {
       recordMatch(exactMatch);
     }
   }
@@ -1095,6 +1095,36 @@ export function updateGroupRoom(
     rooms: current.rooms.map((room) => (room.id === roomId ? updated : room)),
   });
   return updated;
+}
+
+export function collectOrphanedGroupRoomThreadRefs(
+  rooms: readonly GroupChatRoom[],
+  deletingRoomId: string,
+): readonly GroupRoomThreadBinding[] {
+  const targetRoom = rooms.find((room) => room.id === deletingRoomId);
+  if (!targetRoom) return [];
+  const referencedElsewhere = new Set<string>();
+  for (const room of rooms) {
+    if (room.id === deletingRoomId) continue;
+    for (const participant of room.participants) {
+      if (participant.threadRef) {
+        referencedElsewhere.add(
+          `${participant.threadRef.environmentId}:${participant.threadRef.threadId}`,
+        );
+      }
+    }
+  }
+  const orphaned: GroupRoomThreadBinding[] = [];
+  const seen = new Set<string>();
+  for (const participant of targetRoom.participants) {
+    const ref = participant.threadRef;
+    if (!ref) continue;
+    const key = `${ref.environmentId}:${ref.threadId}`;
+    if (seen.has(key) || referencedElsewhere.has(key)) continue;
+    seen.add(key);
+    orphaned.push(ref);
+  }
+  return orphaned;
 }
 
 export function deleteGroupRoom(roomId: string): boolean {

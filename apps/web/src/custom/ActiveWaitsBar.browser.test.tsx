@@ -192,4 +192,19 @@ describe("ActiveWaitsBar", () => {
       );
     }
   });
+
+  it("navigates directly to the source or target thread when clicked", async () => {
+    using _locale = testUiLocale("zh-CN");
+    setup([waitItem()]);
+    await using screen = await render(<ActiveWaitsBar />);
+    const router = screen.router!;
+
+    await screen.getByRole("button", { name: "打开源会话 主会话" }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/wait-host/thread-main"));
+
+    await screen.getByRole("button", { name: "打开目标会话 后端会话" }).click();
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe("/wait-host/thread-backend"),
+    );
+  });
 });

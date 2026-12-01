@@ -12,6 +12,25 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
+import { antigravityQuotaPool } from "@t3tools/shared/usageLimits";
+
+export function antigravityCrossPoolCandidates(
+  exhaustedModel: string,
+  candidates: ReadonlyArray<string>,
+  previouslyExhaustedModels: ReadonlyArray<string> = [],
+): ReadonlyArray<string> {
+  const exhaustedPool = antigravityQuotaPool(exhaustedModel);
+  if (exhaustedPool === undefined) return [];
+  const exhaustedPools = new Set([
+    exhaustedPool,
+    ...previouslyExhaustedModels.map(antigravityQuotaPool),
+  ]);
+  return candidates.filter((model) => {
+    const pool = antigravityQuotaPool(model);
+    return pool !== undefined && !exhaustedPools.has(pool);
+  });
+}
+
 const CODEX_SAFETY_THRESHOLD_PERCENT = 90;
 const CODEX_BOTTLENECK_TIE_BAND_PERCENT = 5;
 
@@ -184,6 +203,7 @@ export function planFallbackCandidates(input: {
   readonly modelCandidates: ReadonlyArray<string>;
   readonly providerCandidates: ReadonlyArray<ProviderInstanceId>;
   readonly preferProviders?: boolean;
+  readonly crossPool?: boolean;
 }): ReadonlyArray<FallbackPlanEntry> {
   const { attemptedTargets } = attemptedFallbackTargets(input.source, input.runs);
   const modelEntries: FallbackPlanEntry[] = [];
@@ -207,7 +227,7 @@ export function planFallbackCandidates(input: {
     providerEntries.push({ kind: "provider", instanceId });
   }
 
-  if (!isModelCapacityFailure(input.failure)) return providerEntries;
+  if (!input.crossPool && !isModelCapacityFailure(input.failure)) return providerEntries;
   return input.preferProviders
     ? [...providerEntries, ...modelEntries]
     : [...modelEntries, ...providerEntries];

@@ -11,6 +11,8 @@ import {
   formatMobileWaitElapsed,
   formatMobileWaitStatus,
   resolveMobilePeerWaitsPollIntervalMs,
+  resolvePrimaryWaitJumpThreadId,
+  resolveWaitJumpTargets,
   shouldPollMobilePeerWaits,
   unwatchMobilePeerWait,
   type ActivePeerWait,
@@ -108,6 +110,30 @@ describe("mobile peer dispatch active waits", () => {
     expect(filterWaitsForThread(all, "")).toEqual([]);
     expect(filterWaitsForThread(all, null)).toEqual([]);
     expect(filterWaitsForThread(all, undefined)).toEqual([]);
+  });
+
+  it("resolves direct source/target jump targets for both in-thread strips and overview cards", () => {
+    const wait = makeWait({
+      sourceThreadId: "thread-source",
+      sourceTitle: "主控",
+      targetThreadId: "thread-target",
+      targetTitle: "执行者",
+    });
+
+    expect(resolveWaitJumpTargets(wait, "thread-source")).toEqual([
+      { threadId: "thread-target", label: "执行者", role: "target" },
+    ]);
+    expect(resolvePrimaryWaitJumpThreadId(wait, "thread-source")).toBe("thread-target");
+
+    expect(resolveWaitJumpTargets(wait, "thread-target")).toEqual([
+      { threadId: "thread-source", label: "主控", role: "source" },
+    ]);
+    expect(resolvePrimaryWaitJumpThreadId(wait, "thread-target")).toBe("thread-source");
+
+    expect(resolveWaitJumpTargets(wait, null)).toEqual([
+      { threadId: "thread-target", label: "执行者", role: "target" },
+      { threadId: "thread-source", label: "主控", role: "source" },
+    ]);
   });
 
   it("formats elapsed wait durations and Chinese statuses cleanly", () => {

@@ -5,10 +5,22 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
+  type ProviderApprovalDecision,
   type ProviderInstanceId,
+  type RuntimeRequestId,
+  type ScopedThreadRef,
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -32,9 +44,12 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import ChatMarkdown from "../components/ChatMarkdown";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { ApprovalText } from "../components/chat/ApprovalText";
+import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import {
   AlertDialog,
@@ -63,18 +78,28 @@ import { toastManager } from "../components/ui/toast";
 import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
-import { readEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
+import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import {
+  appendComposerSnippet,
+  markActiveComposerTarget,
+  registerActiveComposerTarget,
+} from "./activeComposerRegistry";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
 import {
   isGroupRoomThreadRunning,
+  reconcileGroupRoomAfterReload,
   resetIdleGroupRoomRun,
   startGroupRoomRun,
   stopGroupRoomRun,
   useGroupRoomRunSnapshot,
+  type GroupRoomMessagePendingRequests,
 } from "./groupRoomRunManager";
 import { collectRunningGroupRoomThreads } from "./groupRoomRuns";
 import {
@@ -86,8 +111,10 @@ import {
   bindGroupRoomParticipantThread,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
+  collectOrphanedGroupRoomThreadRefs,
   createGroupRoom,
   deleteGroupRoom,
+  getGroupRoomsSnapshot,
   GROUP_ROOM_DEFAULT_ROUNDS,
   GROUP_ROOM_MAX_PARTICIPANTS,
   GROUP_ROOM_MAX_ROUNDS,
@@ -225,6 +252,215 @@ function memberAvatarChar(name: string): string {
   return Array.from(trimmed)[0]!.toUpperCase();
 }
 
+function GroupRoomInlineApproval({
+  threadRef,
+  approval,
+  t,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly approval: ThreadPendingApproval;
+  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
+}) {
+  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const [responding, setResponding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleRespond = async (requestId: RuntimeRequestId, decision: ProviderApprovalDecision) => {
+    if (!canRespond || responding) return;
+    setResponding(true);
+    setError(null);
+    const result = await respond({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, requestId, decision },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(failure instanceof Error ? failure.message : t("Failed to submit response"));
+    }
+    setResponding(false);
+    return result;
+  };
+
+  return (
+    <div
+      data-group-room-inline-approval={approval.requestId}
+      className="flex flex-col gap-2 rounded-lg border border-warning/40 bg-warning/8 p-2.5 text-xs"
+    >
+      <div className="flex items-center gap-1.5 font-medium text-warning-foreground">
+        <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        <span>{t("Approval required inline")}</span>
+      </div>
+      <ApprovalText
+        text={approval.detail || approval.requestKind}
+        className="rounded-md bg-background/80 px-2 py-1.5 font-mono text-2xs"
+      />
+      {approval.reason ? <p className="text-2xs text-muted-foreground">{approval.reason}</p> : null}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <ComposerPendingApprovalActions
+          requestId={approval.requestId}
+          isResponding={responding}
+          canRespond={approval.responseCapability === "live"}
+          disabled={!canRespond}
+          options={approval.options}
+          onRespondToApproval={handleRespond}
+        />
+      </div>
+      {error ? (
+        <p role="alert" className="text-2xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function GroupRoomInlineUserInput({
+  threadRef,
+  userInput,
+  t,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly userInput: ThreadPendingUserInput;
+  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
+}) {
+  const canRespond = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const canSubmit =
+    canRespond &&
+    userInput.responseCapability === "live" &&
+    !submitting &&
+    userInput.questions.every((question) => (answers[question.id] ?? "").trim().length > 0);
+
+  const handleSubmit = async () => {
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setError(null);
+    const trimmedAnswers: Record<string, string> = {};
+    for (const question of userInput.questions) {
+      const value = (answers[question.id] ?? "").trim();
+      if (value.length > 0) trimmedAnswers[question.id] = value;
+    }
+    const result = await respond({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        requestId: userInput.requestId,
+        answers: trimmedAnswers,
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      setError(failure instanceof Error ? failure.message : t("Failed to submit response"));
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <div
+      data-group-room-inline-question={userInput.requestId}
+      className="flex flex-col gap-2 rounded-lg border border-info/35 bg-info/8 p-2.5 text-xs"
+    >
+      <div className="flex items-center gap-1.5 font-medium text-info-foreground">
+        <ShieldAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        <span>{t("Question required inline")}</span>
+      </div>
+      {userInput.questions.map((question) => {
+        const currentValue = answers[question.id] ?? "";
+        return (
+          <div key={question.id} className="flex flex-col gap-1.5">
+            <p className="font-medium text-foreground">{question.question}</p>
+            {question.options && question.options.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {question.options.map((option) => {
+                  const selected = currentValue === option.label;
+                  return (
+                    <Button
+                      key={option.label}
+                      size="xs"
+                      variant={selected ? "default" : "outline"}
+                      disabled={!canRespond || submitting}
+                      onClick={() =>
+                        setAnswers((prev) => ({ ...prev, [question.id]: option.label }))
+                      }
+                    >
+                      {option.label}
+                    </Button>
+                  );
+                })}
+              </div>
+            ) : null}
+            {question.allowCustomAnswer !== false ? (
+              <Input
+                size="compact"
+                value={currentValue}
+                disabled={!canRespond || submitting}
+                onChange={(event) =>
+                  setAnswers((prev) => ({
+                    ...prev,
+                    [question.id]: event.currentTarget.value,
+                  }))
+                }
+                placeholder={t("Custom answer placeholder")}
+                aria-label={question.question}
+              />
+            ) : null}
+          </div>
+        );
+      })}
+      <div className="flex items-center justify-end gap-2">
+        <Button
+          size="xs"
+          variant="default"
+          disabled={!canSubmit}
+          onClick={() => void handleSubmit()}
+        >
+          {submitting ? t("Submitting answer") : t("Submit answer")}
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-2xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function GroupRoomInlinePendingRequests({
+  pending,
+  t,
+}: {
+  readonly pending: GroupRoomMessagePendingRequests;
+  readonly t: ReturnType<typeof useOrchestratorRoomsText>["t"];
+}) {
+  if (pending.approvals.length === 0 && pending.userInputs.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      {pending.approvals.map((approval) => (
+        <GroupRoomInlineApproval
+          key={approval.requestId}
+          threadRef={pending.threadRef}
+          approval={approval}
+          t={t}
+        />
+      ))}
+      {pending.userInputs.map((userInput) => (
+        <GroupRoomInlineUserInput
+          key={userInput.requestId}
+          threadRef={pending.threadRef}
+          userInput={userInput}
+          t={t}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function GroupChatRoomsPage() {
   const { t, locale } = useOrchestratorRoomsText();
   const navigate = useNavigate();
@@ -253,6 +489,7 @@ export function GroupChatRoomsPage() {
 
   // Discussion composer state
   const [composerText, setComposerText] = useState("");
+  const composerContainerRef = useRef<HTMLDivElement | null>(null);
 
   const connectedSet = new Set<EnvironmentId>(connectedEnvironmentIds);
   const liveProjects = projects.filter((project) => project.archivedAt == null);
@@ -298,6 +535,37 @@ export function GroupChatRoomsPage() {
   const currentRound = activeRoomRun.currentRound;
   const stoppingAll = activeRoomRun.stopping;
   const liveReplyByMessageId = activeRoomRun.liveReplyByMessageId;
+  const pendingRequestsByMessageId = activeRoomRun.pendingRequestsByMessageId;
+  const activeRoomId = activeRoom?.id ?? null;
+  const activeRoomHasStaleInProgress =
+    activeRoom !== null &&
+    !isActiveRoomRunning &&
+    activeRoom.messages.some(
+      (message) => message.status === "streaming" || message.status === "pending",
+    );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles stale persisted streaming messages against server thread projections after a page reload
+  useEffect(() => {
+    if (activeRoomId === null || !activeRoomHasStaleInProgress) return;
+    reconcileGroupRoomAfterReload(activeRoomId, locale);
+  }, [activeRoomHasStaleInProgress, activeRoomId, locale]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the room composer in the unified focused composer registry so quick prompts and references land here
+  useEffect(() => {
+    if (activeRoomId === null) return;
+    const targetId = `rooms:${activeRoomId}`;
+    return registerActiveComposerTarget({
+      id: targetId,
+      kind: "rooms",
+      insertText: (snippet) => {
+        setComposerText((prev) => appendComposerSnippet(prev, snippet));
+        return true;
+      },
+      focus: () => {
+        composerContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+      },
+    });
+  }, [activeRoomId]);
   const anyMemberThreadRunning =
     activeRoom !== null &&
     collectRunningGroupRoomThreads(activeRoom, (ref) =>
@@ -371,9 +639,32 @@ export function GroupChatRoomsPage() {
   const handleConfirmDeleteRoom = () => {
     if (!roomPendingDelete) return;
     const roomId = roomPendingDelete.id;
+    const orphanedThreadRefs = collectOrphanedGroupRoomThreadRefs(
+      getGroupRoomsSnapshot().rooms,
+      roomId,
+    );
     void stopGroupRoomRun(roomId, {
       appendAbortNotice: false,
       resetAfterStop: true,
+    }).then(() => {
+      for (const ref of orphanedThreadRefs) {
+        const envId = ref.environmentId as EnvironmentId;
+        if (
+          !connectedSet.has(envId) ||
+          !readEnvironmentScope(envId, AuthOrchestrationOperateScope)
+        ) {
+          continue;
+        }
+        void runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.delete,
+          {
+            environmentId: envId,
+            input: { threadId: ref.threadId as ThreadId },
+          },
+          { reportFailure: false },
+        ).catch(() => undefined);
+      }
     });
     deleteGroupRoom(roomId);
     setRoomPendingDelete(null);
@@ -935,7 +1226,7 @@ export function GroupChatRoomsPage() {
               {showParticipantsPanel ? (
                 <section
                   aria-label={t("Participants panel")}
-                  className="flex max-h-[45dvh] shrink-0 flex-col gap-3 overflow-y-auto border-b border-border/60 bg-card/30 px-3 py-2.5 sm:px-4 sm:py-3 md:max-h-none md:overflow-visible"
+                  className="flex max-h-[45dvh] shrink-0 flex-col gap-3 overflow-y-auto border-b border-border/60 bg-card/30 px-3 py-2.5 sm:px-4 sm:py-3 md:max-h-[36dvh]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1247,6 +1538,7 @@ export function GroupChatRoomsPage() {
 
                       const badge = statusBadgeMeta(message.status);
                       const displayedText = liveReplyByMessageId[message.id] ?? message.text;
+                      const pendingRequests = pendingRequestsByMessageId[message.id];
                       return (
                         <article
                           key={message.id}
@@ -1326,11 +1618,22 @@ export function GroupChatRoomsPage() {
                           </div>
 
                           {displayedText.length > 0 ? (
-                            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">
-                              {displayedText}
-                            </p>
+                            <ChatMarkdown
+                              text={displayedText}
+                              isStreaming={message.status === "streaming"}
+                              streamingId={message.id}
+                              cwd={activeProject?.workspaceRoot}
+                              {...(activeProject?.environmentId
+                                ? { environmentId: activeProject.environmentId }
+                                : {})}
+                              className="text-xs leading-relaxed"
+                            />
                           ) : message.status === "streaming" || message.status === "pending" ? (
                             <p className="text-2xs text-muted-foreground">{t(badge.labelKey)}…</p>
+                          ) : null}
+
+                          {pendingRequests ? (
+                            <GroupRoomInlinePendingRequests pending={pendingRequests} t={t} />
                           ) : null}
 
                           {message.error ? (
@@ -1375,7 +1678,16 @@ export function GroupChatRoomsPage() {
                     ))}
                   </div>
 
-                  <div className="flex items-end gap-2">
+                  <div
+                    ref={composerContainerRef}
+                    onFocusCapture={() => {
+                      if (activeRoomId !== null) markActiveComposerTarget(`rooms:${activeRoomId}`);
+                    }}
+                    onPointerDownCapture={() => {
+                      if (activeRoomId !== null) markActiveComposerTarget(`rooms:${activeRoomId}`);
+                    }}
+                    className="flex items-end gap-2"
+                  >
                     <div className="min-w-0 flex-1">
                       <Textarea
                         size="sm"

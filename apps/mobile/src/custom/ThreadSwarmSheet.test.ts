@@ -8,6 +8,9 @@ vi.mock("expo-haptics", () => ({
   notificationAsync: vi.fn(async () => undefined),
   NotificationFeedbackType: { Success: "success" },
 }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: () => null,
+}));
 vi.mock("react-native", () => ({
   Pressable: () => null,
   ScrollView: () => null,
@@ -23,6 +26,9 @@ vi.mock("../components/ui/AppText", () => ({
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: () => null,
 }));
+vi.mock("../features/layout/workspace/useSelectWorkspaceDetail", () => ({
+  useSelectWorkspaceDetail: () => vi.fn(),
+}));
 vi.mock("../lib/appState", () => ({
   useAppActive: () => true,
 }));
@@ -34,10 +40,17 @@ vi.mock("../state/session", () => ({
 }));
 
 import type { CustomServerConnection } from "./customHttp";
-import type { FetchMobileSwarmBoardsResult, MobileSwarmBoardSummary } from "./threadSwarm";
+import {
+  filterSubagentsForThread,
+  selectRelevantSwarmBoardForReview,
+  type FetchMobileSwarmBoardsResult,
+  type MobileSubagentStatusEntry,
+  type MobileSwarmBoardSummary,
+} from "./threadSwarm";
 import {
   SWARM_OPEN_POLL_MS,
   createThreadSwarmPoller,
+  resolveThreadSwarmPillSummary,
   shouldPollThreadSwarm,
 } from "./ThreadSwarmSheet";
 
@@ -215,5 +228,84 @@ describe("ThreadSwarmSheet gating and poller", () => {
     poller.start({ connection, connectionKey: "k1", sheetOpen: true });
     expect(poller.isRunning()).toBe(false);
     expect(calls).toHaveLength(5);
+  });
+
+  it("retains a read-only review board after Swarm completes and supports /boost nested subagents", () => {
+    const completedBoard: MobileSwarmBoardSummary = {
+      ...makeBoard("s-done"),
+      conversationId: "thread-main",
+      status: "completed",
+      counts: {
+        ...makeBoard("s-done").counts,
+        activeMembers: 0,
+        runningMembers: 0,
+        killedMembers: 1,
+        activeWorkers: 0,
+        runningWorkers: 0,
+      },
+    };
+    expect(selectRelevantSwarmBoardForReview([completedBoard], "thread-main")?.swarmId).toBe(
+      "s-done",
+    );
+    expect(selectRelevantSwarmBoardForReview([completedBoard], "other-thread")).toBeNull();
+
+    const completedPill = resolveThreadSwarmPillSummary({
+      relevantBoard: completedBoard,
+      threadSubagents: [],
+    });
+    expect(completedPill).toMatchObject({
+      visible: true,
+      live: false,
+      label: "Swarm · 已完成",
+    });
+
+    const subagents: MobileSubagentStatusEntry[] = [
+      {
+        subagentId: "sub-1",
+        parentThreadId: "thread-main",
+        childThreadId: "thread-child-1",
+        origin: "boost",
+        status: "running",
+        title: "深度架构排查",
+        role: "research",
+        providerInstanceId: "codex",
+        startedAt: "2026-12-01T10:00:00.000Z",
+        completedAt: null,
+        updatedAt: "2026-12-01T10:01:00.000Z",
+        depth: 1,
+        parentSubagentId: null,
+      },
+      {
+        subagentId: "sub-2",
+        parentThreadId: "thread-child-1",
+        childThreadId: "thread-grandchild-1",
+        origin: "boost",
+        status: "completed",
+        title: "叶子核验",
+        role: "test",
+        providerInstanceId: "codex",
+        startedAt: "2026-12-01T10:00:10.000Z",
+        completedAt: "2026-12-01T10:00:50.000Z",
+        updatedAt: "2026-12-01T10:00:50.000Z",
+        depth: 1,
+        parentSubagentId: "sub-1",
+      },
+    ];
+    const nested = filterSubagentsForThread(subagents, "thread-main");
+    expect(nested.map((entry) => ({ id: entry.subagentId, depth: entry.depth }))).toEqual([
+      { id: "sub-1", depth: 1 },
+      { id: "sub-2", depth: 2 },
+    ]);
+
+    const boostPill = resolveThreadSwarmPillSummary({
+      relevantBoard: null,
+      threadSubagents: nested,
+    });
+    expect(boostPill).toMatchObject({
+      visible: true,
+      live: true,
+      label: "Boost · 1",
+      runningCount: 1,
+    });
   });
 });

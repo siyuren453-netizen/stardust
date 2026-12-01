@@ -25,6 +25,7 @@ import {
 import {
   SUBAGENT_ARCHIVE_ACTION_PATH,
   SUBAGENT_ARCHIVES_PATH,
+  SUBAGENT_DELETE_ACTION_PATH,
   SUBAGENT_RESTORE_ACTION_PATH,
   createSubagentArchiveRouteLayer,
   type SubagentArchiveEntry,
@@ -168,6 +169,55 @@ describe("subagentArchiveRoute", () => {
       expect(postRestore.status).toBe(403);
     } finally {
       await readOnly.dispose();
+    }
+  });
+
+  it("deletes only the requested archived copy and invalidates the listing", async () => {
+    const stateDir = await makeTempDir("subagent-delete-");
+    const archived = NodePath.join(stateDir, "scratch", "archived-worker");
+    await writeAgedFile(NodePath.join(archived, "result.txt"), "archived", 14);
+    await ageTree(archived, 14);
+    const liveFile = NodePath.join(stateDir, "settings.json");
+    await NodeFSP.writeFile(liveFile, "{}");
+    const harness = makeHarness({ auth: "full", stateDir });
+    const request = (path: string, body?: unknown) =>
+      harness.handler(
+        new Request(
+          `http://127.0.0.1:3773${path}`,
+          body === undefined
+            ? undefined
+            : {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              },
+        ),
+      );
+    try {
+      const list = (await (
+        await request(SUBAGENT_ARCHIVES_PATH)
+      ).json()) as SubagentArchivesResponse;
+      const response = await request(SUBAGENT_ARCHIVE_ACTION_PATH, {
+        candidateId: list.candidates[0]?.id,
+      });
+      expect(response.status).toBe(200);
+      const { archive } = (await response.json()) as { archive: SubagentArchiveEntry };
+      expect(
+        (await request(SUBAGENT_DELETE_ACTION_PATH, { archiveId: "../settings.json" })).status,
+      ).toBe(400);
+      expect((await request(SUBAGENT_DELETE_ACTION_PATH, { archiveId: archive.id })).status).toBe(
+        200,
+      );
+      expect((await request(SUBAGENT_DELETE_ACTION_PATH, { archiveId: archive.id })).status).toBe(
+        404,
+      );
+      expect(await NodeFSP.readFile(liveFile, "utf8")).toBe("{}");
+      expect(
+        ((await (await request(SUBAGENT_ARCHIVES_PATH)).json()) as SubagentArchivesResponse)
+          .archives,
+      ).toEqual([]);
+    } finally {
+      await harness.dispose();
     }
   });
 

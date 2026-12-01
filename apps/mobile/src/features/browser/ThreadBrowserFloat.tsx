@@ -24,7 +24,8 @@ export function ThreadBrowserFloat(props: {
   readonly threadId: ThreadId;
   /** Whether the environment serves browser tabs. */
   readonly enabled: boolean;
-  readonly top: number;
+  readonly top?: number;
+  readonly stacked?: boolean;
   readonly onOpen: (tabId: string) => void;
 }) {
   // Read here rather than by the thread screen, so a list read re-renders only the float.
@@ -72,6 +73,7 @@ export function ThreadBrowserFloat(props: {
       tab={tab}
       live={foreground}
       top={props.top}
+      stacked={props.stacked}
       onOpen={open}
       onClose={close}
     />
@@ -83,7 +85,8 @@ function FloatingBrowserPlayer(props: {
   readonly threadId: ThreadId;
   readonly tab: PreviewSessionSnapshot;
   readonly live: boolean;
-  readonly top: number;
+  readonly top?: number | undefined;
+  readonly stacked?: boolean | undefined;
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
@@ -101,8 +104,16 @@ function FloatingBrowserPlayer(props: {
     <Animated.View
       entering={PLAYER_ENTERING}
       exiting={PLAYER_EXITING}
-      className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
-      style={{ top: props.top, width, height, backgroundColor: background }}
+      className={
+        props.stacked
+          ? "self-end overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
+          : "absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
+      }
+      style={
+        props.stacked
+          ? { width, height, backgroundColor: background }
+          : { top: props.top ?? 0, width, height, backgroundColor: background }
+      }
     >
       <Pressable
         accessibilityRole="button"

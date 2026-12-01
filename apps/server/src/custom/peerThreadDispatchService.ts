@@ -1,13 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - Peer thread dispatch IDs use Node crypto UUID generation.
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId, type OrchestrationV2Run } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -19,6 +20,13 @@ export const MAX_CHAIN_DEPTH = 5;
 const MAX_SUMMARY_CHARS = 120;
 const MAX_RESULT_SUMMARY_CHARS = 4_000;
 const MAX_ERROR_CHARS = 500;
+const peerTerminalMessages: Partial<Record<OrchestrationV2Run["status"], string>> = {
+  completed: "目标会话已完成。",
+  failed: "目标会话执行失败。",
+  cancelled: "目标会话已取消。",
+  interrupted: "目标会话已中断。",
+  rolled_back: "目标会话已回退。",
+};
 
 export class PeerThreadDispatchValidationError extends Schema.TaggedError<PeerThreadDispatchValidationError>()(
   "PeerThreadDispatchValidationError",
@@ -376,6 +384,14 @@ export class PeerThreadDispatchService extends Context.Service<
     readonly completeRound: (
       input: CompletePeerRoundInput,
     ) => Effect.Effect<CompletePeerRoundResult, PeerThreadDispatchStorageError>;
+    readonly hasActiveWait: (
+      threadId: string,
+    ) => Effect.Effect<boolean, PeerThreadDispatchStorageError>;
+    readonly completeTargetRun: (input: {
+      readonly threadId: ThreadId;
+      readonly runIds: ReadonlyArray<string>;
+      readonly resultSummary: string;
+    }) => Effect.Effect<void, PeerThreadDispatchStorageError>;
     readonly recoverPendingWakes: Effect.Effect<
       RecoverPendingWakesResult,
       PeerThreadDispatchStorageError
@@ -810,6 +826,18 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
     );
   });
 
+  const deliverWakeWithBackoff = Effect.fn("PeerThreadDispatchService.deliverWakeWithBackoff")(
+    function* (wakeId: string) {
+      let result = yield* deliverSingleWake(wakeId);
+      for (const delay of [250, 1_000, 4_000]) {
+        if (result.outcome !== "failed") break;
+        yield* Effect.sleep(delay);
+        result = yield* deliverSingleWake(wakeId);
+      }
+      return result;
+    },
+  );
+
   const listActiveWaits = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     return yield* queryActiveWaitsSnapshot(nowMs);
@@ -1234,7 +1262,7 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
     }
 
     notifyListeners(committed.snapshot);
-    const delivery = yield* deliverSingleWake(committed.wake.wakeId);
+    const delivery = yield* deliverWakeWithBackoff(committed.wake.wakeId);
     const nowMs = yield* Clock.currentTimeMillis;
     const latestSnapshot = yield* queryActiveWaitsSnapshot(nowMs);
     return {
@@ -1244,6 +1272,47 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
       ...latestSnapshot,
     };
   });
+
+  const hasActiveWait = Effect.fn("PeerThreadDispatchService.hasActiveWait")(function* (
+    threadId: string,
+  ) {
+    const rows = yield* sql`
+      SELECT 1 FROM peer_thread_tasks
+      WHERE (source_thread_id = ${threadId} OR target_thread_id = ${threadId})
+        AND active_round_id IS NOT NULL AND stop_fenced = 0
+      LIMIT 1
+    `.pipe(Effect.mapError(mapSqlError("hasActiveWait")));
+    return rows.length > 0;
+  });
+
+  const completeTargetRun = Effect.fn("PeerThreadDispatchService.completeTargetRun")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runIds: ReadonlyArray<string>;
+      readonly resultSummary: string;
+    }) {
+      if (input.runIds.length === 0) return;
+      const rows = yield* sql<Pick<RoundRow, "task_id" | "round_id" | "target_run_id">>`
+      SELECT r.task_id, r.round_id, r.target_run_id
+      FROM peer_thread_task_rounds r
+      INNER JOIN peer_thread_tasks t ON t.active_round_id = r.round_id
+      WHERE t.target_thread_id = ${input.threadId} AND t.stop_fenced = 0
+        AND r.status IN ('dispatched', 'waiting')
+        AND r.target_run_id IN ${sql.in(input.runIds)}
+    `.pipe(Effect.mapError(mapSqlError("completeTargetRun")));
+      yield* Effect.forEach(
+        rows,
+        (row) =>
+          completeRound({
+            taskId: row.task_id,
+            roundId: row.round_id,
+            targetRunId: row.target_run_id,
+            resultSummary: input.resultSummary,
+          }),
+        { discard: true },
+      );
+    },
+  );
 
   const recoverPendingWakes = Effect.gen(function* () {
     const pendingRows = yield* sql<{ readonly wake_id: string }>`
@@ -1451,6 +1520,8 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
     listActiveWaits,
     dispatch,
     completeRound,
+    completeTargetRun,
+    hasActiveWait,
     recoverPendingWakes,
     unwatch,
     cancelAllForThread,
@@ -1461,6 +1532,45 @@ export const makePeerThreadDispatchService = Effect.fn("PeerThreadDispatchServic
 
 export const layer: Layer.Layer<PeerThreadDispatchService, never, SqlClient.SqlClient> =
   Layer.effect(PeerThreadDispatchService, makePeerThreadDispatchService());
+
+export const completePeerDispatchForRun = Effect.fn(
+  "PeerThreadDispatchService.completePeerDispatchForRun",
+)(function* <E>(
+  peerDispatch: PeerThreadDispatchService["Service"],
+  readProjection: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    Pick<
+      import("@t3tools/contracts").OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "messages"
+    >,
+    E
+  >,
+  run: OrchestrationV2Run,
+) {
+  const terminalMessage = peerTerminalMessages[run.status];
+  if (terminalMessage === undefined) return;
+  if (!(yield* peerDispatch.hasActiveWait(run.threadId))) return;
+  const projection = yield* readProjection(run.threadId);
+  if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) return;
+  if (projection.runs.some((candidate) => candidate.providerFallbackOfRunId === run.id)) return;
+  const runIds: string[] = [];
+  let current: OrchestrationV2Run | undefined = run;
+  while (current !== undefined && !runIds.includes(current.id)) {
+    runIds.push(current.id);
+    const parentId: string | undefined =
+      current.providerFallbackOfRunId ?? current.restartContinuationOfRunId;
+    current =
+      parentId === undefined ? undefined : projection.runs.find(({ id }) => id === parentId);
+  }
+  const resultSummary =
+    projection.messages
+      .filter((message) => message.runId === run.id && message.role === "assistant")
+      .map(({ text }) => text.trim())
+      .filter(Boolean)
+      .join("\n") || terminalMessage;
+  yield* peerDispatch.completeTargetRun({ threadId: run.threadId, runIds, resultSummary });
+});
 
 const startWakeRecovery = Effect.fn("PeerThreadDispatchService.startWakeRecovery")(function* () {
   const peerDispatch = yield* PeerThreadDispatchService;
@@ -1478,7 +1588,7 @@ const startWakeRecovery = Effect.fn("PeerThreadDispatchService.startWakeRecovery
           (cause) => new PeerThreadWakeDeliveryError({ wakeId: payload.wakeId, cause }),
         ),
       );
-    if (thread === null || thread.deletedAt !== null) {
+    if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
       return;
     }
     yield* threadManagement
@@ -1508,15 +1618,16 @@ const startWakeRecovery = Effect.fn("PeerThreadDispatchService.startWakeRecovery
     peerDispatch.recoverPendingWakes.pipe(
       Effect.tap((stats) =>
         stats.attempted > 0
-          ? Effect.logInfo("Recovered pending peer thread dispatch wakes on startup.", stats)
+          ? Effect.logInfo("Processed pending peer thread dispatch wakes.", stats)
           : Effect.void,
       ),
       Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to recover pending peer thread dispatch wakes on startup.", {
+        Effect.logWarning("Failed to recover pending peer thread dispatch wakes.", {
           cause,
         }),
       ),
       Effect.asVoid,
+      Effect.repeat(Schedule.spaced("1 minute")),
     ),
   );
 });

@@ -201,7 +201,7 @@ class RepackIosIpaTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
         self.assertTrue(out_ipa.is_file())
 
-        with zipfile.ZipFile(out_ipa, "r") as zf:
+        with zipfile.ZipFile(base_ipa, "r") as base, zipfile.ZipFile(out_ipa, "r") as zf:
             self.assertIsNone(zf.testzip())
             names = zf.namelist()
 
@@ -218,6 +218,15 @@ class RepackIosIpaTest(unittest.TestCase):
             fw_exec = zf.getinfo("Payload/Glimmer.app/Frameworks/Demo.framework/Versions/A/Demo")
             self.assertEqual(fw_exec.create_system, UNIX_SYSTEM)
             self.assertEqual(fw_exec.external_attr, MODE_EXEC_0755)
+
+            def local_record(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+                assert archive.fp is not None
+                archive.fp.seek(info.header_offset)
+                header = archive.fp.read(30)
+                name_len, extra_len = struct.unpack_from("<HH", header, 26)
+                return header + archive.fp.read(name_len + extra_len + info.compress_size)
+
+            self.assertEqual(local_record(base, base.getinfo(fw_exec.filename)), local_record(zf, fw_exec))
 
             # Framework symlink retains 0120777 mode and exact target payload.
             fw_link = zf.getinfo("Payload/Glimmer.app/Frameworks/Demo.framework/Demo")
@@ -421,7 +430,6 @@ class RepackIosIpaTest(unittest.TestCase):
                 str(out_ipa),
                 "-Version",
                 "v2.5.5",
-                "-SkipBundle",
                 "-BundlePath",
                 str(plain_js),
                 "-AssetsDir",

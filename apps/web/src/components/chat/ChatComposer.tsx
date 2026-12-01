@@ -105,6 +105,10 @@ import {
   dataTransferHasComposerMention,
   makeComposerMentionDragHandlers,
 } from "./composerMentionDrag";
+import {
+  buildKnownSlashCommandNames,
+  normalizeAttachedCjkSlashCommandPrompt,
+} from "./slashCommandCjk";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
   isInsideCollapsedComposerControls,
@@ -1099,6 +1103,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
+  const knownSlashCommandNames = buildKnownSlashCommandNames(
+    selectedProviderSlashCommands,
+    selectedProviderSkills,
+  );
   const { refresh: refreshWorkspaceSnapshotOnTyping, scanning: workspaceSkillsScanning } =
     useProviderWorkspaceSnapshotRefresh({
       environmentId,
@@ -1145,7 +1153,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
   } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+    isLiteralPendingAnswer
+      ? null
+      : detectComposerTrigger(prompt, prompt.length, knownSlashCommandNames),
   );
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
@@ -1266,7 +1276,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTrigger?.kind === "slash-command" &&
     prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
     !compactThreadUnavailable &&
-    prompt.slice(composerTrigger.rangeEnd).trim() === "" &&
+    (prompt.slice(composerTrigger.rangeEnd).trim() === "" ||
+      composerTrigger.hasAttachedTrailingText === true) &&
     composerImages.length + composerFiles.length === 0 &&
     composerDraft.persistedAttachments.length === 0 &&
     composerTerminalContexts.length === 0 &&
@@ -1356,7 +1367,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
     const nextCursor = collapseExpandedComposerCursor(nextPrompt, nextPrompt.length);
     setComposerCursor(nextCursor);
-    setComposerTrigger(detectComposerTrigger(nextPrompt, nextPrompt.length));
+    setComposerTrigger(
+      detectComposerTrigger(nextPrompt, nextPrompt.length, knownSlashCommandNames),
+    );
     scheduleComposerFocus();
   };
   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
@@ -1774,7 +1787,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
+      : detectComposerTrigger(nextPrompt, expandedCursor, knownSlashCommandNames);
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
@@ -1984,7 +1997,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setComposerCursor(nextCursor);
     setComposerTrigger(
-      isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
+      isLiteralPendingAnswer
+        ? null
+        : detectComposerTrigger(next.text, nextExpandedCursor, knownSlashCommandNames),
     );
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
@@ -2117,7 +2132,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       snapshot,
       trigger: isLiteralPendingAnswer
         ? null
-        : resolveComposerTrigger(detectComposerTrigger(snapshot.value, snapshot.expandedCursor)),
+        : resolveComposerTrigger(
+            detectComposerTrigger(snapshot.value, snapshot.expandedCursor, knownSlashCommandNames),
+          ),
     };
   };
 
@@ -2421,13 +2438,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           liveTarget !== null
             ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
             : null;
+        const normalizedTranscribedText = normalizeAttachedCjkSlashCommandPrompt(
+          transcribedText,
+          knownSlashCommandNames,
+        );
         submitComposerDraft({
-          prompt: transcribedText,
+          prompt: normalizedTranscribedText,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
-              prompt: transcribedText,
+              prompt: normalizedTranscribedText,
               sendContext: {
                 ...capturedSendContext,
                 ...(latestDraft
@@ -2441,7 +2462,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentContexts: latestDraft.environmentContexts,
                     }
                   : {}),
-                prompt: transcribedText,
+                prompt: normalizedTranscribedText,
               },
             });
             return true;
@@ -2483,8 +2504,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const normalizedPrompt = normalizeAttachedCjkSlashCommandPrompt(
+      promptRef.current,
+      knownSlashCommandNames,
+    );
+    if (normalizedPrompt !== promptRef.current) {
+      promptRef.current = normalizedPrompt;
+      setPrompt(normalizedPrompt);
+    }
     const submission = submitComposerDraft({
-      prompt: promptRef.current,
+      prompt: normalizedPrompt,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
@@ -2867,7 +2896,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // which is why an answer could not go through, stays beside it.
   const replyTo = composerDraft?.replyTo ?? null;
   const draftRunsLocally = composerRunsDraftLocally({
-    text: prompt,
+    text: normalizeAttachedCjkSlashCommandPrompt(prompt, knownSlashCommandNames),
     holdsOnlyText:
       composerImages.length + composerFiles.length === 0 &&
       composerSendState.sendableTerminalContexts.length === 0 &&
@@ -3560,6 +3589,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? detectComposerTrigger(
                 promptForState,
                 expandCollapsedComposerCursor(promptForState, cursor),
+                knownSlashCommandNames,
               )
             : null,
         );
@@ -3603,7 +3633,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!inserted) return;
         promptRef.current = insertion.prompt;
         setComposerCursor(nextCollapsedCursor);
-        setComposerTrigger(detectComposerTrigger(insertion.prompt, insertion.cursor));
+        setComposerTrigger(
+          detectComposerTrigger(insertion.prompt, insertion.cursor, knownSlashCommandNames),
+        );
         window.requestAnimationFrame(() => {
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });

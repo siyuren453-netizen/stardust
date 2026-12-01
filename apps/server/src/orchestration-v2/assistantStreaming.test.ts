@@ -1,4 +1,4 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, NodeId, ProviderDriverKind, ThreadId, TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, describe, expect, it, vi } from "vite-plus/test";
@@ -222,4 +222,52 @@ it("scans each streamed line once while a long code fence is still open", () => 
   }
   text += "```\n";
   assert.equal(shown(filter.filter(snapshot("m", text, true), lineCount * 400)), text);
+});
+
+it("throttles running command_execution snapshots to 200ms while always passing first and terminal frames immediately", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800, 200);
+  const cmdEvent = (
+    status: "pending" | "running" | "completed" | "failed",
+    output: string,
+  ): ProviderAdapter.ProviderAdapterV2Event => ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("codex"),
+    turnItem: {
+      type: "command_execution",
+      id: TurnItemId.make("cmd-1"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: NodeId.make("node-1"),
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status,
+      title: "vp test",
+      input: "vp test",
+      output,
+      startedAt: createdAt,
+      completedAt: status === "completed" || status === "failed" ? createdAt : null,
+      updatedAt: createdAt,
+    },
+  });
+  const outputOf = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
+    event?.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+      ? `${event.turnItem.status}:${event.turnItem.output ?? ""}`
+      : null;
+
+  assert.equal(outputOf(filter.filter(cmdEvent("running", "line1"), 0)), "running:line1");
+  assert.equal(filter.nextIdleFlushAt(), null);
+  assert.equal(outputOf(filter.filter(cmdEvent("running", "line1\nline2"), 50)), null);
+  assert.equal(outputOf(filter.filter(cmdEvent("running", "line1\nline2\nline3"), 120)), null);
+  assert.equal(filter.nextIdleFlushAt(), 200);
+  assert.deepEqual(filter.takeIdleFlushes(199).map(outputOf), []);
+  assert.deepEqual(filter.takeIdleFlushes(200).map(outputOf), ["running:line1\nline2\nline3"]);
+  assert.equal(filter.nextIdleFlushAt(), null);
+
+  assert.equal(outputOf(filter.filter(cmdEvent("running", "line4"), 250)), null);
+  assert.equal(filter.nextIdleFlushAt(), 400);
+  assert.equal(outputOf(filter.filter(cmdEvent("completed", "done"), 280)), "completed:done");
+  assert.deepEqual(filter.takeIdleFlushes(400).map(outputOf), []);
 });

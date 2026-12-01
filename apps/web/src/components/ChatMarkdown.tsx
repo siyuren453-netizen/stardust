@@ -207,6 +207,7 @@ import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { useThrottledStreamingText } from "./chat/useThrottledStreamingText";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -2095,7 +2096,8 @@ function ChatMarkdown({
   ...props
 }: ChatMarkdownProps) {
   const { isStreaming, streamingId } = props;
-  const [textAtMount] = useState(text);
+  const renderText = useThrottledStreamingText(text, isStreaming === true);
+  const [textAtMount] = useState(renderText);
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
@@ -2107,10 +2109,10 @@ function ChatMarkdown({
   // the whole message, need the whole text.
   const streamingBlocks =
     props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
-      ? (splitMarkdownBlocks(text) ?? [text])
+      ? (splitMarkdownBlocks(renderText) ?? [renderText])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text: renderText, inline, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2119,9 +2121,9 @@ function ChatMarkdown({
     math: componentState.mathEnabled,
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
-    insights: renderInsights && text.includes("★ Insight"),
+    insights: renderInsights && renderText.includes("★ Insight"),
   });
-  const blocks = streamingBlocks ?? [text];
+  const blocks = streamingBlocks ?? [renderText];
 
   return (
     <Root
@@ -2133,7 +2135,7 @@ function ChatMarkdown({
         className,
       )}
       data-streaming={
-        componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
+        componentState.isStreaming && (!remounted || renderText !== textAtMount) ? "" : undefined
       }
       onCopy={handleCopy}
       onKeyDown={(event) => {

@@ -34,7 +34,7 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,12 +42,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  GLIMMER_TABULAR_NUM_STYLE,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
 import {
   extractCustomApiProviderMetadata,
   groupCustomApiBalanceProviders,
@@ -185,6 +189,7 @@ function UsageScreen(props: {
     !headerOnly,
   );
   const isFocused = useIsFocused();
+  const appActive = useAppActive();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
     isFocused && view === "limits" && !headerOnly,
@@ -521,7 +526,10 @@ function UsageScreen(props: {
                 </>
               )}
             </Animated.View>
-            <CustomApiBalancesSection selectedEnvironmentIds={selectedEnvironmentIds} />
+            <CustomApiBalancesSection
+              selectedEnvironmentIds={selectedEnvironmentIds}
+              active={isFocused && appActive && !headerOnly}
+            />
           </View>
         </ScrollView>
       )}
@@ -580,6 +588,7 @@ type UsageCustomApiBalanceSiteGroup = CustomApiBalanceProviderGroup<UsageCustomA
 function UsageCustomApiBalanceRow(props: {
   readonly site: UsageCustomApiBalanceSiteGroup;
   readonly showEnvironmentLabel: boolean;
+  readonly active: boolean;
   readonly isFirst: boolean;
   readonly isRainyWindow: boolean;
   readonly rainyLineColor: string | null;
@@ -597,7 +606,7 @@ function UsageCustomApiBalanceRow(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-fetches stale site balance once under the 5-minute TTL cache when opening Usage directly
   useEffect(() => {
-    if (!connection) return;
+    if (!props.active || !connection) return;
     const ids = memberKey
       .split("|")
       .filter((id) => id.length > 0)
@@ -615,7 +624,7 @@ function UsageCustomApiBalanceRow(props: {
         connection,
       });
     }
-  }, [connection, memberKey, primary.environmentId, primary.instanceId]);
+  }, [props.active, connection, memberKey, primary.environmentId, primary.instanceId]);
 
   const showHost =
     site.host !== null && site.host.toLowerCase() !== site.siteName.trim().toLowerCase();
@@ -678,10 +687,10 @@ function UsageCustomApiBalanceRow(props: {
       style={
         isRainyWindow
           ? {
-              paddingHorizontal: 20,
+              paddingHorizontal: 16,
               paddingVertical: 12,
               ...(!props.isFirst && props.rainyLineColor
-                ? { borderTopWidth: 1, borderTopColor: props.rainyLineColor }
+                ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: props.rainyLineColor }
                 : null),
             }
           : undefined
@@ -702,6 +711,7 @@ function UsageCustomApiBalanceRow(props: {
 
 function CustomApiBalancesSection(props: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly active: boolean;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { themeId, themeAppearance } = useAppearancePreferences();
@@ -746,6 +756,7 @@ function CustomApiBalancesSection(props: {
       key={site.key}
       site={site}
       showEnvironmentLabel={showEnvironmentLabel}
+      active={props.active}
       isFirst={index === 0}
       isRainyWindow={isRainyWindow}
       rainyLineColor={rainyTokens?.line ?? null}
@@ -756,12 +767,8 @@ function CustomApiBalancesSection(props: {
 
   if (rainyTokens) {
     return (
-      <View style={{ marginTop: 16 }}>
-        <RainyUsageFlatSection
-          title="第三方接口余额"
-          lineColor={rainyTokens.line}
-          titleColor={rainyTokens.t2}
-        >
+      <View style={{ marginTop: 14 }}>
+        <RainyUsageFlatSection title="第三方接口余额" tokens={rainyTokens}>
           {rows}
         </RainyUsageFlatSection>
       </View>
@@ -788,32 +795,44 @@ function CustomApiBalancesSection(props: {
 
 function RainyUsageFlatSection(props: {
   readonly title: string;
-  readonly lineColor: string;
-  readonly titleColor: string;
+  readonly tokens: GlimmerDepthTokens;
   readonly children: ReactNode;
 }) {
   return (
-    <View
-      style={{
-        borderTopWidth: 1,
-        borderTopColor: props.lineColor,
-        paddingTop: 16,
-      }}
-    >
+    <View style={{ gap: 8 }}>
       <Text
         style={{
           paddingHorizontal: 20,
-          marginBottom: 8,
           fontSize: 13,
           lineHeight: 18,
           fontWeight: "600",
           letterSpacing: 0.2,
-          color: props.titleColor,
+          color: props.tokens.t2,
         }}
       >
         {props.title}
       </Text>
-      {props.children}
+      <View
+        style={{
+          marginHorizontal: 16,
+          borderRadius: 16,
+          backgroundColor: props.tokens.sheet,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: props.tokens.line,
+          overflow: "hidden",
+          ...(!props.tokens.isDark
+            ? {
+                shadowColor: "#0F1724",
+                shadowOffset: { width: 0, height: 1 },
+                shadowOpacity: 0.04,
+                shadowRadius: 6,
+                elevation: 1,
+              }
+            : null),
+        }}
+      >
+        {props.children}
+      </View>
     </View>
   );
 }
@@ -863,8 +882,24 @@ function ChartCard(props: {
         props.fill && "flex-1",
       )}
       style={
-        isRainyWindow
-          ? { paddingHorizontal: props.fill ? 0 : 20, paddingTop: props.fill ? 0 : 4 }
+        tokens
+          ? {
+              marginHorizontal: props.fill ? 0 : 16,
+              padding: 16,
+              borderRadius: 16,
+              backgroundColor: tokens.sheet,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.line,
+              ...(!tokens.isDark
+                ? {
+                    shadowColor: "#0F1724",
+                    shadowOffset: { width: 0, height: 1 },
+                    shadowOpacity: 0.04,
+                    shadowRadius: 6,
+                    elevation: 1,
+                  }
+                : null),
+            }
           : undefined
       }
     >
@@ -990,17 +1025,19 @@ function ProviderSection(props: {
   if (isRainyWindow) {
     const tokens = getGlimmerDepthTokens(themeAppearance);
     return (
-      <RainyUsageFlatSection title={gt("Providers")} lineColor={tokens.line} titleColor={tokens.t2}>
+      <RainyUsageFlatSection title={gt("Providers")} tokens={tokens}>
         {ordered.map((provider, index) => {
           const share = metric === "cost" ? provider.costShare : provider.tokenShare;
           return (
             <View
               key={provider.provider}
               style={{
-                paddingHorizontal: props.compact ? 0 : 20,
+                paddingHorizontal: props.compact ? 12 : 16,
                 paddingVertical: props.compact ? 10 : 12,
                 gap: props.compact ? 3 : 8,
-                ...(index > 0 ? { borderTopWidth: 1, borderTopColor: tokens.line } : null),
+                ...(index > 0
+                  ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.line }
+                  : null),
               }}
             >
               <View className="flex-row items-baseline justify-between gap-3">
@@ -1218,7 +1255,7 @@ function TotalsSection(props: {
   if (isRainyWindow) {
     const tokens = getGlimmerDepthTokens(themeAppearance);
     return (
-      <RainyUsageFlatSection title={gt("Totals")} lineColor={tokens.line} titleColor={tokens.t2}>
+      <RainyUsageFlatSection title={gt("Totals")} tokens={tokens}>
         {cells}
       </RainyUsageFlatSection>
     );
@@ -1306,11 +1343,7 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
 
   if (tokens) {
     return (
-      <RainyUsageFlatSection
-        title={gt("Cost", { $context: "section heading" })}
-        lineColor={tokens.line}
-        titleColor={tokens.t2}
-      >
+      <RainyUsageFlatSection title={gt("Cost", { $context: "section heading" })} tokens={tokens}>
         {content}
       </RainyUsageFlatSection>
     );
@@ -1545,7 +1578,7 @@ function ModelsSection(props: {
 
   if (tokens) {
     return (
-      <RainyUsageFlatSection title={gt("By model")} lineColor={tokens.line} titleColor={tokens.t2}>
+      <RainyUsageFlatSection title={gt("By model")} tokens={tokens}>
         {grid}
       </RainyUsageFlatSection>
     );

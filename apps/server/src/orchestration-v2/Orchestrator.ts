@@ -1,5 +1,6 @@
 import { isProviderCommand } from "./runOutput.ts";
 import {
+  antigravityCrossPoolCandidates,
   attemptedFallbackInstanceIds,
   attemptedFallbackTargets,
   codexQuotaPoolMembers,
@@ -18,6 +19,8 @@ import {
   rankCodexFallbackCandidates,
 } from "./providerFallback.ts";
 import * as ClaudeUsageProtection from "./ClaudeUsageProtection.ts";
+import { isAntigravityPoolExhaustion } from "../provider/acp/AntigravityTurnOutcome.ts";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type {
@@ -1765,7 +1768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const peerThreadDispatchFromLayer = Option.getOrUndefined(
     yield* Effect.serviceOption(PeerThreadDispatchService.PeerThreadDispatchService),
   );
-  const cancelPeerDispatchesForThread = (threadId: ThreadId) =>
+  const cancelPeerDispatchesForThread = (threadId: ThreadId, reason = "thread_stop") =>
     (peerThreadDispatchFromLayer !== undefined
       ? Effect.succeed(peerThreadDispatchFromLayer)
       : Effect.map(
@@ -1776,9 +1779,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.flatMap((service) =>
         service === undefined
           ? Effect.void
-          : service.cancelAllForThread(threadId, "thread_stop").pipe(
+          : service.cancelAllForThread(threadId, reason).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning("Failed to cancel peer thread dispatches on thread.stop", {
+                Effect.logWarning("Failed to cancel peer thread dispatches", {
                   threadId,
                   cause,
                 }),
@@ -2771,16 +2774,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const accountUsageLimit = isAccountUsageLimitFailure(failure);
     const isUsageLimit = accountUsageLimit || failure?.class === "usage_limit";
     if (!isUsageLimit && !allowManualFallback) return [];
-    const allowModelFallback = allowManualFallback && isModelCapacityFailure(failure);
+    const crossPool = isAntigravityPoolExhaustion(failure);
+    const allowModelFallback =
+      allowManualFallback && (crossPool || isModelCapacityFailure(failure));
     const sourceModels =
       allowModelFallback && providerAdapters.getMetadata !== undefined
         ? (yield* providerAdapters
             .getMetadata(source.providerInstanceId)
             .pipe(Effect.orElseSucceed(() => undefined)))?.models
         : undefined;
-    const modelCandidates = allowModelFallback
+    const configuredModelCandidates = allowModelFallback
       ? modelFallbackCandidates(settings, source, projection.runs, sourceModels)
       : [];
+    const previousPoolFailures: string[] = [];
+    if (crossPool) {
+      let previousId = source.providerFallbackOfRunId;
+      let successor = source;
+      while (previousId !== undefined) {
+        const previous = projection.runs.find(({ id }) => id === previousId);
+        if (previous === undefined || previous.ordinal >= successor.ordinal) break;
+        if (
+          previous.providerInstanceId === source.providerInstanceId &&
+          isAntigravityPoolExhaustion(latestRootProviderFailure(previous, projection.turnItems))
+        )
+          previousPoolFailures.push(previous.modelSelection.model);
+        successor = previous;
+        previousId = previous.providerFallbackOfRunId;
+      }
+    }
+    const modelCandidates = crossPool
+      ? antigravityCrossPoolCandidates(
+          source.modelSelection.model,
+          [
+            ...configuredModelCandidates,
+            ...(allowModelFallback ? (sourceModels ?? []).map(({ slug }) => slug) : []),
+          ],
+          previousPoolFailures,
+        )
+      : configuredModelCandidates;
     const providerPlan = yield* fallbackCandidatesForRun(
       settings,
       projection,
@@ -2793,6 +2824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       source,
       runs: projection.runs,
       modelCandidates,
+      crossPool,
       ...providerPlan,
     });
   });
@@ -10773,6 +10805,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
       const now = command.createdAt ?? (yield* DateTime.now);
+      if (providerRegistry !== undefined) {
+        const provider = (yield* providerRegistry.getProviders).find(
+          ({ instanceId }) => instanceId === command.modelSelection.instanceId,
+        );
+        const blocked = exhaustedUsageWindow(
+          provider,
+          DateTime.toEpochMillis(now),
+          command.modelSelection.model,
+        );
+        if (blocked !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Target model ${command.modelSelection.model} has exhausted ${blocked.label}.`,
+          });
+        }
+      }
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
       });
@@ -17584,8 +17633,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
     }
-    if (command.type === "thread.stop" && committed.committed) {
-      yield* cancelPeerDispatchesForThread(command.threadId);
+    if (committed.committed) {
+      if (command.type === "thread.stop") yield* cancelPeerDispatchesForThread(command.threadId);
+      for (const { event } of committed.storedEvents) {
+        if (event.type === "thread.archived" || event.type === "thread.deleted") {
+          yield* cancelPeerDispatchesForThread(event.threadId, event.type);
+        }
+      }
     }
 
     return {
@@ -17754,6 +17808,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               metadata?.models,
             );
       if (modelSelection === null) continue;
+      if (adapter.value.driver === "antigravity" && providerRegistry !== undefined) {
+        const provider = (yield* providerRegistry.getProviders).find(
+          ({ instanceId }) => instanceId === modelSelection.instanceId,
+        );
+        if (
+          exhaustedUsageWindow(
+            provider,
+            DateTime.toEpochMillis(yield* DateTime.now),
+            modelSelection.model,
+          )
+        ) {
+          continue;
+        }
+      }
       if (
         attemptedTargets.has(fallbackTargetKey(modelSelection.instanceId, modelSelection.model))
       ) {
@@ -17918,6 +17986,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to start the next queued V2 run", { threadId, cause }),
             ),
           );
+      }
+      if (peerThreadDispatchFromLayer !== undefined) {
+        yield* PeerThreadDispatchService.completePeerDispatchForRun(
+          peerThreadDispatchFromLayer,
+          (id) => projectionStore.getThreadRecords(id, ["runs", "messages"]),
+          run,
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to complete peer dispatch", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
       }
       yield* updateDelegatedParentTask(threadId, run.id);
     },

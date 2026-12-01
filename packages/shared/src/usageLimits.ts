@@ -25,6 +25,32 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export function antigravityQuotaPool(model: string): "gemini" | "third-party" | undefined {
+  if (/^gemini(?:-|$)/i.test(model)) return "gemini";
+  if (/^(?:claude|gpt)(?:-|$)/i.test(model)) return "third-party";
+  return undefined;
+}
+
+function antigravityWindowPool(id: string) {
+  if (id.startsWith("3p-")) return "third-party";
+  return antigravityQuotaPool(id);
+}
+
+export function accountRemainingPercent(
+  driver: ProviderDriverKind,
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+): number | null {
+  if (windows.length === 0) return null;
+  if (driver !== "antigravity") return Math.min(...windows.map(remainingPercent));
+  const pools = new Map<string, number>();
+  for (const window of windows) {
+    const pool = antigravityWindowPool(window.id) ?? "unknown";
+    const remaining = remainingPercent(window);
+    pools.set(pool, Math.min(pools.get(pool) ?? 100, remaining));
+  }
+  return Math.max(...pools.values());
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -60,18 +86,17 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
-    case "antigravity":
-      if (model.startsWith("claude-")) {
-        return exhausted.find(
-          (window) => window.id.startsWith("3p-") || window.id.startsWith("claude-"),
-        );
-      }
-      if (model.startsWith("gpt-")) {
-        return exhausted.find(
-          (window) => window.id.startsWith("3p-") || window.id.startsWith("gpt-"),
-        );
-      }
-      return exhausted.find((window) => window.id.startsWith("gemini-"));
+    case "antigravity": {
+      const pool = antigravityQuotaPool(model);
+      if (pool === undefined) return undefined;
+      return exhausted.find(
+        (window) =>
+          antigravityWindowPool(window.id) === pool &&
+          (window.id.startsWith("gemini-") ||
+            window.id.startsWith("3p-") ||
+            window.id.startsWith(model.split("-")[0] + "-")),
+      );
+    }
     default:
       return exhausted[0];
   }

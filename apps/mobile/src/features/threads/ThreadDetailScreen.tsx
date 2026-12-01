@@ -1956,34 +1956,47 @@ function ThreadDetailBody(
         <View className="flex-1" />
       )}
 
-      {showContent && !props.draftMode ? (
-        <BuildProgressBanner
-          variant="strip"
-          environmentId={props.environmentId}
-          appearance={themeAppearance}
-          top={navigationHeaderHeight + 4}
-        />
-      ) : null}
-
-      {showContent && !props.draftMode ? (
-        <ActiveWaitsBanner
-          variant="strip"
-          environmentId={props.environmentId}
-          threadId={props.selectedThread.id}
-          appearance={themeAppearance}
-          top={navigationHeaderHeight + 4}
-        />
-      ) : null}
-
       {showContent ? (
-        <ThreadBrowserFloat
-          key={selectedThreadKey}
-          environmentId={props.environmentId}
-          threadId={props.selectedThread.id}
-          enabled={serverBrowserEnabled}
-          top={navigationHeaderHeight + 8}
-          onOpen={openBrowserPreview}
-        />
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            top: navigationHeaderHeight + 4,
+            left: 0,
+            right: 0,
+            zIndex: 25,
+            paddingHorizontal: 12,
+            gap: 6,
+          }}
+        >
+          {!props.draftMode ? (
+            <BuildProgressBanner
+              variant="strip"
+              stacked
+              environmentId={props.environmentId}
+              appearance={themeAppearance}
+            />
+          ) : null}
+
+          {!props.draftMode ? (
+            <ActiveWaitsBanner
+              variant="strip"
+              stacked
+              environmentId={props.environmentId}
+              threadId={props.selectedThread.id}
+              appearance={themeAppearance}
+            />
+          ) : null}
+
+          <ThreadBrowserFloat
+            key={selectedThreadKey}
+            stacked
+            environmentId={props.environmentId}
+            threadId={props.selectedThread.id}
+            enabled={serverBrowserEnabled}
+            onOpen={openBrowserPreview}
+          />
+        </View>
       ) : null}
 
       {showContent ? (

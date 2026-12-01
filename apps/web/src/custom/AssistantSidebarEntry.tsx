@@ -15,7 +15,11 @@ import {
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
+import {
+  isAppModalPage,
+  isSidebarUtilityPage,
+  useNavigateToMainApp,
+} from "../components/sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
 import { useUiText } from "../i18n/useUiText";
@@ -42,13 +46,7 @@ const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
 
 function isDedicatedDockPath(pathname: string): boolean {
   return (
-    pathname === "/bots" ||
-    pathname === "/transfer" ||
-    pathname === "/metrics" ||
-    pathname === "/overview" ||
-    pathname === "/usage" ||
-    pathname === "/settings" ||
-    pathname.startsWith("/settings/")
+    isSidebarUtilityPage(pathname) || isAppModalPage(pathname) || pathname.startsWith("/bots/")
   );
 }
 

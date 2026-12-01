@@ -20,7 +20,7 @@ const DEFAULT_SEARCH_CONCURRENCY = 8;
 const SEARCH_LINE_YIELD_INTERVAL = 512;
 const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
-const MAX_COMMAND_TIMEOUT_MS = 300_000;
+const MAX_COMMAND_TIMEOUT_MS = 1_800_000;
 const MCP_HTTP_TIMEOUT_MS = 3_000;
 
 const IGNORED_DIRS = new Set([".git", "node_modules", ".next", "dist", "build", ".turbo"]);
@@ -109,7 +109,7 @@ export const CUSTOM_API_BUILTIN_TOOLS: ReadonlyArray<CustomApiToolDefinition> = 
         },
         timeout_ms: {
           type: "integer",
-          description: "Optional command timeout in milliseconds (default 60000, max 300000).",
+          description: "Optional command timeout in milliseconds (default 60000, max 1800000).",
         },
       },
       required: ["command"],

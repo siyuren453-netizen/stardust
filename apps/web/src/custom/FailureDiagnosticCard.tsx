@@ -965,7 +965,7 @@ export function FailureDiagnosticCard(props: FailureDiagnosticCardProps) {
       data-category={diagnosis.category}
       data-severity={diagnosis.severity}
       className={cn(
-        "rounded-xl border px-3.5 py-3 shadow-xs backdrop-blur-sm",
+        "rounded-xl border px-3.5 py-3 shadow-xs",
         isWarning
           ? "border-warning/32 bg-warning-surface text-foreground"
           : "border-error/32 bg-error-surface text-foreground",

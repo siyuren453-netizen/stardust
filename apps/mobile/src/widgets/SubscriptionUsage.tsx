@@ -78,22 +78,34 @@ function SubscriptionUsage(
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "打开微光以连接", windows: [], expiresAt: 0 },
   ];
+  const gridTwoByTwo =
+    !compact && (family === "systemLarge" || family === "systemExtraLarge") && providers.length > 2;
+  const effectiveLimit =
+    gridTwoByTwo && family === "systemLarge"
+      ? 2
+      : family === "systemMedium" && providers.length > 2
+        ? 2
+        : limit;
   const columns = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
-      widgetEnvironment.configuration?.[
-        provider.name === "Claude" ? "claudePeriod" : "codexPeriod"
-      ] ?? "auto";
+      provider.name === "Claude"
+        ? (widgetEnvironment.configuration?.claudePeriod ?? "auto")
+        : provider.name === "Codex"
+          ? (widgetEnvironment.configuration?.codexPeriod ?? "auto")
+          : "auto";
     const windows = stale
       ? []
       : provider.windows.filter((window) => period === "auto" || window.kind === period);
-    const tightest = windows.reduce<(typeof windows)[number] | undefined>(
+    const primaryWindows = windows.filter((window) => window.kind !== "third_party");
+    const tightestCandidates = primaryWindows.length > 0 ? primaryWindows : windows;
+    const tightest = tightestCandidates.reduce<(typeof windows)[number] | undefined>(
       (result, window) => (!result || window.remaining < result.remaining ? window : result),
       undefined,
     );
     const compactWindows = [
-      windows.find((window) => window.kind === "session"),
-      windows.find((window) => window.kind === "weekly"),
+      primaryWindows.find((window) => window.kind === "session"),
+      primaryWindows.find((window) => window.kind === "weekly"),
     ].filter((window) => window !== undefined);
     const shown =
       accessory || widgetEnvironment.levelOfDetail === "simplified"
@@ -106,8 +118,8 @@ function SubscriptionUsage(
             ? [
                 ...compactWindows,
                 ...windows.filter((window) => !compactWindows.includes(window)),
-              ].slice(0, limit)
-            : windows.slice(0, limit);
+              ].slice(0, effectiveLimit)
+            : windows.slice(0, effectiveLimit);
     const detail = stale
       ? text.refresh
       : period !== "auto" && windows.length === 0 && provider.windows.length > 0
@@ -116,11 +128,14 @@ function SubscriptionUsage(
           : text.noWeeklyLimit
         : provider.detail;
     const hiddenCount =
-      (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+      (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) -
+      effectiveLimit;
+    const providerTint =
+      provider.colors?.[appearance] ?? (provider.name === "Claude" ? "#d97757" : "#8e8e93");
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
-      ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
+      ...(monochrome ? [] : [tint(providerTint)]),
     ];
     if (accessory) {
       return (
@@ -291,8 +306,20 @@ function SubscriptionUsage(
         <VStack alignment="leading" spacing={accessory || dense ? 4 : 8}>
           {columns}
         </VStack>
+      ) : gridTwoByTwo ? (
+        <VStack alignment="leading" spacing={10}>
+          {Array.from({ length: Math.ceil(columns.length / 2) }, (_, rowIndex) => (
+            <HStack
+              key={providers[rowIndex * 2]?.name ?? `r-${providers.length}`}
+              alignment="top"
+              spacing={12}
+            >
+              {columns.slice(rowIndex * 2, rowIndex * 2 + 2)}
+            </HStack>
+          ))}
+        </VStack>
       ) : (
-        <HStack alignment="top" spacing={16}>
+        <HStack alignment="top" spacing={providers.length > 2 ? 10 : 16}>
           {columns}
         </HStack>
       )}

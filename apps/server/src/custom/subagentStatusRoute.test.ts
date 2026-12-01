@@ -69,6 +69,32 @@ describe("subagentStatusRoute", () => {
     expect(forbidden.status).toBe(403);
   });
 
+  it("returns only the requested thread's descendants across nested tasks", async () => {
+    const response = await runWithDb(
+      "read",
+      (sql) =>
+        sql`
+        INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id, thread_id, run_id, parent_node_id, provider, child_thread_id,
+           origin, status, updated_at, payload_json, driver, provider_instance_id)
+        VALUES
+          ('a', 'root', 'run-1', 'node-1', 'antigravity', 'child', 'provider_native',
+           'running', '2026-11-28T18:10:00.000Z', '{}', 'antigravity', 'antigravity'),
+          ('b', 'child', 'run-2', 'node-2', 'antigravity', 'grandchild', 'provider_native',
+           'running', '2026-11-28T18:10:01.000Z', '{}', 'antigravity', 'antigravity'),
+          ('c', 'other', 'run-3', 'node-3', 'antigravity', 'unrelated', 'provider_native',
+           'running', '2026-11-28T18:10:02.000Z', '{}', 'antigravity', 'antigravity')
+      `.pipe(Effect.asVoid),
+      "?rootThreadId=root",
+    );
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as SubagentStatusesResponse;
+    expect(data.subagents.map(({ childThreadId }) => childThreadId)).toEqual([
+      "grandchild",
+      "child",
+    ]);
+  });
+
   it("returns active subagents first, deduplicates childThreadId, and parses payload metadata", async () => {
     const response = await runWithDb("read", (sql) =>
       sql`

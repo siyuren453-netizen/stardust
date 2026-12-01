@@ -42,11 +42,13 @@ export interface SharedSwarmBoardSnapshot {
 export interface SharedSwarmSubscriberOptions {
   readonly open: boolean;
   readonly autoRefresh: boolean;
+  readonly watchActive?: boolean | undefined;
 }
 
 interface SharedSwarmSubscriber {
   open: boolean;
   autoRefresh: boolean;
+  watchActive: boolean;
   readonly onSnapshot: (snapshot: SharedSwarmBoardSnapshot) => void;
 }
 
@@ -207,9 +209,9 @@ function createSharedSwarmBoardStore(
     return false;
   };
 
-  const isAutoPollingEnabled = () => {
+  const hasActiveWatcher = () => {
     for (const subscriber of subscribers) {
-      if (!subscriber.open || subscriber.autoRefresh) return true;
+      if (subscriber.watchActive) return true;
     }
     return false;
   };
@@ -221,11 +223,20 @@ function createSharedSwarmBoardStore(
     return false;
   };
 
+  // Stop periodic background polling when every drawer is closed and no Swarm or thread run is active.
+  const isAutoPollingEnabled = () => {
+    if (hasOpenAutoRefresh()) return true;
+    if (needsFullDetail()) return false;
+    return hasAnyActiveSwarm(snapshot.payload, snapshot.nowMs) || hasActiveWatcher();
+  };
+
   const computePollIntervalMs = () => {
-    if (!hasAnyActiveSwarm(snapshot.payload, snapshot.nowMs)) {
-      return IDLE_SWARM_POLL_INTERVAL_MS;
+    if (hasOpenAutoRefresh()) {
+      return hasAnyActiveSwarm(snapshot.payload, snapshot.nowMs)
+        ? OPEN_POLL_INTERVAL_MS
+        : IDLE_SWARM_POLL_INTERVAL_MS;
     }
-    return hasOpenAutoRefresh() ? OPEN_POLL_INTERVAL_MS : CLOSED_POLL_INTERVAL_MS;
+    return CLOSED_POLL_INTERVAL_MS;
   };
 
   const scheduleNextPoll = () => {
@@ -408,7 +419,7 @@ function createSharedSwarmBoardStore(
       });
       return;
     }
-    if (lastFetchedAt === null || isAutoPollingEnabled()) {
+    if (lastFetchedAt === null || isAutoPollingEnabled() || !needsFullDetail()) {
       void triggerFetch({
         detail: needsFullDetail() ? "full" : "summary",
         showLoading: false,
@@ -460,6 +471,7 @@ export function subscribeSharedSwarmBoards(
   const subscriber: SharedSwarmSubscriber = {
     open: initialOptions.open,
     autoRefresh: initialOptions.autoRefresh,
+    watchActive: initialOptions.watchActive === true,
     onSnapshot,
   };
   entry.subscribers.add(subscriber);
@@ -473,6 +485,7 @@ export function subscribeSharedSwarmBoards(
       const justOpened = !subscriber.open && nextOptions.open;
       subscriber.open = nextOptions.open;
       subscriber.autoRefresh = nextOptions.autoRefresh;
+      subscriber.watchActive = nextOptions.watchActive === true;
       current.syncDemand({
         forceImmediate: justOpened,
         preferFullUpgrade: nextOptions.open,
@@ -565,11 +578,13 @@ export function resolveThreadSwarmBoard(
 export interface ThreadSwarmBoardDrawerProps {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly candidateIds: readonly (string | null | undefined)[];
+  readonly watchActive?: boolean | undefined;
 }
 
 export function ThreadSwarmBoardDrawer({
   environmentId,
   candidateIds,
+  watchActive = false,
 }: ThreadSwarmBoardDrawerProps) {
   const { t, locale } = useOverviewText();
   const [snapshot, setSnapshot] = useState<SharedSwarmBoardSnapshot>(() => ({
@@ -585,20 +600,26 @@ export function ThreadSwarmBoardDrawer({
 
   const openRef = useRef(open);
   const autoRefreshRef = useRef(autoRefresh);
+  const watchActiveRef = useRef(watchActive);
   const subscriptionRef = useRef<SharedSwarmBoardSubscriptionHandle | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sync drawer open/autoRefresh flags to the shared per-environment poller without recreating the subscription.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Sync drawer open/autoRefresh/watchActive flags to the shared per-environment poller without recreating the subscription.
   useEffect(() => {
     openRef.current = open;
     autoRefreshRef.current = autoRefresh;
-    subscriptionRef.current?.update({ open, autoRefresh });
-  }, [open, autoRefresh]);
+    watchActiveRef.current = watchActive;
+    subscriptionRef.current?.update({ open, autoRefresh, watchActive });
+  }, [open, autoRefresh, watchActive]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Share one visibility-aware Swarm board poller per environment across mounted panes.
   useEffect(() => {
     const handle = subscribeSharedSwarmBoards(
       environmentId,
-      { open: openRef.current, autoRefresh: autoRefreshRef.current },
+      {
+        open: openRef.current,
+        autoRefresh: autoRefreshRef.current,
+        watchActive: watchActiveRef.current,
+      },
       setSnapshot,
     );
     subscriptionRef.current = handle;

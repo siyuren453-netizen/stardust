@@ -261,7 +261,12 @@ export function composerCommandKeyHandler(input: {
         nudgeComposerMenuHighlight("ArrowUp");
         return true;
       }
-      if ((key === "Enter" || key === "Tab") && selectedItem) {
+      const enterSubmitsAttachedCommand =
+        key === "Enter" &&
+        submissionIntent !== null &&
+        trigger.kind === "slash-command" &&
+        trigger.hasAttachedTrailingText === true;
+      if ((key === "Enter" || key === "Tab") && selectedItem && !enterSubmitsAttachedCommand) {
         onSelectComposerItem(selectedItem);
         return true;
       }

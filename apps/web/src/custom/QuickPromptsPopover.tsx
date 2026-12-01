@@ -23,6 +23,7 @@ import { useSidebar } from "../components/ui/sidebar";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { useCustomText } from "./i18n/customText";
+import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
 import {
   addQuickPrompt,
   appendPromptText,
@@ -220,6 +221,18 @@ export function QuickPromptsPopover({
   };
 
   const applyPrompt = async (item: QuickPromptItem) => {
+    const activeResult = insertTextIntoActiveComposer(item.content);
+    if (activeResult.inserted) {
+      setOpen(false);
+      if (isMobile) setOpenMobile(false);
+      toastManager.add({
+        type: "success",
+        title: t("Inserted into composer"),
+        description: item.title,
+      });
+      return;
+    }
+
     const store = useComposerDraftStore.getState();
     if (routeTarget !== null) {
       const target = routeTarget.kind === "server" ? routeTarget.threadRef : routeTarget.draftId;

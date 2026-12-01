@@ -429,6 +429,16 @@ describe("buildCommandObserver", () => {
           assert.equal(runningSnapshot.jobs[0]?.version, "v2.6.4");
           assert.equal(runningSnapshot.jobs[0]?.startedAtMs, BASE_TIME_MS);
 
+          const partial =
+            "   Compiling surge-verge v2.6.4\n" + " ".repeat(10_000) + "\nFinished 1 bun";
+          for (const output of [partial, partial + "dle"]) {
+            yield* BuildCommandObserver.observeCommandExecutionItem(
+              makeCommandItem({ id: "tauri-1", input: "pnpm tauri build", output }),
+              deps,
+            );
+          }
+          assert.equal((yield* buildProgress.getStatus).jobs[0]?.percent, 98);
+
           // Output omitted mid-build must preserve previous percent/stage/version.
           yield* TestClock.adjust("5 seconds");
           yield* BuildCommandObserver.observeCommandExecutionItem(
@@ -442,8 +452,8 @@ describe("buildCommandObserver", () => {
             deps,
           );
           const preserved = (yield* buildProgress.getStatus).jobs[0];
-          assert.equal(preserved?.percent, 56);
-          assert.equal(preserved?.stage, "building");
+          assert.equal(preserved?.percent, 98);
+          assert.equal(preserved?.stage, "finalizing");
           assert.equal(preserved?.version, "v2.6.4");
 
           yield* TestClock.adjust("20 seconds");
@@ -727,6 +737,35 @@ describe("buildCommandObserver", () => {
               assert.equal(
                 snapshot.jobs.find((j) => j.jobId === "cmd:stream-unnamed")?.project,
                 "未命名项目",
+              );
+              yield* Queue.offer(events, {
+                id: EventId.make("evt-delete"),
+                type: "thread.deleted",
+                threadId: threadWithProject,
+                occurredAt: DateTime.makeUnsafe(BASE_TIME_MS + 20_000),
+                payload: {} as never,
+              });
+              yield* Queue.offer(
+                events,
+                makeTurnItemEvent(
+                  makeCommandItem({
+                    id: "after-delete",
+                    threadId: missingThread,
+                    input: "vite build",
+                  }),
+                  6,
+                ),
+              );
+              assert.equal((yield* Queue.take(reported)).jobId, "cmd:after-delete");
+              const afterDelete = yield* buildProgress.getStatus;
+              assert.isFalse(afterDelete.jobs.some((job) => job.jobId === "cmd:stream-2"));
+              assert.equal(
+                afterDelete.jobs.find((job) => job.jobId === "cmd:stream-1")?.status,
+                "succeeded",
+              );
+              assert.equal(
+                afterDelete.jobs.find((job) => job.jobId === "cmd:stream-fallback")?.status,
+                "running",
               );
             }).pipe(Effect.provide(testLayer));
           }),

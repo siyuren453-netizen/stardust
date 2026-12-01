@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -23,6 +24,8 @@ const SYSTEM_METRICS_TOP_PROCESS_LIMIT = 8;
 
 const DEFAULT_GPU_TIMEOUT_MS = 2_500;
 const DEFAULT_OS_PROBE_TIMEOUT_MS = 4_500;
+const OSH_REDISCOVERY_MS = 5 * 60_000;
+const OSH_MAX_SAMPLE_AGE_MS = 30_000;
 const WINDOWS_TEMP_REDISCOVER_INTERVAL_MS = 60_000;
 const WINDOWS_WORKER_GRACEFUL_EXIT_MS = 500;
 const WINDOWS_WORKER_MAX_BUFFER_CHARS = 2 * 1024 * 1024;
@@ -1152,6 +1155,73 @@ export function createWindowsProbeWorker(options: {
   };
 }
 
+async function discoverOshTaskDirectories(timeoutMs: number): Promise<string[]> {
+  const task = await execFileBounded(
+    "schtasks.exe",
+    ["/Query", "/TN", "OmenSuperHub_Logon", "/XML"],
+    timeoutMs,
+  );
+  const readPath = (tag: string) =>
+    new RegExp(`<${tag}>([^<]+)</${tag}>`, "iu")
+      .exec(task.stdout)?.[1]
+      ?.trim()
+      .replace(/&quot;/gu, '"')
+      .replace(/&amp;/gu, "&")
+      .replace(/^"|"$/gu, "")
+      .replace(/%([^%]+)%/gu, (name, key: string) => process.env[key] ?? name);
+  const command = readPath("Command");
+  return [readPath("WorkingDirectory"), command && NodePath.win32.dirname(command)].filter(
+    (dir): dir is string => dir !== undefined && NodePath.win32.isAbsolute(dir),
+  );
+}
+
+export function makeOshTemperatureReader({
+  overrideDir = process.env.GLIMMER_OSH_DIR?.trim(),
+  defaultDir = "D:\\Tools\\OmenSuperHub",
+  discoverTaskDirectories = () => discoverOshTaskDirectories(DEFAULT_OS_PROBE_TIMEOUT_MS),
+}: {
+  overrideDir?: string | undefined;
+  defaultDir?: string;
+  discoverTaskDirectories?: () => Promise<string[]>;
+} = {}) {
+  let cachedPaths: string[] = [];
+  let nextDiscoveryMs = -Infinity;
+  const readSample = async (path: string, nowMs: number) => {
+    try {
+      const stat = await NodeFSP.stat(path);
+      const ageMs = nowMs - stat.mtimeMs;
+      if (!stat.isFile() || stat.size > 64 || ageMs < -2_000 || ageMs > OSH_MAX_SAMPLE_AGE_MS) {
+        return null;
+      }
+      const raw = (await NodeFSP.readFile(path, "utf8")).trim();
+      const match = /^(\d+(?:[.,]\d+)?)\s*(?:°?C)?$/iu.exec(raw);
+      const value = Number(match?.[1]?.replace(",", "."));
+      return value >= 10 && value <= 120 ? Math.round(value * 10) / 10 : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return async (nowMs: number): Promise<number | null> => {
+    for (const dir of [overrideDir, defaultDir]) {
+      if (!dir) continue;
+      const temperature = await readSample(NodePath.join(dir, "cpu_temp.txt"), nowMs);
+      if (temperature !== null) return temperature;
+    }
+    if (nowMs >= nextDiscoveryMs) {
+      nextDiscoveryMs = nowMs + OSH_REDISCOVERY_MS;
+      cachedPaths = (await discoverTaskDirectories().catch(() => [])).map((dir) =>
+        NodePath.join(dir, "cpu_temp.txt"),
+      );
+    }
+    for (const path of cachedPaths) {
+      const temperature = await readSample(path, nowMs);
+      if (temperature !== null) return temperature;
+    }
+    return null;
+  };
+}
+
 async function detectPosixPhysicalCores(
   platform: string,
   timeoutMs: number,
@@ -1900,6 +1970,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
 
   yield* Effect.addFinalizer(() => shutdownServiceNow);
 
+  const readOshTemperature = makeOshTemperatureReader();
   const resolveOsProbe = (
     basicInfo: HostBasicInfoSample,
     includeMetadata: boolean,
@@ -2080,9 +2151,15 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
       const topProcesses = computedProcesses.slice(0, SYSTEM_METRICS_TOP_PROCESS_LIMIT);
 
       const gpu = gpuResult?.status === "ok" ? gpuResult.gpu : null;
-      const cpuTemperatureC = osProbe?.cpuTemperatureC ?? null;
+      const oshTemperatureC =
+        endInfo.platform === "win32" &&
+        options.probeOsMetrics === undefined &&
+        (osProbe?.cpuTemperatureC ?? null) === null
+          ? yield* Effect.promise(() => readOshTemperature(endNowMs))
+          : null;
+      const cpuTemperatureC = osProbe?.cpuTemperatureC ?? oshTemperatureC;
       const cpuTemperatureSource =
-        cpuTemperatureC !== null ? (osProbe?.cpuTemperatureSource ?? null) : null;
+        oshTemperatureC !== null ? "cpu_sensor" : (osProbe?.cpuTemperatureSource ?? null);
 
       const snapshot: SystemMetricsSnapshot = {
         sampledAt: DateTime.formatIso(DateTime.makeUnsafe(endNowMs)),

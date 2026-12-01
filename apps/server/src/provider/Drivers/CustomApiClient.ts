@@ -45,9 +45,15 @@ export interface CustomApiToolDefinition {
   readonly inputSchema: Record<string, unknown>;
 }
 
+export interface CustomApiImage {
+  readonly mimeType: string;
+  readonly base64: string;
+}
+
 export interface CustomApiChatMessage {
   readonly role: "system" | "user" | "assistant" | "tool";
   readonly content: string;
+  readonly images?: ReadonlyArray<CustomApiImage>;
   readonly reasoning?: string | undefined;
   readonly toolCallId?: string | undefined;
   readonly toolName?: string | undefined;
@@ -1039,7 +1045,16 @@ function formatOpenAiMessages(
     }
     return {
       role: msg.role,
-      content: msg.content,
+      content:
+        msg.role === "user" && msg.images?.length
+          ? [
+              ...(msg.content ? [{ type: "text", text: msg.content }] : []),
+              ...msg.images.map(({ mimeType, base64 }) => ({
+                type: "image_url",
+                image_url: { url: `data:${mimeType};base64,${base64}` },
+              })),
+            ]
+          : msg.content,
     };
   });
 }
@@ -1057,14 +1072,20 @@ function formatAnthropicPayload(
       continue;
     }
     if (msg.role === "user") {
-      const textContent = msg.content.length > 0 ? msg.content : " ";
+      const content = [
+        ...(msg.content || !msg.images?.length ? [{ type: "text", text: msg.content || " " }] : []),
+        ...(msg.images ?? []).map(({ mimeType, base64 }) => ({
+          type: "image",
+          source: { type: "base64", media_type: mimeType, data: base64 },
+        })),
+      ];
       const prev = anthropicMessages[anthropicMessages.length - 1];
       if (prev && prev.role === "user" && Array.isArray(prev.content)) {
-        (prev.content as Array<Record<string, unknown>>).push({ type: "text", text: textContent });
+        (prev.content as Array<Record<string, unknown>>).push(...content);
       } else {
         anthropicMessages.push({
           role: "user",
-          content: [{ type: "text", text: textContent }],
+          content,
         });
       }
       continue;

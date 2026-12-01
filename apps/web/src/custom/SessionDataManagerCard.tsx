@@ -185,6 +185,7 @@ function ThreadRow({
   const title = thread.title.trim() || t("unknownThread");
   const timestamp = Date.parse(thread.updatedAt);
   const statuses = [
+    thread.protectedAssistant && "protectedAssistant",
     thread.pinned && "pinned",
     thread.active && "active",
     thread.archived && "archivedStatus",
@@ -220,7 +221,7 @@ function ThreadRow({
               {t("updated", { time: dateFormat.format(timestamp) })}
             </time>
           )}
-          {protectedThread && <span>{t("protected")}</span>}
+          {protectedThread && !thread.protectedAssistant && <span>{t("protected")}</span>}
         </div>
       </div>
       <span className="shrink-0 text-sm font-medium tabular-nums">

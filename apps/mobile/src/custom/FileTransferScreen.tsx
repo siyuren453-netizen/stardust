@@ -308,6 +308,7 @@ async function pickTransferDocumentsAsync(): Promise<{
         name: asset.name.trim().length > 0 ? asset.name.trim() : `file-${index + 1}`,
         mimeType: asset.mimeType ?? undefined,
         sizeBytes: asset.size ?? null,
+        cleanupAfterUpload: true,
       }));
     }
   } catch (cause) {

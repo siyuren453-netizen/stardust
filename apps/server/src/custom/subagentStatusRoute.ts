@@ -102,10 +102,24 @@ export function createSubagentStatusRouteLayer() {
         yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://127.0.0.1");
+        const rootThreadId = readOptionalString(url.searchParams.get("rootThreadId"));
         const limit = clampLimit(url.searchParams.get("limit"));
         const nowMs = yield* Clock.currentTimeMillis;
 
         const rows = yield* sql<SubagentProjectionRow>`
+          ${
+            rootThreadId === null
+              ? sql``
+              : sql`
+            WITH RECURSIVE descendants(id) AS (
+              SELECT ${rootThreadId}
+              UNION
+              SELECT s.child_thread_id FROM orchestration_v2_projection_subagents s
+              JOIN descendants d ON s.thread_id = d.id
+              WHERE s.child_thread_id IS NOT NULL
+            )
+          `
+          }
           SELECT
             subagent_id,
             thread_id,
@@ -119,6 +133,7 @@ export function createSubagentStatusRouteLayer() {
             payload_json
           FROM orchestration_v2_projection_subagents
           WHERE child_thread_id IS NOT NULL
+          ${rootThreadId === null ? sql`` : sql`AND thread_id IN (SELECT id FROM descendants)`}
           ORDER BY
             CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
             updated_at DESC

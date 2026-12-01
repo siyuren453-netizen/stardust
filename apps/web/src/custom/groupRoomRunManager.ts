@@ -3,6 +3,12 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import {
+  derivePendingThreadRequests,
+  type PendingThreadRequests,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
@@ -55,6 +61,12 @@ import {
 export const GROUP_ROOM_TURN_IDLE_TIMEOUT_MS = 3 * 60 * 1000;
 export const GROUP_ROOM_TURN_MAX_DURATION_MS = 20 * 60 * 1000;
 
+export interface GroupRoomMessagePendingRequests {
+  readonly threadRef: ScopedThreadRef;
+  readonly approvals: readonly ThreadPendingApproval[];
+  readonly userInputs: readonly ThreadPendingUserInput[];
+}
+
 export interface GroupRoomRunSnapshot {
   readonly roomId: string | null;
   readonly isRunning: boolean;
@@ -62,6 +74,7 @@ export interface GroupRoomRunSnapshot {
   readonly currentRound: number;
   readonly inProgressMessageIds: readonly string[];
   readonly liveReplyByMessageId: Readonly<Record<string, string>>;
+  readonly pendingRequestsByMessageId: Readonly<Record<string, GroupRoomMessagePendingRequests>>;
 }
 
 export interface StartGroupRoomRunInput {
@@ -160,6 +173,7 @@ export interface GroupRoomRunManager {
   readonly startRoomRun: (input: StartGroupRoomRunInput) => Promise<void>;
   readonly stopRoom: (roomId: string, options?: StopGroupRoomRunOptions) => Promise<boolean>;
   readonly resetIdleRoom: (roomId: string) => void;
+  readonly reconcileRoomAfterReload: (roomId: string, locale: UiLocale) => void;
 }
 
 interface TurnWaitResult {
@@ -178,11 +192,15 @@ interface MutableRoomRunEntry {
   currentRound: number;
   inProgressMessageIds: string[];
   liveReplyByMessageId: Record<string, string>;
+  pendingRequestsByMessageId: Record<string, GroupRoomMessagePendingRequests>;
+  recoverySubscriptions: Map<string, () => void>;
   snapshot: GroupRoomRunSnapshot;
 }
 
 const EMPTY_IN_PROGRESS_IDS: readonly string[] = Object.freeze([]);
 const EMPTY_LIVE_REPLIES: Readonly<Record<string, string>> = Object.freeze({});
+const EMPTY_PENDING_REQUESTS: Readonly<Record<string, GroupRoomMessagePendingRequests>> =
+  Object.freeze({});
 
 const IDLE_ROOM_RUN_SNAPSHOT: GroupRoomRunSnapshot = Object.freeze({
   roomId: null,
@@ -191,6 +209,7 @@ const IDLE_ROOM_RUN_SNAPSHOT: GroupRoomRunSnapshot = Object.freeze({
   currentRound: 0,
   inProgressMessageIds: EMPTY_IN_PROGRESS_IDS,
   liveReplyByMessageId: EMPTY_LIVE_REPLIES,
+  pendingRequestsByMessageId: EMPTY_PENDING_REQUESTS,
 });
 
 export function isGroupRoomThreadRunning(
@@ -311,6 +330,10 @@ function computeRunActivitySignature(
     parts.push(`plan:${plan.id}:${plan.status}:${size}`);
   }
 
+  for (const request of projection.runtimeRequests ?? []) {
+    parts.push(`req:${request.id}:${request.kind}:${request.status}`);
+  }
+
   return parts.join("|");
 }
 
@@ -422,6 +445,10 @@ function buildEntrySnapshot(entry: MutableRoomRunEntry): GroupRoomRunSnapshot {
       Object.keys(entry.liveReplyByMessageId).length === 0
         ? EMPTY_LIVE_REPLIES
         : Object.freeze({ ...entry.liveReplyByMessageId }),
+    pendingRequestsByMessageId:
+      Object.keys(entry.pendingRequestsByMessageId).length === 0
+        ? EMPTY_PENDING_REQUESTS
+        : Object.freeze({ ...entry.pendingRequestsByMessageId }),
   });
 }
 
@@ -466,11 +493,20 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       currentRound: 0,
       inProgressMessageIds: [],
       liveReplyByMessageId: {},
+      pendingRequestsByMessageId: {},
+      recoverySubscriptions: new Map(),
       snapshot: IDLE_ROOM_RUN_SNAPSHOT,
     };
     created.snapshot = buildEntrySnapshot(created);
     entries.set(roomId, created);
     return created;
+  };
+
+  const disposeRecoverySubscriptions = (entry: MutableRoomRunEntry) => {
+    for (const unsubscribe of entry.recoverySubscriptions.values()) {
+      unsubscribe();
+    }
+    entry.recoverySubscriptions.clear();
   };
 
   const commitEntry = (entry: MutableRoomRunEntry) => {
@@ -490,15 +526,46 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     commitEntry(entry);
   };
 
+  const setPendingRequests = (
+    entry: MutableRoomRunEntry,
+    messageId: string,
+    threadRef: ScopedThreadRef,
+    pending: PendingThreadRequests,
+  ) => {
+    const hasPending = pending.approvals.length > 0 || pending.userInputs.length > 0;
+    const prev = entry.pendingRequestsByMessageId[messageId];
+    if (!hasPending) {
+      if (!prev) return;
+      delete entry.pendingRequestsByMessageId[messageId];
+      commitEntry(entry);
+      return;
+    }
+    const nextSignature = `${pending.approvals.map((item) => `${item.requestId}:${item.responseCapability}`).join(",")}|${pending.userInputs.map((item) => `${item.requestId}:${item.responseCapability}`).join(",")}`;
+    const prevSignature = prev
+      ? `${prev.approvals.map((item) => `${item.requestId}:${item.responseCapability}`).join(",")}|${prev.userInputs.map((item) => `${item.requestId}:${item.responseCapability}`).join(",")}`
+      : "";
+    if (prev && prevSignature === nextSignature) return;
+    entry.pendingRequestsByMessageId[messageId] = {
+      threadRef,
+      approvals: pending.approvals,
+      userInputs: pending.userInputs,
+    };
+    commitEntry(entry);
+  };
+
   const clearInProgressMessage = (entry: MutableRoomRunEntry, messageId: string) => {
     const hadId = entry.inProgressMessageIds.includes(messageId);
     const hadText = Object.hasOwn(entry.liveReplyByMessageId, messageId);
-    if (!hadId && !hadText) return;
+    const hadPending = Object.hasOwn(entry.pendingRequestsByMessageId, messageId);
+    if (!hadId && !hadText && !hadPending) return;
     if (hadId) {
       entry.inProgressMessageIds = entry.inProgressMessageIds.filter((id) => id !== messageId);
     }
     if (hadText) {
       delete entry.liveReplyByMessageId[messageId];
+    }
+    if (hadPending) {
+      delete entry.pendingRequestsByMessageId[messageId];
     }
     commitEntry(entry);
   };
@@ -511,6 +578,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     readonly locale: UiLocale;
     readonly onStreamText: (text: string) => void;
     readonly onRunId: (runId: string) => void;
+    readonly onPendingRequests?: (pending: PendingThreadRequests) => void;
   }): Promise<TurnWaitResult> => {
     if (input.signal.aborted) {
       return Promise.resolve({ outcome: "aborted", text: "" });
@@ -523,6 +591,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       let latestText = "";
       let trackedRunId: string | undefined;
       let lastActivitySignature: string | null = null;
+      let awaitingUserAction = false;
       let unsubscribeThread: (() => void) | null = null;
       let unsubscribeConnected: (() => void) | null = null;
       let unsubscribeThreadWhenReady = false;
@@ -530,17 +599,22 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       let idleTimerId: ReturnType<typeof setTimeout> | null = null;
       let maxTimerId: ReturnType<typeof setTimeout> | null = null;
 
-      const finish = (result: TurnWaitResult) => {
-        if (settled) return;
-        settled = true;
+      const clearIdleTimer = () => {
         if (idleTimerId !== null) {
           clearTimeout(idleTimerId);
           idleTimerId = null;
         }
+      };
+
+      const finish = (result: TurnWaitResult) => {
+        if (settled) return;
+        settled = true;
+        clearIdleTimer();
         if (maxTimerId !== null) {
           clearTimeout(maxTimerId);
           maxTimerId = null;
         }
+        input.onPendingRequests?.({ approvals: [], userInputs: [] });
         input.signal.removeEventListener("abort", handleAbort);
         if (unsubscribeThread === null) {
           unsubscribeThreadWhenReady = true;
@@ -556,10 +630,8 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       };
 
       const armIdleTimer = () => {
-        if (settled) return;
-        if (idleTimerId !== null) {
-          clearTimeout(idleTimerId);
-        }
+        if (settled || awaitingUserAction) return;
+        clearIdleTimer();
         idleTimerId = setTimeout(() => {
           finish({
             outcome: "error",
@@ -620,10 +692,27 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
           input.onRunId(matchedRun.id);
         }
 
+        const pendingRequests = derivePendingThreadRequests(projection);
+        const hasPendingPrompt =
+          pendingRequests.approvals.length > 0 || pendingRequests.userInputs.length > 0;
+        input.onPendingRequests?.(pendingRequests);
+
+        // Pause the idle timer while waiting on user approval/input so the member is never timed out silently.
+        if (hasPendingPrompt !== awaitingUserAction) {
+          awaitingUserAction = hasPendingPrompt;
+          if (awaitingUserAction) {
+            clearIdleTimer();
+          } else {
+            armIdleTimer();
+          }
+        }
+
         const activitySignature = computeRunActivitySignature(projection, matchedRun);
         if (activitySignature !== lastActivitySignature) {
           lastActivitySignature = activitySignature;
-          armIdleTimer();
+          if (!awaitingUserAction) {
+            armIdleTimer();
+          }
         }
 
         const replyText = extractRunAssistantReply(projection, matchedRun.id);
@@ -873,9 +962,13 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       locale,
       onRunId: (runId) => {
         capturedRunId = runId;
+        updateGroupRoomMessage(roomId, placeholder.id, { sourceRunId: runId });
       },
       onStreamText: (text) => {
         setLiveReply(entry, placeholder.id, text);
+      },
+      onPendingRequests: (pending) => {
+        setPendingRequests(entry, placeholder.id, targetThreadRef, pending);
       },
     });
 
@@ -939,6 +1032,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     entry.currentRound = completedRounds;
     entry.inProgressMessageIds = [];
     entry.liveReplyByMessageId = {};
+    entry.pendingRequestsByMessageId = {};
     commitEntry(entry);
   };
 
@@ -967,11 +1061,13 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       abortController: new AbortController(),
       activeThreads: new Map(),
     };
+    disposeRecoverySubscriptions(entry);
     entry.session = session;
     entry.stopping = false;
     entry.currentRound = 0;
     entry.inProgressMessageIds = [];
     entry.liveReplyByMessageId = {};
+    entry.pendingRequestsByMessageId = {};
     commitEntry(entry);
 
     const transcript: GroupRoomMessage[] = [
@@ -1132,6 +1228,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
       }
     }
 
+    disposeRecoverySubscriptions(entry);
     if (options.resetAfterStop) {
       entries.delete(roomId);
       notifyRoom(roomId);
@@ -1144,6 +1241,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     }
     entry.inProgressMessageIds = [];
     entry.liveReplyByMessageId = {};
+    entry.pendingRequestsByMessageId = {};
     commitEntry(entry);
     return true;
   };
@@ -1151,8 +1249,164 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
   const resetIdleRoom = (roomId: string) => {
     const entry = entries.get(roomId);
     if (!entry || entry.session !== null || entry.stopping) return;
+    disposeRecoverySubscriptions(entry);
     entries.delete(roomId);
     notifyRoom(roomId);
+  };
+
+  const reconcileRoomAfterReload = (roomId: string, locale: UiLocale) => {
+    const entry = getOrCreateEntry(roomId);
+    if (entry.session !== null || entry.stopping) return;
+    const latestRoom = getGroupRoomsSnapshot().rooms.find((room) => room.id === roomId);
+    if (!latestRoom) return;
+
+    for (const message of latestRoom.messages) {
+      if (message.status !== "streaming" && message.status !== "pending") continue;
+      if (entry.recoverySubscriptions.has(message.id)) continue;
+
+      if (!message.threadRef) {
+        updateGroupRoomMessage(roomId, message.id, {
+          status: "aborted",
+          ...(message.text.trim().length === 0
+            ? { error: orchestratorRoomsText("Interrupted by page reload", undefined, locale) }
+            : {}),
+        });
+        continue;
+      }
+
+      const envId = message.threadRef.environmentId as EnvironmentId;
+      const threadId = message.threadRef.threadId as ThreadId;
+      const threadRef = scopeThreadRef(envId, threadId);
+
+      const reconcileProjection = (
+        asyncState: AsyncResult.AsyncResult<EnvironmentThreadState, unknown>,
+      ): boolean => {
+        if (!AsyncResult.isSuccess(asyncState)) {
+          const shell = readShell(threadRef);
+          if (shell && !isGroupRoomThreadRunning(shell)) {
+            updateGroupRoomMessage(roomId, message.id, {
+              status: "aborted",
+              ...(message.text.trim().length === 0
+                ? { error: orchestratorRoomsText("Interrupted by page reload", undefined, locale) }
+                : {}),
+            });
+            return true;
+          }
+          return false;
+        }
+        const threadState = asyncState.value;
+        if (threadState.status === "deleted") {
+          updateGroupRoomMessage(roomId, message.id, {
+            status: "error",
+            error: orchestratorRoomsText("System member deleted error", undefined, locale),
+          });
+          clearInProgressMessage(entry, message.id);
+          return true;
+        }
+        const projection = Option.getOrNull(threadState.data);
+        if (!projection) {
+          const shell = readShell(threadRef);
+          if (!shell || !isGroupRoomThreadRunning(shell)) {
+            updateGroupRoomMessage(roomId, message.id, {
+              status: "aborted",
+              ...(message.text.trim().length === 0
+                ? { error: orchestratorRoomsText("Interrupted by page reload", undefined, locale) }
+                : {}),
+            });
+            clearInProgressMessage(entry, message.id);
+            return true;
+          }
+          return false;
+        }
+        const matchedRun = message.sourceRunId
+          ? projection.runs.find((candidate) => candidate.id === message.sourceRunId)
+          : projection.runs.at(-1);
+        if (!matchedRun) {
+          updateGroupRoomMessage(roomId, message.id, {
+            status: "aborted",
+            ...(message.text.trim().length === 0
+              ? { error: orchestratorRoomsText("Interrupted by page reload", undefined, locale) }
+              : {}),
+          });
+          clearInProgressMessage(entry, message.id);
+          return true;
+        }
+
+        const replyText = extractRunAssistantReply(projection, matchedRun.id);
+        if (replyText.length > 0) {
+          setLiveReply(entry, message.id, replyText);
+        }
+        const pendingRequests = derivePendingThreadRequests(projection);
+        setPendingRequests(entry, message.id, threadRef, pendingRequests);
+
+        if (matchedRun.status === "completed") {
+          const finalText =
+            replyText.trim().length > 0
+              ? replyText.trim()
+              : message.text.trim().length > 0
+                ? message.text.trim()
+                : orchestratorRoomsText("Empty reply fallback", undefined, locale);
+          updateGroupRoomMessage(roomId, message.id, {
+            text: finalText,
+            status: "done",
+            sourceRunId: matchedRun.id,
+          });
+          clearInProgressMessage(entry, message.id);
+          return true;
+        }
+        if (matchedRun.status === "failed") {
+          const shell = readShell(threadRef);
+          const sessionError =
+            projection.providerSessions.findLast((session) => session.lastError !== null)
+              ?.lastError ?? undefined;
+          updateGroupRoomMessage(roomId, message.id, {
+            text: replyText.trim() || message.text,
+            status: "error",
+            error:
+              shell?.runtime?.lastError ??
+              sessionError ??
+              orchestratorRoomsText("System run failed fallback", undefined, locale),
+            sourceRunId: matchedRun.id,
+          });
+          clearInProgressMessage(entry, message.id);
+          return true;
+        }
+        if (
+          matchedRun.status === "interrupted" ||
+          matchedRun.status === "cancelled" ||
+          matchedRun.status === "rolled_back"
+        ) {
+          updateGroupRoomMessage(roomId, message.id, {
+            text: replyText.trim() || message.text,
+            status: "aborted",
+            sourceRunId: matchedRun.id,
+          });
+          clearInProgressMessage(entry, message.id);
+          return true;
+        }
+        addInProgressMessage(entry, message.id);
+        return false;
+      };
+
+      if (reconcileProjection(getThreadState(envId, threadId))) {
+        continue;
+      }
+
+      let unsubscribeRef: (() => void) | null = null;
+      let doneEarly = false;
+      unsubscribeRef = subscribeThreadState(envId, threadId, (nextState) => {
+        if (reconcileProjection(nextState)) {
+          doneEarly = true;
+          entry.recoverySubscriptions.delete(message.id);
+          unsubscribeRef?.();
+        }
+      });
+      if (doneEarly) {
+        unsubscribeRef();
+      } else {
+        entry.recoverySubscriptions.set(message.id, unsubscribeRef);
+      }
+    }
   };
 
   const getRoomSnapshot = (roomId: string | null): GroupRoomRunSnapshot => {
@@ -1192,6 +1446,7 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
     startRoomRun,
     stopRoom,
     resetIdleRoom,
+    reconcileRoomAfterReload,
   };
 }
 
@@ -1218,4 +1473,8 @@ export function stopGroupRoomRun(
 
 export function resetIdleGroupRoomRun(roomId: string): void {
   defaultGroupRoomRunManager.resetIdleRoom(roomId);
+}
+
+export function reconcileGroupRoomAfterReload(roomId: string, locale: UiLocale): void {
+  defaultGroupRoomRunManager.reconcileRoomAfterReload(roomId, locale);
 }

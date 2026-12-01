@@ -1,7 +1,7 @@
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   EnvironmentId,
@@ -2112,7 +2112,11 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
+  {
+    resume: "native resume without a settled loadable thread",
+    supportsNativeResume: true,
+    minutes: 30,
+  },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
@@ -6400,3 +6404,31 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
     assert.isTrue(child?.capabilities?.has("device"));
   }),
 );
+
+it("protects all idle session exemptions independently", () => {
+  const protection = {
+    butler: false,
+    backgroundWork: false,
+    schedule: false,
+    runningSubagent: false,
+    peerWait: false,
+    pendingRequest: false,
+  };
+  expect(ProviderSessionManager.protectedFromIdleRelease(protection)).toBe(false);
+  for (const flag of Object.keys(protection)) {
+    expect(ProviderSessionManager.protectedFromIdleRelease({ ...protection, [flag]: true })).toBe(
+      true,
+    );
+  }
+});
+
+it("shortens idle retention only for settled, unpinned and loadable sessions", () => {
+  const base = { settled: true, pinned: false, supportsLoad: true, subagent: false };
+  expect(ProviderSessionManager.providerIdleDelay(base)).toBe(600_000);
+  expect(ProviderSessionManager.providerIdleDelay({ ...base, subagent: true })).toBe(300_000);
+  expect(ProviderSessionManager.providerIdleDelay({ ...base, pinned: true })).toBe(1_800_000);
+  expect(ProviderSessionManager.providerIdleDelay({ ...base, settled: false })).toBe(1_800_000);
+  expect(ProviderSessionManager.providerIdleDelay({ ...base, supportsLoad: false })).toBe(
+    1_800_000,
+  );
+});

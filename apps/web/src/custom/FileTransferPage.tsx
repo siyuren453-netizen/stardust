@@ -52,7 +52,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { Textarea } from "../components/ui/textarea";
@@ -90,6 +90,7 @@ import {
   type HostFsSort,
 } from "./fileTransferClient";
 import { useFileTransferText } from "./i18n/fileTransferText";
+import { insertTextIntoActiveComposer } from "./activeComposerRegistry";
 import {
   cancelOrDismissWebDropboxUpload,
   cancelOrDismissWebHostUpload,
@@ -1322,6 +1323,34 @@ export function FileTransferPage() {
     setActiveTab(nextTab);
   };
 
+  const handleInsertItemIntoComposer = async (item: FileTransferItem) => {
+    let snippet: string | null = null;
+    if (item.kind === "text") {
+      snippet = item.textContent ?? loadedTextByIdRef.current[item.id] ?? null;
+      if (snippet === null) {
+        snippet = item.hasFullText
+          ? await ensureFullTextLoaded(item)
+          : (item.textPreview ?? item.name);
+      }
+    } else {
+      snippet = item.name;
+    }
+    if (!snippet || !snippet.trim()) return;
+    const result = insertTextIntoActiveComposer(snippet, { allowRememberedFallback: true });
+    if (result.inserted) {
+      toastManager.add({
+        type: "success",
+        title: t("Inserted into composer"),
+        description: item.name,
+      });
+      return;
+    }
+    toastManager.add({
+      type: "info",
+      title: t("No active composer target"),
+    });
+  };
+
   const handleCopyTextItem = async (item: FileTransferItem) => {
     let content: string | null = item.textContent ?? loadedTextByIdRef.current[item.id] ?? null;
     if (content === null) {
@@ -1788,47 +1817,46 @@ export function FileTransferPage() {
 
               {/* Search + sort row */}
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="relative flex min-w-0 flex-1 items-center gap-1.5">
-                  <SearchIcon
-                    aria-hidden
-                    className="pointer-events-none absolute left-2.5 z-10 size-3.5 text-muted-foreground"
+                <InputGroup className="min-w-0 flex-1">
+                  <InputGroupAddon align="inline-start">
+                    <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  </InputGroupAddon>
+                  <InputGroupInput
+                    size="compact"
+                    type="text"
+                    value={hostSearchDraft}
+                    aria-label={t("Search folder aria")}
+                    placeholder={t("Search folder placeholder")}
+                    onChange={(event) => setHostSearchDraft(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && hostPath) {
+                        const trimmed = hostSearchDraft.trim();
+                        hostSearchQueryRef.current = trimmed;
+                        setHostSearchQuery(trimmed);
+                        void loadHostDirectory(hostPath, trimmed, hostSort);
+                      }
+                    }}
                   />
-                  <div className="min-w-0 flex-1 pl-6">
-                    <Input
-                      size="compact"
-                      type="text"
-                      value={hostSearchDraft}
-                      aria-label={t("Search folder aria")}
-                      placeholder={t("Search folder placeholder")}
-                      onChange={(event) => setHostSearchDraft(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && hostPath) {
-                          const trimmed = hostSearchDraft.trim();
-                          hostSearchQueryRef.current = trimmed;
-                          setHostSearchQuery(trimmed);
-                          void loadHostDirectory(hostPath, trimmed, hostSort);
-                        }
-                      }}
-                    />
-                  </div>
                   {hostSearchDraft.length > 0 ? (
-                    <button
-                      type="button"
-                      aria-label={t("Clear search")}
-                      onClick={() => {
-                        setHostSearchDraft("");
-                        setHostSearchQuery("");
-                        hostSearchQueryRef.current = "";
-                        if (hostPath) {
-                          void loadHostDirectory(hostPath, "", hostSort);
-                        }
-                      }}
-                      className="inline-grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-foreground"
-                    >
-                      <XIcon aria-hidden className="size-3.5" />
-                    </button>
+                    <InputGroupAddon align="inline-end">
+                      <button
+                        type="button"
+                        aria-label={t("Clear search")}
+                        onClick={() => {
+                          setHostSearchDraft("");
+                          setHostSearchQuery("");
+                          hostSearchQueryRef.current = "";
+                          if (hostPath) {
+                            void loadHostDirectory(hostPath, "", hostSort);
+                          }
+                        }}
+                        className="inline-grid size-5 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:text-foreground"
+                      >
+                        <XIcon aria-hidden className="size-3.5" />
+                      </button>
+                    </InputGroupAddon>
                   ) : null}
-                </div>
+                </InputGroup>
 
                 <div
                   role="group"
@@ -1921,7 +1949,7 @@ export function FileTransferPage() {
             </div>
 
             {draggingZone === "host-fs" ? (
-              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/85 backdrop-blur-xs">
+              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/92">
                 <div className="text-center">
                   <p className="text-sm font-semibold text-foreground">{t("Host drop title")}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -2197,6 +2225,16 @@ export function FileTransferPage() {
                           </div>
 
                           <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={isLoadingText || isBusy}
+                              aria-label={t("Insert into composer")}
+                              onClick={() => void handleInsertItemIntoComposer(item)}
+                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) hover:text-foreground disabled:opacity-45"
+                            >
+                              <SendIcon aria-hidden className="size-3.5" />
+                              <span className="hidden sm:inline">{t("Insert into composer")}</span>
+                            </button>
                             {isText ? (
                               <button
                                 type="button"
@@ -2268,7 +2306,7 @@ export function FileTransferPage() {
             </div>
 
             {draggingZone === "dropbox" ? (
-              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/85 backdrop-blur-xs">
+              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/92">
                 <div className="text-center">
                   <p className="text-sm font-semibold text-foreground">{t("Drop overlay title")}</p>
                   <p className="mt-1 text-xs text-muted-foreground">{t("Drop overlay subtitle")}</p>

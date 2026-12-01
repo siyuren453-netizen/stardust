@@ -77,10 +77,11 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as PeerThreadDispatch from "../custom/peerThreadDispatchService.ts";
+import { prepareSpecialistsInjection } from "./assistantContext.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
-// Without native resume, a released session comes back as a summary of the thread, so it stays longer.
-const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
@@ -349,6 +350,34 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
 
+export function protectedFromIdleRelease(input: {
+  readonly butler: boolean;
+  readonly backgroundWork: boolean;
+  readonly schedule: boolean;
+  readonly runningSubagent: boolean;
+  readonly peerWait: boolean;
+  readonly pendingRequest: boolean;
+}): boolean {
+  return (
+    input.butler ||
+    input.backgroundWork ||
+    input.schedule ||
+    input.runningSubagent ||
+    input.peerWait ||
+    input.pendingRequest
+  );
+}
+
+export function providerIdleDelay(input: {
+  readonly settled: boolean;
+  readonly pinned: boolean;
+  readonly supportsLoad: boolean;
+  readonly subagent: boolean;
+}): number {
+  if (!input.settled || input.pinned || !input.supportsLoad) return DEFAULT_IDLE_TIMEOUT_MS;
+  return (input.subagent ? 5 : 10) * 60_000;
+}
+
 interface IdleThreadUnload {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -489,6 +518,10 @@ export const layerWithOptions = (
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
+      const peerDispatch = yield* Effect.serviceOption(
+        PeerThreadDispatch.PeerThreadDispatchService,
+      );
       const agentScope = yield* AgentScope;
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
@@ -582,14 +615,92 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
+      const idleTimeout = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+      const idleGuard = Effect.fn("ProviderSessionManager.idleGuard")(
+        function* (threadId: ThreadId) {
+          const shell = yield* projectionStore.getThreadShell(threadId);
+          if (shell === null)
+            return { protected: false, settled: false, pinned: false, subagent: false };
+          const details = yield* projectionStore.getThreadRecords(threadId, ["subagents"]);
+          const profile =
+            details.thread.assistantConversationOf === undefined
+              ? details.thread.assistantProfile
+              : (yield* projectionStore.findThread(details.thread.assistantConversationOf))
+                  ?.assistantProfile;
+          const schedule =
+            Option.isSome(sqlClient) &&
+            (yield* sqlClient.value`
+          SELECT 1 FROM scheduled_tasks
+          WHERE thread_id = ${threadId} AND enabled = 1 AND (next_run_at IS NOT NULL OR last_run_status = 'running')
+          LIMIT 1
+        `).length > 0;
+          const peerWait =
+            Option.isSome(peerDispatch) && (yield* peerDispatch.value.hasActiveWait(threadId));
+          return {
+            protected: protectedFromIdleRelease({
+              butler: profile?.kind === "butler",
+              backgroundWork: (shell.pendingBackgroundTasks?.length ?? 0) > 0,
+              schedule,
+              runningSubagent: details.subagents.some(
+                ({ status }) =>
+                  status === "pending" || status === "running" || status === "waiting",
+              ),
+              peerWait,
+              pendingRequest:
+                shell.pendingRuntimeRequest !== null ||
+                shell.blockedOnThreadWait === true ||
+                shell.activeRunId !== null,
+            }),
+            settled: shell.status === "completed" && shell.latestRunCompletedAt != null,
+            pinned: shell.pinnedAt != null,
+            subagent: details.thread.lineage.relationshipToParent === "subagent",
+          };
+        },
+        Effect.orElseSucceed(() => ({
+          protected: true,
+          settled: false,
+          pinned: false,
+          subagent: false,
+        })),
+      );
+
+      const supportsLosslessIdleLoad = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      ) => {
+        // Antigravity's negotiated snapshot capabilities reflect ACP initialize.loadSession.
+        const { checkpointing, threads } = runtime.providerSession.capabilities;
+        return (
+          runtime.driver === "antigravity" &&
+          checkpointing.providerCanReadConversationSnapshot === true &&
+          threads.canReadThreadSnapshot
         );
+      };
+      const firstIdleCheck = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+        options.idleTimeoutMs === undefined && supportsLosslessIdleLoad(runtime)
+          ? 5 * 60_000
+          : idleTimeout;
+      const idleDelayForThreads = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadIds: Iterable<ThreadId>,
+      ) {
+        if (options.idleTimeoutMs !== undefined || !supportsLosslessIdleLoad(runtime))
+          return idleTimeout;
+        let delay = 0;
+        for (const threadId of threadIds) {
+          const guard = yield* idleGuard(threadId);
+          delay = Math.max(
+            delay,
+            providerIdleDelay({
+              settled: guard.settled === true && !guard.protected,
+              pinned: guard.pinned === true,
+              subagent: guard.subagent === true,
+              supportsLoad: true,
+            }),
+          );
+        }
+        return delay || idleTimeout;
+      });
+
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1648,6 +1759,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
+          readonly idleSinceMs: number;
         }): Effect.fn.Return<void> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1665,7 +1777,7 @@ export const layerWithOptions = (
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  Effect.catchCause(() => Effect.succeed(options.idleTimeoutMs === undefined)),
                 )) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
@@ -1675,10 +1787,21 @@ export const layerWithOptions = (
                 ),
               ),
             );
-          if (hasPendingWork) {
+          const hardProtection =
+            options.idleTimeoutMs === undefined &&
+            Option.isSome(
+              yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
+                idleGuard(threadId).pipe(Effect.map((guard) => guard.protected)),
+              ),
+            );
+          if (hasPendingWork || hardProtection) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            if (now - pinnedSinceMs < maxIdlePinMs) {
+            if (
+              hardProtection ||
+              options.idleTimeoutMs === undefined ||
+              now - pinnedSinceMs < maxIdlePinMs
+            ) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
                 if (
@@ -1701,13 +1824,19 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+              yield* Effect.sleep(Duration.millis(idleTimeout));
               return yield* releaseIfStillIdle(input);
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
               pinnedForMs: now - pinnedSinceMs,
             });
+          }
+          const idleDelay = yield* idleDelayForThreads(probedRuntime, entry.attachedThreadIds);
+          const remaining = input.idleSinceMs + idleDelay - (yield* Clock.currentTimeMillis);
+          if (remaining > 0) {
+            yield* Effect.sleep(remaining);
+            return yield* releaseIfStillIdle(input);
           }
           // Closing skips the threads' own idle unloads, so archive delivered children first.
           yield* Effect.forEach(
@@ -1771,8 +1900,10 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
+        const idleSinceMs = yield* Clock.currentTimeMillis;
+        // The terminal has not reached the projection when markIdle arms this timer.
+        const idleFiber = yield* Effect.sleep(firstIdleCheck(entry.runtime)).pipe(
+          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation, idleSinceMs })),
           Effect.forkIn(layerScope),
         );
         yield* Ref.update(sessions, (latest) => {
@@ -2141,13 +2272,15 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const idleSinceMs = yield* Clock.currentTimeMillis;
+          const fiber = yield* Effect.sleep(firstIdleCheck(entry.runtime)).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
                 threadId: pending.threadId,
                 providerThreadId,
                 generation,
+                idleSinceMs,
               }),
             ),
             Effect.forkIn(layerScope),
@@ -2203,6 +2336,7 @@ export const layerWithOptions = (
           readonly threadId: ThreadId;
           readonly providerThreadId: ProviderThreadId;
           readonly generation: number;
+          readonly idleSinceMs?: number;
           /** Session release unloads only the threads it would archive, and never waits. */
           readonly archiveOnly?: boolean;
         }): Effect.fn.Return<void> {
@@ -2230,11 +2364,18 @@ export const layerWithOptions = (
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              const guarded =
+                options.idleTimeoutMs === undefined && (yield* idleGuard(input.threadId)).protected;
+              if (hasPendingWork || guarded) return { retryAfterMs: idleTimeout };
+              if (input.idleSinceMs !== undefined) {
+                const delay = yield* idleDelayForThreads(entry.runtime, [input.threadId]);
+                const remaining = input.idleSinceMs + delay - (yield* Clock.currentTimeMillis);
+                if (remaining > 0) return { retryAfterMs: remaining };
+              }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return { retryAfterMs: idleTimeout };
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -2692,6 +2833,30 @@ export const layerWithOptions = (
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(eventSubscribers);
+        const lastInjectedSpecialistsHash = new Map<string, string>();
+        const startWithSpecialists = Effect.fn("ProviderSessionManager.startWithSpecialists")(
+          function* (input: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            const key = input.providerThread.nativeThreadRef?.nativeId ?? input.providerThread.id;
+            const text = input.message.text;
+            if (/^\/compact(?:\s|$)/i.test(text)) lastInjectedSpecialistsHash.delete(key);
+            const contextLength = input.inlineContextLength ?? 0;
+            const injection = yield* prepareSpecialistsInjection(
+              text.slice(0, contextLength),
+              lastInjectedSpecialistsHash.get(key),
+              Option.getOrUndefined(sqlClient),
+            );
+            yield* runtime.startTurn(
+              injection === undefined
+                ? input
+                : {
+                    ...input,
+                    message: { ...input.message, text: injection.text + text.slice(contextLength) },
+                    inlineContextLength: injection.text.length,
+                  },
+            );
+            if (injection !== undefined) lastInjectedSpecialistsHash.set(key, injection.hash);
+          },
+        );
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -2860,7 +3025,11 @@ export const layerWithOptions = (
                         loaded: input.providerThread,
                         linkedEnvironments: undefined,
                       })
-                    : loadNatively(resumeWithWriterHandoff(runtime, input)),
+                    : Effect.sync(() =>
+                        lastInjectedSpecialistsHash.delete(
+                          input.providerThread.nativeThreadRef?.nativeId ?? input.providerThread.id,
+                        ),
+                      ).pipe(Effect.andThen(loadNatively(resumeWithWriterHandoff(runtime, input)))),
                 ),
                 Effect.tap(({ loaded: providerThread, linkedEnvironments }) =>
                   markProviderThreadLoaded({
@@ -2916,7 +3085,9 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  startWithSpecialists({ ...input, agentFeedback }),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -2925,7 +3096,12 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    Effect.sync(() =>
+                      lastInjectedSpecialistsHash.delete(
+                        input.providerThread.nativeThreadRef?.nativeId ?? input.providerThread.id,
+                      ),
+                    ).pipe(
+                      Effect.andThen(runtime.resumeTurn!(input)),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -2935,7 +3111,12 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    Effect.sync(() =>
+                      lastInjectedSpecialistsHash.delete(
+                        input.providerThread.nativeThreadRef?.nativeId ?? input.providerThread.id,
+                      ),
+                    ).pipe(
+                      Effect.andThen(runtime.compactThread!(input)),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),

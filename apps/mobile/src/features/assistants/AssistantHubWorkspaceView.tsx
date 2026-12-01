@@ -1,6 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile assistant hub workspace view intentionally renders concise Chinese UI copy */
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -17,17 +25,24 @@ import {
   MessageId,
   ThreadId,
   type AssistantPreset,
+  type ChatAttachment,
+  type ChatFileAttachment,
   type ModelSelection,
   type OrchestrationV2RunStatus,
+  type ProviderApprovalDecision,
   type RuntimeMode,
+  type RuntimeRequestId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { imageMimeType } from "@t3tools/shared/image";
+import { videoMimeType } from "@t3tools/shared/video";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
-import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
+import { Image as ExpoImage } from "expo-image";
+import { use, useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
 import {
   AppState,
   BackHandler,
@@ -47,9 +62,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -85,7 +101,13 @@ import {
   useMobileAssistantVisits,
 } from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
+import { assetImageSource } from "../../lib/assetImageSource";
 import { cn } from "../../lib/cn";
+import { isPdfFile } from "../../lib/filePreview";
+import {
+  filePreviewSourceIdentifier,
+  remoteAttachmentImageSource,
+} from "../../lib/filePreviewGallery";
 import {
   formatGlimmerClockDuration,
   getGlimmerDepthTokens,
@@ -99,7 +121,10 @@ import {
 } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { attachmentVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -119,6 +144,8 @@ import {
   useComposerDraft,
 } from "../../state/use-composer-drafts";
 import {
+  childThreadApprovalsAtom,
+  environmentThreadDetails,
   startOpeningEnvironmentThread,
   threadEnvironment,
   threadFamilies,
@@ -127,6 +154,12 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import { ComposerCommandPopover } from "../threads/ComposerCommandPopover";
+import { PendingApprovalCard } from "../threads/PendingApprovalCard";
+import {
+  normalizeMobileSlashCommandText,
+  useComposerCommandMenu,
+} from "../threads/use-composer-command-menu";
 import { prepareAssistantMessage } from "./assistant-message";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -482,18 +515,11 @@ export function resolveAssistantRuntimeStatus(
 
 export type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
 
-function isWorkOrThinkingFeedEntry(entry: ThreadFeedEntry): boolean {
-  return (
-    entry.type === "thinking" ||
-    entry.type === "activity-group" ||
-    entry.type === "work-toggle" ||
-    entry.type === "run-fold"
-  );
-}
-
 /**
- * Keeps assistant chats focused on final replies by hiding thinking traces, tool logs, and
- * intermediate pre-tool narration bubbles within the same run/turn segment.
+ * Keeps assistant chats focused on user messages, image/file attachments, and final assistant
+ * replies. Pre-tool assistant narration is only collapsed when a later non-empty assistant text
+ * reply actually arrives in the same response segment, so tool calls or failures never swallow
+ * prior explanations.
  */
 export function selectAssistantChatBubbles(
   feed: ReadonlyArray<ThreadFeedEntry>,
@@ -506,10 +532,19 @@ export function selectAssistantChatBubbles(
       if (entry.text.trim().length > 0) result.push(entry);
       continue;
     }
-    if (entry.type !== "message" || entry.message.text.trim().length === 0) {
+    if (entry.type !== "message") {
+      continue;
+    }
+    const hasText = entry.message.text.trim().length > 0;
+    const hasAttachments = entry.message.attachments.length > 0;
+    if (!hasText && !hasAttachments) {
       continue;
     }
     if (entry.message.role === "user") {
+      result.push(entry);
+      continue;
+    }
+    if (hasAttachments) {
       result.push(entry);
       continue;
     }
@@ -529,10 +564,9 @@ export function selectAssistantChatBubbles(
         break;
       }
       if (
-        (next.type === "message" &&
-          next.message.role === "assistant" &&
-          next.message.text.trim().length > 0) ||
-        isWorkOrThinkingFeedEntry(next)
+        next.type === "message" &&
+        next.message.role === "assistant" &&
+        next.message.text.trim().length > 0
       ) {
         supersededInSameResponse = true;
         break;
@@ -543,6 +577,62 @@ export function selectAssistantChatBubbles(
     }
   }
   return result;
+}
+
+export interface AssistantPendingSubagentTask {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly title: string;
+  readonly kind: "approval" | "user_input" | "plan";
+}
+
+export function selectAssistantPendingSubagentTasks(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentId: EnvironmentId;
+  readonly assistantThreadId: string;
+  readonly conversationThreadId: string;
+}): ReadonlyArray<AssistantPendingSubagentTask> {
+  const ownerIds = new Set([input.assistantThreadId, input.conversationThreadId]);
+  const results: AssistantPendingSubagentTask[] = [];
+  for (const thread of input.threads) {
+    if (thread.environmentId !== input.environmentId) continue;
+    if (thread.deletedAt != null || thread.archivedAt != null) continue;
+    const threadId = String(thread.id);
+    if (ownerIds.has(threadId)) continue;
+    const belongsToAssistant =
+      (thread.lineage.parentThreadId !== null &&
+        ownerIds.has(String(thread.lineage.parentThreadId))) ||
+      ownerIds.has(String(thread.lineage.rootThreadId)) ||
+      (thread.delegatedFrom != null && ownerIds.has(String(thread.delegatedFrom.threadId)));
+    if (!belongsToAssistant) continue;
+    const kind: AssistantPendingSubagentTask["kind"] | null =
+      thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
+        ? "approval"
+        : thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input"
+          ? "user_input"
+          : thread.hasActionableProposedPlan
+            ? "plan"
+            : null;
+    if (kind === null) continue;
+    results.push({
+      environmentId: thread.environmentId,
+      threadId,
+      title: thread.title.trim() || "子任务",
+      kind,
+    });
+  }
+  return results;
+}
+
+export function shouldRunAssistantElapsedClock(input: {
+  readonly focused: boolean;
+  readonly appActive: boolean;
+  readonly hasLiveRunningClock: boolean;
+  readonly connectionPhase?: EnvironmentConnectionPhase | null | undefined;
+}): boolean {
+  if (!input.focused || !input.appActive || !input.hasLiveRunningClock) return false;
+  if (input.connectionPhase === "offline" || input.connectionPhase === "error") return false;
+  return true;
 }
 
 export type AssistantFollowUpMode = "steer" | "queue";
@@ -597,6 +687,169 @@ export function formatAssistantUserMessageMarkdown(text: string): string {
   );
 }
 
+function isAssistantImageAttachment(attachment: ChatAttachment): boolean {
+  return attachment.type === "image" || imageMimeType(attachment) !== null;
+}
+
+function AssistantAttachmentImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: ChatAttachment;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+}) {
+  const previewSource = remoteAttachmentImageSource(
+    props.environmentId,
+    props.attachment.id,
+    props.attachment,
+  );
+  const { resource } = previewSource;
+  const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
+  const uri = useAssetUrl(props.environmentId, resource);
+  const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
+  const retriedRef = useRef(false);
+  const source = uri !== null ? assetImageSource(props.environmentId, resource, uri) : null;
+
+  if (source === null) {
+    return (
+      <View className="h-[156px] w-[220px] items-center justify-center rounded-2xl border border-border-subtle bg-subtle">
+        <AppActivityIndicator />
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`预览图片 ${props.attachment.name}`}
+      onPress={() => props.onPressPreview({ ...previewSource, sourceIdentifier })}
+      className="overflow-hidden rounded-2xl border border-border-subtle bg-subtle active:opacity-80"
+    >
+      <ExpoImage
+        source={source}
+        contentFit="cover"
+        style={{ width: 220, height: 156 }}
+        onLoad={() => {
+          retriedRef.current = false;
+        }}
+        onError={() => {
+          if (retriedRef.current) return;
+          retriedRef.current = true;
+          void refreshAssetUrl();
+        }}
+      />
+    </Pressable>
+  );
+}
+
+function AssistantAttachmentFile(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly attachment: ChatFileAttachment;
+  readonly alignEnd: boolean;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onPressVideo: (source: VideoPreviewSource) => void;
+  readonly onOpenAttachment: (attachment: ChatFileAttachment) => void;
+}) {
+  const { attachment } = props;
+  const isPdf = isPdfFile(attachment);
+  const isVideo = videoMimeType(attachment) !== null;
+  const sizeLabel = formatAttachmentSize(attachment.sizeBytes, m);
+  const sourceIdentifier = `assistant-file:${attachment.id}`;
+
+  const handlePress = () => {
+    if (isPdf) {
+      props.onPressPreview({
+        kind: "pdf",
+        name: attachment.name,
+        environmentId: props.environmentId,
+        resource: {
+          _tag: "attachment",
+          attachmentId: attachment.id,
+          fileName: attachment.name,
+          mimeType: "application/pdf",
+        },
+        sourceIdentifier,
+      });
+      return;
+    }
+    if (isVideo) {
+      props.onPressVideo(
+        attachmentVideoPreviewSource(props.environmentId, attachment, sourceIdentifier),
+      );
+      return;
+    }
+    props.onOpenAttachment(attachment);
+  };
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`打开附件 ${attachment.name}`}
+      onPress={handlePress}
+      className={cn(
+        "flex-row items-center gap-2.5 rounded-2xl border border-border-subtle bg-card px-3 py-2 active:opacity-75",
+        props.alignEnd && "self-end",
+      )}
+    >
+      <View className="h-8 w-8 items-center justify-center rounded-xl bg-subtle">
+        <SymbolView
+          name={isVideo ? "play" : isPdf ? "doc.text" : "doc"}
+          size={15}
+          tintColorClassName="accent-foreground"
+        />
+      </View>
+      <View className="min-w-0 max-w-[196px] gap-0.5">
+        <AppText textRole="caption" numberOfLines={1} className="font-t3-medium text-foreground">
+          {attachment.name}
+        </AppText>
+        <AppText textRole="micro" className="text-foreground-muted">
+          {sizeLabel}
+        </AppText>
+      </View>
+    </Pressable>
+  );
+}
+
+function AssistantMessageAttachments(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly alignEnd: boolean;
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+  readonly onPressVideo: (source: VideoPreviewSource) => void;
+  readonly onOpenAttachment: (attachment: ChatFileAttachment) => void;
+}) {
+  if (props.attachments.length === 0) return null;
+  const images = props.attachments.filter(isAssistantImageAttachment);
+  const files = props.attachments.filter(
+    (attachment): attachment is ChatFileAttachment =>
+      attachment.type === "file" && !isAssistantImageAttachment(attachment),
+  );
+  return (
+    <View className={cn("gap-2", props.alignEnd ? "items-end" : "items-start")}>
+      {images.map((attachment) => (
+        <AssistantAttachmentImage
+          key={attachment.id}
+          environmentId={props.environmentId}
+          attachment={attachment}
+          onPressPreview={props.onPressPreview}
+        />
+      ))}
+      {files.map((attachment) => (
+        <AssistantAttachmentFile
+          key={attachment.id}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          attachment={attachment}
+          alignEnd={props.alignEnd}
+          onPressPreview={props.onPressPreview}
+          onPressVideo={props.onPressVideo}
+          onOpenAttachment={props.onOpenAttachment}
+        />
+      ))}
+    </View>
+  );
+}
+
 export function MobileAssistantConversationView(props: {
   readonly mode: "workspace" | "route";
   readonly chat: ActiveMobileAssistantChat;
@@ -608,18 +861,38 @@ export function MobileAssistantConversationView(props: {
   readonly bottomClearance: number;
   readonly topOverlap: number;
   readonly onBack: () => void;
-  readonly onOpenFullThread: () => void;
+  readonly onOpenFullThread: (environmentId?: EnvironmentId, threadId?: string) => void;
+  readonly onSwitchConversation?: ((conversationThreadId: string) => void) | undefined;
 }) {
   const { onBack } = props;
   const insets = useSafeAreaInsets();
+  const isFocused = useIsFocused();
   const depthTokens = getGlimmerDepthTokens(props.themeAppearance);
   const markdownStyles = useMarkdownPreviewStyles();
   const threadId = ThreadId.make(props.chat.conversationThreadId);
-  const threadShell = useThreadShell({ environmentId: props.chat.environmentId, threadId });
-  const threadState = useEnvironmentThread(props.chat.environmentId, threadId);
+  const assistantThreadId = ThreadId.make(props.chat.assistantThreadId);
+  const environmentId = props.chat.environmentId;
+  const threadShell = useThreadShell({ environmentId, threadId });
+  const assistantShell = useThreadShell({ environmentId, threadId: assistantThreadId });
+  const allThreadShells = useThreadShells();
+  const threadState = useEnvironmentThread(environmentId, threadId);
+  const pendingRequests = useAtomValue(
+    environmentThreadDetails.pendingRequestsAtom({ environmentId, threadId }),
+  );
+  const childApprovals = useAtomValue(childThreadApprovalsAtom({ environmentId, threadId }));
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
-  const environmentId = props.chat.environmentId;
+  const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
+  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
+    reportFailure: false,
+  });
   const draftKey = scopedThreadKey(environmentId, threadId);
   const draft = useComposerDraft(draftKey);
   const serverConfig = useServerConfigs().get(environmentId);
@@ -628,6 +901,13 @@ export function MobileAssistantConversationView(props: {
   const editorRef = useRef<ComposerEditorHandle>(null);
   const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
+  const [startingConversation, setStartingConversation] = useState(false);
+  const [deletingAssistant, setDeletingAssistant] = useState(false);
+  const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
+  const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
+  const [userInputDrafts, setUserInputDrafts] = useState<
+    Record<string, Record<string, PendingUserInputDraftAnswer>>
+  >({});
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const attachmentActions = useComposerAttachmentActions({
@@ -671,18 +951,76 @@ export function MobileAssistantConversationView(props: {
     runtimeActive && activeRunStatus !== "preparing" && activeRunStatus !== "starting";
   const effectiveFollowUpMode: AssistantFollowUpMode = canSteerActiveTurn ? followUpMode : "queue";
   const hasDraft = draft.text.trim().length > 0 || draft.attachments.length > 0;
+  const activePendingApproval = pendingRequests?.approvals[0] ?? null;
+  const activePendingUserInput = pendingRequests?.userInputs[0] ?? null;
+  const pendingSubagentTasks = selectAssistantPendingSubagentTasks({
+    threads: allThreadShells,
+    environmentId,
+    assistantThreadId: props.chat.assistantThreadId,
+    conversationThreadId: props.chat.conversationThreadId,
+  });
+  const firstChildApproval = childApprovals[0] ?? null;
+  const subagentJumpBanner = (() => {
+    if (firstChildApproval) {
+      return {
+        environmentId: firstChildApproval.thread.environmentId,
+        threadId: String(firstChildApproval.thread.threadId),
+        label:
+          childApprovals.length > 1
+            ? `${childApprovals.length} 个子任务等待审批（优先：${firstChildApproval.title}），点此直达`
+            : `子任务「${firstChildApproval.title}」等待审批，点此直达处理`,
+      };
+    }
+    const firstPendingChild = pendingSubagentTasks[0];
+    if (firstPendingChild) {
+      const kindText =
+        firstPendingChild.kind === "approval"
+          ? "等待审批"
+          : firstPendingChild.kind === "user_input"
+            ? "等待你的回复"
+            : "方案待确认";
+      return {
+        environmentId: firstPendingChild.environmentId,
+        threadId: firstPendingChild.threadId,
+        label:
+          pendingSubagentTasks.length > 1
+            ? `${pendingSubagentTasks.length} 个子任务待处理（优先：${firstPendingChild.title}），点此直达`
+            : `子任务「${firstPendingChild.title}」${kindText}，点此直达处理`,
+      };
+    }
+    if (
+      threadShell?.pendingSubagentRequest === "approval" ||
+      threadShell?.pendingSubagentRequest === "user_input"
+    ) {
+      return {
+        environmentId,
+        threadId: props.chat.conversationThreadId,
+        label:
+          threadShell.pendingSubagentRequest === "approval"
+            ? "子任务有待审批操作，点此前往完整会话处理"
+            : "子任务等待你的回复，点此前往完整会话处理",
+      };
+    }
+    return null;
+  })();
   const pendingRuntimeRequest =
     projection?.runtimeRequests.find((req) => req.status === "pending") ?? null;
   const pendingRequestKind: "approval" | "user_input" | null =
-    pendingRuntimeRequest === null
-      ? null
-      : pendingRuntimeRequest.kind === "user_input"
+    activePendingApproval !== null
+      ? "approval"
+      : activePendingUserInput !== null
         ? "user_input"
-        : "approval";
-  const hasPendingApproval =
-    pendingRuntimeRequest !== null ||
-    threadShell?.hasPendingApprovals === true ||
-    threadShell?.hasPendingUserInput === true;
+        : pendingRuntimeRequest === null
+          ? null
+          : pendingRuntimeRequest.kind === "user_input"
+            ? "user_input"
+            : "approval";
+  const hasUnhandledPendingRequest =
+    activePendingApproval === null &&
+    activePendingUserInput === null &&
+    (pendingRuntimeRequest !== null ||
+      threadShell?.hasPendingApprovals === true ||
+      threadShell?.hasPendingUserInput === true);
   const runtimeStatus = resolveAssistantRuntimeStatus({
     threadShell,
     activeRunStatus: activeRun?.status ?? null,
@@ -700,18 +1038,51 @@ export function MobileAssistantConversationView(props: {
       : "text-foreground-muted";
   const chatBubbles = selectAssistantChatBubbles(feed);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame on unmount
+  const selectedModelInstanceId =
+    projection?.thread.modelSelection.instanceId ??
+    threadShell?.modelSelection.instanceId ??
+    assistantShell?.modelSelection.instanceId ??
+    null;
+  const selectedProviderStatus =
+    (selectedModelInstanceId !== null
+      ? serverConfig?.providers.find((provider) => provider.instanceId === selectedModelInstanceId)
+      : undefined) ?? null;
+  const projectCwd = projection?.thread.worktreePath ?? threadShell?.worktreePath ?? null;
+  const composerMenu = useComposerCommandMenu({
+    draftMessage: draft.text,
+    ownerKey: draftKey,
+    environmentId,
+    threadShells: allThreadShells,
+    currentThreadId: threadId,
+    projectCwd,
+    selectedProviderStatus,
+    hasThread: true,
+    hasCompactableConversation: chatBubbles.length > 0,
+    enabled: isFocused && !sending && !operateDenied,
+    onChangeDraftMessage: (text) => setComposerDraftText(draftKey, text),
+    onOpenModelPicker: () => props.onOpenFullThread(),
+  });
+  const showSlashCommandPopover =
+    composerMenu.trigger !== null &&
+    (composerMenu.items.length > 0 || composerMenu.isLoading || composerMenu.error !== null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame when losing focus or unmounting
   useEffect(() => {
     const frameRef = pendingScrollFrameRef;
+    if (!isFocused && frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
     return () => {
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
       }
     };
-  }, []);
+  }, [isFocused]);
 
   const scheduleScrollToBottom = (animated: boolean) => {
+    if (!isFocused) return;
     if (pendingScrollFrameRef.current !== null) {
       cancelAnimationFrame(pendingScrollFrameRef.current);
     }
@@ -812,14 +1183,21 @@ export function MobileAssistantConversationView(props: {
       await editorRef.current?.flushPendingInput();
       const snapshot = getComposerDraftSnapshot(draftKey);
       if (!snapshot.text.trim() && snapshot.attachments.length === 0) return;
+      const normalizedText = normalizeMobileSlashCommandText(
+        snapshot.text,
+        selectedProviderStatus?.slashCommands.map((cmd) => cmd.name),
+      );
       void Haptics.selectionAsync();
       const message = await Effect.runPromise(
-        prepareAssistantMessage(snapshot, {
-          environmentId,
-          supportsImageUploads: capabilities !== undefined,
-          uploadAttachment: (attachment) =>
-            uploadComposerAttachmentShared(environmentId, attachment),
-        }),
+        prepareAssistantMessage(
+          normalizedText === snapshot.text ? snapshot : { ...snapshot, text: normalizedText },
+          {
+            environmentId,
+            supportsImageUploads: capabilities !== undefined,
+            uploadAttachment: (attachment) =>
+              uploadComposerAttachmentShared(environmentId, attachment),
+          },
+        ),
       );
       if (message === null) return;
       const result = await startTurn({
@@ -871,10 +1249,267 @@ export function MobileAssistantConversationView(props: {
     });
   };
 
+  const handleRespondToApproval = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => {
+    if (operateDenied || respondingApprovalId !== null) return;
+    setRespondingApprovalId(requestId);
+    const result = await respondToApproval({
+      environmentId,
+      input: { threadId, requestId, decision },
+    });
+    setRespondingApprovalId((current) => (current === requestId ? null : current));
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert("审批提交失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+    }
+    return result;
+  };
+
+  const activeUserInputDraftMap = activePendingUserInput
+    ? (userInputDrafts[activePendingUserInput.requestId] ?? {})
+    : {};
+  const activeUserInputAnswers = activePendingUserInput
+    ? buildPendingUserInputAnswers(activePendingUserInput.questions, activeUserInputDraftMap)
+    : null;
+
+  const handleSelectUserInputOption = (
+    requestId: RuntimeRequestId,
+    question: NonNullable<typeof activePendingUserInput>["questions"][number],
+    optionValue: string,
+  ) => {
+    setUserInputDrafts((current) => {
+      const reqDrafts = current[requestId] ?? {};
+      const existing = reqDrafts[question.id];
+      const nextQuestionDraft = togglePendingUserInputOptionSelection(
+        question,
+        existing,
+        optionValue,
+      );
+      return {
+        ...current,
+        [requestId]: {
+          ...reqDrafts,
+          [question.id]: nextQuestionDraft,
+        },
+      };
+    });
+  };
+
+  const handleChangeUserInputCustomAnswer = (
+    requestId: RuntimeRequestId,
+    questionId: string,
+    customAnswer: string,
+  ) => {
+    setUserInputDrafts((current) => {
+      const reqDrafts = current[requestId] ?? {};
+      const existing = reqDrafts[questionId] ?? {};
+      return {
+        ...current,
+        [requestId]: {
+          ...reqDrafts,
+          [questionId]: { ...existing, customAnswer },
+        },
+      };
+    });
+  };
+
+  const handleSubmitUserInput = async () => {
+    if (
+      operateDenied ||
+      !activePendingUserInput ||
+      activeUserInputAnswers === null ||
+      respondingUserInputId !== null
+    ) {
+      return;
+    }
+    const requestId = activePendingUserInput.requestId;
+    setRespondingUserInputId(requestId);
+    const result = await respondToUserInput({
+      environmentId,
+      input: {
+        threadId,
+        requestId,
+        answers: activeUserInputAnswers,
+      },
+    });
+    setRespondingUserInputId((current) => (current === requestId ? null : current));
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert("提交回复失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      return;
+    }
+    setUserInputDrafts((current) => {
+      const next = { ...current };
+      delete next[requestId];
+      return next;
+    });
+  };
+
+  const handleDismissUserInput = async () => {
+    if (operateDenied || !activePendingUserInput || respondingUserInputId !== null) {
+      return;
+    }
+    const requestId = activePendingUserInput.requestId;
+    setRespondingUserInputId(requestId);
+    const result = await dismissUserInput({
+      environmentId,
+      input: { threadId, requestId },
+    });
+    setRespondingUserInputId((current) => (current === requestId ? null : current));
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert("忽略失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+    }
+  };
+
+  const handleStartNewConversation = async () => {
+    if (operateDenied || startingConversation) return;
+    const targetProjectId =
+      assistantShell?.projectId ?? threadShell?.projectId ?? projection?.thread.projectId ?? null;
+    const targetModelSelection =
+      assistantShell?.modelSelection ??
+      threadShell?.modelSelection ??
+      projection?.thread.modelSelection ??
+      null;
+    const targetRuntimeMode =
+      assistantShell?.runtimeMode ??
+      threadShell?.runtimeMode ??
+      projection?.thread.runtimeMode ??
+      DEFAULT_RUNTIME_MODE;
+    if (!targetProjectId || !targetModelSelection) {
+      Dialog.alert("无法开启新对话", "助手配置仍在同步，请稍候再试。");
+      return;
+    }
+    void Haptics.selectionAsync();
+    setStartingConversation(true);
+    const nextThreadId = ThreadId.make(uuidv4());
+    const result = await createThread({
+      environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: nextThreadId,
+        projectId: targetProjectId,
+        title: props.chat.name,
+        assistantConversationOf: assistantThreadId,
+        modelSelection: targetModelSelection,
+        runtimeMode: targetRuntimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        branch: null,
+        worktreePath: null,
+      },
+    });
+    setStartingConversation(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert("无法开启新对话", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      }
+      return;
+    }
+    if (props.onSwitchConversation) {
+      props.onSwitchConversation(String(nextThreadId));
+    } else {
+      props.onOpenFullThread(environmentId, String(nextThreadId));
+    }
+  };
+
+  const confirmDeleteAssistant = () => {
+    if (operateDenied || deletingAssistant) return;
+    Dialog.confirm({
+      title: props.chat.isButler
+        ? `删除常驻管家「${props.chat.name}」？`
+        : `删除助手「${props.chat.name}」？`,
+      message: "将删除该助手及其历史对话记录，此操作不可撤销。",
+      confirmText: "删除助手",
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          setDeletingAssistant(true);
+          const relatedConversationIds = allThreadShells
+            .filter(
+              (shell) =>
+                shell.environmentId === environmentId &&
+                shell.deletedAt == null &&
+                shell.assistantConversationOf === assistantThreadId &&
+                shell.id !== assistantThreadId,
+            )
+            .map((shell) => shell.id);
+          for (const convId of relatedConversationIds) {
+            await deleteThread({
+              environmentId,
+              input: { threadId: convId },
+            });
+          }
+          const rootResult = await deleteThread({
+            environmentId,
+            input: { threadId: assistantThreadId },
+          });
+          setDeletingAssistant(false);
+          if (rootResult._tag === "Failure" && !isAtomCommandInterrupted(rootResult)) {
+            const error = squashAtomCommandFailure(rootResult);
+            Dialog.alert("删除助手失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+            return;
+          }
+          onBack();
+        })();
+      },
+    });
+  };
+
+  const newConversationAction: AppBarAction = {
+    accessibilityLabel: "开启新助手对话",
+    icon: "square.and.pencil",
+    disabled: operateDenied || startingConversation,
+    loading: startingConversation,
+    onPress: () => void handleStartNewConversation(),
+  };
+
   const openFullAction: AppBarAction = {
     accessibilityLabel: "打开完整会话",
     icon: "arrow.up.right",
-    onPress: props.onOpenFullThread,
+    onPress: () => props.onOpenFullThread(),
+  };
+
+  const assistantManageMenu: AppBarMenu = {
+    title: "助手操作",
+    icon: "ellipsis.circle",
+    items: [
+      {
+        id: "new-conversation",
+        title: "开启新对话",
+        icon: "square.and.pencil",
+        disabled: operateDenied || startingConversation,
+        onPress: () => void handleStartNewConversation(),
+      },
+      {
+        id: "open-full",
+        title: "打开完整会话",
+        icon: "arrow.up.right",
+        onPress: () => props.onOpenFullThread(),
+      },
+      {
+        id: "delete-assistant",
+        title: "删除助手",
+        icon: "trash",
+        destructive: true,
+        disabled: operateDenied || deletingAssistant,
+        onPress: confirmDeleteAssistant,
+      },
+    ],
+  };
+
+  const openMessageFileAttachment = (attachment: ChatFileAttachment) => {
+    Keyboard.dismiss();
+    navigation.navigate("ThreadAttachment", {
+      environmentId: String(environmentId),
+      threadId: String(threadId),
+      attachmentId: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: String(attachment.sizeBytes),
+    });
   };
 
   const showCustomIosBar = props.mode === "workspace" && Platform.OS === "ios";
@@ -967,7 +1602,8 @@ export function MobileAssistantConversationView(props: {
             </View>
           }
           onBack={props.onBack}
-          actions={[openFullAction]}
+          actions={[newConversationAction, openFullAction]}
+          menus={[assistantManageMenu]}
           hideBottomBorder
         />
       ) : null}
@@ -1025,15 +1661,49 @@ export function MobileAssistantConversationView(props: {
                 </View>
               ) : null}
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="打开完整会话"
-              onPress={props.onOpenFullThread}
-              hitSlop={8}
-              className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
-            >
-              <SymbolView name="arrow.up.right" size={17} tintColorClassName="accent-icon-muted" />
-            </Pressable>
+            <View className="flex-row items-center gap-1">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="开启新助手对话"
+                disabled={operateDenied || startingConversation}
+                onPress={() => void handleStartNewConversation()}
+                hitSlop={8}
+                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+              >
+                {startingConversation ? (
+                  <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+                ) : (
+                  <SymbolView
+                    name="square.and.pencil"
+                    size={16}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                )}
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="打开完整会话"
+                onPress={() => props.onOpenFullThread()}
+                hitSlop={8}
+                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+              >
+                <SymbolView
+                  name="arrow.up.right"
+                  size={17}
+                  tintColorClassName="accent-icon-muted"
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="删除助手"
+                disabled={operateDenied || deletingAssistant}
+                onPress={confirmDeleteAssistant}
+                hitSlop={8}
+                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+              >
+                <SymbolView name="trash" size={15} tintColorClassName="accent-danger-foreground" />
+              </Pressable>
+            </View>
           </View>
         ) : null}
 
@@ -1091,30 +1761,47 @@ export function MobileAssistantConversationView(props: {
             ) : (
               chatBubbles.map((entry) => {
                 if (entry.type === "message" && entry.message.role === "user") {
-                  const userMarkdown = formatAssistantUserMessageMarkdown(entry.message.text);
+                  const hasUserText = entry.message.text.trim().length > 0;
+                  const userMarkdown = hasUserText
+                    ? formatAssistantUserMessageMarkdown(entry.message.text)
+                    : "";
                   return (
-                    <View key={entry.id} className="max-w-[85%] self-end">
-                      <View
-                        className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
-                        style={
-                          props.isRainyWindow
-                            ? {
-                                borderWidth: 1,
-                                borderColor: depthTokens.line,
-                              }
-                            : undefined
-                        }
-                      >
-                        <SelectableMarkdownText
-                          markdown={userMarkdown}
-                          textStyle={markdownStyles.userBubbleNativeTextStyle}
-                          preserveSoftBreaks
-                        />
-                      </View>
+                    <View key={entry.id} className="max-w-[85%] items-end gap-2 self-end">
+                      <AssistantMessageAttachments
+                        environmentId={environmentId}
+                        threadId={threadId}
+                        attachments={entry.message.attachments}
+                        alignEnd
+                        onPressPreview={setPreviewFile}
+                        onPressVideo={setPreviewVideo}
+                        onOpenAttachment={openMessageFileAttachment}
+                      />
+                      {hasUserText ? (
+                        <View
+                          className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
+                          style={
+                            props.isRainyWindow
+                              ? {
+                                  borderWidth: 1,
+                                  borderColor: depthTokens.line,
+                                }
+                              : undefined
+                          }
+                        >
+                          <SelectableMarkdownText
+                            markdown={userMarkdown}
+                            textStyle={markdownStyles.userBubbleNativeTextStyle}
+                            preserveSoftBreaks
+                          />
+                        </View>
+                      ) : null}
                     </View>
                   );
                 }
                 const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
+                const hasBodyText = bodyText.trim().length > 0;
+                const assistantAttachments =
+                  entry.type === "message" ? entry.message.attachments : [];
                 const timeLabel = formatMessageTime(entry.createdAt);
                 return (
                   <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
@@ -1127,7 +1814,7 @@ export function MobileAssistantConversationView(props: {
                         hideStatusDot
                       />
                     </View>
-                    <View className="min-w-0 flex-1 gap-1">
+                    <View className="min-w-0 flex-1 gap-1.5">
                       <View className="flex-row items-center gap-1.5 px-0.5">
                         <AppText
                           textRole="micro"
@@ -1144,29 +1831,224 @@ export function MobileAssistantConversationView(props: {
                           </AppText>
                         ) : null}
                       </View>
-                      <View
-                        className={cn(
-                          "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
-                          !props.cardStyle && "border-border-subtle/75 bg-card",
-                        )}
-                        style={props.cardStyle}
-                      >
-                        <SelectableMarkdownText
-                          markdown={bodyText}
-                          textStyle={markdownStyles.nativeTextStyle}
-                          preserveSoftBreaks
-                        />
-                      </View>
+                      <AssistantMessageAttachments
+                        environmentId={environmentId}
+                        threadId={threadId}
+                        attachments={assistantAttachments}
+                        alignEnd={false}
+                        onPressPreview={setPreviewFile}
+                        onPressVideo={setPreviewVideo}
+                        onOpenAttachment={openMessageFileAttachment}
+                      />
+                      {hasBodyText ? (
+                        <View
+                          className={cn(
+                            "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
+                            !props.cardStyle && "border-border-subtle/75 bg-card",
+                          )}
+                          style={props.cardStyle}
+                        >
+                          <SelectableMarkdownText
+                            markdown={bodyText}
+                            textStyle={markdownStyles.nativeTextStyle}
+                            preserveSoftBreaks
+                          />
+                        </View>
+                      ) : null}
                     </View>
                   </View>
                 );
               })
             )}
 
-            {hasPendingApproval ? (
+            {subagentJumpBanner ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={props.onOpenFullThread}
+                accessibilityLabel={subagentJumpBanner.label}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  props.onOpenFullThread(
+                    subagentJumpBanner.environmentId,
+                    subagentJumpBanner.threadId,
+                  );
+                }}
+                className="flex-row items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 active:opacity-75"
+                style={{
+                  backgroundColor: depthTokens.statusWarnBg,
+                  borderColor: depthTokens.statusWarnColor,
+                }}
+              >
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  <SymbolView
+                    name="exclamationmark.triangle"
+                    size={14}
+                    tintColor={depthTokens.statusWarnColor}
+                  />
+                  <AppText
+                    textRole="caption"
+                    numberOfLines={2}
+                    className="flex-1 font-t3-medium"
+                    style={{ color: depthTokens.statusWarnColor }}
+                  >
+                    {subagentJumpBanner.label}
+                  </AppText>
+                </View>
+                <SymbolView
+                  name="arrow.up.right"
+                  size={14}
+                  tintColor={depthTokens.statusWarnColor}
+                />
+              </Pressable>
+            ) : null}
+
+            {activePendingApproval ? (
+              <PendingApprovalCard
+                canOperateThread={!operateDenied}
+                approval={activePendingApproval}
+                respondingApprovalId={respondingApprovalId}
+                onRespond={handleRespondToApproval}
+              />
+            ) : null}
+
+            {activePendingUserInput ? (
+              <View className="gap-3 rounded-[20px] border border-warning-border bg-card-alt p-4">
+                <View className="gap-1">
+                  <AppText
+                    textRole="micro"
+                    className="font-t3-bold uppercase tracking-[1px] text-warning-foreground"
+                  >
+                    等待你的回复
+                  </AppText>
+                  <AppText textRole="body" className="font-t3-semibold text-foreground">
+                    请补充以下信息后继续
+                  </AppText>
+                </View>
+                {activePendingUserInput.questions.map((question) => {
+                  const questionDraft = activeUserInputDraftMap[question.id];
+                  const responseDisabled =
+                    operateDenied ||
+                    activePendingUserInput.responseCapability === "not_resumable" ||
+                    respondingUserInputId === activePendingUserInput.requestId;
+                  return (
+                    <View key={question.id} className="gap-2">
+                      {question.header ? (
+                        <AppText
+                          textRole="micro"
+                          className="font-t3-semibold text-foreground-muted"
+                        >
+                          {question.header}
+                        </AppText>
+                      ) : null}
+                      <AppText textRole="caption" className="leading-5 text-foreground">
+                        {question.question}
+                      </AppText>
+                      {question.options.length > 0 ? (
+                        <View className="gap-1.5">
+                          {question.options.map((option) => {
+                            const optionValue = option.value ?? option.label.trim();
+                            const selected = isPendingUserInputOptionSelected(
+                              question,
+                              questionDraft,
+                              optionValue,
+                            );
+                            return (
+                              <Pressable
+                                key={optionValue}
+                                accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                                accessibilityState={{
+                                  checked: selected,
+                                  disabled: responseDisabled,
+                                }}
+                                disabled={responseDisabled}
+                                onPress={() => {
+                                  void Haptics.selectionAsync();
+                                  handleSelectUserInputOption(
+                                    activePendingUserInput.requestId,
+                                    question,
+                                    optionValue,
+                                  );
+                                }}
+                                className={cn(
+                                  "min-h-11 justify-center rounded-xl border px-3 py-2",
+                                  selected
+                                    ? "border-primary bg-primary/10"
+                                    : "border-border bg-input",
+                                )}
+                              >
+                                <AppText
+                                  textRole="caption"
+                                  className={cn(
+                                    "font-t3-semibold",
+                                    selected ? "text-foreground" : "text-foreground-secondary",
+                                  )}
+                                >
+                                  {option.label}
+                                </AppText>
+                                {option.description && option.description !== option.label ? (
+                                  <AppText
+                                    textRole="micro"
+                                    className="mt-0.5 text-foreground-muted"
+                                  >
+                                    {option.description}
+                                  </AppText>
+                                ) : null}
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                      {question.allowCustomAnswer !== false ? (
+                        <AppTextInput
+                          editable={!responseDisabled}
+                          value={questionDraft?.customAnswer ?? ""}
+                          onChangeText={(value) =>
+                            handleChangeUserInputCustomAnswer(
+                              activePendingUserInput.requestId,
+                              question.id,
+                              value,
+                            )
+                          }
+                          placeholder="输入自定义回答…"
+                          className="min-h-10 rounded-xl border border-input-border bg-input px-3 py-2 text-sm text-foreground"
+                        />
+                      ) : null}
+                    </View>
+                  );
+                })}
+                <View className="flex-row items-center gap-2">
+                  <View className="flex-1">
+                    <Button
+                      label="提交回复"
+                      fullWidth
+                      tone={activeUserInputAnswers ? "primary" : "secondary"}
+                      disabled={
+                        operateDenied ||
+                        activePendingUserInput.responseCapability === "not_resumable" ||
+                        respondingUserInputId === activePendingUserInput.requestId ||
+                        activeUserInputAnswers === null
+                      }
+                      loading={respondingUserInputId === activePendingUserInput.requestId}
+                      onPress={() => void handleSubmitUserInput()}
+                    />
+                  </View>
+                  {activePendingUserInput.dismissible ? (
+                    <Button
+                      label="跳过"
+                      tone="secondary"
+                      disabled={
+                        operateDenied || respondingUserInputId === activePendingUserInput.requestId
+                      }
+                      onPress={() => void handleDismissUserInput()}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+
+            {hasUnhandledPendingRequest ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => props.onOpenFullThread()}
                 className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
               >
                 <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
@@ -1200,11 +2082,22 @@ export function MobileAssistantConversationView(props: {
         </ScrollView>
 
         <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
+          {showSlashCommandPopover ? (
+            <View className="mb-2">
+              <ComposerCommandPopover
+                items={composerMenu.items}
+                triggerKind={composerMenu.trigger?.kind ?? null}
+                isLoading={composerMenu.isLoading}
+                error={composerMenu.error}
+                onSelect={composerMenu.onSelect}
+              />
+            </View>
+          ) : null}
           {queuedRunCount > 0 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`查看 ${queuedRunCount} 条排队中的消息`}
-              onPress={props.onOpenFullThread}
+              onPress={() => props.onOpenFullThread()}
               className="mb-1.5 flex-row items-center justify-between rounded-2xl border border-border-subtle/70 bg-card/85 px-3 py-1.5 active:opacity-75"
               style={props.cardStyle}
             >
@@ -1334,6 +2227,7 @@ export function MobileAssistantConversationView(props: {
               readOnly={sending || operateDenied}
               value={draft.text}
               onChangeText={(text) => setComposerDraftText(draftKey, text)}
+              onSelectionChange={composerMenu.onSelectionChange}
               onOpenAttachment={(attachment) => {
                 Keyboard.dismiss();
                 navigation.navigate("ThreadAttachment", {
@@ -1419,6 +2313,8 @@ export interface AssistantHubWorkspaceViewProps {
 export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps) {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
+  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const viewVisible = isFocused && !headerOnly;
   const { layout } = useAdaptiveWorkspaceLayout();
   const selectDetail = useSelectWorkspaceDetail();
   const workspace = useWorkspaceTabs();
@@ -1431,6 +2327,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
+  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
 
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
     () => props.initialEnvironmentId ?? null,
@@ -1491,9 +2388,16 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     butlerRunningStartedAtMs !== null ||
     hubSnapshot.tasks.some((task) => task.status === "running");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates tabular elapsed clocks once per second only while this screen is visible in the foreground with a live task
+  const clockEnabled = shouldRunAssistantElapsedClock({
+    focused: viewVisible,
+    appActive,
+    hasLiveRunningClock,
+    connectionPhase: activeEnvironment?.connection.phase ?? null,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates tabular elapsed clocks once per second only while this screen is visible in the foreground with a live connected task
   useEffect(() => {
-    if (!isFocused || !appActive || !hasLiveRunningClock) {
+    if (!clockEnabled) {
       return;
     }
     const timer = setInterval(() => {
@@ -1502,7 +2406,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     return () => {
       clearInterval(timer);
     };
-  }, [appActive, hasLiveRunningClock, isFocused]);
+  }, [clockEnabled]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes AppState foreground transitions to refresh delegated task families on resume
   useEffect(() => {
@@ -1516,7 +2420,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs persisted assistant read watermarks bidirectionally with /api/custom/personal-sync when focused and connected
   useEffect(() => {
-    if (!isFocused || !appActive || !activeEnvironmentId || !activeCustomConnectionKey) {
+    if (!viewVisible || !appActive || !activeEnvironmentId || !activeCustomConnectionKey) {
       return;
     }
     const prepared = Option.getOrNull(
@@ -1533,7 +2437,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     return () => {
       controller.abort();
     };
-  }, [activeCustomConnectionKey, activeEnvironmentId, appActive, isFocused]);
+  }, [activeCustomConnectionKey, activeEnvironmentId, appActive, viewVisible]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts assistant and conversation thread families so delegated child tasks stay hydrated on mobile
   useEffect(() => {
@@ -1549,7 +2453,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes assistant delegated task families whenever this view gains focus or returns to foreground
   useEffect(() => {
-    const activeNow = isFocused && appActive;
+    const activeNow = viewVisible && appActive;
     const wasActive = prevResumeActiveRef.current;
     prevResumeActiveRef.current = activeNow;
     if (!activeNow || wasActive) return;
@@ -1557,7 +2461,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     for (const ref of roots) {
       threadFamilies.refresh(appAtomRegistry, ref.environmentId, ref.threadId);
     }
-  }, [appActive, familyRootsKey, isFocused]);
+  }, [appActive, familyRootsKey, viewVisible]);
 
   const markVisited = (environmentId: EnvironmentId, threadIds: ReadonlyArray<string>) => {
     const { changedWatermarks } = recordMobileAssistantVisits(
@@ -1635,6 +2539,99 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       preset: isButler ? "butler" : profile?.preset,
       isButler,
     });
+  };
+
+  const handleStartNewAssistantConversation = async (assistant: EnvironmentThreadShell) => {
+    const profile = assistant.assistantProfile;
+    const isButler = profile?.kind === "butler";
+    const nextThreadId = ThreadId.make(uuidv4());
+    const result = await createThread({
+      environmentId: assistant.environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: nextThreadId,
+        projectId: assistant.projectId,
+        title: assistant.title,
+        assistantConversationOf: assistant.id,
+        modelSelection: assistant.modelSelection,
+        runtimeMode: assistant.runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        branch: null,
+        worktreePath: null,
+      },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert("无法开启新对话", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      }
+      return;
+    }
+    openAssistantChat({
+      environmentId: assistant.environmentId,
+      assistantThreadId: String(assistant.id),
+      conversationThreadId: String(nextThreadId),
+      name: assistant.title,
+      role: profile?.role ?? "",
+      preset: isButler ? "butler" : profile?.preset,
+      isButler,
+    });
+  };
+
+  const handleDeleteAssistantFromHub = (assistant: EnvironmentThreadShell) => {
+    const isButler = assistant.assistantProfile?.kind === "butler";
+    Dialog.confirm({
+      title: isButler ? `删除常驻管家「${assistant.title}」？` : `删除助手「${assistant.title}」？`,
+      message: "将删除该助手及其历史对话记录，此操作不可撤销。",
+      confirmText: "删除助手",
+      destructive: true,
+      onConfirm: () => {
+        void (async () => {
+          const relatedConversationIds = threads
+            .filter(
+              (shell) =>
+                shell.environmentId === assistant.environmentId &&
+                shell.deletedAt == null &&
+                shell.assistantConversationOf === assistant.id &&
+                shell.id !== assistant.id,
+            )
+            .map((shell) => shell.id);
+          for (const convId of relatedConversationIds) {
+            await deleteThread({
+              environmentId: assistant.environmentId,
+              input: { threadId: convId },
+            });
+          }
+          const result = await deleteThread({
+            environmentId: assistant.environmentId,
+            input: { threadId: assistant.id },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            Dialog.alert("删除助手失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+          }
+        })();
+      },
+    });
+  };
+
+  const handleLongPressAssistant = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
+    Dialog.alert(payload.assistant.title, "选择要执行的操作", [
+      {
+        text: "开启新对话",
+        onPress: () => void handleStartNewAssistantConversation(payload.assistant),
+      },
+      {
+        text: "打开完整会话",
+        onPress: () => openFullThread(payload.environmentId, payload.latestConversationId),
+      },
+      {
+        text: "删除助手",
+        style: "destructive",
+        onPress: () => handleDeleteAssistantFromHub(payload.assistant),
+      },
+      { text: "取消", style: "cancel" },
+    ]);
   };
 
   const handleOpenDelegatedTask = (payload: OpenDelegatedTaskPayload) => {
@@ -1788,6 +2785,16 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             role: existingButler.role,
             preset: "butler",
             isButler: true,
+          });
+        }}
+        onLongPress={() => {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          const targetConversationId = existingButler.history[0]?.id ?? existingButler.thread.id;
+          handleLongPressAssistant({
+            threadId: existingButler.thread.id,
+            environmentId: existingButler.thread.environmentId,
+            assistant: existingButler.thread,
+            latestConversationId: targetConversationId,
           });
         }}
         style={({ pressed }) => ({
@@ -2220,6 +3227,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
+          onLongPressAssistant={handleLongPressAssistant}
           onCreateAssistant={(payload) => void handleCreateAssistant(payload)}
           onOpenDelegatedTask={handleOpenDelegatedTask}
         />

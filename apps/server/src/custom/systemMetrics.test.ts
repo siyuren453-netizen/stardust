@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Persistent worker lifecycle tests use Node EventEmitter mocks for child stdio streams.
 import * as NodeEvents from "node:events";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -33,6 +36,7 @@ import {
   createNvidiaGpuStreamWorker,
   createWindowsProbeWorker,
   isGlimmerProcess,
+  makeOshTemperatureReader,
   makeSystemMetricsService,
   parseLinuxProcNetDev,
   parseLinuxTemperatureReadings,
@@ -53,6 +57,42 @@ import {
 } from "./systemMetricsService.ts";
 
 const FIXED_START_MS = 1_760_000_000_000;
+
+it("reads fresh OSH temperatures from the override and cached task path", async () => {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "glimmer-osh-test-"));
+  const overrideDir = NodePath.join(root, "override");
+  const taskDir = NodePath.join(root, "task");
+  try {
+    const setSample = async (dir: string, value: string, ageMs = 0) => {
+      await NodeFSP.mkdir(dir, { recursive: true });
+      const path = NodePath.join(dir, "cpu_temp.txt");
+      await NodeFSP.writeFile(path, value);
+      const mtime = (FIXED_START_MS - ageMs) / 1000;
+      await NodeFSP.utimes(path, mtime, mtime);
+    };
+    const discoverTaskDirectories = vi.fn(async () => [taskDir]);
+    const read = makeOshTemperatureReader({
+      overrideDir,
+      defaultDir: root,
+      discoverTaskDirectories,
+    });
+    await setSample(overrideDir, "69,4 °C\r\n");
+    expect(await read(FIXED_START_MS)).toBe(69.4);
+    expect(discoverTaskDirectories).not.toHaveBeenCalled();
+    await setSample(overrideDir, "70", 60_000);
+    await setSample(taskDir, "83");
+    expect(await read(FIXED_START_MS)).toBe(83);
+    for (const invalid of ["121", "9", "71 crap", ""]) {
+      await setSample(taskDir, invalid);
+      expect(await read(FIXED_START_MS)).toBeNull();
+    }
+    await setSample(taskDir, "120");
+    expect(await read(FIXED_START_MS)).toBe(120);
+    expect(discoverTaskDirectories).toHaveBeenCalledTimes(1);
+  } finally {
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
 
 function makeCpuSample(busyTicks: number, idleTicks: number, cores = 4): CpuTimesSample[] {
   return Array.from({ length: cores }, () => ({

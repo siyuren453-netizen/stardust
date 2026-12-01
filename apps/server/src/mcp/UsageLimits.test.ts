@@ -148,6 +148,9 @@ function layerTest(
   currentProviders: Effect.Effect<ReadonlyArray<ServerProvider>> = Effect.succeed(
     fixtures.providers,
   ),
+  currentSources:
+    | typeof fixtures.usageLimitSources
+    | import("@t3tools/contracts").UsageLimitSourceSnapshots = fixtures.usageLimitSources,
 ) {
   return McpHttpServer.layerOrchestratorToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -169,7 +172,7 @@ function layerTest(
           refresh: () => refreshProviders,
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed(fixtures.usageLimitSources),
+          current: Effect.succeed(currentSources),
           refresh,
         }),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -277,6 +280,60 @@ it.effect.each([{}, { refresh: false }])(
       ),
     );
   },
+);
+
+it.effect("reports healthy Gemini quota and external HTTP pools through the MCP tool", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse(checkedAt));
+    const result = yield* call();
+    expect(result.accounts.find(({ provider }) => provider === "antigravity")).toMatchObject({
+      remainingPercent: 65,
+      windows: [
+        { label: "Gemini 5h", remainingPercent: 65 },
+        { label: "Gemini weekly", remainingPercent: 85 },
+        { label: "Claude & GPT (shared)", remainingPercent: 0 },
+      ],
+    });
+    expect(result.accounts.find(({ label }) => label === "Magpie")).toMatchObject({
+      provider: "customApi",
+      remainingPercent: 80,
+      connected: true,
+      stale: false,
+    });
+  }).pipe(
+    Effect.provide(
+      layerTest(
+        Effect.void,
+        Effect.succeed([]),
+        Effect.succeed([
+          provider("antigravity", {
+            checkedAt,
+            windows: [
+              { id: "gemini-5h", kind: "session", label: "Gemini 5h", usedPercent: 35 },
+              { id: "gemini-weekly", kind: "weekly", label: "Gemini weekly", usedPercent: 15 },
+              { id: "3p-weekly", kind: "weekly", label: "Claude & GPT (shared)", usedPercent: 100 },
+            ],
+          }),
+        ]),
+        [
+          {
+            id: UsageLimitSourceId.make("magpie"),
+            kind: "http",
+            label: "Magpie",
+            checkedAt,
+            accounts: [],
+            quotaAccounts: [
+              {
+                id: "account",
+                label: "Shared",
+                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 20 }],
+              },
+            ],
+          },
+        ],
+      ),
+    ),
+  ),
 );
 
 it.effect("awaits both refreshes exactly once and reads the updated snapshot", () =>

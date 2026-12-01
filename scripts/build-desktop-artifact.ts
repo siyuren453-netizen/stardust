@@ -1861,7 +1861,9 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  // Packaging stages the native helpers separately for the requested target architecture.
+  const task = "build:desktop:bundle";
+  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", task]);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -1886,7 +1888,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
             env: { APP_VERSION: appVersion },
             extendEnv: true,
           }),
-          { label: "vp run build:desktop", verbose },
+          { label: `vp run ${task}`, verbose },
         ).pipe(Effect.scoped);
       }),
     (originals, exit) =>
@@ -2473,21 +2475,33 @@ export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (inp
   if (hostPlatform !== "linux") {
     return yield* new LinuxBrowserSecretHostError({ hostPlatform });
   }
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const arch = input.arch === "arm64" ? "arm64" : "x64";
+  const cached = path.join(
+    input.repoRoot,
+    "native/browser-secret/build",
+    arch,
+    "t3-browser-secret",
+  );
+  const destination = path.join(input.stageResourcesDir, "browser-secret", "t3-browser-secret");
   yield* runCommand(
     ChildProcess.make(
       "node",
       [
         path.join(input.repoRoot, "apps/desktop/scripts/build-browser-secret.mjs"),
         "--arch",
-        input.arch === "arm64" ? "arm64" : "x64",
+        arch,
         "--output",
-        path.join(input.stageResourcesDir, "browser-secret", "t3-browser-secret"),
+        cached,
       ],
       { cwd: input.repoRoot },
     ),
     { label: "build Linux browser secret helper", verbose: input.verbose },
   );
+  yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+  yield* fs.copyFile(cached, destination);
+  yield* fs.chmod(destination, 0o755);
 });
 
 export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: {
@@ -2498,7 +2512,15 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   readonly verbose: boolean;
 }) {
   if (input.platform !== "mac") return;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const cached = path.join(
+    input.repoRoot,
+    "native/apple-speech/build",
+    input.arch,
+    "t3-apple-speech",
+  );
+  const destination = path.join(input.stageResourcesDir, "apple-speech", "t3-apple-speech");
   yield* runCommand(
     ChildProcess.make(
       "node",
@@ -2507,12 +2529,15 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
         "--arch",
         input.arch,
         "--output",
-        path.join(input.stageResourcesDir, "apple-speech", "t3-apple-speech"),
+        cached,
       ],
       { cwd: input.repoRoot },
     ),
     { label: "build macOS Apple Speech helper", verbose: input.verbose },
   );
+  yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+  yield* fs.copyFile(cached, destination);
+  yield* fs.chmod(destination, 0o755);
 });
 
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
@@ -3865,6 +3890,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* report(15, "编译桌面应用");
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
     yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
+  } else {
+    yield* Effect.log(
+      "[desktop-artifact] Reusing existing desktop/server/web bundles (--skip-build).",
+    );
   }
 
   yield* report(40, "核对编译产物");

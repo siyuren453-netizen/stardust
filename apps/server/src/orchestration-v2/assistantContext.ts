@@ -1,4 +1,14 @@
-import type { AssistantProfile, OrchestrationV2AppThread } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off - hashes the exact provider-facing specialist JSON.
+import * as NodeCrypto from "node:crypto";
+import { type AssistantProfile, OrchestrationV2AppThread } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+const PROFILE_PREFIX = "Use this user-configured assistant profile for this request: ";
+const SPECIALISTS_PREFIX = "Specialists available in this environment: ";
+const SPECIALISTS_INSTRUCTIONS =
+  "When the user asks you to hand off work, use delegate_task with the requested specialist's target. Include that specialist's name, role, instructions, references and rules in the task and use their name in its title. Report actual results from the resulting task.";
 
 export function buildAssistantContext(
   assistant: { readonly name: string; readonly profile: AssistantProfile },
@@ -11,9 +21,21 @@ export function buildAssistantContext(
     references: assistant.profile.references || undefined,
     rules: assistant.profile.rules || undefined,
   });
-  const profile = `Use this user-configured assistant profile for this request: ${identity}`;
+  const profile = `${PROFILE_PREFIX}${identity}`;
   if (assistant.profile.kind !== "butler") return profile;
 
+  return [
+    profile,
+    SPECIALISTS_INSTRUCTIONS,
+    SPECIALISTS_PREFIX + serializeSpecialists(threads),
+  ].join("\n\n");
+}
+
+function serializeSpecialists(
+  threads: ReadonlyArray<
+    Pick<OrchestrationV2AppThread, "title" | "assistantProfile" | "modelSelection">
+  >,
+): string {
   const specialists = threads.flatMap((thread) =>
     thread.assistantProfile?.kind === "assistant"
       ? [
@@ -34,11 +56,39 @@ export function buildAssistantContext(
         ]
       : [],
   );
-  if (specialists.length === 0) return profile;
-
-  return [
-    profile,
-    "When the user asks you to hand off work, use delegate_task with the requested specialist's target. Include that specialist's name, role, instructions, references and rules in the task and use their name in its title. Report actual results from the resulting task.",
-    `Specialists available in this environment: ${JSON.stringify(specialists)}`,
-  ].join("\n\n");
+  return JSON.stringify(specialists);
 }
+
+const { title, assistantProfile, modelSelection } = OrchestrationV2AppThread.fields;
+const decodeThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ title, assistantProfile, modelSelection })),
+);
+const specialistSection = `\n\n${SPECIALISTS_INSTRUCTIONS}\n\n${SPECIALISTS_PREFIX}`;
+
+export const prepareSpecialistsInjection = Effect.fn(
+  "AssistantContext.prepareSpecialistsInjection",
+)(function* (text: string, previousHash: string | undefined, sql?: SqlClient.SqlClient) {
+  if (!text.startsWith(PROFILE_PREFIX)) return undefined;
+  const start = text.indexOf(specialistSection);
+  if (start === -1 || text.indexOf("\n") !== start) return undefined;
+  const jsonStart = start + specialistSection.length;
+  const separator = text.indexOf("\n", jsonStart);
+  const end = separator === -1 ? text.length : separator;
+  let json = text.slice(jsonStart, end);
+  if (sql !== undefined) {
+    const fullList = yield* Effect.gen(function* () {
+      const rows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL AND archived_at IS NULL
+            AND json_extract(payload_json, '$.assistantProfile.kind') = 'assistant'
+          ORDER BY title, thread_id
+        `;
+      return yield* Effect.forEach(rows, ({ payload_json }) => decodeThread(payload_json));
+    }).pipe(Effect.option);
+    if (fullList._tag === "Some") json = serializeSpecialists(fullList.value);
+    else return undefined;
+  }
+  const hash = NodeCrypto.createHash("sha256").update(json).digest("hex");
+  const section = hash === previousHash ? "" : specialistSection + json;
+  return { hash, text: text.slice(0, start) + section + text.slice(end) };
+});

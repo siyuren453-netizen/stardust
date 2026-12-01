@@ -56,6 +56,7 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { UtilityQuickNavBar } from "./sidebar/UtilityQuickNavBar";
+import { UtilityTopbarProvider } from "./sidebar/utilityTopbarContext";
 import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
@@ -558,9 +559,7 @@ export function AppSidebarLayout({
   }
 
   const effectiveUtilityPage = isUtilityPage || (isModalPage && lastNonModalWasUtility);
-  const utilitySuspended = effectiveUtilityPage && !utilitySidebarPinnedOpen;
   const focusSuspended = workbenchMode === "focus" && !pathname.startsWith("/settings");
-  const sidebarSuspended = focusSuspended || utilitySuspended;
   const utilitySidebarShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
     context: { usagePageOpen: pathname === "/usage" },
   });
@@ -570,81 +569,86 @@ export function AppSidebarLayout({
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <SidebarProvider
-        suspended={sidebarSuspended}
-        onResume={() => {
-          if (focusSuspended) {
-            useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
+      <UtilityTopbarProvider value={effectiveUtilityPage}>
+        <SidebarProvider
+          suspended={focusSuspended}
+          ephemeralDesktopOpen={effectiveUtilityPage ? utilitySidebarPinnedOpen : undefined}
+          onEphemeralDesktopOpenChange={
+            effectiveUtilityPage ? setUtilitySidebarPinnedOpen : undefined
           }
-          if (utilitySuspended) {
-            setUtilitySidebarPinnedOpen(true);
-          }
-        }}
-        className="h-dvh! min-h-0!"
-        data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
-        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        data-utility-topbar={effectiveUtilityPage ? "true" : undefined}
-        storageKey="chat_thread_sidebar_open"
-        style={sidebarProviderStyle}
-      >
-        {showSidebar ? (
-          <>
-            <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt("Threads")}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
-            >
-              {customSidebar && workbenchMode !== "full" ? (
-                <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-              ) : (
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              )}
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
-        ) : null}
-        {effectiveUtilityPage ? (
+          onResume={() => {
+            if (focusSuspended) {
+              useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
+            }
+          }}
+          className="h-dvh! min-h-0!"
+          data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
+          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+          data-utility-topbar={effectiveUtilityPage ? "true" : undefined}
+          storageKey="chat_thread_sidebar_open"
+          style={sidebarProviderStyle}
+        >
+          {showSidebar ? (
+            <>
+              <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+              <Sidebar
+                side="left"
+                collapsible="offcanvas"
+                data-app-sidebar=""
+                {...sidebarArea}
+                role="navigation"
+                aria-label={gt("Threads")}
+                resizable={{
+                  collapseOnResize: true,
+                  maxWidth: sidebarMaximumWidth,
+                  minWidth: sidebarMinimumWidth,
+                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                    nextWidth <= currentWidth ||
+                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                  onResize: setSidebarWidth,
+                }}
+                style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
+              >
+                {customSidebar && workbenchMode !== "full" ? (
+                  <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+                ) : (
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                )}
+                <SidebarRail onDoubleClick={resetSidebarWidth} />
+              </Sidebar>
+            </>
+          ) : null}
+          {/* Keep the wrapper around children invariant across utility/session switches so React never unmounts the chat/workbench subtree. */}
           <div
-            data-slot="utility-workspace-shell"
-            className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            data-slot="workspace-main-shell"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            <UtilityQuickNavBar
-              showSidebar={showSidebar}
-              sidebarToggleLabel={gt("Toggle main sidebar")}
-              sidebarToggleTooltip={utilitySidebarToggleTooltip}
-              macosCollapsedInset={isMacosDesktop && !isWindowFullscreen}
-            />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&>[data-slot=sidebar-inset]]:h-full! [&>[data-slot=sidebar-inset]]:min-h-0!">
+            {effectiveUtilityPage ? (
+              <UtilityQuickNavBar
+                showSidebar={showSidebar}
+                sidebarToggleLabel={gt("Toggle main sidebar")}
+                sidebarToggleTooltip={utilitySidebarToggleTooltip}
+                macosCollapsedInset={isMacosDesktop && !isWindowFullscreen}
+              />
+            ) : null}
+            <div
+              data-slot="workspace-content-slot"
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
               {children}
             </div>
           </div>
-        ) : (
-          children
-        )}
-        <BackgroundThreadAnnouncer />
-        <SidebarControl
-          showSidebar={showSidebar}
-          hideDesktopTrigger={effectiveUtilityPage}
-          hideMobileTrigger={effectiveUtilityPage}
-        />
-        {isElectron ? <HistorySwipeNavigation /> : null}
-      </SidebarProvider>
+          <BackgroundThreadAnnouncer />
+          <SidebarControl
+            showSidebar={showSidebar}
+            hideDesktopTrigger={effectiveUtilityPage}
+            hideMobileTrigger={effectiveUtilityPage}
+          />
+          {isElectron ? <HistorySwipeNavigation /> : null}
+        </SidebarProvider>
+      </UtilityTopbarProvider>
     </PanelAnimationSuppressionProvider>
   );
 }

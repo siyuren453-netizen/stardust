@@ -247,7 +247,7 @@ const remainingEventIds = (threadId: ThreadId) =>
     `,
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
 
-it.effect("prunes events the projections cover once the retained day has passed", () =>
+it.effect("retains unfinished item events and prompt anchors after the retained day", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const eventStore = yield* EventStore.EventStoreV2;
@@ -277,13 +277,17 @@ it.effect("prunes events the projections cover once the retained day has passed"
     yield* TestClock.adjust("23 hours");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
     yield* TestClock.adjust("1 hour");
-    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 4);
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
 
     assert.deepEqual(yield* remainingEventIds(threadId), [
       "event:turn-item-compaction:thread",
+      "event:turn-item-compaction:command:0",
+      "event:turn-item-compaction:command:1",
+      "event:turn-item-compaction:command:2",
       "event:turn-item-compaction:subagent:0",
       "event:turn-item-compaction:subagent-item:0",
       "event:prune:run-running",
+      "event:turn-item-compaction:reasoning:0",
       "event:turn-item-compaction:subagent:repeat",
       "event:turn-item-compaction:subagent-item:repeat",
       "event:turn-item-compaction:command:3",
@@ -302,6 +306,79 @@ it.effect("prunes events the projections cover once the retained day has passed"
       ["Review prompt A. ".repeat(40)],
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "manually prunes only old projected intermediate frames with retained terminal frames",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const events = yield* EventStore.EventStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+
+      const seed = (
+        name: string,
+        status: "completed" | "running",
+        final: boolean,
+        missingFinal = false,
+      ) =>
+        Effect.gen(function* () {
+          const threadId = ThreadId.make(`thread:compaction:${name}`);
+          const runId = RunId.make(`run:compaction:${name}`);
+          const created = threadCreated(makeThread(threadId, now), now);
+          yield* sink.write({ events: [{ ...created, id: EventId.make(`created:${name}`) }] });
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+          ) VALUES (${runId}, ${threadId}, 1, 'codex', ${status}, ${nowIso},
+            ${status === "completed" ? nowIso : null}, '{}')
+        `;
+          const frames = [0, 1, ...(final ? [69] : [])].map((revision) => {
+            const spec = name === "ready-reasoning" ? itemSpecs[1] : itemSpecs[0];
+            const event = itemEvent(threadId, now, spec, revision, `${name}:${revision}`);
+            if (event.type !== "turn-item.updated") throw new Error("Expected an item frame");
+            return {
+              ...event,
+              payload: { ...event.payload, runId, id: TurnItemId.make(`item:${name}`) },
+            };
+          });
+          yield* sink.write({ events: frames });
+          if (missingFinal)
+            yield* sql`DELETE FROM orchestration_events WHERE event_id = ${`${name}:69`}`;
+          return threadId;
+        });
+
+      const ready = yield* seed("ready", "completed", true);
+      const reasoning = yield* seed("ready-reasoning", "completed", true);
+      const active = yield* seed("active", "running", true);
+      const unfinished = yield* seed("unfinished", "completed", false);
+      const missingTerminal = yield* seed("missing-terminal", "completed", true, true);
+      const lagging = yield* seed("lagging", "completed", true);
+      yield* events.append({
+        events: [itemEvent(lagging, now, itemSpecs[2], 0, "lagging:unprojected")],
+      });
+      const [latestObsolete] = yield* sql<{ readonly sequence: number }>`
+        SELECT sequence FROM orchestration_events WHERE event_id = 'ready-reasoning:1'
+      `;
+
+      assert.equal(yield* ProjectionMaintenance.pruneCompletedTurnItemHistory(), 0);
+      yield* TestClock.adjust("1 day");
+      assert.equal(yield* ProjectionMaintenance.pruneCompletedTurnItemHistory(), 4);
+      const stored = yield* OrchestrationEventStore.OrchestrationEventStore;
+      assert.equal(yield* stored.prunedThroughSequence, latestObsolete?.sequence);
+      assert.deepEqual(yield* remainingEventIds(ready), ["created:ready", "ready:69"]);
+      assert.deepEqual(yield* remainingEventIds(reasoning), [
+        "created:ready-reasoning",
+        "ready-reasoning:69",
+      ]);
+      assert.lengthOf(yield* remainingEventIds(active), 4);
+      assert.lengthOf(yield* remainingEventIds(unfinished), 3);
+      assert.lengthOf(yield* remainingEventIds(missingTerminal), 3);
+      assert.lengthOf(yield* remainingEventIds(lagging), 5);
+      assert.equal(yield* ProjectionMaintenance.pruneCompletedTurnItemHistory(), 0);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("keeps the anchor a retained stream head borrows from", () =>

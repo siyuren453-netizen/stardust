@@ -107,4 +107,37 @@ describe("SubscriptionUsage (iOS)", () => {
     expect(tree).not.toContain("Open T3");
     expect(tree).not.toContain("more in T3");
   });
+
+  it("does not let an exhausted Antigravity 3P shared pool drag healthy Gemini tightest remaining to 0%", () => {
+    const freshExpiry = Date.parse("2099-01-01T00:00:00.000Z");
+    const lockScreen = JSON.stringify(
+      render(
+        {
+          checkedAt: Date.parse("2026-01-01T00:00:00.000Z"),
+          providers: [
+            {
+              name: "Antigravity",
+              colors: { light: "#8c7bd1", dark: "#8c7bd1" },
+              detail: "订阅剩余",
+              expiresAt: freshExpiry,
+              totalWindows: 3,
+              windows: [
+                { kind: "session", label: "Gemini 5h", remaining: 98, reset: "12:00" },
+                { kind: "weekly", label: "Gemini Weekly", remaining: 98, reset: "Mon" },
+                { kind: "third_party", label: "Claude & GPT Weekly", remaining: 0, reset: "Mon" },
+              ],
+            },
+          ],
+        },
+        {
+          widgetFamily: "accessoryRectangular",
+          colorScheme: "dark",
+          widgetRenderingMode: "fullColor",
+          date: new Date("2026-01-01T00:05:00.000Z"),
+        },
+      ),
+    );
+    expect(lockScreen).toContain("剩余 98%");
+    expect(lockScreen).not.toContain("剩余 0%");
+  });
 });

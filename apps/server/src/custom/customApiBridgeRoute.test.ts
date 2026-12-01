@@ -135,6 +135,26 @@ describe("POST /api/custom/custom-api-bridge/create-agent", () => {
     },
   };
 
+  it("returns the existing instance when the same bridge is requested twice", async () => {
+    const bridgedId = ProviderInstanceId.make("codex-bridge");
+    const body = { sourceInstanceId: sourceId, targetDriver: "codex" };
+    const first = await postBridge({ auth: "providers-manage", body, settings });
+    const created = first.capturedUpdates[0];
+    expect(created?.operation).toBe("create");
+    if (created?.operation !== "create") throw new Error("Bridge was not created");
+    const repeated = await postBridge({
+      auth: "providers-manage",
+      body,
+      settings: {
+        ...settings,
+        providerInstances: { ...settings.providerInstances, [bridgedId]: created.instance },
+      },
+    });
+    expect(repeated.status).toBe(409);
+    expect(repeated.json.instanceId).toBe(bridgedId);
+    expect(repeated.capturedUpdates).toEqual([]);
+  });
+
   it("enforces authentication (401) and providers:manage scope (403)", async () => {
     const unauth = await postBridge({
       auth: "unauthenticated",

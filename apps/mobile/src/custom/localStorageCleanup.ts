@@ -1,7 +1,10 @@
+export const MOBILE_DOCUMENT_PICKER_CACHE_DIR = "DocumentPicker";
+
 export const MOBILE_TEMP_CACHE_DIRS = [
   "t3-attachment-downloads",
   "t3-composer-previews",
   "t3-diagrams",
+  MOBILE_DOCUMENT_PICKER_CACHE_DIR,
 ] as const;
 
 const MOBILE_TEMP_CACHE_FILE_PREFIX = "t3-upload-";
@@ -127,6 +130,37 @@ async function measureDirectoryRecursive(
     }
   }
   return { fileCount, totalBytes };
+}
+
+function normalizeFileUriForCompare(uri: string): string {
+  return uri.trim().replace(/\\/gu, "/").replace(/\/+$/u, "");
+}
+
+export function isDocumentPickerSandboxUri(uri: string, cacheRootUri?: string): boolean {
+  const normalized = normalizeFileUriForCompare(uri);
+  if (!normalized.startsWith("file://")) return false;
+  if (normalized.split("/").some((segment) => segment === "..")) return false;
+  if (cacheRootUri) {
+    const pickerRoot = `${normalizeFileUriForCompare(cacheRootUri)}/${MOBILE_DOCUMENT_PICKER_CACHE_DIR}/`;
+    return normalized.startsWith(pickerRoot) && normalized.length > pickerRoot.length;
+  }
+  return /\/(?:cache|caches|tmp|temp)\/DocumentPicker\/[^/]+/iu.test(normalized);
+}
+
+export async function cleanupDocumentPickerSandboxFile(
+  uri: string,
+  options?: { readonly adapter?: TempCacheStorageAdapter | undefined },
+): Promise<boolean> {
+  if (!uri || !uri.trim().startsWith("file://")) return false;
+  const adapter = options?.adapter ?? (await createExpoTempCacheStorageAdapter());
+  if (!adapter) return false;
+  if (!isDocumentPickerSandboxUri(uri, adapter.cacheRootUri)) return false;
+  try {
+    await adapter.deleteFile(uri);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function inspectMobileTempCacheSummary(options?: {

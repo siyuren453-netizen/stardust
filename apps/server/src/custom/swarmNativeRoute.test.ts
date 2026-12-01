@@ -250,6 +250,10 @@ describe("/api/custom/swarm-native", () => {
         expect((await get(`${blocked}?${withTicket}`)).status).toBe(404);
       }
 
+      expect((await get(`/api/ticket-renew?${withTicket}`)).status).toBe(204);
+      const expired = await get("/api/ticket-renew?token=forged");
+      expect(expired.status).toBe(401);
+      expect(expired.headers.get("access-control-allow-origin")).toBe("*");
       expect((await get("/app.js?token=forged")).status).toBe(401);
       expect((await get("/app.js")).status).toBe(401);
       expect(

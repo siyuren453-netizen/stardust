@@ -1,5 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - read provider attachment assets through bounded file handles.
+import * as NodeFSP from "node:fs/promises";
 import {
   type ChatAttachment,
+  isProviderSendTurnSupportedImageMimeType,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -33,6 +36,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -48,6 +52,7 @@ import {
   type CustomApiChatMessage,
   type CustomApiChatResult,
   type CustomApiDnsLookup,
+  type CustomApiImage,
   type CustomApiStreamDelta,
   type CustomApiToolCall,
 } from "./CustomApiClient.ts";
@@ -68,6 +73,80 @@ import {
 export const CUSTOM_API_DRIVER_KIND = ProviderDriverKind.make("customApi");
 
 const MAX_TOOL_ROUNDS = 120;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_TURN_IMAGE_BYTES = 16 * 1024 * 1024;
+
+async function readAttachedImages(
+  attachments: ReadonlyArray<ChatAttachment>,
+  resolvePath: (attachment: ChatAttachment) => string | null,
+): Promise<ReadonlyArray<CustomApiImage>> {
+  const images: CustomApiImage[] = [];
+  let remainingBytes = MAX_TURN_IMAGE_BYTES;
+  for (const attachment of attachments) {
+    if (
+      !isProviderSendTurnSupportedImageMimeType(attachment.mimeType) ||
+      attachment.sizeBytes > MAX_IMAGE_BYTES ||
+      attachment.sizeBytes > remainingBytes
+    )
+      continue;
+    const path = resolvePath(attachment);
+    if (path === null) continue;
+    const file = await NodeFSP.open(path, "r").catch(() => null);
+    if (file === null) continue;
+    try {
+      const stat = await file.stat();
+      if (
+        !stat.isFile() ||
+        stat.size === 0 ||
+        stat.size > Math.min(MAX_IMAGE_BYTES, remainingBytes)
+      )
+        continue;
+      const content = Buffer.alloc(stat.size);
+      const { bytesRead } = await file.read(content);
+      if (bytesRead !== stat.size) continue;
+      images.push({ mimeType: attachment.mimeType, base64: content.toString("base64") });
+      remainingBytes -= bytesRead;
+    } catch {
+      // The file may have been removed after the attachment was queued.
+    } finally {
+      await file.close();
+    }
+  }
+  return images;
+}
+
+function contextTokenEstimate(messages: ReadonlyArray<CustomApiChatMessage>): number {
+  return messages.reduce(
+    (sum, message) =>
+      sum +
+      4 +
+      Math.ceil(Buffer.byteLength(message.content) / 4) +
+      1_600 * (message.images?.length ?? 0) +
+      Math.ceil(JSON.stringify(message.toolCalls ?? []).length / 4),
+    0,
+  );
+}
+
+export function summarizeOlderCustomApiTools(
+  history: Array<CustomApiChatMessage>,
+  keep: number,
+): void {
+  let toolResults = 0;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index];
+    if (
+      message?.role !== "tool" ||
+      ++toolResults <= keep ||
+      message.content.length <= 1_500 ||
+      message.content.startsWith("[Earlier tool output:")
+    )
+      continue;
+    history[index] = {
+      ...message,
+      content: `[Earlier tool output: ${message.content.length} characters]\n${message.content.slice(0, 750)}\n…\n${message.content.slice(-500)}`,
+    };
+  }
+}
 
 const CustomApiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -363,6 +442,9 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const host = yield* ProviderHost.ProviderHost;
+  const defaultContextWindow = yield* Config.String("GLIMMER_CUSTOM_API_CONTEXT_TOKENS").pipe(
+    Effect.orElseSucceed(() => "128000"),
+  );
   const effectiveBaseUrl = resolveEffectiveCustomApiBaseUrl(options.protocol, options.baseUrl);
 
   const openSession: ProviderAdapter.ProviderAdapterV2["Service"]["openSession"] = Effect.fn(
@@ -645,9 +727,26 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
         appContext: turnInput.appContext,
       });
 
-      if (userPrompt.length > 0) {
-        threadState.history.push({ role: "user", content: userPrompt });
+      const images =
+        options.protocol === "ollama"
+          ? []
+          : yield* Effect.promise(() =>
+              readAttachedImages(turnInput.message.attachments, host.resolveAttachmentPath),
+            );
+      if (userPrompt.length > 0 || images.length > 0) {
+        threadState.history.push({
+          role: "user",
+          content: userPrompt,
+          ...(images.length === 0 ? {} : { images }),
+        });
       }
+      const configuredContextWindow = Number(
+        options.environment?.GLIMMER_CUSTOM_API_CONTEXT_TOKENS ?? defaultContextWindow,
+      );
+      const contextWindow =
+        Number.isSafeInteger(configuredContextWindow) && configuredContextWindow > 0
+          ? configuredContextWindow
+          : 128_000;
 
       const clearActiveTurn = () => {
         if (threadState.activeTurn === activeTurn) {
@@ -930,6 +1029,8 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           fn?.();
         };
 
+        const estimate = contextTokenEstimate(threadState.history);
+        summarizeOlderCustomApiTools(threadState.history, estimate > contextWindow * 0.75 ? 4 : 12);
         const roundMessages: CustomApiChatMessage[] = [
           { role: "system", content: systemPrompt },
           ...threadState.history,
@@ -1511,6 +1612,16 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
       threadState.providerThread = {
         ...threadState.providerThread,
         status: "idle",
+        contextUsage: {
+          usedTokens:
+            lastUsage?.inputTokens !== undefined
+              ? lastUsage.inputTokens + (lastUsage.outputTokens ?? 0)
+              : contextTokenEstimate([
+                  { role: "system", content: systemPrompt },
+                  ...threadState.history,
+                ]),
+          maxTokens: contextWindow,
+        },
         lastRunOrdinal: turnInput.runOrdinal,
         firstRunOrdinal: threadState.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
         updatedAt: completedAt,

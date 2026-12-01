@@ -2,6 +2,7 @@
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
 export const MOBILE_SWARM_BOARDS_PATH = "/api/custom/swarm-boards";
+export const MOBILE_SUBAGENT_STATUSES_PATH = "/api/custom/subagent-statuses";
 
 const MOBILE_IDLE_NO_RUNNING_TIMEOUT_MS = 30 * 60 * 1000;
 const MOBILE_COORDINATOR_ONLY_TIMEOUT_MS = 15 * 60 * 1000;
@@ -318,6 +319,218 @@ export function selectRelevantSwarmBoard(
   const running = activeBoards.find((board) => board.counts.runningMembers > 0);
   if (running) return running;
   return activeBoards[0] ?? null;
+}
+
+/**
+ * Selects the live Swarm board if active; otherwise keeps the most recently updated completed
+ * Swarm board associated with `threadId` so users retain a read-only review entry after completion.
+ */
+export function selectRelevantSwarmBoardForReview(
+  boards: ReadonlyArray<MobileSwarmBoardSummary>,
+  threadId: string | null | undefined,
+): MobileSwarmBoardSummary | null {
+  const active = selectRelevantSwarmBoard(boards, threadId);
+  if (active) return active;
+  if (!threadId) return null;
+  const completedMatches = boards.filter(
+    (board) => !isMobileSwarmBoardActive(board) && boardMatchesThread(board, threadId),
+  );
+  if (completedMatches.length === 0) return null;
+  return (
+    [...completedMatches].sort(
+      (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+    )[0] ?? null
+  );
+}
+
+export interface MobileSubagentStatusEntry {
+  readonly subagentId: string;
+  readonly parentThreadId: string;
+  readonly childThreadId: string;
+  readonly origin: string;
+  readonly status: string;
+  readonly title: string | null;
+  readonly role: string | null;
+  readonly providerInstanceId: string | null;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly updatedAt: string;
+  readonly depth: number;
+  readonly parentSubagentId: string | null;
+}
+
+export type FetchMobileSubagentStatusesResult =
+  | {
+      readonly ok: true;
+      readonly scannedAt: string;
+      readonly subagents: ReadonlyArray<MobileSubagentStatusEntry>;
+    }
+  | { readonly ok: false; readonly error: string };
+
+function parseSubagentStatusEntry(raw: unknown): MobileSubagentStatusEntry | null {
+  if (!isRecord(raw)) return null;
+  const subagentId = readString(raw.subagentId).trim();
+  const parentThreadId = readString(raw.parentThreadId).trim();
+  const childThreadId = readString(raw.childThreadId).trim();
+  if (!subagentId || !parentThreadId || !childThreadId) return null;
+  const rawDepth = readNumber(raw.depth, 1);
+  return {
+    subagentId,
+    parentThreadId,
+    childThreadId,
+    origin: readString(raw.origin, "subagent"),
+    status: readString(raw.status, "completed"),
+    title: typeof raw.title === "string" && raw.title.trim().length > 0 ? raw.title.trim() : null,
+    role: typeof raw.role === "string" && raw.role.trim().length > 0 ? raw.role.trim() : null,
+    providerInstanceId:
+      typeof raw.providerInstanceId === "string" && raw.providerInstanceId.trim().length > 0
+        ? raw.providerInstanceId.trim()
+        : null,
+    startedAt: typeof raw.startedAt === "string" ? raw.startedAt : null,
+    completedAt: typeof raw.completedAt === "string" ? raw.completedAt : null,
+    updatedAt: readString(raw.updatedAt),
+    depth: Math.max(1, Math.trunc(rawDepth)),
+    parentSubagentId:
+      typeof raw.parentSubagentId === "string" && raw.parentSubagentId.trim().length > 0
+        ? raw.parentSubagentId.trim()
+        : null,
+  };
+}
+
+export async function fetchMobileSubagentStatuses(input: {
+  readonly connection: CustomServerConnection | null | undefined;
+  readonly limit?: number | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<FetchMobileSubagentStatusesResult> {
+  if (!input.connection) {
+    return { ok: false, error: "当前未连接服务端" };
+  }
+  const limit = input.limit ?? 120;
+  const pathname = `${MOBILE_SUBAGENT_STATUSES_PATH}?limit=${limit}`;
+  if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
+    return { ok: false, error: "服务端地址无效" };
+  }
+  try {
+    const response = await fetchCustomApi({
+      connection: input.connection,
+      pathname,
+      method: "GET",
+      fetchImpl: input.fetchImpl,
+      signal: input.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, error: `请求失败 (${response.status})` };
+    }
+    const payload: unknown = await response.json();
+    if (!isRecord(payload)) {
+      return { ok: false, error: "返回格式异常" };
+    }
+    const subagents = Array.isArray(payload.subagents)
+      ? payload.subagents
+          .map(parseSubagentStatusEntry)
+          .filter((entry): entry is MobileSubagentStatusEntry => entry !== null)
+      : [];
+    return {
+      ok: true,
+      scannedAt: readString(payload.scannedAt),
+      subagents,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "网络请求失败",
+    };
+  }
+}
+
+export function isMobileSubagentRunning(entry: Pick<MobileSubagentStatusEntry, "status">): boolean {
+  const status = entry.status.trim().toLowerCase();
+  return (
+    status === "pending" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting" ||
+    status === "working"
+  );
+}
+
+export function isBoostSubagentOrigin(origin: string): boolean {
+  const lower = origin.trim().toLowerCase();
+  return lower.includes("boost") || lower.includes("workflow");
+}
+
+export function formatMobileSubagentOriginLabel(origin: string): string {
+  const lower = origin.trim().toLowerCase();
+  if (lower.includes("boost")) return "Boost";
+  if (lower.includes("workflow")) return "工作流";
+  if (lower.includes("delegate")) return "委派";
+  return "子代理";
+}
+
+export function formatMobileSubagentStatusLabel(status: string): {
+  readonly label: string;
+  readonly tone: "running" | "waiting" | "done" | "error";
+} {
+  const lower = status.trim().toLowerCase();
+  if (lower === "running" || lower === "working" || lower === "starting") {
+    return { label: "运行中", tone: "running" };
+  }
+  if (lower === "pending" || lower === "waiting") {
+    return { label: "等待中", tone: "waiting" };
+  }
+  if (lower === "failed" || lower === "error") {
+    return { label: "失败", tone: "error" };
+  }
+  if (lower === "cancelled" || lower === "interrupted" || lower === "killed") {
+    return { label: "已中止", tone: "error" };
+  }
+  return { label: "已完成", tone: "done" };
+}
+
+/**
+ * Collects all direct and nested descendant subagents rooted at `threadId` in DFS pre-order so
+ * `/boost` multi-layer delegations and ordinary subagents appear together with accurate depth.
+ */
+export function filterSubagentsForThread(
+  subagents: ReadonlyArray<MobileSubagentStatusEntry>,
+  threadId: string | null | undefined,
+): ReadonlyArray<MobileSubagentStatusEntry> {
+  const root = threadId?.trim();
+  if (!root || subagents.length === 0) return [];
+
+  const byParent = new Map<string, MobileSubagentStatusEntry[]>();
+  for (const entry of subagents) {
+    const bucket = byParent.get(entry.parentThreadId);
+    if (bucket) bucket.push(entry);
+    else byParent.set(entry.parentThreadId, [entry]);
+  }
+  const sortEntries = (list: MobileSubagentStatusEntry[]) =>
+    list.sort((left, right) => {
+      const runningDiff =
+        Number(isMobileSubagentRunning(right)) - Number(isMobileSubagentRunning(left));
+      if (runningDiff !== 0) return runningDiff;
+      return (
+        Date.parse(right.updatedAt) - Date.parse(left.updatedAt) ||
+        left.subagentId.localeCompare(right.subagentId)
+      );
+    });
+
+  const visited = new Set<string>([root]);
+  const ordered: MobileSubagentStatusEntry[] = [];
+  const walk = (parentId: string, depth: number) => {
+    const children = byParent.get(parentId);
+    if (!children || children.length === 0 || depth > 8) return;
+    sortEntries(children);
+    for (const child of children) {
+      if (visited.has(child.childThreadId)) continue;
+      visited.add(child.childThreadId);
+      ordered.push({ ...child, depth: Math.max(depth, child.depth) });
+      walk(child.childThreadId, depth + 1);
+    }
+  };
+  walk(root, 1);
+  return ordered;
 }
 
 export function formatSwarmMemberPhaseLabel(member: Pick<MobileSwarmMember, "phase" | "killed">): {

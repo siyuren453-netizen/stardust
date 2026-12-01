@@ -2914,16 +2914,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   .usage-optical-cells
   > em[data-pulse] {
-  animation: usageCellPulse 1.8s ease-in-out infinite;
-}
-@keyframes usageCellPulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.42;
-  }
+  opacity: 0.85;
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-limit-ring-card {
   transition:

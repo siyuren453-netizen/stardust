@@ -11,6 +11,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../http.ts";
@@ -29,6 +30,7 @@ const decodeBody = Schema.decodeUnknownOption(
     authMode: Schema.optionalKey(ClaudeCustomApiAuthMode),
   }),
 );
+const bridgeSaveGate = Semaphore.makeUnsafe(1);
 const decodeSource = Schema.decodeUnknownOption(CustomApiSettings);
 
 const json = (status: number, body: unknown) =>
@@ -69,6 +71,22 @@ export const layerCustomApiBridgeRoute = HttpRouter.add(
     const target = body.targetDriver;
     const displayName =
       body.displayName ?? source.displayName ?? (target === "codex" ? "Codex" : "Claude");
+    const existing = Object.entries(providerInstances).find(([, entry]) => {
+      if (entry.driver !== target || entry.displayName !== displayName) return false;
+      const config = entry.config as Readonly<Record<string, unknown>> | undefined;
+      return (
+        config?.customApiBaseUrl === baseUrl &&
+        (target === "codex"
+          ? config.customApiWireApi === (body.wireApi ?? "responses")
+          : config.customApiAuthMode === (body.authMode ?? "auth-token"))
+      );
+    });
+    if (existing !== undefined) {
+      return json(409, {
+        error: "已存在相同的桥接实例，请在供应商设置中管理。",
+        instanceId: existing[0],
+      });
+    }
     const instanceId = ProviderInstanceId.make(`${target}-${yield* randomUuidV4}`);
     const customApiConfig = {
       customApiBaseUrl: baseUrl,
@@ -101,6 +119,7 @@ export const layerCustomApiBridgeRoute = HttpRouter.add(
       modelCount: config.customModels.length,
     });
   }).pipe(
+    bridgeSaveGate.withPermits(1),
     Effect.catchTags({
       EnvironmentAuthInvalidError: () => Effect.succeed(jsonError(401, "请重新登录后再试。")),
       EnvironmentScopeRequiredError: () =>

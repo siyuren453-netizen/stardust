@@ -1170,6 +1170,9 @@ const decodeChildMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       sender: Schema.String,
+      sentAt: Schema.optional(Schema.Unknown),
+      timestamp: Schema.optional(Schema.Unknown),
+      createdAt: Schema.optional(Schema.Unknown),
       content: Schema.optional(Schema.String),
       sourceMetadata: Schema.optional(
         Schema.Struct({
@@ -1206,7 +1209,7 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
 );
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
-async function readInbox(profileRoot: string, conversationId: string) {
+async function readInbox(profileRoot: string, conversationId: string, partial = false) {
   const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
   if (inbox === undefined) return [];
@@ -1215,13 +1218,31 @@ async function readInbox(profileRoot: string, conversationId: string) {
     (name) => name.endsWith(".json") && name !== "read.json",
   );
   if (names.length > MAX_MESSAGE_FILES) throw new Error("Too many messages");
-  return Promise.all(
+  const messages = await Promise.all(
     names.map(async (name) => {
-      const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
-      if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
-      return Option.getOrThrow(decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")));
+      try {
+        const file = await antigravityManagedPath(profileRoot, [...directory, name], "file");
+        if (file === undefined || file.info.size > MAX_STEP_BYTES) throw new Error("Unreadable");
+        const message = Option.getOrThrow(
+          decodeChildMessage(await NodeFSP.readFile(file.path, "utf8")),
+        );
+        const time = message.sentAt ?? message.timestamp ?? message.createdAt;
+        const parsed =
+          typeof time === "string"
+            ? Date.parse(time)
+            : typeof time === "number" && time > 0
+              ? time < 1e12
+                ? time * 1_000
+                : time
+              : NaN;
+        return { ...message, timeMs: Number.isFinite(parsed) ? parsed : file.info.mtimeMs };
+      } catch (cause) {
+        if (!partial) throw cause;
+        return undefined;
+      }
     }),
   );
+  return messages.filter((message) => message !== undefined);
 }
 
 type ChildMessage = Awaited<ReturnType<typeof readInbox>>[number];
@@ -1550,32 +1571,62 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           ? undefined
           : await listDetachedChildIds(profileRoot, input.rootSessionId);
       if (profileRoot === undefined || childIds === undefined) return [];
-      const reported = new Set(
-        (await readInbox(profileRoot, input.rootSessionId)).map((message) => message.sender),
-      );
-      const swarmMembers = await readDiskSwarmMembersByConversationId(
-        profileRoot,
-        input.rootSessionId,
-      );
+      const requestedIds = new Set(input.toolCallIds);
       const atWork = new Set<string>();
-      for (const childId of childIds) {
-        if (reported.has(childId)) continue;
-        const swarmMember = swarmMembers.get(childId);
-        if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
-        // `manage_subagents` kill only marks the record; a killed child never reports.
-        const subagent = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
-        if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
-        const directTaskId = `swarm:${childId}`;
-        if (input.toolCallIds.includes(directTaskId)) {
-          atWork.add(directTaskId);
-        }
-        for (const message of await readInbox(profileRoot, childId)) {
-          const launch = detachedLaunchCall(message, input.rootSessionId);
-          if (launch !== undefined && input.toolCallIds.includes(launch.id)) {
-            atWork.add(launch.id);
+      const scanned = new Set([input.rootSessionId]);
+      const monitorInbox = (id: string) => readInbox(profileRoot, id, true).catch(() => []);
+
+      async function scan(
+        parentId: string,
+        children: ReadonlyArray<string>,
+        parentInbox: ReadonlyArray<ChildMessage>,
+        ancestors: ReadonlyArray<string>,
+      ): Promise<void> {
+        const swarmMembers = await readDiskSwarmMembersByConversationId(
+          profileRoot!,
+          parentId,
+        ).catch(() => new Map());
+        for (const childId of children) {
+          if (scanned.has(childId) || scanned.size >= MAX_DETACHED_CHILDREN) continue;
+          scanned.add(childId);
+          const swarmMember = swarmMembers.get(childId);
+          if (swarmMember?.killed === true || swarmMember?.parked === true) continue;
+          const subagent = await readDetachedSubagent(profileRoot!, parentId, childId).catch(
+            () => undefined,
+          );
+          if (subagent?.state === "SUBAGENT_STATE_KILLED") continue;
+
+          const inbox = await monitorInbox(childId);
+          const ownTaskIds = new Set([`swarm:${childId}`]);
+          let dispatchedAt = -Infinity;
+          let followUpAt = -Infinity;
+          for (const message of inbox) {
+            const launch = detachedLaunchCall(message, parentId);
+            if (launch !== undefined) {
+              ownTaskIds.add(launch.id);
+              dispatchedAt = Math.max(dispatchedAt, message.timeMs);
+            }
+            if (
+              message.sender === parentId &&
+              message.sourceMetadata?.tool?.toolCall?.name === "send_message"
+            ) {
+              followUpAt = Math.max(followUpAt, message.timeMs);
+            }
           }
+          const reportAt = parentInbox.reduce(
+            (time, message) => (message.sender === childId ? Math.max(time, message.timeMs) : time),
+            -Infinity,
+          );
+          const taskIds = [...ancestors, ...[...ownTaskIds].filter((id) => requestedIds.has(id))];
+          if (reportAt === -Infinity || Math.max(dispatchedAt, followUpAt) > reportAt) {
+            for (const id of taskIds) atWork.add(id);
+          }
+          const descendants = await listDetachedChildIds(profileRoot!, childId);
+          if (descendants !== undefined) await scan(childId, descendants, inbox, taskIds);
         }
       }
+
+      await scan(input.rootSessionId, childIds, await monitorInbox(input.rootSessionId), []);
       return [...atWork];
     };
     return yield* Effect.tryPromise({

@@ -53,6 +53,43 @@ function makeWebHandler(
 }
 
 describe("buildProgressService & buildProgressRoute", () => {
+  it.effect("keeps same-millisecond progress and excludes sleep from the idle timeout", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let now = 1_000;
+        const buildProgress = yield* BuildProgressService.make(
+          undefined,
+          () => true,
+          Effect.sync(() => now),
+        );
+        const running = {
+          jobId: "same-tick",
+          project: "微光",
+          platform: "windows",
+          version: "2.6.2",
+          stage: "building",
+          percent: 10,
+          status: "running",
+        } as const;
+        yield* buildProgress.report(running);
+        yield* buildProgress.report({ ...running, percent: 30 });
+        assert.equal((yield* buildProgress.getStatus).jobs[0]?.percent, 30);
+        now += 30 * 60_000;
+        assert.equal((yield* buildProgress.getStatus).jobs[0]?.status, "running");
+        yield* buildProgress.report({ ...running, percent: 40 });
+        yield* buildProgress.report({ ...running, percent: 40, status: "succeeded" });
+        assert.equal((yield* buildProgress.getStatus).jobs[0]?.status, "succeeded");
+
+        yield* buildProgress.report({ ...running, jobId: "idle" });
+        for (let tick = 0; tick < 50; tick++) {
+          now += 30_000;
+          yield* buildProgress.getStatus;
+        }
+        assert.equal((yield* buildProgress.getStatus).jobs[0]?.status, "failed");
+      }),
+    ),
+  );
+
   it("estimates ETA smoothly using baseline early on and blends live pace later", () => {
     const early = BuildProgressService.estimateBuildProgress(
       {

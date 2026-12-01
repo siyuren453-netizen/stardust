@@ -403,7 +403,7 @@ describe("ThreadSwarmBoardDrawer", () => {
     }
   });
 
-  it("shares a single poller per environment across multiple mounted panes and backs off to 30s when idle", async () => {
+  it("shares a single poller per environment across multiple mounted panes and stops polling when closed and idle", async () => {
     let returnActiveBoard = true;
     using fetchStub = stubBoardsFetch(() => ({
       scannedAt: "2026-11-29T08:15:00.000Z",
@@ -440,15 +440,10 @@ describe("ThreadSwarmBoardDrawer", () => {
     expect(fetchStub.calls).toHaveLength(2);
     expect(screen.container.querySelectorAll('[data-slot="thread-swarm-trigger"]')).toHaveLength(0);
 
-    // With no active Swarm, polling automatically backs off to 30s.
+    // With all drawers closed and no active Swarm, idle background polling stops completely.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(29_000);
+      await vi.advanceTimersByTimeAsync(90_000);
     });
     expect(fetchStub.calls).toHaveLength(2);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_500);
-    });
-    expect(fetchStub.calls).toHaveLength(3);
   });
 });

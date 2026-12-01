@@ -441,6 +441,12 @@ import {
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
+import { HiddenThreadContext, SplitChatPaneContext } from "./chat/backgroundThread";
+import {
+  insertTextIntoDraftTarget,
+  markActiveComposerTarget,
+  registerActiveComposerTarget,
+} from "../custom/activeComposerRegistry";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
@@ -625,6 +631,29 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
   });
   const composerDraftTarget = queuedRunEdit.draftTarget;
+  const isHiddenThread = use(HiddenThreadContext);
+  const splitPaneId = use(SplitChatPaneContext);
+  const activeComposerId = splitPaneId
+    ? `split:${splitPaneId}`
+    : assistantConversation
+      ? `assistant:${routeThreadKey}`
+      : parentPanel !== undefined
+        ? `side:${routeThreadKey}`
+        : `primary:${routeThreadKey}`;
+  const activeComposerKind = assistantConversation ? "assistant" : "thread";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this visible chat composer in the unified focused composer registry so quick prompts, screenshots, and references land in the right pane
+  useEffect(() => {
+    return registerActiveComposerTarget({
+      id: activeComposerId,
+      kind: activeComposerKind,
+      draftTarget: composerDraftTarget,
+      composerRef,
+      hidden: isHiddenThread,
+      insertText: (snippet) => insertTextIntoDraftTarget(composerDraftTarget, snippet, composerRef),
+      focus: () => composerRef.current?.focusAtEnd(),
+    });
+  }, [activeComposerId, activeComposerKind, composerDraftTarget, composerRef, isHiddenThread]);
   const reportedModelSelection = serverProjection
     ? deriveReportedModelSelection(serverProjection)
     : null;
@@ -4057,6 +4086,7 @@ export default function ChatView(props: ChatViewProps) {
     <ThreadSwarmBoardDrawer
       environmentId={activeThread.environmentId}
       candidateIds={swarmCandidateIds}
+      watchActive={isWorking}
     />
   );
 
@@ -4193,6 +4223,8 @@ export default function ChatView(props: ChatViewProps) {
           } as CSSProperties
         }
         inert={effectiveRightPanelMaximized}
+        onFocusCapture={() => markActiveComposerTarget(activeComposerId)}
+        onPointerDownCapture={() => markActiveComposerTarget(activeComposerId)}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {assistantConversation?.header}

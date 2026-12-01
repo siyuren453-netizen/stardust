@@ -1,16 +1,20 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
+  archiveSubagentCandidate,
   cleanProviderSessionData,
   compactSessionDatabase,
   deleteSessionDataThreads,
+  deleteSubagentArchive,
   estimateCleanableBucketBytes,
   estimateSessionDataThreadBytes,
   fetchSessionDataOverview,
+  fetchSubagentArchives,
   filterSessionDataThreads,
   formatSessionDataBytes,
   getCleanableSessionDataBucketId,
   isSessionDataThreadProtected,
+  restoreSubagentArchive,
   type SessionDataBucket,
   type SessionDataThread,
 } from "./sessionDataClient";
@@ -110,6 +114,20 @@ describe("sessionDataClient helpers", () => {
     expect(estimateSessionDataThreadBytes(SAMPLE_THREADS)).toEqual({
       estimatedBytes: 10_200_000,
       attachmentBytes: 800_000,
+    });
+
+    const unpinnedAssistant: SessionDataThread = {
+      ...SAMPLE_THREADS[1]!,
+      threadId: "t-assistant-butler",
+      title: "常驻管家",
+      pinned: false,
+      active: false,
+      protectedAssistant: true,
+    };
+    expect(isSessionDataThreadProtected(unpinnedAssistant)).toBe(true);
+    expect(estimateSessionDataThreadBytes([unpinnedAssistant])).toEqual({
+      estimatedBytes: 0,
+      attachmentBytes: 0,
     });
   });
 
@@ -247,5 +265,69 @@ describe("sessionDataClient API requests", () => {
     expect(() => cleanProviderSessionData(TEST_CONNECTION, { bucketIds: [] })).toThrow(
       "没有可清理",
     );
+  });
+
+  it("lists, archives, restores, and permanently deletes subagent archives", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (url) => {
+      const textUrl = String(url);
+      if (textUrl.endsWith("/api/custom/subagent-archives")) {
+        return new Response(
+          JSON.stringify({
+            scannedAt: "2026-12-01T10:00:00.000Z",
+            staleAfterDays: 7,
+            candidates: [
+              {
+                id: "cand-0123456789abcdef01234567",
+                name: "old-brain",
+                sourceKind: "antigravity-brain",
+                path: "/host/brain/old-brain",
+                fileCount: 4,
+                totalBytes: 25_000,
+                modifiedAt: "2026-11-10T00:00:00.000Z",
+                ageDays: 21,
+              },
+            ],
+            archives: [
+              {
+                id: "arc-abc123",
+                originalPath: "/host/brain/old-brain",
+                name: "old-brain",
+                sourceKind: "antigravity-brain",
+                archivedAt: "2026-12-01T09:00:00.000Z",
+                fileCount: 4,
+                totalBytes: 25_000,
+                sha256Sample: "deadbeef",
+                originalExists: false,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (textUrl.endsWith("/api/custom/subagent-archives/delete")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            archiveId: "arc-abc123",
+            freedBytes: 25_000,
+            deletedFiles: 4,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const overview = await fetchSubagentArchives(TEST_CONNECTION, { fetchImpl });
+    expect(overview.archives).toHaveLength(1);
+    expect(overview.candidates).toHaveLength(1);
+
+    await archiveSubagentCandidate(TEST_CONNECTION, "cand-0123456789abcdef01234567", { fetchImpl });
+    await restoreSubagentArchive(TEST_CONNECTION, "arc-abc123", { fetchImpl });
+    const deleted = await deleteSubagentArchive(TEST_CONNECTION, "arc-abc123", { fetchImpl });
+    expect(deleted).toEqual({ archiveId: "arc-abc123", freedBytes: 25_000, fileCount: 4 });
   });
 });

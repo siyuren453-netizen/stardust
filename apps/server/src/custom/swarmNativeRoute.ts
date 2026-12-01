@@ -99,7 +99,7 @@ export function rewriteNativeHiveJs(source: string, basePath: string): string {
     .replaceAll("f.path.startsWith('/')", "/^(?:\\/|[a-zA-Z]:[\\\\/])/.test(f.path)");
 }
 
-export function buildNativePreloadJs(basePath: string): string {
+export function buildNativePreloadJs(basePath: string, leaseIntervalMs = 5 * 60_000): string {
   return `(function () {
   var BASE = ${JSON.stringify(basePath)};
   var params = new URLSearchParams(window.location.search);
@@ -182,6 +182,28 @@ export function buildNativePreloadJs(basePath: string): string {
 
   function postToHost(message) {
     if (window.parent && window.parent !== window) window.parent.postMessage(message, "*");
+  }
+
+  if (token) {
+    var leaseExpired = false;
+    function renewTicket() {
+      if (leaseExpired) return;
+      secureFetch(BASE + "/api/ticket-renew", { cache: "no-store" }).then(function (response) {
+        if (!leaseExpired && (response.status === 401 || response.status === 403)) {
+          leaseExpired = true;
+          clearInterval(leaseTimer);
+          var notice = document.createElement("div");
+          notice.setAttribute("role", "status");
+          notice.textContent = "蜂群看板连接已过期，请关闭后重新打开。";
+          (document.body || root).prepend(notice);
+        }
+      }).catch(function () {});
+    }
+    var leaseTimer = setInterval(renewTicket, ${leaseIntervalMs});
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) renewTicket();
+    });
+    window.addEventListener("online", renewTicket);
   }
 
   function readOnly() {
@@ -590,7 +612,8 @@ export function createSwarmNativeRouteLayer(
           Effect.repeat(Schedule.spaced(IDLE_SWEEP_MS)),
         ),
       );
-      const tickets = makeTicketStore(options?.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS);
+      const ticketTtlMs = options?.ticketTtlMs ?? DEFAULT_TICKET_TTL_MS;
+      const tickets = makeTicketStore(ticketTtlMs);
 
       const issueTicket = Effect.fn("SwarmNativeRoute.issueTicket")(function* () {
         yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
@@ -637,13 +660,18 @@ export function createSwarmNativeRouteLayer(
         const headerTicket = request.headers["x-sidecar-token"];
         const ticket = queryTicket ?? (typeof headerTicket === "string" ? headerTicket : null);
         const nowMs = yield* Clock.currentTimeMillis;
-        if (!(ticket && tickets.verify(ticket, nowMs))) {
-          yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+        const validTicket = ticket !== null && tickets.verify(ticket, nowMs);
+        if (!validTicket && url.pathname === `${basePath}/api/ticket-renew`) {
+          return HttpServerResponse.empty({ status: 401, headers: SANDBOX_READABLE });
         }
+        if (!validTicket) yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
 
         const subPath = url.pathname.startsWith(basePath)
           ? url.pathname.slice(basePath.length) || "/"
           : "/";
+        if (subPath === "/api/ticket-renew") {
+          return HttpServerResponse.empty({ status: 204, headers: SANDBOX_READABLE });
+        }
         const isIndex = subPath === "/" || subPath === "/index.html";
         const staticFile = STATIC_FILES[subPath];
         if (
@@ -665,10 +693,13 @@ export function createSwarmNativeRouteLayer(
         const root = { ...resolved, nativeBoardDir: resolved.nativeBoardDir };
 
         if (subPath === "/preload.js") {
-          return HttpServerResponse.text(buildNativePreloadJs(basePath), {
-            contentType: "text/javascript; charset=utf-8",
-            headers: NO_STORE,
-          });
+          return HttpServerResponse.text(
+            buildNativePreloadJs(basePath, Math.min(5 * 60_000, Math.ceil(ticketTtlMs / 3))),
+            {
+              contentType: "text/javascript; charset=utf-8",
+              headers: NO_STORE,
+            },
+          );
         }
         if (subPath === "/api/frame") {
           const frame = yield* Effect.promise(() =>

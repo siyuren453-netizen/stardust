@@ -11,9 +11,17 @@ import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
 import { T } from "gt-react";
 import { PlusIcon, WifiOffIcon } from "lucide-react";
-import { type PointerEvent as ReactPointerEvent, use, useState, useSyncExternalStore } from "react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  use,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import ChatView from "../components/ChatView";
+import type { ChatComposerHandle } from "../components/chat/ChatComposer";
 import {
   BackgroundThreadContext,
   HiddenThreadContext,
@@ -33,6 +41,7 @@ import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentUnreachableAtom, useEnvironmentPresentation } from "../state/presentation";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
+import { markActiveComposerTarget } from "./activeComposerRegistry";
 import { useSplitWorkbenchText, type SplitWorkbenchCopyKey } from "./i18n/splitWorkbenchText";
 import { SemanticEdgeGlow, resolveSemanticEdgeGlowTone } from "./SemanticEdgeGlow";
 import { SplitPaneToolbarTargetContext } from "./splitPaneControlsPortal";
@@ -401,6 +410,7 @@ function SplitPaneThreadBody({
   environmentId,
   threadId,
   draftId,
+  isActive,
   canCreateNewThread,
   onNewThread,
   onClearPane,
@@ -411,6 +421,7 @@ function SplitPaneThreadBody({
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftId?: DraftId | undefined;
+  readonly isActive: boolean;
   readonly canCreateNewThread: boolean;
   readonly onNewThread: () => void;
   readonly onClearPane: () => void;
@@ -419,6 +430,14 @@ function SplitPaneThreadBody({
 }) {
   const { t } = useSplitWorkbenchText();
   const uiText = useUiText();
+  const paneComposerRef = useRef<ChatComposerHandle | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- promotes this secondary split pane in the unified active composer registry when activated
+  useEffect(() => {
+    if (isActive && !hidden) {
+      markActiveComposerTarget(`split:${slotId}`);
+    }
+  }, [hidden, isActive, slotId]);
   const draftIdByRef = useComposerDraftStore((store) =>
     store.getDraftIdByRef(scopeThreadRef(environmentId, threadId)),
   );
@@ -514,11 +533,16 @@ function SplitPaneThreadBody({
   }
 
   return (
-    <div data-side-chat-pane={resolvedThreadId} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      data-side-chat-pane={resolvedThreadId}
+      onFocusCapture={() => markActiveComposerTarget(`split:${slotId}`)}
+      onPointerDownCapture={() => markActiveComposerTarget(`split:${slotId}`)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       <BackgroundThreadContext value>
         <HiddenThreadContext value={hidden}>
           <SplitChatPaneContext value={slotId}>
-            <ComposerHandleContext value={null}>
+            <ComposerHandleContext value={paneComposerRef}>
               {isLiveDraft ? (
                 <ChatView
                   environmentId={draftSession.environmentId}
@@ -748,6 +772,7 @@ export function SplitPaneCard({
                 environmentId={activeTab.environmentId as EnvironmentId}
                 threadId={activeTab.threadId as ThreadId}
                 draftId={activeTab.draftId as DraftId | undefined}
+                isActive={isActive}
                 canCreateNewThread={canCreateNewThread}
                 onNewThread={() => onNewThread(group.id)}
                 onClearPane={() => onClearPane(group.id)}

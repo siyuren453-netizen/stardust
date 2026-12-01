@@ -42,6 +42,10 @@ import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { playSnapShotSound } from "../../lib/snapShotSound";
 import { dispatchSnapShotComposerFocus, getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import {
+  focusActiveComposerTarget,
+  resolveActiveCaptureTarget,
+} from "../../custom/activeComposerRegistry";
+import {
   countQuestionRequestAttachments,
   openQuestionAttachmentDraft,
 } from "../../questionAttachments";
@@ -226,7 +230,9 @@ export async function deliverSnapShot(
     await afterNextPaint();
   }
   await bridge.acknowledgeSnapShot(capture.id);
-  dispatchSnapShotComposerFocus();
+  if (!focusActiveComposerTarget()) {
+    dispatchSnapShotComposerFocus();
+  }
 }
 
 export function SnapShotCoordinator() {
@@ -297,6 +303,13 @@ export function SnapShotCoordinator() {
   };
 
   const resolveTarget = async (): Promise<CaptureTarget | null> => {
+    const activeCaptureTarget = resolveActiveCaptureTarget();
+    if (activeCaptureTarget) {
+      const existingActive = resolveExistingSnapShotTarget(activeCaptureTarget, routeThreadRef);
+      if (existingActive) {
+        return existingActive;
+      }
+    }
     const routeTarget = readLastRouteTarget();
     const lastTarget = readSettledTarget(routeTarget);
     if (lastTarget) {

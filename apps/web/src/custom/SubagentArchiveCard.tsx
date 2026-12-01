@@ -1,5 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { ArchiveIcon, FolderArchiveIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  FolderArchiveIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Badge } from "../components/ui/badge";
@@ -41,6 +47,7 @@ interface SubagentArchivesPayload {
 const ARCHIVES_ENDPOINT = "/api/custom/subagent-archives";
 const ARCHIVE_ACTION_ENDPOINT = "/api/custom/subagent-archives/archive";
 const RESTORE_ACTION_ENDPOINT = "/api/custom/subagent-archives/restore";
+const DELETE_ACTION_ENDPOINT = "/api/custom/subagent-archives/delete";
 
 function formatArchiveDate(iso: string, locale: string): string {
   const parsed = Date.parse(iso);
@@ -52,6 +59,7 @@ type ArchiveCardError =
   | { readonly kind: "load"; readonly detail: string | null }
   | { readonly kind: "archive"; readonly detail: string | null }
   | { readonly kind: "restore"; readonly detail: string | null }
+  | { readonly kind: "delete"; readonly detail: string | null }
   | { readonly kind: "restore-cleanup-incomplete" }
   | { readonly kind: "restore-conflict" };
 
@@ -141,7 +149,11 @@ export function SubagentArchiveCard({
   const [payload, setPayload] = useState<SubagentArchivesPayload | null>(null);
   const [loadedEnvId, setLoadedEnvId] = useState<EnvironmentId | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{
+    readonly id: string;
+    readonly kind: "archive" | "restore" | "delete";
+  } | null>(null);
+  const busyId = busyAction?.id ?? null;
   const [errorState, setErrorState] = useState<ArchiveCardError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -181,7 +193,7 @@ export function SubagentArchiveCard({
   }, [environmentId]);
 
   const handleArchive = async (candidate: SubagentCandidateItem) => {
-    setBusyId(candidate.id);
+    setBusyAction({ id: candidate.id, kind: "archive" });
     setErrorState(null);
     setNotice(null);
     const outcome = await postArchiveJson(ARCHIVE_ACTION_ENDPOINT, environmentId, {
@@ -189,7 +201,7 @@ export function SubagentArchiveCard({
     });
     if (!outcome.ok) {
       setErrorState({ kind: "archive", detail: outcome.detail });
-      setBusyId(null);
+      setBusyAction(null);
       return;
     }
     setNotice(
@@ -199,11 +211,11 @@ export function SubagentArchiveCard({
       }),
     );
     await refreshInventory();
-    setBusyId(null);
+    setBusyAction(null);
   };
 
   const handleRestore = async (entry: SubagentArchivedItem) => {
-    setBusyId(entry.id);
+    setBusyAction({ id: entry.id, kind: "restore" });
     setErrorState(null);
     setNotice(null);
     const outcome = await postArchiveJson(RESTORE_ACTION_ENDPOINT, environmentId, {
@@ -217,12 +229,45 @@ export function SubagentArchiveCard({
       } else {
         setErrorState({ kind: "restore", detail: outcome.detail });
       }
-      setBusyId(null);
+      setBusyAction(null);
       return;
     }
     setNotice(t("Subagent restore success", { name: entry.name }));
     await refreshInventory();
-    setBusyId(null);
+    setBusyAction(null);
+  };
+
+  const handleDelete = async (entry: SubagentArchivedItem) => {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        t("Subagent delete confirm", {
+          name: entry.name,
+          size: formatBytes(entry.totalBytes),
+        }),
+      )
+    ) {
+      return;
+    }
+    setBusyAction({ id: entry.id, kind: "delete" });
+    setErrorState(null);
+    setNotice(null);
+    const outcome = await postArchiveJson(DELETE_ACTION_ENDPOINT, environmentId, {
+      archiveId: entry.id,
+    });
+    if (!outcome.ok) {
+      setErrorState({ kind: "delete", detail: outcome.detail });
+      setBusyAction(null);
+      return;
+    }
+    setNotice(
+      t("Subagent delete success", {
+        name: entry.name,
+        size: formatBytes(entry.totalBytes),
+      }),
+    );
+    await refreshInventory();
+    setBusyAction(null);
   };
 
   const errorMessage =
@@ -236,7 +281,9 @@ export function SubagentArchiveCard({
             ? `${t("Subagent load failed")}: ${errorState.detail ?? t("Subagent network error")}`
             : errorState.kind === "archive"
               ? `${t("Subagent archive failed")}: ${errorState.detail ?? t("Subagent network error")}`
-              : `${t("Subagent restore failed")}: ${errorState.detail ?? t("Subagent network error")}`;
+              : errorState.kind === "delete"
+                ? `${t("Subagent delete failed")}: ${errorState.detail ?? t("Subagent network error")}`
+                : `${t("Subagent restore failed")}: ${errorState.detail ?? t("Subagent network error")}`;
 
   const staleAfterDays = payload?.staleAfterDays ?? 7;
   const candidates = payload?.candidates ?? [];
@@ -361,7 +408,8 @@ export function SubagentArchiveCard({
         ) : (
           <ul className="overflow-hidden rounded-lg border border-border/80 bg-background/40">
             {archives.map((entry) => {
-              const isRestoring = busyId === entry.id;
+              const isRestoring = busyAction?.id === entry.id && busyAction.kind === "restore";
+              const isDeleting = busyAction?.id === entry.id && busyAction.kind === "delete";
               return (
                 <li
                   key={entry.id}
@@ -398,17 +446,30 @@ export function SubagentArchiveCard({
                       </p>
                     ) : null}
                   </div>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canWrite || loading || busyId !== null}
-                    onClick={() => void handleRestore(entry)}
-                  >
-                    <RotateCcwIcon aria-hidden="true" />
-                    <span>
-                      {isRestoring ? t("Subagent restoring") : t("Subagent restore action")}
-                    </span>
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={!canWrite || loading || busyId !== null}
+                      onClick={() => void handleRestore(entry)}
+                    >
+                      <RotateCcwIcon aria-hidden="true" />
+                      <span>
+                        {isRestoring ? t("Subagent restoring") : t("Subagent restore action")}
+                      </span>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="destructive-outline"
+                      disabled={!canWrite || loading || busyId !== null}
+                      onClick={() => void handleDelete(entry)}
+                    >
+                      <Trash2Icon aria-hidden="true" />
+                      <span>
+                        {isDeleting ? t("Subagent deleting") : t("Subagent delete action")}
+                      </span>
+                    </Button>
+                  </div>
                 </li>
               );
             })}

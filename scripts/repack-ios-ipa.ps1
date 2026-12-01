@@ -14,7 +14,7 @@
       -Version      可选，更新 Info.plist 中的版本号和构建号，并用于默认文件名。两项都未传时沿用本地构建号生成 2.4.<BuildNumber>。
       -ResetCache   可选，透传 --reset-cache 给 expo export:embed
       -SkipBundle   可选，跳过 expo export:embed（调试替换打包时配合 -BundlePath 与可选 -AssetsDir）
-      -BundlePath   可选，已有 JS bundle 或 Hermes 字节码路径（配合 -SkipBundle 使用）
+      -BundlePath   可选，直接使用已有 JS bundle 或 Hermes 字节码并跳过 Metro
       -AssetsDir    可选，已有 assets 目录路径（对应 Payload/<App>.app/assets/）
       -TempDir      可选，临时工作根目录（默认仓库上级的 tmp-ios-repack，避开长路径）
       -KeepTemp     可选，保留临时文件用于排查（默认在 finally 自动清理）
@@ -201,7 +201,13 @@ function Resolve-HermescPath {
     if ($null -ne $NodeCmd) {
         $EscapedMobile = $MobileRoot.Replace("\", "/")
         $ResolveScript = "const path=require('path'); const rn=path.dirname(require.resolve('react-native/package.json',{paths:['$EscapedMobile']})); const hc=path.dirname(require.resolve('hermes-compiler/package.json',{paths:[rn]})); process.stdout.write(path.join(hc,'hermesc','win64-bin','hermesc.exe'));"
-        $ResolvedByNode = (& node -e $ResolveScript 2>$null)
+        $PreviousErrorAction = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Continue"
+            $ResolvedByNode = (& node -e $ResolveScript 2>$null)
+        } finally {
+            $ErrorActionPreference = $PreviousErrorAction
+        }
         if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($ResolvedByNode)) {
             $Trimmed = ($ResolvedByNode | Out-String).Trim()
             if (Test-Path -LiteralPath $Trimmed -PathType Leaf) {
@@ -341,6 +347,7 @@ try {
     if ($SkipBundle -and [string]::IsNullOrWhiteSpace($BundlePath)) {
         throw "使用 -SkipBundle 时必须同时传入 -BundlePath 指定 JS bundle 或 HBC 字节码文件。"
     }
+    $ReuseBundle = -not [string]::IsNullOrWhiteSpace($BundlePath)
 
     $ResolvedBaseIpa = Resolve-BaseIpaPath -ExplicitPath $BaseIpa -RootDir $RepoRoot
     $ResolvedVersion = $Version.Trim() -replace '^v', ''
@@ -390,7 +397,7 @@ try {
 
     $ResolvedInputBundle = ""
     $NeedHermesCompile = $true
-    if ($SkipBundle) {
+    if ($ReuseBundle) {
         $ResolvedInputBundle = Resolve-InputPath -PathValue $BundlePath -BaseDir $RepoRoot
         if (-not (Test-Path -LiteralPath $ResolvedInputBundle -PathType Leaf)) {
             throw "指定的 -BundlePath 不存在：$ResolvedInputBundle"
@@ -421,7 +428,7 @@ try {
     }
 
     $BundleElapsedSec = 0.0
-    if (-not $SkipBundle) {
+    if (-not $ReuseBundle) {
         if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
             throw "未找到 node 命令，请先安装 Node.js 并加入 PATH。"
         }
@@ -516,7 +523,7 @@ try {
         $RawSizeMb = (Get-Item -LiteralPath $RawBundlePath).Length / 1MB
         Write-Host ("  导出完成（{0:N1} 秒，原始 bundle {1:N2} MB）" -f $BundleElapsedSec, $RawSizeMb) -ForegroundColor Green
     } else {
-        Write-Host "[1/3] 已跳过 Metro 导出（-SkipBundle），使用指定 bundle：$ResolvedInputBundle" -ForegroundColor Yellow
+        Write-Host "[1/3] 已跳过 Metro 导出，使用指定 bundle：$ResolvedInputBundle" -ForegroundColor Yellow
     }
 
     Send-BuildProgress 65 "准备编译 Hermes 字节码"

@@ -51,6 +51,7 @@ const SESSION_DATA_COPY = {
   active: ["运行中", "Running"],
   archivedStatus: ["已归档", "Archived"],
   isSubagent: ["子智能体", "Subagent"],
+  protectedAssistant: ["受保护助手", "Protected assistant"],
   protected: ["受保护", "Protected"],
   messageCount: ["{count} 条消息", "{count} messages"],
   updated: ["最后活跃 {time}", "Last active {time}"],
@@ -93,8 +94,8 @@ const SESSION_DATA_COPY = {
     "Permanently delete {count} sessions and their messages. This cannot be undone. Estimated usage: {size}.",
   ],
   archivedConfirm: [
-    "将永久删除超过 {days} 天的已归档会话及其消息。置顶和运行中的会话会保留。",
-    "Permanently delete archived sessions older than {days} days and their messages. Pinned and running sessions are kept.",
+    "将永久删除超过 {days} 天的已归档会话及其消息。置顶、运行中和受保护助手会话会保留。",
+    "Permanently delete archived sessions older than {days} days and their messages. Pinned, running, and protected assistant sessions are kept.",
   ],
   pending: ["正在处理会话数据…", "Working on session data…"],
   failed: [

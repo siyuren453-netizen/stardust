@@ -15,7 +15,8 @@
       -OutApk          输出 APK 路径（默认 D:\ai\releases\Glimmer\Glimmer-Android-v<版本号>.apk）
       -KeystorePath    固定签名 keystore 路径（可选；默认自动复用 $env:USERPROFILE\.stardust-custom\glimmer-android-release.keystore，首次自动生成并持久化以便以后无缝覆盖升级）
       -KeyAlias        keystore 别名，默认 glimmer
-      -SkipPrebuild    复用已有 apps/mobile/android 工程加速二次增量编译
+      -Clean           忽略指纹并完整重新生成原生工程
+      -SkipPrebuild    旧参数，只有原生指纹一致时才复用工程（默认行为）
       -CleanAndroid    编译完成后删除 apps/mobile/android 生成目录（默认保留以便下次增量加速）
 #>
 [CmdletBinding()]
@@ -42,6 +43,8 @@ param(
     [string]$KeyAlias = "glimmer",
 
     [switch]$SkipPrebuild,
+
+    [switch]$Clean,
 
     [switch]$SkipGradle,
 
@@ -144,6 +147,67 @@ function Resolve-ExpoCommand {
     $Cmd = Get-Command expo.cmd -ErrorAction SilentlyContinue
     if ($null -ne $Cmd) { return $Cmd.Source }
     throw "未找到 expo.cmd，请先在仓库目录安装依赖。"
+}
+
+function Get-AndroidNativeFingerprint {
+    $Entries = @("packageId=$PackageId", "abi=$Abi")
+    $Files = @(
+        Get-ChildItem -LiteralPath $MobileDir -Filter "app.config.*" -File
+        foreach ($RelativePath in @(
+            "apps/mobile/package.json", "apps/mobile/fingerprint.config.js", "apps/mobile/eas.json",
+            "pnpm-lock.yaml", "pnpm-workspace.yaml", ".env", ".env.local",
+            "scripts/lib/brand-assets.ts", "scripts/lib/public-config.ts", "scripts/build-android-custom.ps1",
+            "assets/prod/black-universal-1024.png", "assets/prod/black-ios-1024.png",
+            "apps/mobile/android/build.gradle", "apps/mobile/android/settings.gradle",
+            "apps/mobile/android/gradle.properties", "apps/mobile/android/gradlew", "apps/mobile/android/gradlew.bat"
+        )) {
+            $InputPath = Join-Path $RepoRoot $RelativePath
+            if (Test-Path -LiteralPath $InputPath -PathType Leaf) { Get-Item -LiteralPath $InputPath -Force }
+        }
+        foreach ($RelativeDir in @(
+            "assets", "plugins", "modules", "deps", "android/app/src", "android/gradle", "android/buildSrc"
+        )) {
+            $InputDir = Join-Path $MobileDir $RelativeDir
+            if (Test-Path -LiteralPath $InputDir -PathType Container) {
+                Get-ChildItem -LiteralPath $InputDir -Recurse -File -Force |
+                    Where-Object { $_.FullName -notmatch '[\\/](node_modules|build|\.gradle|\.cxx)[\\/]' }
+            }
+        }
+    )
+    foreach ($File in ($Files | Sort-Object FullName -Unique)) {
+        $Relative = $File.FullName.Substring($RepoRoot.Length + 1).Replace('\', '/')
+        $Entries += "$Relative=$((Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash)"
+    }
+    foreach ($Key in @("APP_VARIANT", "MOBILE_VERSION_POLICY", "T3_SHOWCASE_CAPTURE_BUILD", "T3CODE_IOS_PERSONAL_TEAM", "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID")) {
+        $Entries += "$Key=$([Environment]::GetEnvironmentVariable($Key, 'Process'))"
+    }
+    $AppGradle = Join-Path $AndroidDir "app\build.gradle"
+    if (Test-Path -LiteralPath $AppGradle -PathType Leaf) {
+        $Text = [IO.File]::ReadAllText($AppGradle)
+        $Entries += ($Text -creplace '(?m)^([ \t]*version(?:Code|Name)[ \t]+).*$', '$1')
+    }
+    $Hasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $Bytes = [Text.Encoding]::UTF8.GetBytes(($Entries -join "`n"))
+        return ([BitConverter]::ToString($Hasher.ComputeHash($Bytes))).Replace("-", "").ToLowerInvariant()
+    } finally {
+        $Hasher.Dispose()
+    }
+}
+
+function Set-AndroidGradleVersion {
+    $AppGradlePath = Join-Path $AndroidDir "app\build.gradle"
+    $Raw = [IO.File]::ReadAllText($AppGradlePath)
+    $CodePattern = '(?m)^([ \t]*versionCode[ \t]+)\d+[ \t]*(?=\r?$)'
+    $NamePattern = '(?m)^([ \t]*versionName[ \t]+)(["''])[^"'']*\2[ \t]*(?=\r?$)'
+    if ([regex]::Matches($Raw, $CodePattern).Count -ne 1 -or [regex]::Matches($Raw, $NamePattern).Count -ne 1) {
+        throw "无法唯一定位 app/build.gradle 中的 versionCode 与 versionName。"
+    }
+    $Updated = $Raw -creplace $CodePattern, ('${1}' + $ResolvedVersionCode)
+    $Updated = $Updated -creplace $NamePattern, ('${1}"' + $ResolvedVersion + '"')
+    if ($Updated -cne $Raw) {
+        [IO.File]::WriteAllText($AppGradlePath, $Updated, (New-Object Text.UTF8Encoding($false)))
+    }
 }
 
 function Resolve-LatestChangelogVersion {
@@ -461,7 +525,14 @@ try {
     }
     Write-Host "  输出 APK：$ResolvedOutApk"
 
-    if (-not $SkipPrebuild -or -not (Test-Path -LiteralPath $AndroidDir -PathType Container)) {
+    $FingerprintPath = Join-Path $AndroidDir ".native-fingerprint.sha256"
+    $SavedFingerprint = if (Test-Path -LiteralPath $FingerprintPath -PathType Leaf) {
+        [IO.File]::ReadAllText($FingerprintPath).Trim()
+    } else { "" }
+    $NeedsPrebuild = $Clean -or ($SavedFingerprint -cne (Get-AndroidNativeFingerprint))
+    if ($NeedsPrebuild) {
+        if ($SkipGradle) { throw "原生工程需要重新生成，无法使用 -SkipGradle 复用旧 APK。" }
+        if ($SkipPrebuild) { Write-Host "原生指纹已变更，重新生成工程。" -ForegroundColor Yellow }
         Write-Host "[1/4] 正在生成 Android 工程 (expo prebuild --clean --platform android)..." -ForegroundColor Cyan
         $ExpoCmd = Resolve-ExpoCommand -RootDir $RepoRoot -MobileRoot $MobileDir
         Push-Location $MobileDir
@@ -474,21 +545,9 @@ try {
             Pop-Location
         }
     } else {
-        Write-Host "[1/4] 复用已有 apps/mobile/android 工程 (-SkipPrebuild)。" -ForegroundColor Yellow
-        $AppGradlePath = Join-Path $AndroidDir "app\build.gradle"
-        if (Test-Path -LiteralPath $AppGradlePath -PathType Leaf) {
-            $RawBytes = [System.IO.File]::ReadAllBytes($AppGradlePath)
-            $HasBom = ($RawBytes.Length -ge 3 -and $RawBytes[0] -eq 0xEF -and $RawBytes[1] -eq 0xBB -and $RawBytes[2] -eq 0xBF)
-            $AppGradle = [System.IO.File]::ReadAllText($AppGradlePath, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
-            $UpdatedGradle = [regex]::Replace($AppGradle, '(?m)^(\s*versionCode\s+)\d+', "`${1}$ResolvedVersionCode")
-            $UpdatedGradle = [regex]::Replace($UpdatedGradle, '(?m)^(\s*versionName\s+)(["''])[^"'']*\2', "`${1}`"$ResolvedVersion`"")
-            if ($HasBom -or $UpdatedGradle -ne $AppGradle) {
-                $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-                [System.IO.File]::WriteAllText($AppGradlePath, $UpdatedGradle, $Utf8NoBom)
-                Write-Host "  已同步 app/build.gradle 版本号：$ResolvedVersion (versionCode=$ResolvedVersionCode)" -ForegroundColor DarkGray
-            }
-        }
+        Write-Host "[1/4] 原生指纹一致，复用 Android 工程。" -ForegroundColor Cyan
     }
+    Set-AndroidGradleVersion
 
     Write-Host "[2/4] 正在写入 local.properties 并核对 SDK/NDK/CMake 组件..." -ForegroundColor Cyan
     $EscapedSdkDir = $ResolvedAndroidSdk.Replace("\", "\\").Replace(":", "\:")
@@ -773,11 +832,13 @@ gradle.projectsEvaluated { g ->
     Set-Content -LiteralPath $ShortCxxInitGradle -Value $InitGradleContent -Encoding ASCII
 
     [System.Environment]::SetEnvironmentVariable("NODE_ENV", "production", "Process")
+    $GradleRebuildArgs = if ($NeedsPrebuild) { @("--rerun-tasks", "--no-build-cache") } else { @() }
     Push-Location $AndroidDir
     $PriorGradleErrorAction = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
         & ".\gradlew.bat" ":app:assembleRelease" `
+            @GradleRebuildArgs `
             "--init-script" $ShortCxxInitGradle `
             "-x" "lintVitalAnalyzeRelease" `
             "-x" "lintVitalRelease" `
@@ -933,6 +994,9 @@ gradle.projectsEvaluated { g ->
         -ExpectedPackageId $PackageId `
         -ReusedExistingApk:$SkipGradle
     $Badging = $FinalBadging.Summary
+    if (-not $SkipGradle) {
+        Set-Content -LiteralPath $FingerprintPath -Value (Get-AndroidNativeFingerprint) -NoNewline -Encoding ASCII
+    }
     $TotalTimer.Stop()
     $FinalItem = Get-Item -LiteralPath $ResolvedOutApk
     Write-Host ""

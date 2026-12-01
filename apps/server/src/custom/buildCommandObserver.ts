@@ -31,9 +31,11 @@ export type CommandExecutionTurnItem = Extract<
 >;
 
 export interface TrackedBuildCommand {
+  readonly threadId: ThreadId;
   readonly project: string;
   readonly classification: BuildCommandClassification;
   readonly terminal: boolean;
+  readonly outputCursor?: OutputCursor | undefined;
 }
 
 export interface ObserveCommandExecutionDeps {
@@ -47,7 +49,22 @@ const DEFAULT_VERSION = "实时";
 const DEFAULT_PROJECT_NAME = "未命名项目";
 const MAX_TRACKED_JOBS = 256;
 const MAX_PROJECT_CACHE_SIZE = 256;
+const OUTPUT_OVERLAP = 512;
+const MAX_OUTPUT_TAIL = 8192;
 const MAX_TIMESTAMP_MS = 8.64e15;
+const COMPILING_LINE = /(?:^|\n)\s*Compiling\s+\S+/g;
+const GRADLE_TASK = />\s*Task\s+:/g;
+
+interface OutputCounts {
+  readonly compiling: number;
+  readonly gradleTasks: number;
+}
+
+interface OutputCursor {
+  readonly length: number;
+  readonly tail: string;
+  readonly counts: OutputCounts;
+}
 
 const INSTRUMENTED_SCRIPT_RE =
   /\b(?:build-desktop-artifact|build-win-custom|repack-ios-ipa|build-android-custom|report-build-progress)\b/i;
@@ -398,7 +415,11 @@ function countPattern(output: string, re: RegExp): number {
   return matches ? matches.length : 0;
 }
 
-function parseTauriProgress(segment: string, output?: string): StageEstimate {
+function parseTauriProgress(
+  segment: string,
+  output?: string,
+  counts?: OutputCounts,
+): StageEstimate {
   if (!output) return { stage: "preparing", percent: 8 };
   if (/\bFinished\s+\d+\s+bundles?\b/i.test(output)) {
     return { stage: "finalizing", percent: 98 };
@@ -422,7 +443,7 @@ function parseTauriProgress(segment: string, output?: string): StageEstimate {
   if (cargoRatio !== null) {
     return { stage: "building", percent: clampInt(25 + cargoRatio * 62, 25, 87) };
   }
-  const compilingCount = countPattern(output, /(?:^|\n)\s*Compiling\s+\S+/g);
+  const compilingCount = counts?.compiling ?? countPattern(output, COMPILING_LINE);
   if (compilingCount > 0) {
     const percent = clampInt(28 + 54 * (1 - Math.exp(-compilingCount / 40)), 28, 82);
     return { stage: "building", percent };
@@ -436,7 +457,7 @@ function parseTauriProgress(segment: string, output?: string): StageEstimate {
   return { stage: "preparing", percent: 8 };
 }
 
-function parseCargoProgress(output?: string): StageEstimate {
+function parseCargoProgress(output?: string, counts?: OutputCounts): StageEstimate {
   if (!output) return { stage: "preparing", percent: 8 };
   if (/(?:^|\n)\s*Finished\b/m.test(output)) {
     return { stage: "finalizing", percent: 96 };
@@ -448,7 +469,7 @@ function parseCargoProgress(output?: string): StageEstimate {
   if (cargoRatio !== null) {
     return { stage: "building", percent: clampInt(15 + cargoRatio * 75, 15, 90) };
   }
-  const compilingCount = countPattern(output, /(?:^|\n)\s*Compiling\s+\S+/g);
+  const compilingCount = counts?.compiling ?? countPattern(output, COMPILING_LINE);
   if (compilingCount > 0) {
     const percent = clampInt(20 + 64 * (1 - Math.exp(-compilingCount / 35)), 20, 84);
     return { stage: "building", percent };
@@ -459,7 +480,7 @@ function parseCargoProgress(output?: string): StageEstimate {
   return { stage: "preparing", percent: 8 };
 }
 
-function parseGradleProgress(output?: string): StageEstimate {
+function parseGradleProgress(output?: string, counts?: OutputCounts): StageEstimate {
   if (!output) return { stage: "preparing", percent: 8 };
   if (/\bBUILD SUCCESSFUL\b/i.test(output)) {
     return { stage: "finalizing", percent: 98 };
@@ -476,7 +497,7 @@ function parseGradleProgress(output?: string): StageEstimate {
     return { stage: "packaging", percent: 76 };
   }
   if (/:(?:compile|merge|process|kapt|ksp)[A-Za-z0-9_]*\b/i.test(output)) {
-    const taskCount = countPattern(output, />\s*Task\s+:/g);
+    const taskCount = counts?.gradleTasks ?? countPattern(output, GRADLE_TASK);
     const percent = taskCount > 0 ? clampInt(35 + taskCount * 2, 35, 70) : 48;
     return { stage: "building", percent };
   }
@@ -628,6 +649,7 @@ function classifySingleSegment(
   output: string | undefined,
   version: string,
   hostPlatform: NodeJS.Platform,
+  counts?: OutputCounts,
 ): CandidateMatch | null {
   if (SKIP_COMMAND_VERBS.has(seg.verb)) return null;
   if (TEST_CHECK_LINT_RE.test(seg.normalized)) return null;
@@ -655,7 +677,7 @@ function classifySingleSegment(
       : /\btauri\s+ios\s+build\b/i.test(seg.normalized)
         ? "ios"
         : inferPlatformFromTriple(seg.normalized, hostPlatform);
-    const progress = parseTauriProgress(seg.normalized, output);
+    const progress = parseTauriProgress(seg.normalized, output, counts);
     const label =
       platform === "android"
         ? "Tauri Android 构建"
@@ -680,7 +702,7 @@ function classifySingleSegment(
       seg.rest,
     )
   ) {
-    const progress = parseGradleProgress(output);
+    const progress = parseGradleProgress(output, counts);
     return {
       priority: 3,
       classification: {
@@ -839,7 +861,7 @@ function classifySingleSegment(
       const platform = targetHint
         ? inferPlatformFromTriple(targetHint, hostPlatform)
         : mapHostPlatform(hostPlatform);
-      const progress = parseCargoProgress(output);
+      const progress = parseCargoProgress(output, counts);
       return {
         priority: 2,
         classification: {
@@ -1035,6 +1057,7 @@ export function classifyBuildCommand(
   input: string,
   output?: string,
   hostPlatform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+  counts?: OutputCounts,
 ): BuildCommandClassification | null {
   if (!input || input.trim().length === 0) return null;
   if (INSTRUMENTED_SCRIPT_RE.test(input)) return null;
@@ -1045,7 +1068,7 @@ export function classifyBuildCommand(
   for (const statement of expandStatements(input)) {
     const normalized = normalizeSegment(statement);
     if (!normalized) continue;
-    const match = classifySingleSegment(normalized, output, version, hostPlatform);
+    const match = classifySingleSegment(normalized, output, version, hostPlatform, counts);
     if (match !== null && (best === null || match.priority >= best.priority)) {
       best = match;
     }
@@ -1099,7 +1122,42 @@ export const observeCommandExecutionItem = Effect.fn(
   const existing = deps.trackedJobs?.get(item.id);
   if (existing?.terminal) return false;
 
-  const classified = classifyBuildCommand(item.input, item.output, deps.hostPlatform);
+  // Match the command before touching its output. Normal tests and log readers never scan it.
+  const matched =
+    existing?.classification ?? classifyBuildCommand(item.input, undefined, deps.hostPlatform);
+  if (!matched) return false;
+  const output = item.output;
+  const previous = existing?.outputCursor;
+  let outputCursor = previous;
+  let classified = matched;
+  if (output !== undefined) {
+    const tail = output.slice(-OUTPUT_OVERLAP);
+    const unchanged = previous?.length === output.length && previous.tail === tail;
+    if (!unchanged) {
+      const prior =
+        previous !== undefined &&
+        output.slice(previous.length - previous.tail.length, previous.length) === previous.tail
+          ? previous
+          : undefined;
+      const start = prior ? prior.length - prior.tail.length : 0;
+      const scanStart = Math.max(start, output.length - MAX_OUTPUT_TAIL);
+      const addedOutput = output.slice(scanStart);
+      const overlap = prior ? output.slice(scanStart, prior.length) : "";
+      const counts = {
+        compiling:
+          (prior?.counts.compiling ?? 0) +
+          countPattern(addedOutput, COMPILING_LINE) -
+          countPattern(overlap, COMPILING_LINE),
+        gradleTasks:
+          (prior?.counts.gradleTasks ?? 0) +
+          countPattern(addedOutput, GRADLE_TASK) -
+          countPattern(overlap, GRADLE_TASK),
+      };
+      outputCursor = { length: output.length, tail, counts };
+      classified =
+        classifyBuildCommand(item.input, addedOutput, deps.hostPlatform, counts) ?? matched;
+    }
+  }
   const next = mergeClassification(existing?.classification, classified);
   if (next === null) return false;
 
@@ -1114,7 +1172,7 @@ export const observeCommandExecutionItem = Effect.fn(
       setBounded(
         deps.trackedJobs,
         item.id,
-        { project, classification: next, terminal: false },
+        { threadId: item.threadId, project, classification: next, terminal: false, outputCursor },
         MAX_TRACKED_JOBS,
       );
     }
@@ -1136,7 +1194,7 @@ export const observeCommandExecutionItem = Effect.fn(
     setBounded(
       deps.trackedJobs,
       item.id,
-      { project, classification: next, terminal: true },
+      { threadId: item.threadId, project, classification: next, terminal: true },
       MAX_TRACKED_JOBS,
     );
   }
@@ -1217,6 +1275,18 @@ const startBuildCommandObserver = Effect.fn("BuildCommandObserver.start")(functi
 
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+      if (event.type === "thread.deleted" || event.type === "thread.archived") {
+        projectNameCache.delete(event.threadId);
+        return Effect.forEach(
+          trackedJobs,
+          ([itemId, job]) => {
+            if (job.threadId !== event.threadId || job.terminal) return Effect.void;
+            trackedJobs.set(itemId, { ...job, terminal: true, outputCursor: undefined });
+            return buildProgress.removeRunning(clampText(`cmd:${itemId}`, "cmd:unknown", 200));
+          },
+          { discard: true },
+        );
+      }
       if (event.type !== "turn-item.updated" || event.payload.type !== "command_execution") {
         return Effect.void;
       }

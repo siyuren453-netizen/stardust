@@ -1,4 +1,5 @@
 import {
+  ProviderDriverKind,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -114,6 +115,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import * as PeerThreadDispatchService from "../custom/peerThreadDispatchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -123,7 +125,13 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
-import { quotaAccounts, quotaReadingStale } from "@t3tools/shared/usageLimits";
+import {
+  accountRemainingPercent,
+  collectHttpQuotaSources,
+  quotaAccounts,
+  quotaReadingStale,
+  remainingPercent,
+} from "@t3tools/shared/usageLimits";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -1372,6 +1380,9 @@ function timelineItemsWithinBudget(
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const peerDispatch = yield* Effect.serviceOption(
+    PeerThreadDispatchService.PeerThreadDispatchService,
+  );
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -2848,18 +2859,17 @@ const make = Effect.gen(function* () {
       const providers = yield* providerRegistry.getProviders;
       const usageLimitSources = yield* sources.current;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const accounts = quotaAccounts(
-        new Map([
-          [
-            scope.environmentId,
-            {
-              entry: { target: { label: "This environment" } },
-              connection: { phase: "connected" },
-              serverConfig: { providers, usageLimitSources },
-            },
-          ],
-        ]),
-      ).map((account) => {
+      const presentations = new Map([
+        [
+          scope.environmentId,
+          {
+            entry: { target: { label: "This environment" } },
+            connection: { phase: "connected" },
+            serverConfig: { providers, usageLimitSources },
+          },
+        ],
+      ]);
+      const accounts = quotaAccounts(presentations).map((account) => {
         const unavailable =
           account.limits?.unavailable ?? (account.failed ? { reason: "probeFailed" } : undefined);
         const windows =
@@ -2871,7 +2881,7 @@ const make = Effect.gen(function* () {
                 ...(window.windowDurationMins === undefined
                   ? {}
                   : { windowDurationMins: window.windowDurationMins }),
-                remainingPercent: 100 - window.usedPercent,
+                remainingPercent: remainingPercent(window),
                 resetsAt: window.resetsAt ?? null,
               }));
         return {
@@ -2886,13 +2896,43 @@ const make = Effect.gen(function* () {
             account.connected,
             account.failed || refreshFailed,
           ),
-          remainingPercent: windows.length
-            ? Math.min(...windows.map((window) => window.remainingPercent))
-            : null,
+          remainingPercent: accountRemainingPercent(
+            account.driver,
+            unavailable?.reason === "unsupported" ? [] : (account.limits?.windows ?? []),
+          ),
           windows,
           ...(unavailable ? { unavailable: { reason: unavailable.reason } } : {}),
         };
       });
+      for (const source of collectHttpQuotaSources(presentations)) {
+        if (!source.quotaAccounts) continue;
+        for (const account of source.quotaAccounts) {
+          const provider =
+            providers.find((entry) => entry.instanceId === account.providerInstanceId)?.driver ??
+            ProviderDriverKind.make("customApi");
+          accounts.push({
+            id: `${source.key}:${account.id}`,
+            provider,
+            label: source.label,
+            alias: account.label,
+            connected: true,
+            stale:
+              refreshFailed ||
+              !!source.error ||
+              !source.checkedAt ||
+              now - Date.parse(source.checkedAt) >= 15 * 60_000,
+            remainingPercent: account.windows.length
+              ? Math.min(...account.windows.map(remainingPercent))
+              : null,
+            windows: account.windows.map((window) => ({
+              label: window.label,
+              kind: window.kind,
+              remainingPercent: remainingPercent(window),
+              resetsAt: window.resetsAt ?? null,
+            })),
+          });
+        }
+      }
       const timestamps = [
         ...providers.map((provider) => provider.usageLimits?.checkedAt),
         ...usageLimitSources.flatMap((source) => [
@@ -3892,6 +3932,60 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      if (
+        Option.isSome(peerDispatch) &&
+        parent !== undefined &&
+        parent.thread.id !== target.thread.id &&
+        parent.thread.lineage.parentThreadId !== target.thread.id &&
+        target.thread.lineage.parentThreadId !== parent.thread.id &&
+        result.run.delegatedTaskId === undefined
+      ) {
+        const service = peerDispatch.value;
+        yield* Effect.gen(function* () {
+          yield* service.dispatch({
+            taskId: `peer-send:${messageId}`,
+            fingerprint: messageId,
+            sourceThreadId: parent.thread.id,
+            sourceTitle: parent.thread.title,
+            targetThreadId: target.thread.id,
+            targetTitle: target.thread.title,
+            targetRunId: result.run.id,
+            prompt: input.message,
+          });
+          const [latest, source] = yield* Effect.all(
+            [
+              threadManagement.getThreadRecords(target.thread.id, ["runs"]),
+              threadManagement.getThreadRecords(parent.thread.id, []),
+            ],
+            { concurrency: "unbounded" },
+          );
+          for (const { thread } of [latest, source]) {
+            if (thread.archivedAt !== null || thread.deletedAt !== null) {
+              yield* service.cancelAllForThread(thread.id, "thread_unavailable");
+              return;
+            }
+          }
+          const family = new Set([result.run.id]);
+          for (const run of latest.runs.toSorted((left, right) => left.ordinal - right.ordinal)) {
+            const previous = run.providerFallbackOfRunId ?? run.restartContinuationOfRunId;
+            if (previous !== undefined && family.has(previous)) family.add(run.id);
+          }
+          const lastRun = latest.runs
+            .filter(({ id }) => family.has(id))
+            .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+          if (lastRun !== undefined) {
+            yield* PeerThreadDispatchService.completePeerDispatchForRun(
+              service,
+              (id) => threadManagement.getThreadRecords(id, ["runs", "messages"]),
+              lastRun,
+            );
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Unable to track cross-thread send", { messageId, cause }),
+          ),
+        );
+      }
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

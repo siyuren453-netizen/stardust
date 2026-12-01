@@ -33,6 +33,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import {
   environmentIdsKey,
@@ -362,7 +363,9 @@ export function useRefreshLimits(
 ) {
   const registry = useContext(RegistryContext);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const now = useNowMinuteMs();
+  const appActive = useAppActive();
+  const effectiveActive = active && appActive;
+  const now = useNowMinuteMs(effectiveActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const selected = [...presentations].filter(
@@ -374,7 +377,9 @@ export function useRefreshLimits(
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
   const selectedKey = environmentIdsKey(selected.map(([id]) => id));
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  useAtomMount(
+    effectiveActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
+  );
   const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(connectedKey));
   const lastRefreshedAt = useAtomValue(limitsLatestRefreshedAtAtom(selectedKey));
   const failedIds = new Set(useAtomValue(limitsRefreshFailuresAtom(selectedKey)));

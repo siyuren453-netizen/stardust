@@ -29,6 +29,7 @@ import {
 import {
   __resetOrchestratorRoomsForTests,
   addGroupRoomParticipant,
+  appendGroupRoomMessage,
   createGroupRoom,
   getGroupRoomsSnapshot,
 } from "./orchestratorRooms";
@@ -109,6 +110,7 @@ function makeProjection(input: {
     | undefined;
   readonly updatedAtMs?: number | undefined;
   readonly projectionUpdatedAtMs?: number | undefined;
+  readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"] | undefined;
 }): OrchestrationV2ThreadProjection {
   const itemUpdatedAt = DateTime.makeUnsafe(input.updatedAtMs ?? 1_700_000_000_000);
   const projectionUpdatedAt = DateTime.makeUnsafe(
@@ -206,7 +208,7 @@ function makeProjection(input: {
     providerSessions: [],
     providerThreads: [],
     providerTurns: [],
-    runtimeRequests: [],
+    runtimeRequests: input.runtimeRequests ?? [],
     messages: [],
     plans: [],
     turnItems: visibleItems,
@@ -337,6 +339,9 @@ function createHarness(options?: {
     startedTurns,
     interruptedThreads,
     emitProjection,
+    setThreadShell: (threadId: ThreadId, shell: EnvironmentThreadShell) => {
+      shells.set(keyFor(ENV_ID, threadId), shell);
+    },
     countActiveThreadListeners,
     countConnectedListeners: () => connectedListeners.size,
     setConnectedIds: (next: ReadonlyArray<EnvironmentId>) => {
@@ -867,5 +872,139 @@ describe("groupRoomRunManager", () => {
     expect(reply.status).toBe("error");
     expect(reply.text).toBe("持续输出阶段 9");
     expect(reply.error).toContain("20m max");
+  });
+
+  it("pauses idle timeout while a participant waits on an inline approval and exposes pendingRequestsByMessageId", async () => {
+    const harness = createHarness({
+      idleTimeoutMs: GROUP_ROOM_TURN_IDLE_TIMEOUT_MS,
+      maxDurationMs: GROUP_ROOM_TURN_MAX_DURATION_MS,
+    });
+    const room = createGroupRoom({
+      name: "审批暂停室",
+      projectKey: `${ENV_ID}:${PROJECT_ID}`,
+      mode: "parallel",
+      maxRounds: 1,
+    })!;
+    addGroupRoomParticipant(room.id, {
+      name: "Claude",
+      handle: "claude",
+      providerInstanceId: "claude-default",
+      model: "claude-opus-4-6",
+    });
+    const hydratedRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+
+    const runPromise = harness.manager.startRoomRun({
+      room: hydratedRoom,
+      project: makeProject(),
+      userMessage: "帮我运行命令并汇报",
+      targetParticipants: hydratedRoom.participants,
+      locale: "zh-CN",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    const turn = harness.startedTurns[0]!;
+    const msgId = harness.manager.getRoomSnapshot(room.id).inProgressMessageIds[0]!;
+
+    harness.emitProjection(
+      turn.input.threadId,
+      makeProjection({
+        threadId: turn.input.threadId,
+        runId: "run-approval-1",
+        userMessageId: turn.input.message.messageId,
+        status: "running",
+        assistantText: "准备执行命令…",
+        runtimeRequests: [
+          {
+            id: "req-approve-1",
+            kind: "approval",
+            status: "pending",
+            requestKind: "command",
+            detail: "pnpm test",
+            createdAt: DateTime.makeUnsafe(1_700_000_000_000),
+            responseCapability: { type: "live" },
+          } as never,
+        ],
+      }),
+    );
+
+    const snapshotWithApproval = harness.manager.getRoomSnapshot(room.id);
+    expect(snapshotWithApproval.pendingRequestsByMessageId[msgId]?.approvals).toHaveLength(1);
+
+    // Waiting 5 minutes (> 3m idle timeout) for user approval must NOT time out the member.
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    expect(harness.manager.getRoomSnapshot(room.id).isRunning).toBe(true);
+    expect(harness.interruptedThreads).toHaveLength(0);
+
+    // User approves and the run completes cleanly.
+    harness.emitProjection(
+      turn.input.threadId,
+      makeProjection({
+        threadId: turn.input.threadId,
+        runId: "run-approval-1",
+        userMessageId: turn.input.message.messageId,
+        status: "completed",
+        assistantText: "命令执行成功",
+        runtimeRequests: [],
+      }),
+    );
+    await runPromise;
+
+    const finalRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const finalReply = finalRoom.messages.find((m) => m.id === msgId)!;
+    expect(finalReply.status).toBe("done");
+    expect(finalReply.text).toBe("命令执行成功");
+    expect(harness.manager.getRoomSnapshot(room.id).pendingRequestsByMessageId).toEqual({});
+  });
+
+  it("recovers stale streaming messages after page reload from server thread projections", () => {
+    const harness = createHarness();
+    const room = createGroupRoom({
+      name: "刷新恢复室",
+      projectKey: `${ENV_ID}:${PROJECT_ID}`,
+      mode: "parallel",
+      maxRounds: 1,
+    })!;
+    const completedThreadId = "thread-completed-on-server" as ThreadId;
+    const lostThreadId = "thread-idle-on-server" as ThreadId;
+
+    const staleCompleted = appendGroupRoomMessage(room.id, {
+      role: "assistant",
+      authorName: "Claude",
+      text: "",
+      round: 1,
+      status: "streaming",
+      sourceRunId: "run-done-99",
+      threadRef: { environmentId: ENV_ID, threadId: completedThreadId },
+    })!;
+    const staleLost = appendGroupRoomMessage(room.id, {
+      role: "assistant",
+      authorName: "Codex",
+      text: "半截输出",
+      round: 1,
+      status: "streaming",
+      threadRef: { environmentId: ENV_ID, threadId: lostThreadId },
+    })!;
+
+    harness.emitProjection(
+      completedThreadId,
+      makeProjection({
+        threadId: completedThreadId,
+        runId: "run-done-99",
+        userMessageId: "user-99" as MessageId,
+        status: "completed",
+        assistantText: "刷新后完整恢复的结论",
+      }),
+    );
+    harness.setThreadShell(lostThreadId, makeThreadShell(lostThreadId, false));
+
+    harness.manager.reconcileRoomAfterReload(room.id, "zh-CN");
+
+    const updatedRoom = getGroupRoomsSnapshot().rooms.find((r) => r.id === room.id)!;
+    const recoveredDone = updatedRoom.messages.find((m) => m.id === staleCompleted.id)!;
+    const recoveredLost = updatedRoom.messages.find((m) => m.id === staleLost.id)!;
+    expect(recoveredDone.status).toBe("done");
+    expect(recoveredDone.text).toBe("刷新后完整恢复的结论");
+    expect(recoveredLost.status).toBe("aborted");
+    expect(recoveredLost.text).toBe("半截输出");
   });
 });

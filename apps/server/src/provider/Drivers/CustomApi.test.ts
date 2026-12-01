@@ -35,7 +35,11 @@ import {
   validateCustomApiBaseUrl,
   type CustomApiDnsLookup,
 } from "./CustomApiClient.ts";
-import { CUSTOM_API_DRIVER_KIND, makeCustomApiAdapterV2 } from "./CustomApiAdapterV2.ts";
+import {
+  CUSTOM_API_DRIVER_KIND,
+  makeCustomApiAdapterV2,
+  summarizeOlderCustomApiTools,
+} from "./CustomApiAdapterV2.ts";
 import { makeCustomApiDriver } from "./CustomApiDriver.ts";
 import {
   customApiApprovalSessionKey,
@@ -1903,4 +1907,61 @@ describe("CustomApiDriver passive status, explicit scan, and fallback", () => {
         }),
       ),
   );
+});
+
+it("encodes image content for OpenAI and Anthropic gateways", async () => {
+  for (const protocol of ["openai-compatible", "anthropic-compatible"] as const) {
+    const bodies: unknown[] = [];
+    await streamCustomApiChat({
+      protocol,
+      baseUrl: "https://relay.example.com",
+      model: "vision",
+      messages: [
+        { role: "user", content: "Look", images: [{ mimeType: "image/png", base64: "aW1hZ2U=" }] },
+      ],
+      dnsLookup: ALLOW_PUBLIC_DNS,
+      fetchImpl: async (_url, request) => {
+        bodies.push(JSON.parse(String(request?.body)));
+        return protocol === "openai-compatible"
+          ? makeSseResponse([
+              'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+              "data: [DONE]\n\n",
+            ])
+          : makeSseResponse([
+              'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n',
+            ]);
+      },
+    });
+    expect(bodies[0]).toMatchObject({
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Look" },
+            protocol === "openai-compatible"
+              ? { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } }
+              : {
+                  type: "image",
+                  source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
+                },
+          ],
+        },
+      ],
+    });
+  }
+});
+
+it("summarizes old output without changing tool call IDs or recent results", () => {
+  const output = `start ${"x".repeat(4000)} end`;
+  const history = [
+    { role: "tool" as const, toolCallId: "old", content: output },
+    { role: "tool" as const, toolCallId: "new", content: output },
+  ];
+  summarizeOlderCustomApiTools(history, 1);
+  expect(history[0]?.toolCallId).toBe("old");
+  expect(history[0]?.content).toMatch(/Earlier tool output:.*[\s\S]*start[\s\S]* end$/);
+  expect(history[1]?.content).toBe(output);
+  const once = [...history];
+  summarizeOlderCustomApiTools(history, 1);
+  expect(history).toEqual(once);
 });

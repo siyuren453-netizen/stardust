@@ -18,6 +18,7 @@ const MAX_IDLE_MS = 25 * 60_000;
 const SUCCESS_VISIBLE_MS = 45_000;
 const FAILURE_VISIBLE_MS = 5 * 60_000;
 const SWEEP_INTERVAL = "2 seconds";
+const CLOCK_GAP_MS = 30_000;
 const MIN_REMAINING_MS = 5_000;
 
 const nonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
@@ -97,6 +98,7 @@ export class BuildProgressService extends Context.Service<
     readonly getStatus: Effect.Effect<Snapshot>;
     readonly report: (input: Report) => Effect.Effect<Snapshot & { readonly job: EstimatedJob }>;
     readonly dismiss: (jobId: string) => Effect.Effect<Snapshot & { readonly removed: boolean }>;
+    readonly removeRunning: (jobId: string) => Effect.Effect<void>;
     readonly subscribe: (listener: (snapshot: Snapshot) => void, nowMs: number) => () => void;
   }
 >()("t3/custom/buildProgressService") {}
@@ -136,6 +138,7 @@ const historyKey = (job: Pick<Job, "project" | "platform">) => `${job.project}:$
 export const make = Effect.fn("BuildProgressService.make")(function* (
   stateDir?: string,
   isProcessAlive = processExists,
+  wallClock: Effect.Effect<number> = Clock.currentTimeMillis,
 ) {
   const historyFile = stateDir && NodePath.join(stateDir, "build-progress-history.json");
   const fallbackFile = stateDir && NodePath.join(stateDir, "build-progress.json");
@@ -146,10 +149,20 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   const completed = new Map(Object.entries(stored?.completedAtMs ?? {}));
   const dismissed = new Map(Object.entries(stored?.dismissedAtMs ?? {}));
   const jobs = new Map<string, Job>();
+  const idleSince = new Map<string, number>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   const gate = yield* Semaphore.make(1);
-  let updatedAtMs = yield* Clock.currentTimeMillis;
+  let updatedAtMs = yield* wallClock;
+  let lastClockMs = updatedAtMs;
+  let awakeMs = 0;
   let historyDirty = false;
+
+  const advanceClock = (nowMs: number) => {
+    const delta = nowMs - lastClockMs;
+    // A delayed sweep after wake or a wall-clock adjustment cannot measure time spent idle.
+    if (delta >= 0 && delta <= CLOCK_GAP_MS) awakeMs += delta;
+    lastClockMs = nowMs;
+  };
 
   const estimate = (job: Job, nowMs: number): EstimatedJob => ({
     ...job,
@@ -176,7 +189,10 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     if (
       previous &&
       (timestamp < previous.updatedAtMs ||
-        (timestamp === previous.updatedAtMs && input.status === previous.status) ||
+        (timestamp === previous.updatedAtMs &&
+          input.status === previous.status &&
+          input.percent <= previous.percent &&
+          input.stage === previous.stage) ||
         (previous.status !== "running" && input.status === "running"))
     ) {
       return previous;
@@ -198,6 +214,11 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     };
     if (dismissed.has(job.jobId)) return job;
     jobs.set(job.jobId, job);
+    if (job.status === "running") {
+      idleSince.set(job.jobId, previous ? awakeMs : awakeMs - (nowMs - timestamp));
+    } else {
+      idleSince.delete(job.jobId);
+    }
     if (job.status === "succeeded" && !completed.has(job.jobId)) {
       const key = historyKey(job);
       const previousAverage = history.get(key);
@@ -216,9 +237,10 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     let changed = false;
     for (const [id, job] of jobs) {
       if (job.status === "running") {
-        const idle = nowMs - job.updatedAtMs >= MAX_IDLE_MS;
+        const idle = awakeMs - (idleSince.get(id) ?? awakeMs) >= MAX_IDLE_MS;
         const exited = job.pid !== undefined && !isProcessAlive(job.pid);
         if (!idle && !exited) continue;
+        idleSince.delete(id);
         jobs.set(id, {
           ...job,
           status: "failed",
@@ -255,7 +277,8 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
 
   const refresh = Effect.fn("BuildProgressService.refresh")(function* () {
     const raw = fallbackFile ? yield* Effect.promise(() => readJson(fallbackFile)) : null;
-    const nowMs = yield* Clock.currentTimeMillis;
+    const nowMs = yield* wallClock;
+    advanceClock(nowMs);
     let changed = false;
     const reports = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
     for (const entry of Array.isArray(reports) ? reports : [reports]) {
@@ -281,7 +304,8 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   }, gate.withPermit);
 
   const report = Effect.fn("BuildProgressService.report")(function* (input: Report) {
-    const nowMs = yield* Clock.currentTimeMillis;
+    const nowMs = yield* wallClock;
+    advanceClock(nowMs);
     const previous = jobs.get(input.jobId);
     const job = applyReport(input, nowMs);
     if (jobs.get(job.jobId) !== previous) notify(nowMs);
@@ -303,6 +327,17 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     return { ...snapshot(nowMs), removed };
   }, gate.withPermit);
 
+  const removeRunning = Effect.fn("BuildProgressService.removeRunning")(function* (jobId: string) {
+    if (jobs.get(jobId)?.status !== "running") return;
+    const nowMs = yield* wallClock;
+    jobs.delete(jobId);
+    idleSince.delete(jobId);
+    dismissed.set(jobId, nowMs);
+    historyDirty = true;
+    notify(nowMs);
+    yield* persistHistory();
+  }, gate.withPermit);
+
   yield* refresh();
   yield* Effect.forever(
     Effect.sleep(SWEEP_INTERVAL).pipe(Effect.andThen(gate.withPermit(refresh()))),
@@ -311,6 +346,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     getStatus: getStatus(),
     report,
     dismiss,
+    removeRunning,
     subscribe: (listener, nowMs) => {
       listeners.add(listener);
       listener(snapshot(Math.max(updatedAtMs, nowMs)));

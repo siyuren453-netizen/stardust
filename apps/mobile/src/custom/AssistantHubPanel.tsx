@@ -458,6 +458,8 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly creatingPreset?: AssistantPreset | null | undefined;
   /** 点击已配置助手行，打开对应助手会话 */
   readonly onOpenAssistant?: ((payload: OpenAssistantPayload<T>) => void) | undefined;
+  /** 长按已配置助手行，打开快捷操作（开启新对话/删除助手等） */
+  readonly onLongPressAssistant?: ((payload: OpenAssistantPayload<T>) => void) | undefined;
   /** 点击未配置预设助手行，新建对应专长助手会话 */
   readonly onCreateAssistant?: ((payload: CreateAssistantPayload) => void) | undefined;
   /** 点击交办任务行，打开对应子会话 */
@@ -871,6 +873,19 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       latestConversationId,
                     });
                   }}
+                  onLongPress={
+                    props.onLongPressAssistant
+                      ? () => {
+                          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                          props.onLongPressAssistant?.({
+                            threadId: card.thread.id,
+                            environmentId: card.thread.environmentId,
+                            assistant: card.thread,
+                            latestConversationId,
+                          });
+                        }
+                      : undefined
+                  }
                   style={({ pressed }) => ({
                     flexDirection: "row",
                     alignItems: "center",

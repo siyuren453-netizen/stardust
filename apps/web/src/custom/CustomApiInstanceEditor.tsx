@@ -11,11 +11,12 @@ import {
   isSecretReference,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { Loader2Icon, PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
+import { PlusIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { Button } from "../components/ui/button";
 import { DraftInput } from "../components/ui/draft-input";
 import { Input } from "../components/ui/input";
+import { Spinner } from "../components/ui/spinner";
 import {
   Select,
   SelectItem,
@@ -976,7 +977,7 @@ export function CustomApiInstanceEditor({
             onClick={() => void handleScanModels()}
           >
             {isScanning ? (
-              <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+              <Spinner size="sm" aria-hidden="true" />
             ) : (
               <RefreshCwIcon className="size-3.5" aria-hidden="true" />
             )}

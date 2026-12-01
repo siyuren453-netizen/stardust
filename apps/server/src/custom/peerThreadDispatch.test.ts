@@ -10,15 +10,29 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  CommandId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe } from "vite-plus/test";
 
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import PeerThreadDispatchMigration from "../persistence/Migrations/120_PeerThreadDispatch.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -33,6 +47,7 @@ import {
   PeerThreadWakeDeliveryError,
   type PeerThreadWakePayload,
   makePeerThreadDispatchService,
+  layer as layerPeerDispatch,
 } from "./peerThreadDispatchService.ts";
 
 function buildRouteTestHandler(
@@ -82,6 +97,138 @@ async function readNextSseChunk(
 }
 
 describe("PeerThreadDispatchService", () => {
+  it.effect(
+    "completes a registered wait on the production run event, retries its wake and cleans up archived or deleted peers",
+    () => {
+      const database = SqlitePersistence.layerMemory;
+      const peerLayer = layerPeerDispatch.pipe(Layer.provide(database));
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "gpt-test" };
+      const runtime = ProviderReplayHarness.layerWithRegistry(
+        { name: "peer-dispatch-production" },
+        ProviderAdapterRegistry.layerFromAdapters([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+            openSession: () => Effect.die("Completes the turn through the production event sink"),
+          },
+        ]),
+        { databaseLayer: database, runEffectWorker: false },
+      ).pipe(Layer.provideMerge(peerLayer), Layer.provideMerge(IdAllocator.layer));
+
+      return Effect.gen(function* () {
+        const service = yield* PeerThreadDispatchService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const ids = yield* IdAllocator.IdAllocatorV2;
+        const firstAttempt = yield* Deferred.make<void>();
+        const source = ThreadId.make("thread:peer-source");
+        const target = ThreadId.make("thread:peer-target");
+        const projectId = ProjectId.make("project:peer");
+        const calls: PeerThreadWakePayload[] = [];
+        yield* service.registerWakeDeliverer((payload) =>
+          Effect.gen(function* () {
+            calls.push(payload);
+            if (calls.length === 1) {
+              yield* Deferred.succeed(firstAttempt, undefined);
+              return yield* new PeerThreadWakeDeliveryError({
+                wakeId: payload.wakeId,
+                cause: "transient",
+              });
+            }
+          }),
+        );
+
+        for (const threadId of [source, target]) {
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${threadId}`),
+            threadId,
+            projectId,
+            title: threadId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+        const dispatched = yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:peer"),
+          messageId: MessageId.make("message:peer"),
+          threadId: target,
+          senderThreadId: source,
+          text: "Report the result",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const run = (yield* orchestrator.getThreadRecords(target, ["runs"])).runs[0]!;
+        expect(dispatched.storedEvents.length).toBeGreaterThan(0);
+        yield* service.dispatch({
+          sourceThreadId: source,
+          targetThreadId: target,
+          targetRunId: run.id,
+          prompt: "Report the result",
+        });
+        expect((yield* service.listActiveWaits).waits).toHaveLength(1);
+        const completedAt = run.requestedAt;
+        yield* events.write({
+          events: [
+            {
+              id: yield* ids.allocate.event({ threadId: target }),
+              type: "run.updated",
+              threadId: target,
+              runId: run.id,
+              providerInstanceId: instanceId,
+              occurredAt: completedAt,
+              payload: { ...run, status: "completed", completedAt },
+            },
+          ],
+        });
+        yield* Deferred.await(firstAttempt);
+        yield* TestClock.adjust("250 millis");
+        expect(calls).toHaveLength(2);
+        expect(calls[0]?.wakeId).toBe(calls[1]?.wakeId);
+        expect((yield* service.listActiveWaits).waits).toEqual([]);
+
+        yield* service.dispatch({
+          sourceThreadId: source,
+          targetThreadId: target,
+          prompt: "Follow-up",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive:source"),
+          threadId: source,
+        });
+        expect((yield* service.listActiveWaits).waits).toEqual([]);
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("restore:source"),
+          threadId: source,
+        });
+        yield* service.dispatch({
+          sourceThreadId: source,
+          targetThreadId: target,
+          prompt: "Another follow-up",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("delete:target"),
+          threadId: target,
+        });
+        expect((yield* service.listActiveWaits).waits).toEqual([]);
+      }).pipe(Effect.provide(runtime));
+    },
+  );
+
   it.effect(
     "supports multi-round taskId reuse, (taskId, fingerprint) idempotency, and <=120-char summaries",
     () =>

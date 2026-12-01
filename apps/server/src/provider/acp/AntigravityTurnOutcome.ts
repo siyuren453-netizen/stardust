@@ -196,6 +196,14 @@ function verificationErrorInfo(text: string) {
   return undefined;
 }
 
+const QUOTA_EXHAUSTED_MESSAGE = "You have reached your Antigravity quota for this period.";
+
+export function isAntigravityPoolExhaustion(
+  failure: OrchestrationV2ProviderFailure | null | undefined,
+): boolean {
+  return failure?.class === "usage_limit" && failure.message === QUOTA_EXHAUSTED_MESSAGE;
+}
+
 function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
@@ -221,7 +229,7 @@ function turnFailure(
     return reusable(
       makeProviderFailure({
         class: "usage_limit",
-        message: "You have reached your Antigravity quota for this period.",
+        message: QUOTA_EXHAUSTED_MESSAGE,
         code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
         retryable: true,
         resetAt: resetAtFrom(text, now) ?? null,

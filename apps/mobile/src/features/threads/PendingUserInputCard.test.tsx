@@ -9,6 +9,7 @@ import type { PendingUserInput } from "../../lib/threadActivity";
 const harness = vi.hoisted(() => ({
   navigate: [] as Array<[string, object | undefined]>,
   openedUrls: [] as string[],
+  confirmCalls: [] as Array<{ title: string; onConfirm: () => void }>,
 }));
 
 type Children = { children?: ReactNode };
@@ -37,7 +38,18 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/Dialog", () => ({
+  confirm: (request: { title: string; onConfirm: () => void }) => {
+    harness.confirmCalls.push(request);
+  },
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: { label: string; onPress?: () => void; disabled?: boolean }) => (
+    <button type="button" disabled={props.disabled} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
+}));
 vi.mock("./QuestionAttachments", () => ({ QuestionAttachments: () => null }));
 vi.mock("../files/FileMarkdownPreview", () => ({
   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
@@ -70,10 +82,14 @@ vi.mock("@react-navigation/native", () => ({
 
 import { PendingUserInputCard } from "./PendingUserInputCard";
 
-function setup(questionMarkdown: string) {
+function setup(
+  questionMarkdown: string,
+  options?: { readonly collapsed?: boolean; readonly onStopThread?: () => void },
+) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.navigate = [];
   harness.openedUrls = [];
+  harness.confirmCalls = [];
 
   const pendingUserInput = {
     requestId: "request-1" as RuntimeRequestId,
@@ -101,8 +117,9 @@ function setup(questionMarkdown: string) {
         maxHeight={{ value: 600 } as never}
         cardProgress={{ value: 1, set: () => {} } as never}
         cardCoverage={{ value: 0, set: () => {} } as never}
-        collapsed={false}
+        collapsed={options?.collapsed ?? false}
         onToggleCollapsed={() => {}}
+        onStopThread={options?.onStopThread}
         drafts={{}}
         answers={null}
         respondingUserInputId={null}
@@ -114,6 +131,7 @@ function setup(questionMarkdown: string) {
     ),
   );
   return {
+    container,
     async pressLink(label: string) {
       const link = [...container.querySelectorAll("button")].find(
         (button) => button.textContent === label,
@@ -139,4 +157,16 @@ it("opens a workspace file link in a question in the thread's file viewer", asyn
       { environmentId: "env-1", threadId: "thread-1", path: ["docs", "probe.md"], line: "12" },
     ],
   ]);
+});
+
+it("separates stop from the collapse header and requires confirmation before interrupting the run", async () => {
+  const onStopThread = vi.fn();
+  using screen = setup("Continue?", { onStopThread });
+
+  await screen.pressLink("Stop run");
+
+  expect(onStopThread).not.toHaveBeenCalled();
+  expect(harness.confirmCalls).toHaveLength(1);
+  harness.confirmCalls[0]!.onConfirm();
+  expect(onStopThread).toHaveBeenCalledTimes(1);
 });

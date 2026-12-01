@@ -681,6 +681,18 @@ describe("Session Data HTTP routes", () => {
                     ${oldIso}, ${oldIso}, ${oldIso}, '{}'
                   )
                 `;
+                for (const kind of ["butler", "assistant"]) {
+                  yield* sql`
+                    INSERT INTO orchestration_v2_projection_threads (
+                      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                      created_at, updated_at, archived_at, payload_json
+                    ) VALUES (
+                      ${`thread-${kind}`}, 'proj-1', ${kind}, 'codex', 'full-access', 'default',
+                      ${oldIso}, ${oldIso}, ${kind === "assistant" ? oldIso : null},
+                      ${JSON.stringify({ assistantProfile: { kind } })}
+                    )
+                  `;
+                }
                 yield* sql`
                   INSERT INTO orchestration_v2_projection_threads (
                     thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
@@ -736,17 +748,20 @@ describe("Session Data HTTP routes", () => {
                     readonly projectName: string;
                     readonly pinned: boolean;
                     readonly active: boolean;
+                    readonly protectedAssistant: boolean;
                     readonly messageCount: number;
                   }>;
                 };
                 expect(overview.database.fileBytes).toBeGreaterThan(0);
-                expect(overview.database.activeThreadCount).toBe(2);
-                expect(overview.database.archivedThreadCount).toBe(2);
+                expect(overview.database.activeThreadCount).toBe(3);
+                expect(overview.database.archivedThreadCount).toBe(3);
                 expect(overview.database.deletedThreadCount).toBe(1);
 
                 const byId = new Map(overview.threads.map((t) => [t.threadId, t]));
                 expect(byId.get("thread-pinned")?.pinned).toBe(true);
                 expect(byId.get("thread-active")?.active).toBe(true);
+                expect(byId.get("thread-butler")?.protectedAssistant).toBe(true);
+                expect(byId.get("thread-assistant")?.protectedAssistant).toBe(true);
                 expect(byId.get("thread-idle-explicit")?.projectName).toBe("主项目");
                 expect(byId.get("thread-idle-explicit")?.messageCount).toBe(1);
 
@@ -773,6 +788,7 @@ describe("Session Data HTTP routes", () => {
                         ThreadId.make("thread-pinned"),
                         ThreadId.make("thread-active"),
                         ThreadId.make("thread-idle-explicit"),
+                        ThreadId.make("thread-butler"),
                       ],
                       archivedOlderThanDays: 7,
                     }),
@@ -786,7 +802,7 @@ describe("Session Data HTTP routes", () => {
                 };
                 expect(deleteJson.ok).toBe(true);
                 expect(deleteJson.deletedCount).toBe(2);
-                expect(deleteJson.skippedCount).toBe(2);
+                expect(deleteJson.skippedCount).toBe(4);
 
                 const deletedIds = harness.dispatched
                   .filter((cmd) => cmd.type === "thread.delete")

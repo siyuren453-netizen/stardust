@@ -56,7 +56,6 @@ import {
   resolveWindowsTitleBarOverlay,
   sharedWindowsTrayKeepAlive,
 } from "./WindowsDesktopPolish.ts";
-import { WINDOWS_MICA_ARGUMENT, windowsMicaSupported } from "./WindowsWindowProfile.ts";
 
 const TITLEBAR_HEIGHT = 40;
 
@@ -391,34 +390,20 @@ function getWindowTitleBarOptions(
   };
 }
 
-/** Mica sits under translucent surfaces, so it yields to reduced transparency and high contrast. */
-function micaAllowedByTheme(): boolean {
-  try {
-    const theme = Electron.nativeTheme;
-    return !theme.prefersReducedTransparency && !theme.shouldUseHighContrastColors;
-  } catch {
-    return false;
-  }
-}
-
 function syncWindowAppearance(
   window: Electron.BrowserWindow,
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
-  micaSupported: boolean,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
       return;
     }
 
-    const useMica = micaSupported && hasTitleBarOverlay && micaAllowedByTheme();
-    window.setBackgroundColor(
-      useMica ? "#00000000" : getInitialWindowBackgroundColor(shouldUseDarkColors),
-    );
-    if (micaSupported && hasTitleBarOverlay && typeof window.setBackgroundMaterial === "function") {
-      window.setBackgroundMaterial(useMica ? "mica" : "none");
+    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    if (hasTitleBarOverlay && typeof window.setBackgroundMaterial === "function") {
+      window.setBackgroundMaterial("none");
     }
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
@@ -447,7 +432,6 @@ function bindFirstRevealTrigger(
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const micaSupported = windowsMicaSupported(environment.platform);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
   const electronMenu = yield* ElectronMenu.ElectronMenu;
@@ -542,23 +526,20 @@ export const make = Effect.gen(function* () {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
-    const useMica = micaSupported && micaAllowedByTheme();
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
       minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
       show: false,
+      transparent: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
-      ...(useMica
-        ? { backgroundMaterial: "mica" as const, backgroundColor: "#00000000" }
-        : { backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors) }),
+      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       ...iconOption,
       title: environment.displayName,
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
-        ...(micaSupported ? { additionalArguments: [WINDOWS_MICA_ARGUMENT] } : {}),
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,
@@ -953,17 +934,28 @@ export const make = Effect.gen(function* () {
               hiddenCacheTrimFiber = undefined;
               if (window.isDestroyed()) return;
               if (!window.isMinimized() && window.isVisible()) return;
-              const clearCache = window.webContents.session?.clearCache;
+              const session = window.webContents.session;
+              const clearCache = session?.clearCache;
               if (typeof clearCache === "function") {
-                void clearCache.call(window.webContents.session).catch(() => undefined);
+                void clearCache.call(session).catch(() => undefined);
+              }
+              const clearCodeCaches = session?.clearCodeCaches;
+              if (typeof clearCodeCaches === "function") {
+                void clearCodeCaches.call(session, {}).catch(() => undefined);
               }
             }),
           ),
         ),
       );
     };
-    window.on("minimize", scheduleHiddenCacheTrim);
-    window.on("hide", scheduleHiddenCacheTrim);
+    const enterBackgroundLowPower = () => {
+      if (!window.isDestroyed()) {
+        window.webContents.setBackgroundThrottling(true);
+      }
+      scheduleHiddenCacheTrim();
+    };
+    window.on("minimize", enterBackgroundLowPower);
+    window.on("hide", enterBackgroundLowPower);
     window.on("restore", cancelHiddenCacheTrim);
     window.on("show", cancelHiddenCacheTrim);
     window.on("focus", cancelHiddenCacheTrim);
@@ -1468,13 +1460,7 @@ export const make = Effect.gen(function* () {
     syncAppearance: Effect.gen(function* () {
       const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
       yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(
-          window,
-          titleBarOverlay,
-          shouldUseDarkColors,
-          environment.platform,
-          micaSupported,
-        ),
+        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
       );
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });

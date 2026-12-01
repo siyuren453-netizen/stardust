@@ -127,7 +127,7 @@ export function SettingsClientStorageRouteScreen() {
     Dialog.confirm({
       title: "清理图片与临时文件缓存？",
       message:
-        "将清空图片磁盘缓存、聊天附件临时文件和图表预览缓存，不会影响连接配置、登录状态和未发送草稿。",
+        "将清空图片磁盘缓存、文件上传临时副本、聊天附件临时文件和图表预览缓存，不会影响连接配置、登录状态和未发送草稿。",
       confirmText: "清理缓存",
       destructive: true,
       onConfirm: () => {
@@ -334,7 +334,7 @@ export function SettingsClientStorageRouteScreen() {
                   ? "正在统计临时缓存…"
                   : tempCacheSummary.totalBytes > 0
                     ? `临时文件 ${formatBytes(tempCacheSummary.totalBytes)}，同时清空图片磁盘缓存`
-                    : "清空图片磁盘缓存、附件与图表临时预览"
+                    : "清空图片磁盘缓存、上传临时副本、附件与图表临时预览"
               }
               tone="danger"
               disabled={clearingTempCache}

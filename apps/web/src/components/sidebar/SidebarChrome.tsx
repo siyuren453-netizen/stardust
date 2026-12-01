@@ -3,6 +3,7 @@ import { platformProfile } from "~/lib/PlatformProfile";
 import "./stardustWordmark.css";
 import { StardustMark } from "./StardustMark";
 import { useUiText } from "~/i18n/useUiText";
+import { useUtilityTopbarActive } from "./utilityTopbarContext";
 import { useMemoryProposalNotification } from "../settings/useMemoryProposalNotification";
 
 import {
@@ -425,6 +426,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const utilityTopbarActive = useUtilityTopbarActive();
+  const showSidebarBackButton = isOnUtilityPage && !utilityTopbarActive;
   const pullRequestsSupported = usePullRequestsSupported();
   const legacySidebarEnabled = useLegacySidebarEnabled();
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
@@ -497,7 +500,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
   return (
     <SidebarMenu className="flex-row items-center">
-      {isOnUtilityPage ? (
+      {showSidebarBackButton ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
             <ArrowLeftIcon />

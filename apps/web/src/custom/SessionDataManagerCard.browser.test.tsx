@@ -104,6 +104,22 @@ function setupMocks() {
           attachmentBytes: 0,
           updatedAt: "2026-01-02T00:00:00.000Z",
         },
+        {
+          threadId: "t3",
+          title: "Resident Butler",
+          projectId: "p",
+          projectName: "Demo",
+          archived: false,
+          pinned: false,
+          active: false,
+          isSubagent: false,
+          protectedAssistant: true,
+          messageCount: 8,
+          turnItemCount: 8,
+          estimatedBytes: 300,
+          attachmentBytes: 0,
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        },
       ],
       retention: {
         archivedThreadsAfterDays: null,
@@ -160,6 +176,10 @@ it("shows session overview and protects destructive actions behind confirmation"
   await expect
     .element(screen.getByRole("checkbox", { name: "选择会话 Pinned task" }))
     .toBeDisabled();
+  await expect
+    .element(screen.getByRole("checkbox", { name: "选择会话 Resident Butler" }))
+    .toBeDisabled();
+  await expect.element(screen.getByText("受保护助手", { exact: true })).toBeVisible();
 
   await screen.getByRole("checkbox", { name: "选择会话 Archived task" }).click();
   await screen.getByRole("button", { name: "删除已选会话" }).click();

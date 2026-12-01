@@ -22,8 +22,9 @@ import { ArrowLeftIcon, CheckIcon, ListTodoIcon, PlusIcon, SearchIcon, XIcon } f
 import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useOpenThreadFamily } from "../components/ThreadRouteView";
+import { useUtilityTopbarActive } from "../components/sidebar/utilityTopbarContext";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
@@ -898,7 +899,9 @@ export function AssistantHubPage() {
       ? firstAssistant
       : undefined;
   const rows = pinned ? results.assistants.slice(1) : results.assistants;
+  const utilityTopbarActive = useUtilityTopbarActive();
   const showDesktopDelegatedMain = showDelegated && !singlePane;
+  const showAssistantSidebarHeader = !utilityTopbarActive || environments.length > 1;
 
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
@@ -910,75 +913,83 @@ export function AssistantHubPage() {
             selectedRef !== null && !showDelegated && "hidden",
           )}
         >
-          <div
-            className={cn(
-              "flex h-10 shrink-0 items-center justify-between gap-2 px-3",
-              isElectron && "drag-region",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          >
-            <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-              {environments.length > 1 ? (
-                <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
-                  <Select
-                    value={environmentId}
-                    onValueChange={(host) =>
-                      void navigate({ to: "/bots", search: { host: host ?? undefined } })
-                    }
-                  >
-                    <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
-                      <SelectValue>{environment?.label}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {environments.map(({ environmentId: id, label }) => (
-                        <SelectItem key={id} value={id}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : (
-                <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
-                  {t("Assistant")}
-                </span>
+          {showAssistantSidebarHeader ? (
+            <div
+              data-assistant-sidebar-header=""
+              className={cn(
+                "flex shrink-0 items-center justify-between gap-2 px-3",
+                utilityTopbarActive ? "h-9" : "h-10",
+                !utilityTopbarActive && isElectron && "drag-region",
+                !utilityTopbarActive && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
               )}
+            >
+              <div className="flex min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+                {environments.length > 1 ? (
+                  <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
+                    <Select
+                      value={environmentId}
+                      onValueChange={(host) =>
+                        void navigate({ to: "/bots", search: { host: host ?? undefined } })
+                      }
+                    >
+                      <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
+                        <SelectValue>{environment?.label}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {environments.map(({ environmentId: id, label }) => (
+                          <SelectItem key={id} value={id}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </div>
+                ) : (
+                  <span className="truncate text-sm leading-5 font-semibold tracking-tight text-foreground">
+                    {t("Assistant")}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          ) : null}
 
           {/* Persistent search + quick new button row */}
-          <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]">
-            <div className="relative flex min-w-0 flex-1 items-center">
-              <SearchIcon
-                aria-hidden
-                className="pointer-events-none absolute left-2.5 z-10 size-3.5 text-muted-foreground"
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]",
+              !showAssistantSidebarHeader && "pt-2.5",
+            )}
+          >
+            <InputGroup className="min-w-0 flex-1">
+              <InputGroupAddon align="inline-start">
+                <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                size="compact"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setQuery("");
+                  }
+                }}
+                placeholder={t("Search assistants and tasks")}
+                aria-label={t("Search assistants and tasks")}
               />
-              <div className="min-w-0 flex-1 pl-6">
-                <Input
-                  type="search"
-                  size="compact"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setQuery("");
-                    }
-                  }}
-                  placeholder={t("Search assistants and tasks")}
-                  aria-label={t("Search assistants and tasks")}
-                />
-              </div>
               {query.length > 0 ? (
-                <button
-                  type="button"
-                  aria-label={t("Close search")}
-                  onClick={() => setQuery("")}
-                  className="absolute right-1.5 z-10 inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                >
-                  <XIcon className="size-3" />
-                </button>
+                <InputGroupAddon align="inline-end">
+                  <button
+                    type="button"
+                    aria-label={t("Close search")}
+                    onClick={() => setQuery("")}
+                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                </InputGroupAddon>
               ) : null}
-            </div>
+            </InputGroup>
 
             <SharedTooltipTrigger
               label={t("New assistant")}

@@ -33,7 +33,10 @@ type BuildProgressBannerProps = {
   readonly environmentId: EnvironmentId | null;
   readonly appearance: MobileThemeAppearance;
   readonly visible?: boolean;
-} & ({ readonly variant: "card" } | { readonly variant: "strip"; readonly top: number });
+} & (
+  | { readonly variant: "card" }
+  | { readonly variant: "strip"; readonly top?: number; readonly stacked?: boolean }
+);
 
 function buildPercent(item: BuildProgressItem) {
   return Math.round(Math.max(0, Math.min(100, item.job.percent)));
@@ -111,10 +114,12 @@ function BuildProgressRow({
 function BuildProgressStrip({
   items,
   top,
+  stacked,
   tokens,
 }: {
   readonly items: readonly [BuildProgressItem, ...BuildProgressItem[]];
-  readonly top: number;
+  readonly top?: number | undefined;
+  readonly stacked?: boolean | undefined;
   readonly tokens: GlimmerDepthTokens;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -122,7 +127,13 @@ function BuildProgressStrip({
   const platform = formatBuildProgressPlatform(first.job.platform);
 
   return (
-    <View style={[styles.strip, { top, backgroundColor: tokens.sheet, borderColor: tokens.line }]}>
+    <View
+      style={[
+        stacked ? styles.stripStacked : styles.strip,
+        stacked ? null : { top: top ?? 0 },
+        { backgroundColor: tokens.sheet, borderColor: tokens.line },
+      ]}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
@@ -214,6 +225,7 @@ export function BuildProgressBanner(props: BuildProgressBannerProps) {
         key={environmentId}
         items={[first, ...rest]}
         top={props.top}
+        stacked={props.stacked}
         tokens={tokens}
       />
     ) : null;
@@ -259,6 +271,12 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     maxWidth: "92%",
     zIndex: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+  },
+  stripStacked: {
+    alignSelf: "stretch",
+    width: "100%",
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
   },

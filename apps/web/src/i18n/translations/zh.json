@@ -22234,5 +22234,8 @@
   "5e779abeccf5c65a": "打开电脑性能",
   "2f0a14d5e6b1d063": "打开电脑性能（{summary}）",
   "a511ec73688e9ee1": "切换代码改动面板",
-  "500cab70038c7f76": "切换代码改动面板（+{additions} -{deletions}）"
+  "500cab70038c7f76": "切换代码改动面板（+{additions} -{deletions}）",
+  "fe01ff5da27a8446": "电脑性能",
+  "7980a0e673ca4dbb": "打开源会话 {title}",
+  "772730abf811b736": "打开目标会话 {title}"
 }

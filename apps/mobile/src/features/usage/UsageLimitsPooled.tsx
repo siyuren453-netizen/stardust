@@ -20,7 +20,7 @@ import {
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -64,8 +64,6 @@ import { environmentPresentations } from "../../state/presentation";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 
-const RAINY_HOT_USED_THRESHOLD = 85;
-
 /* oxlint-disable t3code/no-untranslated-copy -- Fable 5.2 Teal Glimmer Chinese quota copy mirrors the mobile design spec */
 function formatRainyQuotaLabel(label: string, driver: string | null, zh: boolean): string {
   let next = label.trim();
@@ -82,33 +80,51 @@ function formatRainyUsingLabel(zh: boolean): string {
   return zh ? "正在用" : "In use";
 }
 
+function clampRemainingPercent(remainingPercentValue: number | null): number | null {
+  if (remainingPercentValue === null || !Number.isFinite(remainingPercentValue)) return null;
+  return Math.max(0, Math.min(100, Math.round(remainingPercentValue)));
+}
+
+function resolveRainyQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
+  switch (tone) {
+    case "healthy":
+      return tokens.ok;
+    case "warning":
+      return tokens.warn;
+    case "critical":
+      return tokens.bad;
+    case "unavailable":
+      return tokens.t4;
+  }
+}
+
 function formatRainyMeterResetCopy(input: {
-  readonly usedPercent: number | null;
+  readonly remainingPercent: number | null;
   readonly resetsInMs: number | null;
   readonly description?: string | undefined;
-  readonly isHot: boolean;
+  readonly tone: QuotaRemainingTone;
   readonly zh: boolean;
   readonly t: CodexQuotaPoolTranslator;
 }): string | null {
-  const { usedPercent, resetsInMs, description, isHot, zh, t } = input;
+  const { remainingPercent: remaining, resetsInMs, description, tone, zh, t } = input;
   let resetCopy: string | null = null;
   if (resetsInMs !== null) {
     const base = t("Resets in {duration}", {
       duration: formatCodexResetDuration(resetsInMs, t),
     });
-    if (isHot && usedPercent !== null) {
-      if (usedPercent >= 100) {
-        resetCopy = zh ? `已用完，${base}` : `Exhausted · ${base}`;
+    if (tone === "critical" && remaining !== null) {
+      if (remaining <= 0) {
+        resetCopy = zh ? `已用尽，${base}` : `Exhausted · ${base}`;
       } else {
-        resetCopy = zh ? `快用完了，${base}` : `Almost out · ${base}`;
+        resetCopy = zh ? `余量不足，${base}` : `Low remaining · ${base}`;
       }
     } else {
       resetCopy = base;
     }
-  } else if (usedPercent === 0) {
-    resetCopy = zh ? "还没开始用" : "Not used yet";
-  } else if (isHot && usedPercent !== null) {
-    resetCopy = usedPercent >= 100 ? (zh ? "已用完" : "Exhausted") : zh ? "快用完了" : "Almost out";
+  } else if (remaining === 100) {
+    resetCopy = zh ? "满额可用" : "Full";
+  } else if (tone === "critical" && remaining !== null) {
+    resetCopy = remaining <= 0 ? (zh ? "已用尽" : "Exhausted") : zh ? "余量不足" : "Low remaining";
   }
   if (resetCopy && description) {
     return `${resetCopy} · ${description}`;
@@ -117,9 +133,23 @@ function formatRainyMeterResetCopy(input: {
 }
 /* oxlint-enable t3code/no-untranslated-copy */
 
-function computeUsedPercent(remainingPercentValue: number | null): number | null {
-  if (remainingPercentValue === null || !Number.isFinite(remainingPercentValue)) return null;
-  return Math.max(0, Math.min(100, Math.round(100 - remainingPercentValue)));
+function rainyGlimmerCardSurface(tokens: GlimmerDepthTokens) {
+  return {
+    marginHorizontal: 16,
+    borderRadius: 16,
+    backgroundColor: tokens.sheet,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: tokens.line,
+    ...(!tokens.isDark
+      ? {
+          shadowColor: "#0F1724",
+          shadowOffset: { width: 0, height: 1 },
+          shadowOpacity: 0.04,
+          shadowRadius: 6,
+          elevation: 1,
+        }
+      : null),
+  } as const;
 }
 
 function formatQuotaRefreshStatus(
@@ -182,20 +212,29 @@ function RainyQuotaMeterRow(props: {
   const t = useCodexQuotaPoolText();
   const locale = useLocale();
   const zh = isChineseLocale(locale);
-  const usedPercent = computeUsedPercent(props.remainingPercent);
-  const isHot = usedPercent !== null && usedPercent >= RAINY_HOT_USED_THRESHOLD;
+  const remaining = clampRemainingPercent(props.remainingPercent);
+  const tone = quotaRemainingTone(remaining);
+  const barColor = resolveRainyQuotaToneColor(tone, props.tokens);
+  const valueColor =
+    tone === "critical"
+      ? props.tokens.bad
+      : tone === "warning"
+        ? props.tokens.warn
+        : tone === "unavailable"
+          ? props.tokens.t3
+          : props.tokens.t1;
   const displayLabel = formatRainyQuotaLabel(props.label, props.driver, zh);
   const resetCopy = formatRainyMeterResetCopy({
-    usedPercent,
+    remainingPercent: remaining,
     resetsInMs: props.resetsInMs,
     description: props.description,
-    isHot,
+    tone,
     zh,
     t,
   });
 
   return (
-    <View style={{ marginTop: 12 }}>
+    <View style={{ marginTop: 11 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Text
           numberOfLines={1}
@@ -204,7 +243,7 @@ function RainyQuotaMeterRow(props: {
             maxWidth: 116,
             fontSize: 13,
             lineHeight: 18,
-            fontWeight: "400",
+            fontWeight: "500",
             color: props.tokens.t2,
           }}
         >
@@ -213,19 +252,18 @@ function RainyQuotaMeterRow(props: {
         <View
           style={{
             flex: 1,
-            height: 6,
-            borderRadius: 3,
+            height: 7,
+            borderRadius: 3.5,
             backgroundColor: props.tokens.line,
             overflow: "hidden",
           }}
         >
           <View
             style={{
-              width: `${usedPercent ?? 0}%`,
-              height: 6,
-              borderRadius: 3,
-              backgroundColor: isHot ? props.tokens.bad : props.tokens.t1,
-              opacity: isHot ? 1 : 0.86,
+              width: `${remaining ?? 0}%`,
+              height: 7,
+              borderRadius: 3.5,
+              backgroundColor: barColor,
             }}
           />
         </View>
@@ -238,11 +276,11 @@ function RainyQuotaMeterRow(props: {
               fontSize: 15,
               lineHeight: 18,
               fontWeight: "600",
-              color: isHot ? props.tokens.bad : props.tokens.t1,
+              color: valueColor,
             },
           ]}
         >
-          {usedPercent === null ? "–" : `${usedPercent}%`}
+          {remaining === null ? "–" : `${remaining}%`}
         </Text>
       </View>
       {resetCopy ? (
@@ -253,7 +291,7 @@ function RainyQuotaMeterRow(props: {
             fontSize: 12,
             lineHeight: 16,
             fontWeight: "400",
-            color: isHot ? props.tokens.bad : props.tokens.t3,
+            color: tone === "critical" ? props.tokens.bad : props.tokens.t3,
           }}
         >
           {resetCopy}
@@ -273,8 +311,15 @@ function RainyQuotaMiniRow(props: {
   const t = useCodexQuotaPoolText();
   const locale = useLocale();
   const zh = isChineseLocale(locale);
-  const usedPercent = computeUsedPercent(props.remainingPercent) ?? 0;
-  const isHot = usedPercent >= RAINY_HOT_USED_THRESHOLD;
+  const remaining = clampRemainingPercent(props.remainingPercent) ?? 0;
+  const tone = quotaRemainingTone(remaining);
+  const barColor = resolveRainyQuotaToneColor(tone, props.tokens);
+  const valueColor =
+    tone === "critical"
+      ? props.tokens.bad
+      : tone === "warning"
+        ? props.tokens.warn
+        : props.tokens.t2;
   const displayLabel = formatRainyQuotaLabel(props.label, props.driver, zh);
 
   return (
@@ -302,11 +347,10 @@ function RainyQuotaMiniRow(props: {
       >
         <View
           style={{
-            width: `${usedPercent}%`,
+            width: `${remaining}%`,
             height: 5,
             borderRadius: 2.5,
-            backgroundColor: isHot ? props.tokens.bad : props.tokens.t1,
-            opacity: isHot ? 1 : 0.8,
+            backgroundColor: barColor,
           }}
         />
       </View>
@@ -319,11 +363,11 @@ function RainyQuotaMiniRow(props: {
             fontSize: 13,
             lineHeight: 16,
             fontWeight: "600",
-            color: isHot ? props.tokens.bad : props.tokens.t2,
+            color: valueColor,
           },
         ]}
       >
-        {usedPercent}%
+        {remaining}%
       </Text>
       {props.resetsInMs !== null ? (
         <Text
@@ -335,7 +379,7 @@ function RainyQuotaMiniRow(props: {
               textAlign: "right",
               fontSize: 11,
               lineHeight: 16,
-              color: isHot ? props.tokens.bad : props.tokens.t3,
+              color: tone === "critical" ? props.tokens.bad : props.tokens.t3,
             },
           ]}
         >
@@ -467,6 +511,11 @@ function UnifiedQuotaCard(props: {
 
     const headerRow = (
       <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
+        {card.driver ? (
+          <ProviderIcon provider={card.driver} size={18} />
+        ) : (
+          <SymbolView name="globe" size={16} tintColor={tokens.t2} type="monochrome" />
+        )}
         <View
           style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: 6 }}
         >
@@ -474,7 +523,7 @@ function UnifiedQuotaCard(props: {
             numberOfLines={1}
             style={{
               flexShrink: 1,
-              fontSize: 17,
+              fontSize: 16,
               lineHeight: 22,
               fontWeight: "600",
               color: tokens.t1,
@@ -483,7 +532,7 @@ function UnifiedQuotaCard(props: {
             {card.title}
           </Text>
           {card.environmentLabel ? (
-            <Text numberOfLines={1} style={{ fontSize: 13, lineHeight: 18, color: tokens.t3 }}>
+            <Text numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 17, color: tokens.t3 }}>
               · {card.environmentLabel}
             </Text>
           ) : null}
@@ -493,17 +542,21 @@ function UnifiedQuotaCard(props: {
             style={{
               flexDirection: "row",
               alignItems: "center",
-              gap: 7,
+              gap: 6,
               marginLeft: "auto",
               flexShrink: 0,
+              backgroundColor: tokens.statusAccentBg,
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              borderRadius: 999,
             }}
           >
             <GlimmerLampDot appearance={themeAppearance} size="sm" />
             <Text
               style={{
-                fontSize: 13,
-                lineHeight: 18,
-                fontWeight: "500",
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: "600",
                 color: tokens.lampText,
               }}
             >
@@ -516,10 +569,10 @@ function UnifiedQuotaCard(props: {
             style={{
               marginLeft: "auto",
               flexShrink: 1,
-              maxWidth: "56%",
+              maxWidth: "52%",
               textAlign: "right",
-              fontSize: 13,
-              lineHeight: 18,
+              fontSize: 12.5,
+              lineHeight: 17,
               color: card.authIssue || hasCriticalBadge ? tokens.bad : tokens.t3,
             }}
           >
@@ -541,16 +594,9 @@ function UnifiedQuotaCard(props: {
     return (
       <View
         style={{
-          paddingHorizontal: 20,
-          paddingTop: 16,
-          paddingBottom: 4,
-          ...(props.index > 0
-            ? {
-                borderTopWidth: 1,
-                borderTopColor: tokens.line,
-                marginTop: 14,
-              }
-            : null),
+          ...rainyGlimmerCardSurface(tokens),
+          paddingHorizontal: 16,
+          paddingVertical: 14,
         }}
       >
         {singleTarget ? (
@@ -650,7 +696,7 @@ function UnifiedQuotaCard(props: {
         ) : null}
 
         {collapsible && expanded ? (
-          <View style={{ marginTop: 6 }}>
+          <View style={{ marginTop: 10, gap: 8 }}>
             {card.accounts.map((account) => {
               const unusable = !account.usable;
               const canOpenDetail = account.detailTarget !== undefined;
@@ -669,9 +715,12 @@ function UnifiedQuotaCard(props: {
                   onPress={() => openDetail(account.detailTarget)}
                   className={cn(canOpenDetail && "active:opacity-65")}
                   style={{
-                    borderTopWidth: 1,
-                    borderTopColor: tokens.line,
-                    paddingVertical: 11,
+                    borderRadius: 12,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: tokens.line,
+                    backgroundColor: tokens.sheet2,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
                     gap: 8,
                     opacity: unusable ? 0.62 : 1,
                   }}
@@ -1144,7 +1193,10 @@ export function UsageLimitsSection({
   );
 
   return (
-    <View className={cn(!isRainyWindow && "gap-3.5")}>
+    <View
+      className={cn(!isRainyWindow && "gap-3.5")}
+      style={isRainyWindow ? { marginTop: 12, gap: 12 } : undefined}
+    >
       {!isRainyWindow && onRefresh ? (
         <View className="flex-row items-center justify-between gap-2 px-1">
           <Text
@@ -1181,7 +1233,7 @@ export function UsageLimitsSection({
           wide={wide}
         />
       ))}
-      {externalLinks.map((link, index) => (
+      {externalLinks.map((link) => (
         <View
           key={link.url}
           className={cn(
@@ -1190,13 +1242,10 @@ export function UsageLimitsSection({
           style={
             rainyTokens
               ? {
-                  paddingHorizontal: 20,
-                  paddingTop: 16,
-                  paddingBottom: 4,
+                  ...rainyGlimmerCardSurface(rainyTokens),
+                  paddingHorizontal: 16,
+                  paddingVertical: 14,
                   gap: 6,
-                  ...(orderedCards.length > 0 || index > 0
-                    ? { borderTopWidth: 1, borderTopColor: rainyTokens.line, marginTop: 14 }
-                    : null),
                 }
               : undefined
           }
@@ -1259,11 +1308,9 @@ export function UsageLimitsSection({
           style={
             rainyTokens
               ? {
-                  marginTop: 16,
-                  paddingTop: 14,
-                  paddingHorizontal: 20,
-                  borderTopWidth: 1,
-                  borderTopColor: rainyTokens.line,
+                  ...rainyGlimmerCardSurface(rainyTokens),
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
                 }
               : undefined
           }
@@ -1461,10 +1508,9 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               style={
                 rainyTokens
                   ? {
-                      borderTopWidth: 1,
-                      borderTopColor: rainyTokens.line,
-                      paddingHorizontal: 20,
-                      paddingTop: 10,
+                      ...rainyGlimmerCardSurface(rainyTokens),
+                      paddingHorizontal: 16,
+                      paddingTop: 12,
                       paddingBottom: 16,
                       gap: 8,
                     }
@@ -1566,10 +1612,10 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               style={
                 rainyTokens
                   ? {
-                      borderTopWidth: 1,
-                      borderTopColor: rainyTokens.line,
-                      paddingHorizontal: 20,
-                      paddingVertical: 16,
+                      ...rainyGlimmerCardSurface(rainyTokens),
+                      marginTop: 12,
+                      paddingHorizontal: 16,
+                      paddingVertical: 14,
                       gap: 6,
                     }
                   : undefined

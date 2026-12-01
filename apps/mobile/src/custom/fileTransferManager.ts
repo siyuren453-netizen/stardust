@@ -5,6 +5,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { CustomServerConnection } from "./customHttp";
 import { inferDownloadedFileMimeType } from "./downloadedFiles";
 import {
+  cleanupDocumentPickerSandboxFile,
+  isDocumentPickerSandboxUri,
+} from "./localStorageCleanup";
+import {
   MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
   downloadMobileFileTransferItem,
   downloadMobileHostFsFile,
@@ -27,6 +31,8 @@ export interface FileTransferUploadEntry {
   readonly name: string;
   readonly mimeType?: string | undefined;
   readonly sizeBytes?: number | null | undefined;
+  /** True for copies written into the DocumentPicker cache sandbox that should be removed once uploaded. */
+  readonly cleanupAfterUpload?: boolean | undefined;
 }
 
 export interface ActiveFileTransferTask {
@@ -65,6 +71,7 @@ interface PendingTransferFailure {
   readonly fileName: string;
   readonly reason: string;
   readonly retry: (connection: CustomServerConnection, id: string) => StartedFileTransfer | null;
+  readonly onDismiss?: (() => void) | undefined;
 }
 
 interface FailedFileTransfer extends PendingTransferFailure {
@@ -315,9 +322,24 @@ let taskSequence = 0;
 let noticeSequence = 0;
 let managerGeneration = 0;
 let managerNowMs: () => number = Date.now;
+let sandboxFileCleaner: (uri: string) => Promise<boolean> | boolean = (uri) =>
+  cleanupDocumentPickerSandboxFile(uri);
 
 export function __setFileTransferManagerClockForTests(clock: (() => number) | null): void {
   managerNowMs = clock ?? Date.now;
+}
+
+export function __setFileTransferSandboxCleanupForTests(
+  cleaner: ((uri: string) => Promise<boolean> | boolean) | null,
+): void {
+  sandboxFileCleaner = cleaner ?? ((uri) => cleanupDocumentPickerSandboxFile(uri));
+}
+
+function cleanupUploadedEntrySandboxCopy(entry: FileTransferUploadEntry): void {
+  if (entry.cleanupAfterUpload !== true && !isDocumentPickerSandboxUri(entry.uri)) {
+    return;
+  }
+  void Promise.resolve(sandboxFileCleaner(entry.uri)).catch(() => false);
 }
 
 function emitStateChange(): void {
@@ -889,7 +911,9 @@ export function clearFileTransferNotice(hostKey?: string | null): void {
 export function dismissFailedFileTransfer(hostKey: string | null, id: string): void {
   if (hostKey === null) return;
   const snapshot = hostSnapshots.get(hostKey);
-  if (!snapshot?.failedTransfers.some((failure) => failure.id === id)) return;
+  const removed = snapshot?.failedTransfers.find((failure) => failure.id === id);
+  if (!snapshot || !removed) return;
+  removed.onDismiss?.();
   setHostSnapshot(hostKey, {
     ...snapshot,
     failedTransfers: snapshot.failedTransfers.filter((failure) => failure.id !== id),
@@ -1016,16 +1040,20 @@ export function startDropboxUploadBatch(input: {
     let lastError: string | null = null;
     let currentEntry = firstEntry;
     const failures: PendingTransferFailure[] = [];
+    const failedEntryUris = new Set<string>();
     const recordFailure = (entry: FileTransferUploadEntry, reason: string) => {
       lastError = reason;
+      failedEntryUris.add(entry.uri);
       failures.push({
         fileName: entry.name,
         reason,
         retry: (connection, id) =>
           startDropboxUploadBatch({ ...input, connection, entries: [entry], retryId: id }),
+        onDismiss: () => cleanupUploadedEntrySandboxCopy(entry),
       });
     };
     const addedItems: FileTransferAddedDropboxRecord[] = [];
+    let cancelledFromIndex = entries.length;
 
     try {
       for (let index = 0; index < entries.length; index += 1) {
@@ -1033,6 +1061,7 @@ export function startDropboxUploadBatch(input: {
         if (!entry) continue;
         if (controller.signal.aborted) {
           cancelledByUser = true;
+          cancelledFromIndex = index;
           break;
         }
         currentEntry = entry;
@@ -1075,8 +1104,10 @@ export function startDropboxUploadBatch(input: {
           successCount += 1;
           lastUploadedName = entry.name;
           addedItems.push({ item: result.item, version: result.version });
+          cleanupUploadedEntrySandboxCopy(entry);
         } else if (controller.signal.aborted) {
           cancelledByUser = true;
+          cancelledFromIndex = index;
           break;
         } else {
           recordFailure(entry, result.aborted ? "上传中断，请重试。" : result.error);
@@ -1085,6 +1116,7 @@ export function startDropboxUploadBatch(input: {
     } catch (error) {
       if (controller.signal.aborted) {
         cancelledByUser = true;
+        cancelledFromIndex = Math.max(0, entries.indexOf(currentEntry));
       } else {
         recordFailure(
           currentEntry,
@@ -1094,6 +1126,12 @@ export function startDropboxUploadBatch(input: {
     }
 
     if (cancelledByUser) {
+      for (let idx = cancelledFromIndex; idx < entries.length; idx += 1) {
+        const skipped = entries[idx];
+        if (skipped && !failedEntryUris.has(skipped.uri)) {
+          cleanupUploadedEntrySandboxCopy(skipped);
+        }
+      }
       return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "dropbox",
@@ -1191,15 +1229,19 @@ export function startHostFsUploadBatch(input: {
     let lastError: string | null = null;
     let currentEntry = firstEntry;
     const failures: PendingTransferFailure[] = [];
+    const failedEntryUris = new Set<string>();
     const recordFailure = (entry: FileTransferUploadEntry, reason: string) => {
       lastError = reason;
+      failedEntryUris.add(entry.uri);
       failures.push({
         fileName: entry.name,
         reason,
         retry: (connection, id) =>
           startHostFsUploadBatch({ ...input, connection, entries: [entry], retryId: id }),
+        onDismiss: () => cleanupUploadedEntrySandboxCopy(entry),
       });
     };
+    let cancelledFromIndex = entries.length;
 
     try {
       for (let index = 0; index < entries.length; index += 1) {
@@ -1207,6 +1249,7 @@ export function startHostFsUploadBatch(input: {
         if (!entry) continue;
         if (controller.signal.aborted) {
           cancelledByUser = true;
+          cancelledFromIndex = index;
           break;
         }
         currentEntry = entry;
@@ -1249,8 +1292,10 @@ export function startHostFsUploadBatch(input: {
           successCount += 1;
           lastSavedName = result.entry.name;
           lastRenamedFrom = result.renamedFrom;
+          cleanupUploadedEntrySandboxCopy(entry);
         } else if (controller.signal.aborted) {
           cancelledByUser = true;
+          cancelledFromIndex = index;
           break;
         } else {
           recordFailure(entry, result.aborted ? "上传中断，请重试。" : result.error);
@@ -1259,6 +1304,7 @@ export function startHostFsUploadBatch(input: {
     } catch (error) {
       if (controller.signal.aborted) {
         cancelledByUser = true;
+        cancelledFromIndex = Math.max(0, entries.indexOf(currentEntry));
       } else {
         recordFailure(
           currentEntry,
@@ -1270,6 +1316,12 @@ export function startHostFsUploadBatch(input: {
     const refreshHostDir = successCount > 0 ? targetDir : undefined;
 
     if (cancelledByUser) {
+      for (let idx = cancelledFromIndex; idx < entries.length; idx += 1) {
+        const skipped = entries[idx];
+        if (skipped && !failedEntryUris.has(skipped.uri)) {
+          cleanupUploadedEntrySandboxCopy(skipped);
+        }
+      }
       return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "host-fs",
@@ -1524,6 +1576,7 @@ export function __resetFileTransferManagerForTests(): void {
   taskSequence = 0;
   noticeSequence = 0;
   managerNowMs = Date.now;
+  sandboxFileCleaner = (uri) => cleanupDocumentPickerSandboxFile(uri);
   currentSnapshot = INITIAL_SNAPSHOT;
   currentLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;
   stateListeners.clear();

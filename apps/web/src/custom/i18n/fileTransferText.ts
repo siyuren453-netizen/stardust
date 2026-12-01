@@ -109,6 +109,9 @@ const FILE_TRANSFER_ZH_CN = {
     "该文件超过 {limit}，为避免占用内存，建议直接打开本地文件夹查看原文件。",
   "Reveal succeeded": "已在文件夹中定位该文件",
   "Reveal failed": "打开所在文件夹失败，请确认文件仍在本地。",
+  "Insert into composer": "引用到输入框",
+  "Inserted into composer": "已引用到当前输入框",
+  "No active composer target": "请先打开一个会话或助手页面后再引用。",
 
   // Host filesystem browser ("电脑文件")
   "Root downloads": "下载",
@@ -241,6 +244,9 @@ const FILE_TRANSFER_EN_OVERRIDES: Partial<Record<FileTransferCopyKey, string>> =
   "Cancel download": "Cancel",
   "Download canceled": "Download canceled",
   "Folder label": "Folder",
+  "Insert into composer": "Insert into composer",
+  "Inserted into composer": "Inserted into active composer",
+  "No active composer target": "Open a session or assistant first to insert a reference.",
 };
 
 function interpolate(template: string, values?: Readonly<Record<string, unknown>>): string {

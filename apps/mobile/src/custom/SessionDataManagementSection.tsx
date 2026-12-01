@@ -19,19 +19,25 @@ import { usePreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { resolveMobileCustomApiConnection } from "./customApiClient";
 import {
+  archiveSubagentCandidate,
   cleanProviderSessionData,
   compactSessionDatabase,
   deleteSessionDataThreads,
+  deleteSubagentArchive,
   estimateCleanableBucketBytes,
   estimateSessionDataThreadBytes,
   fetchSessionDataOverview,
+  fetchSubagentArchives,
   filterSessionDataThreads,
   formatSessionDataBytes,
   getCleanableSessionDataBucketId,
   isSessionDataThreadProtected,
+  restoreSubagentArchive,
   type SessionDataOverview,
   type SessionDataThread,
   type SessionDataThreadFilter,
+  type SubagentArchiveEntry,
+  type SubagentArchivesOverview,
 } from "./sessionDataClient";
 
 /* oxlint-disable t3code/no-untranslated-copy -- Glimmer session data management uses concise Chinese copy */
@@ -45,7 +51,7 @@ const THREAD_FILTERS = [
 ] as const;
 const THREAD_PAGE_SIZE = 30;
 
-type CleanupAction = "database" | "provider" | "threads" | "retention";
+type CleanupAction = "database" | "provider" | "threads" | "retention" | "subagent-archives";
 type RetentionField = "archivedThreadsAfterDays" | "providerSessionDataAfterDays";
 
 interface ActionNotice {
@@ -74,6 +80,7 @@ export function SessionDataManagementSection(props: {
   const [scan, setScan] = useState<{
     readonly version: number;
     readonly overview?: SessionDataOverview;
+    readonly subagentArchives?: SubagentArchivesOverview;
     readonly error?: string;
   }>();
   const [notice, setNotice] = useState<ActionNotice>();
@@ -91,9 +98,14 @@ export function SessionDataManagementSection(props: {
     if (!connection) return;
     const controller = new AbortController();
     scanLifetime.current = controller;
-    void fetchSessionDataOverview(connection, { signal: controller.signal }).then(
-      (overview) => {
-        if (!controller.signal.aborted) setScan({ version: scanVersion, overview });
+    void Promise.all([
+      fetchSessionDataOverview(connection, { signal: controller.signal }),
+      fetchSubagentArchives(connection, { signal: controller.signal }).catch(() => undefined),
+    ]).then(
+      ([overview, subagentArchives]) => {
+        if (!controller.signal.aborted) {
+          setScan({ version: scanVersion, overview, subagentArchives });
+        }
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
@@ -104,6 +116,7 @@ export function SessionDataManagementSection(props: {
   }, [connection, scanVersion]);
 
   const overview = connection ? scan?.overview : undefined;
+  const subagentArchives = connection ? scan?.subagentArchives : undefined;
   const scanning = !!connection && scan?.version !== scanVersion;
   const busy = pending !== undefined || scanning;
   const refresh = () => setScanVersion((version) => version + 1);
@@ -338,7 +351,7 @@ export function SessionDataManagementSection(props: {
             onPress={() =>
               confirmDelete(
                 { archivedOlderThanDays: archiveDays },
-                `清理 ${archiveDays} 天前已归档的会话，置顶和运行中的会话会保留。删除后无法找回。`,
+                `清理 ${archiveDays} 天前已归档的会话，受保护助手、置顶和运行中的会话会保留。删除后无法找回。`,
               )
             }
           />
@@ -408,6 +421,88 @@ export function SessionDataManagementSection(props: {
         </View>
       </SettingsSection>
 
+      {subagentArchives &&
+      (subagentArchives.archives.length > 0 || subagentArchives.candidates.length > 0) ? (
+        <SettingsSection title="子代理归档管理">
+          <View className="gap-3 p-4">
+            <AppText className="text-foreground-muted">
+              {subagentArchives.archives.length > 0
+                ? `已归档 ${subagentArchives.archives.length} 项（共 ${formatSessionDataBytes(subagentArchives.archives.reduce((sum, item) => sum + item.totalBytes, 0))}），永久删除后可立即释放主机磁盘空间。`
+                : `发现 ${subagentArchives.candidates.length} 个超过 ${subagentArchives.staleAfterDays} 天未更新的子代理目录，可先归档再按需永久删除。`}
+            </AppText>
+            {subagentArchives.archives.length > 0 ? (
+              <View className="gap-2.5">
+                {subagentArchives.archives.map((archive) => (
+                  <SubagentArchiveItemRow
+                    key={archive.id}
+                    archive={archive}
+                    disabled={busy}
+                    onRestore={() => {
+                      void run("subagent-archives", async () => {
+                        await restoreSubagentArchive(activeConnection, archive.id);
+                        return `已还原归档「${archive.name}」。`;
+                      });
+                    }}
+                    onPermanentDelete={() => {
+                      showConfirm(
+                        "永久删除该归档？",
+                        `将永久删除子代理归档「${archive.name}」（${archive.fileCount} 个文件，${formatSessionDataBytes(archive.totalBytes)}）以释放磁盘空间，删除后无法恢复。`,
+                        () => {
+                          void run("subagent-archives", async () => {
+                            const result = await deleteSubagentArchive(
+                              activeConnection,
+                              archive.id,
+                            );
+                            const freed =
+                              result.freedBytes > 0 ? result.freedBytes : archive.totalBytes;
+                            return `已永久删除归档「${archive.name}」，释放 ${formatSessionDataBytes(freed)}。`;
+                          });
+                        },
+                      );
+                    }}
+                  />
+                ))}
+              </View>
+            ) : null}
+            {subagentArchives.candidates.length > 0 ? (
+              <View className="gap-2 border-t border-border-subtle pt-3">
+                <AppText textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  可归档旧目录（前 {Math.min(5, subagentArchives.candidates.length)} 项）
+                </AppText>
+                {subagentArchives.candidates.slice(0, 5).map((candidate) => (
+                  <View
+                    key={candidate.id}
+                    className="flex-row items-center justify-between gap-2 py-1"
+                  >
+                    <View className="min-w-0 flex-1">
+                      <AppText numberOfLines={1} className="text-foreground">
+                        {candidate.name}
+                      </AppText>
+                      <AppText textRole="footnote" className="text-foreground-muted">
+                        {`${candidate.sourceKind === "antigravity-brain" ? "Antigravity" : "临时目录"} · ${candidate.fileCount} 文件 · ${formatSessionDataBytes(candidate.totalBytes)} · ${candidate.ageDays} 天前`}
+                      </AppText>
+                    </View>
+                    <Button
+                      label="归档"
+                      tone="secondary"
+                      size="compact"
+                      disabled={busy}
+                      onPress={() => {
+                        void run("subagent-archives", async () => {
+                          await archiveSubagentCandidate(activeConnection, candidate.id);
+                          return `已归档「${candidate.name}」。`;
+                        });
+                      }}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {actionNotice("subagent-archives")}
+          </View>
+        </SettingsSection>
+      ) : null}
+
       <SettingsSection title="自动定期瘦身">
         <View className="gap-4 p-4">
           <RetentionRow
@@ -471,6 +566,50 @@ function SizeRow(props: { readonly label: string; readonly value: string }) {
   );
 }
 
+function SubagentArchiveItemRow(props: {
+  readonly archive: SubagentArchiveEntry;
+  readonly disabled: boolean;
+  readonly onRestore: () => void;
+  readonly onPermanentDelete: () => void;
+}) {
+  const { archive } = props;
+  const sourceLabel = archive.sourceKind === "antigravity-brain" ? "Antigravity" : "临时目录";
+  return (
+    <View className="gap-2 rounded-xl border border-border-subtle bg-subtle/40 p-3">
+      <View className="gap-0.5">
+        <AppText numberOfLines={1} className="font-t3-medium text-foreground">
+          {archive.name}
+        </AppText>
+        <AppText textRole="footnote" className="text-foreground-muted">
+          {`${sourceLabel} · ${archive.fileCount} 个文件 · ${formatSessionDataBytes(archive.totalBytes)}`}
+        </AppText>
+      </View>
+      <View className="flex-row gap-2">
+        <View className="flex-1">
+          <Button
+            label={archive.originalExists ? "原路径已存在" : "还原"}
+            tone="secondary"
+            size="compact"
+            fullWidth
+            disabled={props.disabled || archive.originalExists}
+            onPress={props.onRestore}
+          />
+        </View>
+        <View className="flex-1">
+          <Button
+            label="永久删除"
+            tone="danger"
+            size="compact"
+            fullWidth
+            disabled={props.disabled}
+            onPress={props.onPermanentDelete}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function ThreadRow(props: {
   readonly thread: SessionDataThread;
   readonly selected: boolean;
@@ -481,9 +620,16 @@ function ThreadRow(props: {
   const protectedThread = isSessionDataThreadProtected(thread);
   const checked = props.selected && !protectedThread;
   const title = thread.title || "无标题会话";
-  const protection = [thread.pinned ? "置顶" : "", thread.active ? "运行中" : ""]
+  const otherProtectionReasons = [thread.pinned ? "置顶" : "", thread.active ? "运行中" : ""]
     .filter(Boolean)
     .join("、");
+  const protectionLabel = thread.protectedAssistant
+    ? otherProtectionReasons
+      ? `受保护助手（${otherProtectionReasons}）`
+      : "受保护助手"
+    : otherProtectionReasons
+      ? `${otherProtectionReasons}，受保护`
+      : "";
   const size = formatSessionDataBytes(thread.estimatedBytes);
   const details = [
     thread.projectName,
@@ -495,9 +641,7 @@ function ThreadRow(props: {
   return (
     <RowPressable
       accessibilityRole="checkbox"
-      accessibilityLabel={[title, details, size, protection && `${protection}，受保护`]
-        .filter(Boolean)
-        .join("，")}
+      accessibilityLabel={[title, details, size, protectionLabel].filter(Boolean).join("，")}
       accessibilityState={{ checked, disabled: protectedThread || props.disabled }}
       disabled={protectedThread || props.disabled}
       onPress={props.onPress}
@@ -519,7 +663,7 @@ function ThreadRow(props: {
           {title}
         </AppText>
         <AppText textRole="footnote" className="text-foreground-muted">
-          {[details, size, protection && `${protection}，受保护`].filter(Boolean).join(" · ")}
+          {[details, size, protectionLabel].filter(Boolean).join(" · ")}
         </AppText>
       </View>
     </RowPressable>

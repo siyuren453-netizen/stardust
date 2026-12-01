@@ -33,6 +33,7 @@ const Thread = Schema.Struct({
   pinned: Schema.Boolean,
   active: Schema.Boolean,
   isSubagent: Schema.Boolean,
+  protectedAssistant: Schema.optional(Schema.Boolean),
   messageCount: Schema.Number,
   turnItemCount: Schema.Number,
   estimatedBytes: Schema.Number,
@@ -204,7 +205,180 @@ export function filterSessionDataThreads(
 }
 
 export function isSessionDataThreadProtected(thread: SessionDataThread): boolean {
-  return thread.pinned || thread.active;
+  return thread.pinned || thread.active || thread.protectedAssistant === true;
+}
+
+export const SUBAGENT_ARCHIVES_API_PATH = "/api/custom/subagent-archives";
+export const SUBAGENT_ARCHIVE_ACTION_API_PATH = "/api/custom/subagent-archives/archive";
+export const SUBAGENT_RESTORE_ACTION_API_PATH = "/api/custom/subagent-archives/restore";
+export const SUBAGENT_DELETE_ACTION_API_PATH = "/api/custom/subagent-archives/delete";
+
+const SubagentArchiveSourceKindSchema = Schema.Literals(["antigravity-brain", "scratch"]);
+export type SubagentArchiveSourceKind = typeof SubagentArchiveSourceKindSchema.Type;
+
+const SubagentArchiveCandidateSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  sourceKind: SubagentArchiveSourceKindSchema,
+  path: Schema.String,
+  fileCount: Schema.Number,
+  totalBytes: Schema.Number,
+  modifiedAt: Schema.String,
+  ageDays: Schema.Number,
+});
+export type SubagentArchiveCandidate = typeof SubagentArchiveCandidateSchema.Type;
+
+const SubagentArchiveEntrySchema = Schema.Struct({
+  id: Schema.String,
+  originalPath: Schema.String,
+  name: Schema.String,
+  sourceKind: SubagentArchiveSourceKindSchema,
+  archivedAt: Schema.String,
+  fileCount: Schema.Number,
+  totalBytes: Schema.Number,
+  sha256Sample: Schema.String,
+  originalExists: Schema.Boolean,
+});
+export type SubagentArchiveEntry = typeof SubagentArchiveEntrySchema.Type;
+
+const SubagentArchivesOverviewSchema = Schema.Struct({
+  scannedAt: Schema.String,
+  staleAfterDays: Schema.Number,
+  candidates: Schema.Array(SubagentArchiveCandidateSchema),
+  archives: Schema.Array(SubagentArchiveEntrySchema),
+});
+export type SubagentArchivesOverview = typeof SubagentArchivesOverviewSchema.Type;
+const decodeSubagentArchivesOverview = Schema.decodeUnknownSync(SubagentArchivesOverviewSchema);
+
+export interface DeleteSubagentArchiveResult {
+  readonly archiveId: string;
+  readonly freedBytes: number;
+  readonly fileCount: number;
+}
+
+function readArchiveErrorMessage(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.error === "string" && record.error.trim().length > 0) {
+    return record.error.trim();
+  }
+  return null;
+}
+
+export async function fetchSubagentArchives(
+  connection: CustomServerConnection,
+  options?: RequestOptions,
+): Promise<SubagentArchivesOverview> {
+  const response = await fetchCustomApi({
+    connection,
+    pathname: SUBAGENT_ARCHIVES_API_PATH,
+    method: "GET",
+    fetchImpl: options?.fetchImpl,
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error("登录状态已失效，请重新连接主机。");
+    if (response.status === 403) throw new Error("当前连接没有权限查看子代理归档。");
+    if (response.status === 404) throw new Error("这台主机暂不支持子代理归档管理，请更新主机端。");
+    throw new Error(`读取子代理归档失败（${response.status}）。`);
+  }
+  try {
+    return decodeSubagentArchivesOverview(await response.json());
+  } catch {
+    throw new Error("主机返回的子代理归档格式不正确。");
+  }
+}
+
+export async function archiveSubagentCandidate(
+  connection: CustomServerConnection,
+  candidateId: string,
+  options?: RequestOptions,
+): Promise<void> {
+  const response = await fetchCustomApi({
+    connection,
+    pathname: SUBAGENT_ARCHIVE_ACTION_API_PATH,
+    method: "POST",
+    includeJsonContentType: true,
+    body: JSON.stringify({ candidateId }),
+    fetchImpl: options?.fetchImpl,
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(readArchiveErrorMessage(body) ?? `归档子代理目录失败（${response.status}）。`);
+  }
+}
+
+export async function restoreSubagentArchive(
+  connection: CustomServerConnection,
+  archiveId: string,
+  options?: RequestOptions,
+): Promise<void> {
+  const response = await fetchCustomApi({
+    connection,
+    pathname: SUBAGENT_RESTORE_ACTION_API_PATH,
+    method: "POST",
+    includeJsonContentType: true,
+    body: JSON.stringify({ archiveId }),
+    fetchImpl: options?.fetchImpl,
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(readArchiveErrorMessage(body) ?? `还原归档失败（${response.status}）。`);
+  }
+}
+
+export async function deleteSubagentArchive(
+  connection: CustomServerConnection,
+  archiveId: string,
+  options?: RequestOptions,
+): Promise<DeleteSubagentArchiveResult> {
+  const response = await fetchCustomApi({
+    connection,
+    pathname: SUBAGENT_DELETE_ACTION_API_PATH,
+    method: "POST",
+    includeJsonContentType: true,
+    body: JSON.stringify({ archiveId }),
+    fetchImpl: options?.fetchImpl,
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    if (response.status === 401) throw new Error("登录状态已失效，请重新连接主机。");
+    if (response.status === 403) throw new Error("当前连接没有权限永久删除归档。");
+    if (response.status === 404) {
+      throw new Error("当前主机暂不支持永久删除归档，请更新主机端。");
+    }
+    const body = await response.json().catch(() => null);
+    throw new Error(readArchiveErrorMessage(body) ?? `永久删除归档失败（${response.status}）。`);
+  }
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const deleted =
+    payload && typeof payload.deleted === "object" && payload.deleted !== null
+      ? (payload.deleted as Record<string, unknown>)
+      : null;
+  const rawBytes =
+    typeof payload?.freedBytes === "number"
+      ? payload.freedBytes
+      : typeof deleted?.totalBytes === "number"
+        ? deleted.totalBytes
+        : 0;
+  const rawFiles =
+    typeof payload?.deletedFiles === "number"
+      ? payload.deletedFiles
+      : typeof deleted?.fileCount === "number"
+        ? deleted.fileCount
+        : 0;
+  return {
+    archiveId:
+      typeof payload?.archiveId === "string"
+        ? payload.archiveId
+        : typeof deleted?.id === "string"
+          ? deleted.id
+          : archiveId,
+    freedBytes: Number.isFinite(rawBytes) ? Math.max(0, Math.round(rawBytes)) : 0,
+    fileCount: Number.isFinite(rawFiles) ? Math.max(0, Math.round(rawFiles)) : 0,
+  };
 }
 
 export function estimateSessionDataThreadBytes(threads: readonly SessionDataThread[]) {

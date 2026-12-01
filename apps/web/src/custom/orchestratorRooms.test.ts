@@ -13,6 +13,7 @@ import {
   canAdvanceGroupRoomRound,
   clampGroupRoomMaxRounds,
   clearGroupRoomMessages,
+  collectOrphanedGroupRoomThreadRefs,
   createGroupRoom,
   deleteGroupRoom,
   deleteOrchestratorTemplate,
@@ -583,6 +584,68 @@ describe("orchestratorRooms", () => {
       expect(prompt).not.toContain("这个报错占位不应进入上下文");
       expect(prompt).toContain("回应、补充或直接质疑其他成员");
       expect(prompt).toContain("最后一轮");
+    });
+
+    it("matches every participant sharing the same @name or @handle", () => {
+      const members = [
+        { id: "m1", name: "审查员", handle: "reviewer" },
+        { id: "m2", name: "审查员", handle: "reviewer" },
+        { id: "m3", name: "架构师", handle: "architect" },
+      ];
+      expect(resolveMentionedParticipants("@reviewer 请检查", members).map((m) => m.id)).toEqual([
+        "m1",
+        "m2",
+      ]);
+      expect(resolveMentionedParticipants("@审查员 请检查", members).map((m) => m.id)).toEqual([
+        "m1",
+        "m2",
+      ]);
+    });
+
+    it("collects only orphaned participant thread refs when deleting a room", () => {
+      const roomA = createGroupRoom({
+        name: "Room A",
+        projectKey: "env-1:proj-1",
+        mode: "parallel",
+      })!;
+      const roomB = createGroupRoom({
+        name: "Room B",
+        projectKey: "env-1:proj-1",
+        mode: "parallel",
+      })!;
+      const pA1 = addGroupRoomParticipant(roomA.id, {
+        name: "Solo",
+        handle: "solo",
+        providerInstanceId: "claude",
+        model: "claude-opus",
+      })!;
+      const pA2 = addGroupRoomParticipant(roomA.id, {
+        name: "Shared",
+        handle: "shared",
+        providerInstanceId: "codex",
+        model: "gpt-6",
+      })!;
+      const pB1 = addGroupRoomParticipant(roomB.id, {
+        name: "Shared B",
+        handle: "shared",
+        providerInstanceId: "codex",
+        model: "gpt-6",
+      })!;
+      bindGroupRoomParticipantThread(roomA.id, pA1.id, {
+        environmentId: "env-1",
+        threadId: "thread-solo",
+      });
+      bindGroupRoomParticipantThread(roomA.id, pA2.id, {
+        environmentId: "env-1",
+        threadId: "thread-shared",
+      });
+      bindGroupRoomParticipantThread(roomB.id, pB1.id, {
+        environmentId: "env-1",
+        threadId: "thread-shared",
+      });
+
+      const orphaned = collectOrphanedGroupRoomThreadRefs(getGroupRoomsSnapshot().rooms, roomA.id);
+      expect(orphaned).toEqual([{ environmentId: "env-1", threadId: "thread-solo" }]);
     });
   });
 });

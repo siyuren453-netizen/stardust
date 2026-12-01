@@ -17,13 +17,14 @@ import type { MessageResolver } from "../i18n/messages";
 // One atom per UI language, so a language switch republishes the widget's copy.
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
-function makeSnapshotAtom(resolve: MessageResolver) {
+function makeSnapshotAtom(locale: string, resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      locale,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
@@ -31,7 +32,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
 function snapshotAtom(locale: string, resolve: MessageResolver) {
   let atom = snapshotAtoms.get(locale);
   if (atom === undefined) {
-    atom = makeSnapshotAtom(resolve);
+    atom = makeSnapshotAtom(locale, resolve);
     snapshotAtoms.set(locale, atom);
   }
   return atom;

@@ -795,7 +795,7 @@ export const ArtifactWall = memo(function ArtifactWall({
         ) : null}
       </div>
       {picked.length > 0 ? (
-        <div className="mt-2 flex items-center justify-between gap-2 rounded-full border border-border bg-background/90 py-1 pr-1 pl-3 text-xs shadow-sm backdrop-blur">
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-full border border-border bg-background/95 py-1 pr-1 pl-3 text-xs shadow-sm">
           <span>
             {uiText("Selected ")}
             {picked.length} {uiText(" images")}
@@ -876,7 +876,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                           type="button"
                           aria-label={uiText("Previous image.")}
                           onClick={() => stepImage(-1)}
-                          className="absolute top-1/2 left-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/75 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
+                          className="absolute top-1/2 left-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/90 text-foreground shadow-sm transition hover:bg-background"
                         >
                           <ChevronLeftIcon className="size-4" />
                         </button>
@@ -884,7 +884,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                           type="button"
                           aria-label={uiText("Next image.")}
                           onClick={() => stepImage(1)}
-                          className="absolute top-1/2 right-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/75 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
+                          className="absolute top-1/2 right-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/90 text-foreground shadow-sm transition hover:bg-background"
                         >
                           <ChevronRightIcon className="size-4" />
                         </button>
@@ -946,7 +946,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                         />
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute top-1/2 flex size-8 items-center justify-center rounded-full border border-border/60 bg-background/90 text-foreground shadow-sm backdrop-blur-md group-focus-within/artifact-compare:ring-2 group-focus-within/artifact-compare:ring-inset group-focus-within/artifact-compare:ring-ring"
+                          className="pointer-events-none absolute top-1/2 flex size-8 items-center justify-center rounded-full border border-border/60 bg-background/95 text-foreground shadow-sm group-focus-within/artifact-compare:ring-2 group-focus-within/artifact-compare:ring-inset group-focus-within/artifact-compare:ring-ring"
                           style={{ left: `${split}%`, transform: "translate(-50%, -50%)" }}
                         >
                           <ChevronLeftIcon className="size-3.5" strokeWidth={1.5} />

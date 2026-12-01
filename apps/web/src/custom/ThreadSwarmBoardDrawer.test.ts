@@ -328,7 +328,7 @@ describe("ThreadSwarmBoardDrawer DPoP auth via fetchWebCustomApi & 401 storm pro
     expect(customApiHarness.calls).toHaveLength(3);
   });
 
-  it("recovers from 403 auth pause when page becomes visible again and preserves shared 30s idle backoff & hidden pause", async () => {
+  it("recovers from 403 auth pause when page becomes visible again and stops idle closed polling until re-opened or active", async () => {
     const doc = installMockDocument("visible");
     const envId = EnvironmentId.make("env-swarm-403-visibility");
     let responseMode: "403" | "active" | "idle" = "403";
@@ -389,18 +389,26 @@ describe("ThreadSwarmBoardDrawer DPoP auth via fetchWebCustomApi & 401 storm pro
     expect(snapshotsA.at(-1)?.authBlocked).toBe(false);
     expect(snapshotsA.at(-1)?.error).toBeNull();
 
-    // Idle payload (no active swarm) backs off to 30s polling.
-    await vi.advanceTimersByTimeAsync(29_000);
+    // Closed drawers with no active swarm stay completely silent (zero idle background timers).
+    await vi.advanceTimersByTimeAsync(90_000);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Opening a drawer resumes idle polling at 30s (after immediate full fetch).
+    handleA.update({ open: true, autoRefresh: true });
+    await flushMicrotasks();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
 
     await vi.advanceTimersByTimeAsync(1_000);
     await flushMicrotasks();
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
 
     // Going hidden pauses further polling until visible again.
     doc.setVisibilityState("hidden");
     doc.dispatchVisibilityChange();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 });

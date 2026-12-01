@@ -183,6 +183,112 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
+
+  it("replaces user-visible T3 copy with Glimmer or 微光 by locale without leaking T3", () => {
+    const en = buildSubscriptionUsageSnapshot(presentations(), deepLink, 6, undefined, "en-US");
+    expect(en.text?.openApp).toBe("Open Glimmer");
+    expect(en.text?.refresh).toBe("Open Glimmer to refresh");
+    expect(en.text?.tapToConnect).toBe("Tap to connect in Glimmer");
+    expect(en.text?.moreInApp["1"]).toBe("1 more in Glimmer");
+    expect(JSON.stringify(en.text)).not.toContain("T3");
+
+    const zh = buildSubscriptionUsageSnapshot(presentations(), deepLink, 6, undefined, "zh-CN");
+    expect(zh.text?.openApp).toContain("微光");
+    expect(zh.text?.refresh).toContain("微光");
+    expect(zh.text?.tapToConnect).toContain("微光");
+    expect(zh.text?.moreInApp["1"]).toContain("微光");
+    expect(JSON.stringify(zh.text)).not.toContain("T3");
+  });
+
+  it("includes Antigravity Gemini & 3P pools without letting 0% 3P drag healthy Gemini to 0%, and includes external HTTP pools", () => {
+    const antigravity = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini 5h",
+            usedPercent: 2,
+            resetsAt: "2026-09-05T15:00:00.000Z",
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Weekly",
+            usedPercent: 2,
+            resetsAt: "2026-09-10T12:00:00.000Z",
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude & GPT Weekly",
+            usedPercent: 100,
+            resetsAt: "2026-09-10T12:00:00.000Z",
+          },
+        ],
+      },
+    });
+    const coveredClaude = provider({
+      instanceId: ProviderInstanceId.make("claude-magpie"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        coveredByHttpPool: true,
+      },
+    });
+    const input = new Map([
+      [
+        EnvironmentId.make("env"),
+        {
+          entry: { target: { label: "Remote" } },
+          serverConfig: {
+            providers: [antigravity, coveredClaude],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("magpie"),
+                kind: "http" as const,
+                label: "Magpie",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "acct-1",
+                    label: "secret@example.com",
+                    providerInstanceId: ProviderInstanceId.make("claude-magpie"),
+                    windows: [
+                      {
+                        id: "5h",
+                        kind: "session" as const,
+                        label: "5h",
+                        usedPercent: 25,
+                        resetsAt: "2026-09-05T14:00:00.000Z",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    expect(snapshot.providers.map((entry) => entry.name)).toEqual(["Antigravity", "Magpie"]);
+    const ag = snapshot.providers[0]!;
+    expect(ag.windows.map((entry) => ({ kind: entry.kind, remaining: entry.remaining }))).toEqual([
+      { kind: "session", remaining: 98 },
+      { kind: "weekly", remaining: 98 },
+      { kind: "third_party", remaining: 0 },
+    ]);
+    const magpie = snapshot.providers[1]!;
+    expect(magpie.windows[0]).toMatchObject({ kind: "session", label: "5h", remaining: 75 });
+    expect(JSON.stringify(snapshot)).not.toContain("secret@example.com");
+  });
 });
 
 describe("subscription widget expiry", () => {

@@ -112,6 +112,8 @@ export function splitBufferedAssistantText(text: string): { ready: string; rest:
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
+// Bounds repeated running command_execution snapshots in orchestration_events; first and terminal frames pass immediately.
+const COMMAND_EXECUTION_THROTTLE_MS = 200;
 
 type StreamedMessage = {
   readonly id: string;
@@ -126,6 +128,13 @@ interface StreamTrack {
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
+}
+
+interface CommandTrack {
+  readonly status: string;
+  readonly at: number;
+  readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  readonly dueAt: number;
 }
 
 function streamedMessage(event: ProviderAdapter.ProviderAdapterV2Event): StreamedMessage | null {
@@ -159,15 +168,19 @@ function withText(
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
+  commandThrottleMs = COMMAND_EXECUTION_THROTTLE_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
+  const commandTracks = new Map<string, CommandTrack>();
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
   // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
   let nextDueAt: number | null = null;
+  const noteDueAt = (dueAt: number) => {
+    if (nextDueAt === null || dueAt < nextDueAt) nextDueAt = dueAt;
+  };
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
-    if (value.held !== null && (nextDueAt === null || value.dueAt < nextDueAt))
-      nextDueAt = value.dueAt;
+    if (value.held !== null) noteDueAt(value.dueAt);
   };
   return {
     filter(
@@ -180,6 +193,41 @@ export function makeAssistantStreamingFilter(
         event.node.status === "running"
       )
         return null;
+      if (event.type === "turn_item.updated" && event.turnItem.type === "command_execution") {
+        const key = `${event.type}:${event.turnItem.id}`;
+        const status = event.turnItem.status;
+        if (status !== "running") {
+          if (
+            status === "completed" ||
+            status === "failed" ||
+            status === "cancelled" ||
+            status === "interrupted"
+          ) {
+            commandTracks.delete(key);
+          } else {
+            commandTracks.set(key, { status, at: now, held: null, dueAt: now });
+          }
+          return event;
+        }
+        const previous = commandTracks.get(key);
+        if (
+          previous === undefined ||
+          previous.status !== "running" ||
+          now - previous.at >= commandThrottleMs
+        ) {
+          commandTracks.set(key, { status, at: now, held: null, dueAt: now });
+          return event;
+        }
+        const dueAt = previous.at + commandThrottleMs;
+        commandTracks.set(key, {
+          status,
+          at: previous.at,
+          held: event,
+          dueAt,
+        });
+        noteDueAt(dueAt);
+        return null;
+      }
       const message = streamedMessage(event);
       if (!message) return event;
       const key = `${event.type}:${message.id}`;
@@ -225,7 +273,7 @@ export function makeAssistantStreamingFilter(
         const event = current.held;
         if (event === null) continue;
         if (current.dueAt > now) {
-          if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
+          noteDueAt(current.dueAt);
           continue;
         }
         due.push(event);
@@ -235,6 +283,21 @@ export function makeAssistantStreamingFilter(
           held: null,
           dueAt: now,
           scan: current.scan,
+        });
+      }
+      for (const [key, current] of commandTracks) {
+        const event = current.held;
+        if (event === null) continue;
+        if (current.dueAt > now) {
+          noteDueAt(current.dueAt);
+          continue;
+        }
+        due.push(event);
+        commandTracks.set(key, {
+          status: current.status,
+          at: now,
+          held: null,
+          dueAt: now,
         });
       }
       return due;

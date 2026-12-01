@@ -34,7 +34,7 @@ import {
   UnlinkIcon,
   WifiOffIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
@@ -71,6 +71,11 @@ import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
+import {
+  appendComposerSnippet,
+  markActiveComposerTarget,
+  registerActiveComposerTarget,
+} from "./activeComposerRegistry";
 import {
   classifyPersonalActiveThread,
   summarizePersonalActiveThreads,
@@ -213,6 +218,7 @@ export function MasterOrchestratorPage() {
   const [creatingThread, setCreatingThread] = useState(false);
 
   const [commandDraft, setCommandDraft] = useState("");
+  const commandBoxRef = useRef<HTMLDivElement | null>(null);
   const [attachSituation, setAttachSituation] = useState(true);
   const [dispatching, setDispatching] = useState(false);
 
@@ -267,6 +273,28 @@ export function MasterOrchestratorPage() {
       : null;
   const pinnedEnvOnline =
     pinnedBinding !== null && connectedSet.has(pinnedBinding.environmentId as EnvironmentId);
+  const pinnedEnvId = pinnedThread?.environmentId ?? null;
+  const pinnedThreadId = pinnedThread?.id ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the orchestrator command composer in the unified focused composer registry
+  useEffect(() => {
+    const draftTarget =
+      pinnedEnvId !== null && pinnedThreadId !== null
+        ? scopeThreadRef(pinnedEnvId, pinnedThreadId)
+        : null;
+    return registerActiveComposerTarget({
+      id: "orchestrator:command",
+      kind: "orchestrator",
+      draftTarget,
+      insertText: (snippet) => {
+        setCommandDraft((prev) => appendComposerSnippet(prev, snippet));
+        return true;
+      },
+      focus: () => {
+        commandBoxRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+      },
+    });
+  }, [pinnedEnvId, pinnedThreadId, commandBoxRef]);
 
   const activeSummary = summarizePersonalActiveThreads(threads);
   const activeProjectKeys = new Set(
@@ -1095,18 +1123,28 @@ export function MasterOrchestratorPage() {
                 </label>
               </div>
 
-              <Textarea
-                size="sm"
-                rows={3}
-                value={commandDraft}
-                onChange={(event) => setCommandDraft(event.currentTarget.value)}
-                placeholder={t("Quick command placeholder")}
-                aria-label={t("Quick command dispatch")}
-              />
+              <div
+                ref={commandBoxRef}
+                onFocusCapture={() => markActiveComposerTarget("orchestrator:command")}
+                onPointerDownCapture={() => markActiveComposerTarget("orchestrator:command")}
+              >
+                <Textarea
+                  size="sm"
+                  rows={3}
+                  value={commandDraft}
+                  onChange={(event) => setCommandDraft(event.currentTarget.value)}
+                  placeholder={t("Quick command placeholder")}
+                  aria-label={t("Quick command dispatch")}
+                />
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-2xs text-muted-foreground">
-                  {pinnedBinding === null ? t("Bind master thread first") : ""}
+                  {pinnedBinding === null
+                    ? t("Bind master thread first")
+                    : pinnedThread === null
+                      ? t("Master thread missing warning")
+                      : ""}
                 </span>
                 <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
                   <Button
@@ -1121,7 +1159,7 @@ export function MasterOrchestratorPage() {
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={composedDirectPrompt.length === 0}
+                    disabled={composedDirectPrompt.length === 0 || pinnedThread === null}
                     onClick={() => void handlePrefillPrompt(composedDirectPrompt)}
                   >
                     <ArrowUpRightIcon aria-hidden />
@@ -1133,6 +1171,7 @@ export function MasterOrchestratorPage() {
                     disabled={
                       dispatching ||
                       pinnedBinding === null ||
+                      pinnedThread === null ||
                       !pinnedEnvOnline ||
                       composedDirectPrompt.length === 0
                     }

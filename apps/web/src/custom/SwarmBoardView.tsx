@@ -16,6 +16,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Separator } from "../components/ui/separator";
+import { Spinner } from "../components/ui/spinner";
 import { Switch } from "../components/ui/switch";
 import { toastManager } from "../components/ui/toast";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
@@ -492,7 +493,7 @@ function SwarmNativeFrame({
   if (!src) {
     return (
       <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-        <RefreshCwIcon className="size-3.5 animate-spin" />
+        <Spinner size="sm" aria-hidden="true" />
         <span>{tn("Starting native board")}</span>
       </div>
     );

@@ -346,6 +346,37 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
   });
 
+  it("detects known slash commands immediately followed by Chinese or full-width punctuation", () => {
+    expect(detectComposerTrigger("/boost帮我排查", "/boost帮我排查".length)).toEqual({
+      kind: "slash-command",
+      query: "boost",
+      rangeStart: 0,
+      rangeEnd: 6,
+      hasAttachedTrailingText: true,
+    });
+    expect(detectComposerTrigger("/plan：先出方案", "/plan：先出方案".length)).toEqual({
+      kind: "slash-command",
+      query: "plan",
+      rangeStart: 0,
+      rangeEnd: 5,
+      hasAttachedTrailingText: true,
+    });
+    expect(detectComposerTrigger("/side这个问题", "/side这个问题".length)).toEqual({
+      kind: "slash-command",
+      query: "side",
+      rangeStart: 0,
+      rangeEnd: 5,
+      hasAttachedTrailingText: true,
+    });
+    expect(detectComposerTrigger("/compact请压缩", "/compact请压缩".length)).toEqual({
+      kind: "slash-command",
+      query: "compact",
+      rangeStart: 0,
+      rangeEnd: 8,
+      hasAttachedTrailingText: true,
+    });
+  });
+
   // regression: #936 @file autocomplete used the wrong cursor when typing mid-text
   it("detects @path trigger in the middle of existing text", () => {
     const text = "Please inspect @in this sentence";

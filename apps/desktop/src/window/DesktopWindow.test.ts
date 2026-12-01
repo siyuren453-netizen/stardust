@@ -80,6 +80,7 @@ function makeFakeBrowserWindow() {
     id: 1,
     session: {
       clearCache: vi.fn(() => Promise.resolve()),
+      clearCodeCaches: vi.fn(() => Promise.resolve()),
       setPermissionRequestHandler: vi.fn(),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
@@ -150,6 +151,7 @@ function makeFakeBrowserWindow() {
   return {
     window: window as unknown as Electron.BrowserWindow,
     clearCache: webContents.session.clearCache,
+    clearCodeCaches: webContents.session.clearCodeCaches,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     hide: window.hide,
@@ -2066,6 +2068,48 @@ describe("DesktopWindow", () => {
             }),
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "creates an opaque main window without transparent alpha channels and throttles plus trims caches on minimize",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+          createdWindowOptions,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          assert.equal(createdWindowOptions.length, 1);
+          const options = createdWindowOptions[0]!;
+          assert.strictEqual(options.transparent, false);
+          assert.strictEqual(options.backgroundColor, "#F6F7F9");
+          assert.isUndefined(options.backgroundMaterial);
+          assert.isUndefined(options.webPreferences?.additionalArguments);
+
+          const minimize = fakeWindow.windowListeners.get("minimize");
+          if (!minimize) return yield* Effect.die("window minimize listener was not registered");
+
+          fakeWindow.setBackgroundThrottling.mockClear();
+          fakeWindow.isMinimized.mockReturnValue(true);
+          minimize();
+          assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+
+          yield* TestClock.adjust(30_000);
+          assert.equal(fakeWindow.clearCache.mock.calls.length, 1);
+          assert.equal(fakeWindow.clearCodeCaches.mock.calls.length, 1);
+        }).pipe(Effect.provide(layer));
       }),
   );
 });

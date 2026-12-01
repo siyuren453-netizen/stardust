@@ -523,6 +523,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           writeJson([conversationId, ".system_generated", "messages", "launch.json"], {
             sender: ROOT,
             content: LAUNCH.prompt,
+            sentAt: "2026-11-28T00:00:00Z",
             sourceMetadata: {
               tool: { conversationId: ROOT, toolCall: { id: callId, name: "invoke_subagent" } },
             },
@@ -540,6 +541,42 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           toolCallIds: ["call_alive", "call_killed"],
         }),
       ).toEqual(["call_alive"]);
+
+      const nested = "bb000000-0000-4000-8000-000000000002";
+      yield* writeJson([ROOT, ".system_generated", "messages", "reply.json"], {
+        sender: CHILD,
+        sentAt: "2026-11-28T00:01:00Z",
+      });
+      yield* writeJson([CHILD, ".system_generated", "messages", "follow-up.json"], {
+        sender: ROOT,
+        sentAt: "2026-11-28T00:02:00Z",
+        sourceMetadata: { tool: { toolCall: { id: "ask-again", name: "send_message" } } },
+      });
+      yield* writeJson([CHILD, ".system_generated", "messages", "broken.json"], {});
+      const current = (toolCallIds: ReadonlyArray<string>) =>
+        readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds,
+        });
+      expect(yield* current(["call_alive"])).toEqual(["call_alive"]);
+      yield* writeJson([ROOT, ".system_generated", "messages", "latest-reply.json"], {
+        sender: CHILD,
+        sentAt: "2026-11-28T00:03:00Z",
+      });
+      expect(yield* current(["call_alive"])).toEqual([]);
+      yield* writeJson([CHILD, ".system_generated", "subagents", `${nested}.json`], {
+        conversationId: nested,
+      });
+      yield* writeJson([nested, ".system_generated", "messages", "launch.json"], {
+        sender: CHILD,
+        sentAt: "2026-11-28T00:04:00Z",
+        sourceMetadata: { tool: { toolCall: { id: "nested-launch", name: "invoke_subagent" } } },
+      });
+      expect(yield* current(["call_alive", "nested-launch"])).toEqual([
+        "call_alive",
+        "nested-launch",
+      ]);
     }),
   );
 

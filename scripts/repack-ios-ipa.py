@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
 import json
 import os
@@ -129,6 +130,32 @@ def clone_zip_info(info: zipfile.ZipInfo) -> zipfile.ZipInfo:
     cloned.internal_attr = info.internal_attr
     cloned.external_attr = info.external_attr
     return cloned
+
+
+def copy_compressed_entry(
+    zin: zipfile.ZipFile, zout: zipfile.ZipFile, info: zipfile.ZipInfo, end_offset: int
+) -> None:
+    if zin.fp is None or zout.fp is None:
+        raise RepackError("IPA 文件已关闭。")
+    # Keep the local header and data descriptor together with the compressed bytes.
+    # ZipFile writes a new central directory from these relocated entries when closed.
+    moved = copy.copy(info)
+    moved.extra = strip_zip64_extra(moved.extra)
+    zout.fp.seek(zout.start_dir)
+    moved.header_offset = zout.fp.tell()
+    zin.fp.seek(info.header_offset)
+    remaining = end_offset - info.header_offset
+    if remaining < info.compress_size + 30:
+        raise RepackError(f"ZIP 条目边界损坏：{info.filename}")
+    while remaining > 0:
+        chunk = zin.fp.read(min(remaining, COPY_CHUNK_SIZE))
+        if not chunk:
+            raise RepackError(f"ZIP 条目提前结束：{info.filename}")
+        zout.fp.write(chunk)
+        remaining -= len(chunk)
+    zout.start_dir = zout.fp.tell()
+    zout.filelist.append(moved)
+    zout.NameToInfo[moved.filename] = moved
 
 
 def is_unix_symlink(info: zipfile.ZipInfo) -> bool:
@@ -524,6 +551,8 @@ def repack_ipa(
     started = time.monotonic()
     with zipfile.ZipFile(base_ipa, "r") as zin:
         base_infos = zin.infolist()
+        offsets = sorted(info.header_offset for info in base_infos)
+        entry_ends = dict(zip(offsets, [*offsets[1:], zin.start_dir]))
         app_dir = detect_app_dir(base_infos)
         bundle_arcname = f"{app_dir}main.jsbundle"
         plist_arcname = f"{app_dir}Info.plist"
@@ -583,15 +612,10 @@ def repack_ipa(
                         skipped_asset_count += 1
                         continue
 
-                    cloned = clone_zip_info(info)
                     if updated_plist is not None and info.filename == plist_arcname:
-                        zout.writestr(cloned, updated_plist)
-                    elif info.is_dir():
-                        cloned.compress_type = zipfile.ZIP_STORED
-                        zout.writestr(cloned, b"")
+                        zout.writestr(clone_zip_info(info), updated_plist)
                     else:
-                        with zin.open(info, "r") as src, zout.open(cloned, "w") as dst:
-                            shutil.copyfileobj(src, dst, COPY_CHUNK_SIZE)
+                        copy_compressed_entry(zin, zout, info, entry_ends[info.header_offset])
                     kept_count += 1
 
                 bundle_zinfo = make_unix_file_info(

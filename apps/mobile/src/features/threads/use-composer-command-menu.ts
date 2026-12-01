@@ -105,6 +105,105 @@ const PULL_REQUEST_STATE_LABELS = {
   merged: msg("merged", { $context: "pull request state" }),
 } as const;
 
+export const KNOWN_MOBILE_SLASH_COMMANDS: ReadonlyArray<string> = [
+  "boost",
+  "side",
+  "btw",
+  "plan",
+  "compact",
+  "clear",
+  "model",
+  "default",
+  "goal",
+  "schedule",
+  "browser",
+  "grill-me",
+  "teamwork",
+  "learn",
+  "swarm",
+  "limits",
+  "usage",
+  "status",
+  "review",
+  "feedback",
+  "context",
+];
+
+// Matches known slash commands followed immediately by CJK characters or fullwidth punctuation
+// without an ASCII space (for example `/boost帮我排查` or `/side，解释一下`).
+const SLASH_COMMAND_CJK_ADJACENT_RE =
+  /^([a-zA-Z][a-zA-Z0-9:_-]*)([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\uFF00-\uFFEF，。！？；：、“”‘’（）【】《》—…][\s\S]*)$/u;
+
+function buildKnownSlashCommandSet(
+  extraCommands?: ReadonlyArray<string> | null,
+): ReadonlySet<string> {
+  const known = new Set<string>(KNOWN_MOBILE_SLASH_COMMANDS);
+  if (extraCommands) {
+    for (const command of extraCommands) {
+      const normalized = command.trim().toLowerCase().replace(/^\/+/, "");
+      if (normalized.length > 0) known.add(normalized);
+    }
+  }
+  return known;
+}
+
+export function detectMobileComposerTrigger(
+  text: string,
+  cursorInput: number,
+  knownCommands?: ReadonlyArray<string> | null,
+): ComposerTrigger | null {
+  const trigger = detectComposerTrigger(text, cursorInput);
+  if (!trigger || trigger.kind !== "slash-command") {
+    return trigger;
+  }
+  const cjkMatch = SLASH_COMMAND_CJK_ADJACENT_RE.exec(trigger.query);
+  if (!cjkMatch) {
+    return trigger;
+  }
+  const commandPrefix = cjkMatch[1] ?? "";
+  const commandSet = buildKnownSlashCommandSet(knownCommands);
+  if (!commandSet.has(commandPrefix.toLowerCase())) {
+    return trigger;
+  }
+  return {
+    kind: "slash-command",
+    query: commandPrefix,
+    rangeStart: trigger.rangeStart,
+    rangeEnd: trigger.rangeStart + 1 + commandPrefix.length,
+  };
+}
+
+export function normalizeMobileSlashCommandText(
+  text: string,
+  knownCommands?: ReadonlyArray<string> | null,
+): string {
+  const leadingMatch = /^(\s*)\/([\s\S]*)$/.exec(text);
+  if (!leadingMatch) return text;
+  const leading = leadingMatch[1] ?? "";
+  const body = leadingMatch[2] ?? "";
+  const cjkMatch = SLASH_COMMAND_CJK_ADJACENT_RE.exec(body);
+  if (!cjkMatch) return text;
+  const commandName = cjkMatch[1] ?? "";
+  const rest = cjkMatch[2] ?? "";
+  const commandSet = buildKnownSlashCommandSet(knownCommands);
+  if (!commandSet.has(commandName.toLowerCase())) {
+    return text;
+  }
+  const trimmedRest = rest.startsWith("\u3000") ? rest.slice(1) : rest;
+  return `${leading}/${commandName} ${trimmedRest}`;
+}
+
+export function parseMobileSideChatCommand(text: string): { prompt: string } | null {
+  const normalized = normalizeMobileSlashCommandText(text, ["side", "btw"]).trim();
+  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(normalized);
+  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+}
+
+export function isMobileClearComposerCommand(text: string): boolean {
+  const normalized = text.replace(/\u3000/g, " ").trim();
+  return /^\/clear[\s，。！？；：]*$/i.test(normalized);
+}
+
 export function buildComposerSlashCommandItems(
   input: {
     readonly query: string;
@@ -345,11 +444,15 @@ export function useComposerCommandMenu({
     setSelection(nextSelection);
   };
 
+  const providerSlashCommandNames = selectedProviderStatus
+    ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, projectCwd).map((cmd) => cmd.name)
+    : undefined;
+
   const trigger = (() => {
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
-    return detectComposerTrigger(draftMessage, selection.end);
+    return detectMobileComposerTrigger(draftMessage, selection.end, providerSlashCommandNames);
   })();
   const pathSearch = useComposerPathSearch({
     environmentId,

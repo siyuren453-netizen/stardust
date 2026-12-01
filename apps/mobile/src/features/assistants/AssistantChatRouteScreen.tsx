@@ -77,13 +77,31 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
     }
   };
 
-  const openFullThread = () => {
+  const openFullThread = (targetEnvironmentId?: EnvironmentId, targetThreadId?: string) => {
+    const resolvedEnvId = targetEnvironmentId ?? environmentId;
+    const resolvedThreadId = targetThreadId ?? conversationThreadId;
     Keyboard.dismiss();
-    startOpeningEnvironmentThread(environmentId, ThreadId.make(conversationThreadId));
+    startOpeningEnvironmentThread(resolvedEnvId, ThreadId.make(resolvedThreadId));
     navigation.dispatch(
       StackActions.push("Thread", {
+        environmentId: String(resolvedEnvId),
+        threadId: resolvedThreadId,
+      }),
+    );
+  };
+
+  const openNewConversationThread = (nextConversationThreadId: string) => {
+    Keyboard.dismiss();
+    startOpeningEnvironmentThread(environmentId, ThreadId.make(nextConversationThreadId));
+    navigation.dispatch(
+      StackActions.replace("AssistantChat", {
         environmentId: String(environmentId),
-        threadId: conversationThreadId,
+        assistantThreadId,
+        conversationThreadId: nextConversationThreadId,
+        name: chat.name,
+        role: chat.role,
+        ...(chat.preset ? { preset: chat.preset } : {}),
+        isButler: chat.isButler,
       }),
     );
   };
@@ -102,6 +120,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
       topOverlap={barOverlap}
       onBack={goBack}
       onOpenFullThread={openFullThread}
+      onSwitchConversation={openNewConversationThread}
     />
   );
 }

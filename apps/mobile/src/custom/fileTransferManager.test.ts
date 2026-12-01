@@ -13,6 +13,7 @@ import {
   FILE_TRANSFER_PROGRESS_THROTTLE_MS,
   __resetFileTransferManagerForTests,
   __setFileTransferManagerClockForTests,
+  __setFileTransferSandboxCleanupForTests,
   applyFileTransferCompletionToDropboxStates,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
@@ -839,5 +840,62 @@ describe("fileTransferManager", () => {
     expect(outcomeB.environmentId).toBe(envB);
     expect(doesFileTransferCompletionMatchHost(outcomeB, hostKeyB, envB)).toBe(true);
     expect(getFileTransferManagerSnapshotForHost(hostKeyB).activeTask).toBeNull();
+  });
+
+  it("auto-cleans DocumentPicker sandbox copies on upload success and failure dismissal while preserving failed files for retry", async () => {
+    const cleanedUris: string[] = [];
+    __setFileTransferSandboxCleanupForTests((uri) => {
+      cleanedUris.push(uri);
+      return true;
+    });
+    const hostKey = resolveFileTransferHostKey(null, CONNECTION);
+
+    const started = startHostFsUploadBatch({
+      connection: CONNECTION,
+      targetDir: "D:\\Uploads",
+      entries: [
+        {
+          uri: "file:///sandbox/Caches/DocumentPicker/ok.zip",
+          name: "ok.zip",
+          cleanupAfterUpload: true,
+        },
+        {
+          uri: "file:///sandbox/Caches/DocumentPicker/fail.zip",
+          name: "fail.zip",
+          cleanupAfterUpload: true,
+        },
+      ],
+      transport: async ({ fileUri }) => {
+        if (fileUri.endsWith("fail.zip")) {
+          return { status: 500, body: JSON.stringify({ error: "disk full" }) };
+        }
+        return {
+          status: 201,
+          body: JSON.stringify({
+            ok: true,
+            entry: {
+              name: "ok.zip",
+              path: "D:\\Uploads\\ok.zip",
+              kind: "file",
+              size: 1024,
+              mtimeMs: 1_760_000_000_000,
+              isImage: false,
+            },
+          }),
+        };
+      },
+    });
+
+    await started!.promise;
+    // Successful upload cleaned immediately; failed upload kept on disk so user can retry.
+    expect(cleanedUris).toEqual(["file:///sandbox/Caches/DocumentPicker/ok.zip"]);
+
+    const [failed] = getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers;
+    expect(failed?.fileName).toBe("fail.zip");
+    dismissFailedFileTransfer(hostKey, failed!.id);
+    expect(cleanedUris).toEqual([
+      "file:///sandbox/Caches/DocumentPicker/ok.zip",
+      "file:///sandbox/Caches/DocumentPicker/fail.zip",
+    ]);
   });
 });
