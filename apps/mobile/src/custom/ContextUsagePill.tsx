@@ -43,7 +43,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
           setSheetOpen(true);
         }}
         hitSlop={4}
-        className="h-[26px] shrink-0 flex-row items-center gap-1.5 rounded-full px-2.5 active:opacity-75"
+        className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-3 active:opacity-75"
         style={{
           backgroundColor: palette.background,
           borderColor: palette.border,

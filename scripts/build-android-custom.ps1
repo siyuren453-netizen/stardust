@@ -172,6 +172,188 @@ function Resolve-AndroidVersionCode {
     return 0
 }
 
+function Assert-ApkBadgingVersion {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ApkPath,
+        [Parameter(Mandatory = $true)]
+        [string]$Aapt2Bin,
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedVersionName,
+        [Parameter(Mandatory = $true)]
+        [int]$ExpectedVersionCode,
+        [string]$ExpectedPackageId = "",
+        [switch]$ReusedExistingApk
+    )
+    if (-not (Test-Path -LiteralPath $ApkPath -PathType Leaf)) {
+        throw "待校验的 APK 不存在：$ApkPath"
+    }
+    if (-not (Test-Path -LiteralPath $Aapt2Bin -PathType Leaf)) {
+        throw "未找到 aapt2 工具，无法校验 APK 版本：$Aapt2Bin"
+    }
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $BadgingLines = @(& $Aapt2Bin dump badging $ApkPath 2>&1)
+        $BadgingExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+    }
+    $BadgingText = ($BadgingLines | Out-String).Trim()
+    if ($BadgingExit -ne 0) {
+        throw "aapt2 dump badging 校验失败（退出码 $BadgingExit）：$BadgingText"
+    }
+    $PackageLine = (
+        $BadgingLines |
+            ForEach-Object { [string]$_ } |
+            Where-Object { $_ -match '^package:\s' } |
+            Select-Object -First 1
+    )
+    if ([string]::IsNullOrWhiteSpace($PackageLine)) {
+        throw "无法从 aapt2 dump badging 输出中解析 package 元数据：$BadgingText"
+    }
+    $ActualPackageName = if ($PackageLine -match "\bname='([^']*)'") { $Matches[1] } else { "" }
+    $ActualVersionCodeText = if ($PackageLine -match "\bversionCode='(\d+)'") { $Matches[1] } else { "" }
+    $ActualVersionName = if ($PackageLine -match "\bversionName='([^']*)'") { $Matches[1] } else { "" }
+    if ([string]::IsNullOrWhiteSpace($ActualVersionCodeText) -or [string]::IsNullOrWhiteSpace($ActualVersionName)) {
+        throw "无法从 APK 元数据解析 versionName/versionCode：$PackageLine"
+    }
+    $ActualVersionCode = [int]$ActualVersionCodeText
+    $Mismatches = @()
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedPackageId) -and $ActualPackageName -cne $ExpectedPackageId) {
+        $Mismatches += "package='$ActualPackageName'（期望 '$ExpectedPackageId'）"
+    }
+    if ($ActualVersionName -cne $ExpectedVersionName) {
+        $Mismatches += "versionName='$ActualVersionName'（期望 '$ExpectedVersionName'）"
+    }
+    if ($ActualVersionCode -ne $ExpectedVersionCode) {
+        $Mismatches += "versionCode='$ActualVersionCode'（期望 '$ExpectedVersionCode'）"
+    }
+    if ($Mismatches.Count -gt 0) {
+        $ContextHint = if ($ReusedExistingApk) {
+            "跳过 Gradle 编译复用已有 APK（-SkipGradle）时版本校验失败，严禁把旧包改名交付（请去掉 -SkipGradle 重新编译）。"
+        } else {
+            "APK 内部版本元数据与目标版本不一致，已拒绝交付。"
+        }
+        throw "$ContextHint APK=$ApkPath；差异：$($Mismatches -join '，')"
+    }
+    $SummaryLines = @($BadgingLines | ForEach-Object { [string]$_ } | Select-Object -First 3)
+    return [pscustomobject]@{
+        PackageName = $ActualPackageName
+        VersionName = $ActualVersionName
+        VersionCode = $ActualVersionCode
+        Summary     = ($SummaryLines -join [Environment]::NewLine).Trim()
+    }
+}
+
+function Resolve-AndroidSigningConfig {
+    param(
+        [string]$KeystorePath,
+        [Parameter(Mandatory = $true)]
+        [string]$KeyAlias,
+        [Parameter(Mandatory = $true)]
+        [string]$CustomHomeDir,
+        [Parameter(Mandatory = $true)]
+        [string]$KeytoolBin
+    )
+    if (-not [string]::IsNullOrWhiteSpace($KeystorePath)) {
+        if (-not (Test-Path -LiteralPath $KeystorePath -PathType Leaf)) {
+            throw "指定的固定签名 keystore 文件不存在：$KeystorePath"
+        }
+        $ResolvedKeystore = (Resolve-Path -LiteralPath $KeystorePath).Path
+        $KsPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEYSTORE_PASSWORD", "Process")
+        $KPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEY_PASSWORD", "Process")
+        if ([string]::IsNullOrWhiteSpace($KsPass) -or [string]::IsNullOrWhiteSpace($KPass)) {
+            throw "使用固定 keystore 时请通过环境变量 GLIMMER_ANDROID_KEYSTORE_PASSWORD 与 GLIMMER_ANDROID_KEY_PASSWORD 提供口令。"
+        }
+        return [pscustomobject]@{
+            KeystorePath    = $ResolvedKeystore
+            KeyAlias        = $KeyAlias
+            StorePassword   = $KsPass
+            KeyPassword     = $KPass
+            ModeDescription = "指定固定证书 ($ResolvedKeystore)"
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $CustomHomeDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $CustomHomeDir -Force | Out-Null
+    }
+    $DefaultLocalKeystore = Join-Path $CustomHomeDir "glimmer-android-release.keystore"
+    $DefaultLocalPassFile = Join-Path $CustomHomeDir "glimmer-android-release.pass"
+    $HasKeystore = Test-Path -LiteralPath $DefaultLocalKeystore
+    $HasPassFile = Test-Path -LiteralPath $DefaultLocalPassFile -PathType Leaf
+
+    if ($HasKeystore) {
+        if (-not (Test-Path -LiteralPath $DefaultLocalKeystore -PathType Leaf)) {
+            throw "本机持久化签名 keystore 路径不是有效文件：$DefaultLocalKeystore"
+        }
+        if (-not $HasPassFile) {
+            throw "检测到本机持久化签名 keystore 已存在（$DefaultLocalKeystore），但口令文件缺失（$DefaultLocalPassFile）。严禁静默覆盖已有 keystore 以免签名变更导致无法覆盖安装；请恢复口令文件，或通过 -KeystorePath 配合环境变量 GLIMMER_ANDROID_KEYSTORE_PASSWORD / GLIMMER_ANDROID_KEY_PASSWORD 指定证书。"
+        }
+        $SavedPassRaw = Get-Content -LiteralPath $DefaultLocalPassFile -Raw
+        $SavedPass = if ($null -eq $SavedPassRaw) { "" } else { $SavedPassRaw.Trim() }
+        if ([string]::IsNullOrWhiteSpace($SavedPass)) {
+            throw "本地固定签名口令文件为空（$DefaultLocalPassFile），已拒绝覆盖已有 keystore（$DefaultLocalKeystore）。"
+        }
+        return [pscustomobject]@{
+            KeystorePath    = $DefaultLocalKeystore
+            KeyAlias        = $KeyAlias
+            StorePassword   = $SavedPass
+            KeyPassword     = $SavedPass
+            ModeDescription = "复用本机持久化固定证书 ($DefaultLocalKeystore)"
+        }
+    }
+
+    if ($HasPassFile) {
+        throw "检测到本机签名口令文件已存在（$DefaultLocalPassFile），但对应的 keystore 文件缺失（$DefaultLocalKeystore）。请先恢复原 keystore 文件后再构建，避免签名变更导致无法覆盖安装。"
+    }
+
+    if (-not (Test-Path -LiteralPath $KeytoolBin -PathType Leaf)) {
+        throw "未找到 keytool，无法生成本机固定签名证书：$KeytoolBin"
+    }
+
+    $RngBytes = New-Object byte[] 24
+    $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $Rng.GetBytes($RngBytes)
+    $Rng.Dispose()
+    $FixedPass = -join ($RngBytes | ForEach-Object { $_.ToString("x2") })
+
+    $PrevStorePass = [System.Environment]::GetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", "Process")
+    $PrevKeyPass = [System.Environment]::GetEnvironmentVariable("SIGN_KEY_PASSWORD", "Process")
+    $PrevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $FixedPass, "Process")
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $FixedPass, "Process")
+        & $KeytoolBin -genkeypair `
+            -storetype PKCS12 `
+            -keystore $DefaultLocalKeystore `
+            -alias $KeyAlias `
+            -keyalg RSA `
+            -keysize 2048 `
+            -validity 10000 `
+            -storepass:env SIGN_KEYSTORE_PASSWORD `
+            -keypass:env SIGN_KEY_PASSWORD `
+            -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
+        $KeytoolExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $PrevEap
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $PrevStorePass, "Process")
+        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $PrevKeyPass, "Process")
+    }
+    if ($KeytoolExit -ne 0) {
+        throw "生成本机固定签名证书失败，退出码：$KeytoolExit"
+    }
+    Set-Content -LiteralPath $DefaultLocalPassFile -Value $FixedPass -NoNewline -Encoding ASCII
+    return [pscustomobject]@{
+        KeystorePath    = $DefaultLocalKeystore
+        KeyAlias        = $KeyAlias
+        StorePassword   = $FixedPass
+        KeyPassword     = $FixedPass
+        ModeDescription = "首次生成并持久化本机固定证书 ($DefaultLocalKeystore)"
+    }
+}
+
 $BuildNumber = $null
 $GetFallbackBuildNumber = {
     if ($null -eq $BuildNumber) {
@@ -613,10 +795,18 @@ gradle.projectsEvaluated { g ->
     $Aapt2Bin = Join-Path $BuildToolsDir.FullName "aapt2.exe"
     $KeytoolBin = Join-Path $ResolvedJavaHome "bin\keytool.exe"
 
+    $RawBadging = Assert-ApkBadgingVersion `
+        -ApkPath $RawApk `
+        -Aapt2Bin $Aapt2Bin `
+        -ExpectedVersionName $ResolvedVersion `
+        -ExpectedVersionCode $ResolvedVersionCode `
+        -ExpectedPackageId $PackageId `
+        -ReusedExistingApk:$SkipGradle
+    Write-Host "  APK 版本校验通过：package=$($RawBadging.PackageName) | versionName=$($RawBadging.VersionName) | versionCode=$($RawBadging.VersionCode)" -ForegroundColor DarkGray
+
     New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
     $UnsignedApk = Join-Path $WorkDir "glimmer-unsigned.apk"
     $AlignedApk = Join-Path $WorkDir "glimmer-aligned.apk"
-    $TempKeystore = Join-Path $WorkDir "glimmer-ephemeral.keystore"
 
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -636,66 +826,16 @@ gradle.projectsEvaluated { g ->
     & $ZipalignBin -c -P 16 4 $AlignedApk
     if ($LASTEXITCODE -ne 0) { throw "zipalign 16KB 校验失败，退出码：$LASTEXITCODE" }
 
-    $SigningKeystore = ""
-    $SigningAlias = $KeyAlias
-    $DefaultLocalKeystore = Join-Path $CustomHomeDir "glimmer-android-release.keystore"
-    $DefaultLocalPassFile = Join-Path $CustomHomeDir "glimmer-android-release.pass"
-    if (-not [string]::IsNullOrWhiteSpace($KeystorePath) -and (Test-Path -LiteralPath $KeystorePath -PathType Leaf)) {
-        $SigningKeystore = (Resolve-Path -LiteralPath $KeystorePath).Path
-        $KsPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEYSTORE_PASSWORD", "Process")
-        $KPass = [System.Environment]::GetEnvironmentVariable("GLIMMER_ANDROID_KEY_PASSWORD", "Process")
-        if ([string]::IsNullOrWhiteSpace($KsPass) -or [string]::IsNullOrWhiteSpace($KPass)) {
-            throw "使用固定 keystore 时请通过环境变量 GLIMMER_ANDROID_KEYSTORE_PASSWORD 与 GLIMMER_ANDROID_KEY_PASSWORD 提供口令。"
-        }
-        [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $KsPass, "Process")
-        [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $KPass, "Process")
-        Write-Host "  签名模式：指定固定证书 ($SigningKeystore)"
-    } else {
-        if (-not (Test-Path -LiteralPath $CustomHomeDir -PathType Container)) {
-            New-Item -ItemType Directory -Path $CustomHomeDir -Force | Out-Null
-        }
-        $SigningKeystore = $DefaultLocalKeystore
-        if ((Test-Path -LiteralPath $SigningKeystore -PathType Leaf) -and (Test-Path -LiteralPath $DefaultLocalPassFile -PathType Leaf)) {
-            $SavedPass = (Get-Content -LiteralPath $DefaultLocalPassFile -Raw).Trim()
-            if ([string]::IsNullOrWhiteSpace($SavedPass)) {
-                throw "本地固定签名口令文件为空：$DefaultLocalPassFile"
-            }
-            [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $SavedPass, "Process")
-            [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $SavedPass, "Process")
-            Write-Host "  签名模式：复用本机持久化固定证书 ($SigningKeystore)"
-        } else {
-            $RngBytes = New-Object byte[] 24
-            $Rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-            $Rng.GetBytes($RngBytes)
-            $Rng.Dispose()
-            $FixedPass = -join ($RngBytes | ForEach-Object { $_.ToString("x2") })
-            [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $FixedPass, "Process")
-            [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $FixedPass, "Process")
-            if (Test-Path -LiteralPath $SigningKeystore -PathType Leaf) {
-                Remove-Item -LiteralPath $SigningKeystore -Force
-            }
-            $PrevEap = $ErrorActionPreference
-            $ErrorActionPreference = "Continue"
-            try {
-                & $KeytoolBin -genkeypair `
-                    -storetype PKCS12 `
-                    -keystore $SigningKeystore `
-                    -alias $SigningAlias `
-                    -keyalg RSA `
-                    -keysize 2048 `
-                    -validity 10000 `
-                    -storepass:env SIGN_KEYSTORE_PASSWORD `
-                    -keypass:env SIGN_KEY_PASSWORD `
-                    -dname "CN=Glimmer, OU=Mobile, O=Glimmer, L=Local, S=Local, C=CN" 2>&1 | Out-Null
-                $KeytoolExit = $LASTEXITCODE
-            } finally {
-                $ErrorActionPreference = $PrevEap
-            }
-            if ($KeytoolExit -ne 0) { throw "生成本机固定签名证书失败，退出码：$KeytoolExit" }
-            Set-Content -LiteralPath $DefaultLocalPassFile -Value $FixedPass -NoNewline -Encoding ASCII
-            Write-Host "  签名模式：首次生成并持久化本机固定证书 ($SigningKeystore)"
-        }
-    }
+    $SigningConfig = Resolve-AndroidSigningConfig `
+        -KeystorePath $KeystorePath `
+        -KeyAlias $KeyAlias `
+        -CustomHomeDir $CustomHomeDir `
+        -KeytoolBin $KeytoolBin
+    $SigningKeystore = $SigningConfig.KeystorePath
+    $SigningAlias = $SigningConfig.KeyAlias
+    [System.Environment]::SetEnvironmentVariable("SIGN_KEYSTORE_PASSWORD", $SigningConfig.StorePassword, "Process")
+    [System.Environment]::SetEnvironmentVariable("SIGN_KEY_PASSWORD", $SigningConfig.KeyPassword, "Process")
+    Write-Host "  签名模式：$($SigningConfig.ModeDescription)"
 
     $OutDir = Split-Path -Path $ResolvedOutApk -Parent
     if (-not [string]::IsNullOrWhiteSpace($OutDir) -and -not (Test-Path -LiteralPath $OutDir -PathType Container)) {
@@ -741,13 +881,14 @@ gradle.projectsEvaluated { g ->
         $CheckZip.Dispose()
     }
 
-    $PrevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $Badging = (& $Aapt2Bin dump badging $ResolvedOutApk 2>&1 | Select-Object -First 3 | Out-String).Trim()
-    } finally {
-        $ErrorActionPreference = $PrevEap
-    }
+    $FinalBadging = Assert-ApkBadgingVersion `
+        -ApkPath $ResolvedOutApk `
+        -Aapt2Bin $Aapt2Bin `
+        -ExpectedVersionName $ResolvedVersion `
+        -ExpectedVersionCode $ResolvedVersionCode `
+        -ExpectedPackageId $PackageId `
+        -ReusedExistingApk:$SkipGradle
+    $Badging = $FinalBadging.Summary
     $TotalTimer.Stop()
     $FinalItem = Get-Item -LiteralPath $ResolvedOutApk
     Write-Host ""

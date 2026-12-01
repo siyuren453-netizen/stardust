@@ -1814,7 +1814,7 @@ function ThreadDetailBody(
     : { maxWidth: contentMaxWidth };
   const quickPillsRowClassName = quickPillsCollapsed
     ? "flex-row items-center justify-between gap-2"
-    : "flex-row items-center justify-between gap-2 pb-1";
+    : "flex-row items-center justify-between gap-2 pt-1 pb-2";
 
   const handleFeedTouchStart = (event: GestureResponderEvent) => {
     feedTouchStartRef.current = {
@@ -2361,7 +2361,7 @@ function ThreadDetailBody(
                       ) : null}
                       {!props.draftMode ? (
                         <View
-                          className="w-full self-center px-3"
+                          className="w-full self-center px-3.5"
                           style={quickPillsContainerStyle}
                           pointerEvents={quickPillsCollapsed ? "none" : "box-none"}
                           accessibilityElementsHidden={quickPillsCollapsed}
@@ -2378,7 +2378,11 @@ function ThreadDetailBody(
                               scrollEnabled={!quickPillsCollapsed}
                               showsHorizontalScrollIndicator={false}
                               keyboardShouldPersistTaps="handled"
-                              contentContainerStyle={{ alignItems: "center", gap: 6 }}
+                              contentContainerStyle={{
+                                alignItems: "center",
+                                gap: 8,
+                                paddingRight: 10,
+                              }}
                               className="min-w-0 flex-1"
                             >
                               <Pressable
@@ -2389,7 +2393,7 @@ function ThreadDetailBody(
                                 disabled={!props.canOperateThread}
                                 onPress={handleOpenQuickModelPicker}
                                 hitSlop={4}
-                                className="h-[26px] max-w-[196px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                className="h-[30px] max-w-[168px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                                 style={toolPillStyle}
                               >
                                 <ProviderIcon
@@ -2436,12 +2440,12 @@ function ThreadDetailBody(
                                   setOutlineOpen(true);
                                 }}
                                 hitSlop={4}
-                                className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                                 style={toolPillStyle}
                               >
                                 <SymbolView
                                   name="list.number"
-                                  size={11}
+                                  size={12}
                                   tintColorClassName="accent-icon-muted"
                                 />
                                 <AppText
@@ -2458,12 +2462,12 @@ function ThreadDetailBody(
                                 accessibilityLabel={gt("打开快捷提示词")}
                                 onPress={handleOpenQuickPrompts}
                                 hitSlop={4}
-                                className="h-[26px] shrink-0 flex-row items-center gap-1 rounded-full border border-border-subtle bg-card px-2.5 active:opacity-75"
+                                className="h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-3 active:opacity-75"
                                 style={toolPillStyle}
                               >
                                 <SymbolView
                                   name="bolt.circle"
-                                  size={11}
+                                  size={12}
                                   tintColorClassName="accent-icon-muted"
                                 />
                                 <AppText
@@ -2491,6 +2495,7 @@ function ThreadDetailBody(
                       ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
+                        hideCompactModelControl={!props.draftMode}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}

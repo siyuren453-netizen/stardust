@@ -63,8 +63,6 @@ export function HomeRouteScreen() {
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
-  const [showAssistants, setShowAssistants] = useState(false);
-  const toggleShowAssistants = () => setShowAssistants((current) => !current);
   const searchQuery =
     Platform.OS === "android"
       ? primarySidebarSearchQuery
@@ -210,25 +208,17 @@ export function HomeRouteScreen() {
     );
   }
 
-  const filterItems = [
-    ...buildHomeListFilterMenuItems(
-      {
-        environments,
-        projects: projectFilterOptions,
-        selectedEnvironmentId,
-        selectedProjectKey,
-        onEnvironmentChange: setSelectedEnvironmentId,
-        onProjectChange: setSelectedProjectKey,
-      },
-      m,
-    ),
+  const filterItems = buildHomeListFilterMenuItems(
     {
-      id: "assistants:toggle",
-      title: gt("显示助手"),
-      selected: showAssistants,
-      onPress: toggleShowAssistants,
+      environments,
+      projects: projectFilterOptions,
+      selectedEnvironmentId,
+      selectedProjectKey,
+      onEnvironmentChange: setSelectedEnvironmentId,
+      onProjectChange: setSelectedProjectKey,
     },
-  ];
+    m,
+  );
 
   return (
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
@@ -244,8 +234,7 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized:
-              selectedEnvironmentId !== null || selectedProjectKey !== null || showAssistants,
+            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
             items: filterItems,
           }}
         />
@@ -258,8 +247,6 @@ export function HomeRouteScreen() {
           onOpenAssistants={handleOpenAssistants}
           onOpenSystemMetrics={handleOpenSystemMetrics}
           onOpenUsage={() => selectTab("usage")}
-          showAssistants={showAssistants}
-          onToggleShowAssistants={toggleShowAssistants}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

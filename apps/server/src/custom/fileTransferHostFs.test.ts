@@ -990,4 +990,293 @@ describe("fileTransferHostFs HTTP routes", () => {
         expect(statSpy.mock.calls.length).toBeLessThanOrEqual(6);
       }),
   );
+
+  it.effect(
+    "paginates large directories beyond maxStatEntries without duplicates or omissions across offset and cursor modes",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-stable-"));
+        const expectedNames: string[] = [];
+
+        yield* Effect.promise(async () => {
+          for (let i = 0; i < 5; i += 1) {
+            const folderName = `folder-${String(i).padStart(2, "0")}`;
+            expectedNames.push(folderName);
+            const fullPath = NodePath.join(dir, folderName);
+            await NodeFSP.mkdir(fullPath);
+            // Reverse mtime vs name order so switching sort scopes mid-pagination would cause duplicates/omissions.
+            const mtimeSec = 1_700_000_000 + i * 10;
+            await NodeFSP.utimes(fullPath, mtimeSec, mtimeSec);
+          }
+          for (let i = 0; i < 55; i += 1) {
+            const fileName = `item-${String(i).padStart(3, "0")}.txt`;
+            expectedNames.push(fileName);
+            const fullPath = NodePath.join(dir, fileName);
+            await NodeFSP.writeFile(fullPath, `payload-${i}`);
+            const mtimeSec = 1_700_001_000 + i * 10;
+            await NodeFSP.utimes(fullPath, mtimeSec, mtimeSec);
+          }
+        });
+
+        // 1) Offset pagination crossing statCap (maxStatEntries=20, limit=13 -> page 2 crosses 20).
+        const offsetCollected: string[] = [];
+        for (let offset = 0; ; offset += 13) {
+          const statSpy = vi.fn((targetPath: string) => NodeFSP.stat(targetPath));
+          const page = yield* Effect.promise(() =>
+            listHostFsDirectory({
+              rawPath: dir,
+              sort: "mtime",
+              limit: 13,
+              offset,
+              maxStatEntries: 20,
+              statImpl: statSpy,
+              platform,
+            }),
+          );
+          expect(page.ok).toBe(true);
+          if (!page.ok) break;
+          // 1 parent dir stat + at most 13 child stats (bounded by maxStatEntries=20).
+          expect(statSpy.mock.calls.length).toBeLessThanOrEqual(21);
+          offsetCollected.push(...page.data.entries.map((entry) => entry.name));
+          if (!page.data.hasMore) {
+            expect(page.data.nextCursor).toBeNull();
+            break;
+          }
+        }
+        expect(offsetCollected).toHaveLength(60);
+        expect(new Set(offsetCollected).size).toBe(60);
+        expect(offsetCollected).toEqual(expectedNames);
+
+        // 2) Cursor pagination over HTTP /list route across the exact same large directory.
+        const testApp = buildHostFsTestHandler("read", {
+          homeDir: dir,
+          maxStatEntries: 20,
+        });
+        yield* Effect.addFinalizer(() => Effect.promise(() => testApp.dispose()));
+
+        const cursorCollected: string[] = [];
+        let cursor: string | null = null;
+        for (let pageIdx = 0; pageIdx < 10; pageIdx += 1) {
+          const params = new URLSearchParams({
+            path: dir,
+            sort: "mtime",
+            limit: "13",
+          });
+          if (cursor !== null) {
+            params.set("cursor", cursor);
+          }
+          const res = yield* Effect.promise(() =>
+            testApp.handler(new Request(`http://localhost${HOST_FS_BASE_PATH}/list?${params}`)),
+          );
+          expect(res.status).toBe(200);
+          const body = (yield* Effect.promise(() => res.json())) as {
+            ok: boolean;
+            entries: Array<{ name: string }>;
+            hasMore: boolean;
+            nextCursor: string | null;
+          };
+          expect(body.ok).toBe(true);
+          cursorCollected.push(...body.entries.map((entry) => entry.name));
+          if (!body.hasMore) {
+            expect(body.nextCursor).toBeNull();
+            break;
+          }
+          expect(typeof body.nextCursor).toBe("string");
+          cursor = body.nextCursor;
+        }
+        expect(cursorCollected).toEqual(expectedNames);
+
+        // Invalid cursor is rejected cleanly with 400.
+        const badCursorRes = yield* Effect.promise(() =>
+          testApp.handler(
+            new Request(
+              `http://localhost${HOST_FS_BASE_PATH}/list?path=${encodeURIComponent(dir)}&cursor=not-a-valid-cursor`,
+            ),
+          ),
+        );
+        expect(badCursorRes.status).toBe(400);
+      }),
+  );
+
+  it.effect(
+    "stays robust without duplicates or omissions when files are added, deleted, or fail stat mid-pagination",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+
+        // 1) Large-directory cursor pagination with mid-flight insert before/after cursor,
+        //    anchor deletion, directory shrinking across maxStatEntries, and a stat failure.
+        const dir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-mutate-"));
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(dir, "dir-01"));
+          await NodeFSP.mkdir(NodePath.join(dir, "dir-02"));
+          for (let i = 1; i <= 12; i += 1) {
+            const name = `file-${String(i).padStart(2, "0")}.txt`;
+            await NodeFSP.writeFile(NodePath.join(dir, name), `content-${i}`);
+            const mtimeSec = 1_700_000_000 + i * 10;
+            await NodeFSP.utimes(NodePath.join(dir, name), mtimeSec, mtimeSec);
+          }
+        });
+
+        // 14 entries > maxStatEntries (10), so page 1 enters stable dirent-cursor mode.
+        const page1 = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: dir,
+            sort: "mtime",
+            limit: 4,
+            maxStatEntries: 10,
+            platform,
+          }),
+        );
+        expect(page1.ok).toBe(true);
+        if (!page1.ok) return;
+        expect(page1.data.entries.map((e) => e.name)).toEqual([
+          "dir-01",
+          "dir-02",
+          "file-01.txt",
+          "file-02.txt",
+        ]);
+        expect(page1.data.hasMore).toBe(true);
+        expect(page1.data.nextCursor).not.toBeNull();
+
+        // Mutate mid-pagination: add before/after cursor, delete anchor, and shrink below maxStatEntries=10.
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(dir, "dir-00"));
+          await NodeFSP.writeFile(NodePath.join(dir, "file-00.txt"), "early");
+          await NodeFSP.rm(NodePath.join(dir, "dir-01"), { recursive: true, force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-01.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-02.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-09.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-10.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-11.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(dir, "file-12.txt"), { force: true });
+          await NodeFSP.writeFile(NodePath.join(dir, "file-05b.txt"), "mid-new");
+        });
+
+        // Simulate file-04.txt throwing EACCES during stat so skipped-entry cursor advancement is verified.
+        const flakyStat = async (targetPath: string) => {
+          if (NodePath.basename(targetPath) === "file-04.txt") {
+            const err = new Error("EACCES") as NodeJS.ErrnoException;
+            err.code = "EACCES";
+            throw err;
+          }
+          return NodeFSP.stat(targetPath);
+        };
+
+        const seenAfterPage1: string[] = [];
+        let nextCursor = page1.data.nextCursor;
+        while (nextCursor !== null) {
+          const page = yield* Effect.promise(() =>
+            listHostFsDirectory({
+              rawPath: dir,
+              sort: "mtime",
+              limit: 3,
+              cursor: nextCursor,
+              maxStatEntries: 10,
+              statImpl: flakyStat,
+              platform,
+            }),
+          );
+          expect(page.ok).toBe(true);
+          if (!page.ok) break;
+          seenAfterPage1.push(...page.data.entries.map((e) => e.name));
+          nextCursor = page.data.nextCursor;
+        }
+
+        // Remaining surviving items after file-02.txt (excluding unreadable file-04.txt):
+        // no duplicates from page 1, no missed items despite shrinking <= statCap and deleting the anchor!
+        expect(seenAfterPage1).toEqual([
+          "file-03.txt",
+          "file-05.txt",
+          "file-05b.txt",
+          "file-06.txt",
+          "file-07.txt",
+          "file-08.txt",
+        ]);
+        const combined = [...page1.data.entries.map((e) => e.name), ...seenAfterPage1];
+        expect(new Set(combined).size).toBe(combined.length);
+
+        // 2) Full-stat mtime cursor pagination stays consistent under mid-pagination insert & anchor delete.
+        const mtimeDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-mtime-cur-"));
+        yield* Effect.promise(async () => {
+          for (let i = 1; i <= 6; i += 1) {
+            const fullPath = NodePath.join(mtimeDir, `m-${i}.txt`);
+            await NodeFSP.writeFile(fullPath, String(i));
+            const mtimeSec = 1_700_000_000 + i * 100;
+            await NodeFSP.utimes(fullPath, mtimeSec, mtimeSec);
+          }
+        });
+
+        const mPage1 = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: mtimeDir,
+            sort: "mtime",
+            limit: 2,
+            platform,
+          }),
+        );
+        expect(mPage1.ok).toBe(true);
+        if (!mPage1.ok) return;
+        expect(mPage1.data.entries.map((e) => e.name)).toEqual(["m-6.txt", "m-5.txt"]);
+        expect(mPage1.data.nextCursor).not.toBeNull();
+
+        // Insert a newer file before cursor + delete both page-1 files (including cursor anchor m-5.txt).
+        yield* Effect.promise(async () => {
+          const newest = NodePath.join(mtimeDir, "m-7-newest.txt");
+          await NodeFSP.writeFile(newest, "7");
+          await NodeFSP.utimes(newest, 1_700_000_999, 1_700_000_999);
+          await NodeFSP.rm(NodePath.join(mtimeDir, "m-6.txt"), { force: true });
+          await NodeFSP.rm(NodePath.join(mtimeDir, "m-5.txt"), { force: true });
+        });
+
+        const mRemaining: string[] = [];
+        let mCursor = mPage1.data.nextCursor;
+        while (mCursor !== null) {
+          const page = yield* Effect.promise(() =>
+            listHostFsDirectory({
+              rawPath: mtimeDir,
+              sort: "mtime",
+              limit: 2,
+              cursor: mCursor,
+              platform,
+            }),
+          );
+          expect(page.ok).toBe(true);
+          if (!page.ok) break;
+          mRemaining.push(...page.data.entries.map((e) => e.name));
+          mCursor = page.data.nextCursor;
+        }
+        expect(mRemaining).toEqual(["m-4.txt", "m-3.txt", "m-2.txt", "m-1.txt"]);
+
+        // 3) Natural-collator tie-breaker ("item1.txt" vs "item01.txt") is strictly deterministic.
+        const tieDir = yield* Effect.promise(() => makeTempDir("stardust-host-fs-tie-"));
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(NodePath.join(tieDir, "item1.txt"), "1");
+          await NodeFSP.writeFile(NodePath.join(tieDir, "item01.txt"), "01");
+        });
+        const tiePage1 = yield* Effect.promise(() =>
+          listHostFsDirectory({ rawPath: tieDir, sort: "name", limit: 1, platform }),
+        );
+        expect(tiePage1.ok).toBe(true);
+        if (!tiePage1.ok) return;
+        const tiePage2 = yield* Effect.promise(() =>
+          listHostFsDirectory({
+            rawPath: tieDir,
+            sort: "name",
+            limit: 1,
+            cursor: tiePage1.data.nextCursor,
+            platform,
+          }),
+        );
+        expect(tiePage2.ok).toBe(true);
+        if (!tiePage2.ok) return;
+        expect([
+          ...tiePage1.data.entries.map((e) => e.name),
+          ...tiePage2.data.entries.map((e) => e.name),
+        ]).toEqual(["item01.txt", "item1.txt"]);
+        expect(tiePage2.data.hasMore).toBe(false);
+        expect(tiePage2.data.nextCursor).toBeNull();
+      }),
+  );
 });

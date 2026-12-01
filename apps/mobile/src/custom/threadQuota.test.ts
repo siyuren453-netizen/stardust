@@ -194,7 +194,7 @@ describe("threadQuota", () => {
     expect(formatCompactProviderQuotaDetail(overview.activeCard!)).toContain("2/2 可用");
   });
 
-  it("falls back gracefully when active provider has no subscription quota", () => {
+  it("shows neutral quota label instead of another provider when active provider has no subscription quota", () => {
     const custom = makeProvider({
       instanceId: "custom-api",
       driver: "codex",
@@ -234,7 +234,95 @@ describe("threadQuota", () => {
 
     expect(overview.activeCard).toBeNull();
     expect(overview.hasAnyQuotaData).toBe(true);
-    expect(overview.pillLabel).toBe("额度 Claude 60%");
+    expect(overview.pillLabel).toBe("额度");
+    expect(overview.pillTone).toBe("unavailable");
+
+    const unselected = buildThreadQuotaOverview({
+      providers: [custom, claude],
+      activeSelection: null,
+      now: NOW,
+    });
+    expect(unselected.pillLabel).toBe("额度 Claude 60%");
+  });
+
+  it("matches active GPT/Codex selection to its covering HTTP quota pool instead of falling back to Claude", () => {
+    const magpieCodexId = ProviderInstanceId.make("codex-magpie");
+    const magpieCodex = makeProvider({
+      instanceId: "codex-magpie",
+      driver: "codex",
+      displayName: "Codex (Magpie 智能换号)",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const claude = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      displayName: "Claude",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [
+          {
+            id: "seven_day",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 92,
+            resetsAt: FUTURE_WEEK,
+          },
+        ],
+      },
+    });
+
+    const overview = buildThreadQuotaOverview({
+      providers: [claude, magpieCodex],
+      usageLimitSources: [
+        {
+          id: "magpie-codex" as never,
+          kind: "http",
+          label: "Magpie Codex 池",
+          checkedAt: new Date(NOW).toISOString(),
+          accounts: [],
+          quotaAccounts: [
+            {
+              id: "pool-summary",
+              label: "Magpie 9 号池",
+              providerInstanceId: magpieCodexId,
+              windows: [
+                {
+                  id: "primary",
+                  kind: "session",
+                  label: "Session",
+                  usedPercent: 18,
+                  resetsAt: FUTURE_5H,
+                },
+                {
+                  id: "secondary",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 21,
+                  resetsAt: FUTURE_WEEK,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      activeSelection: {
+        instanceId: magpieCodexId,
+        model: "gpt-6.2-sol",
+      },
+      now: NOW,
+    });
+
+    expect(overview.activeCard?.id).toBe("http:magpie-codex");
+    expect(overview.activeCard?.driver).toBe("codex");
+    expect(overview.activeCard?.shortLabel).toBe("Codex");
+    expect(overview.activeCard?.headlinePercent).toBe(79);
+    expect(overview.pillLabel).toBe("额度 79%");
+    expect(overview.pillTone).toBe("healthy");
+    expect(overview.byProviderKey.get(magpieCodexId)?.id).toBe("http:magpie-codex");
   });
 
   it("keeps custom-endpoint Codex out of the official Codex pool and subscription quota cards", () => {

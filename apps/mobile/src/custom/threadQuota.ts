@@ -298,15 +298,29 @@ export function buildThreadQuotaOverview(input: {
   const activeInstanceId = input.activeSelection?.instanceId ?? null;
   const activeModelSlug = input.activeSelection?.model ?? null;
 
+  const httpCoveredInstanceIds = new Set<ProviderInstanceId>();
+  for (const source of input.usageLimitSources ?? []) {
+    if (source.kind !== "http" || source.error !== undefined) continue;
+    for (const account of source.quotaAccounts ?? []) {
+      if (account.providerInstanceId) {
+        httpCoveredInstanceIds.add(account.providerInstanceId);
+      }
+    }
+  }
+  const nativeProviders =
+    httpCoveredInstanceIds.size > 0
+      ? input.providers.filter((provider) => !httpCoveredInstanceIds.has(provider.instanceId))
+      : input.providers;
+
   const codexSummary = buildCodexQuotaPoolSummary({
-    providers: input.providers,
+    providers: nativeProviders,
     settings: input.settings,
     activeInstanceId,
     now: input.now,
     connected: input.connected ?? true,
   });
 
-  const handledCodexIds = new Set<ProviderInstanceId>();
+  const handledCodexIds = new Set<ProviderInstanceId>(httpCoveredInstanceIds);
   if (codexSummary && codexSummary.totalCount >= 1) {
     const codexInstanceIds = codexSummary.accounts.map((account) => account.instanceId);
     for (const instanceId of codexInstanceIds) {
@@ -406,6 +420,18 @@ export function buildThreadQuotaOverview(input: {
   for (const source of input.usageLimitSources ?? []) {
     const accounts = source.quotaAccounts ?? [];
     if (accounts.length === 0) continue;
+    const coveredInstanceIds = [
+      ...new Set(
+        accounts.flatMap((account) =>
+          account.providerInstanceId ? [account.providerInstanceId] : [],
+        ),
+      ),
+    ];
+    const inferredDriver =
+      coveredInstanceIds
+        .map((id) => input.providers.find((provider) => provider.instanceId === id)?.driver ?? null)
+        .find((driver): driver is NonNullable<typeof driver> => driver !== null) ?? null;
+    const isActive = activeInstanceId !== null && coveredInstanceIds.includes(activeInstanceId);
     const grouped = new Map<
       string,
       { label: string; percents: number[]; soonestResetMs: number | null }
@@ -425,7 +451,7 @@ export function buildThreadQuotaOverview(input: {
           }
         } else {
           grouped.set(key, {
-            label: formatUnifiedQuotaWindowLabel(reading, "http", t),
+            label: formatUnifiedQuotaWindowLabel(reading, inferredDriver ?? "http", t),
             percents: [reading.remainingPercent],
             soonestResetMs: reading.resetsInMs,
           });
@@ -441,17 +467,20 @@ export function buildThreadQuotaOverview(input: {
       resetsInMs: group.soonestResetMs,
     }));
     const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
+    const shortLabel = inferredDriver
+      ? shortProviderLabel(inferredDriver, source.label)
+      : source.label;
     const httpCard: ThreadQuotaProviderCard = {
       id: `http:${source.id}`,
       providerKey: `http:${source.id}`,
-      driver: null,
-      instanceIds: [],
+      driver: inferredDriver,
+      instanceIds: coveredInstanceIds,
       title: source.label,
-      shortLabel: source.label,
+      shortLabel,
       accountCount: accounts.length,
       usableCount: accounts.length,
       isPooled: accounts.length >= 2,
-      isActive: false,
+      isActive,
       headlinePercent,
       tone: quotaRemainingTone(headlinePercent),
       soonestResetMs,
@@ -461,6 +490,9 @@ export function buildThreadQuotaOverview(input: {
     };
     cards.push(httpCard);
     byProviderKey.set(httpCard.providerKey, httpCard);
+    for (const instanceId of coveredInstanceIds) {
+      byProviderKey.set(instanceId, httpCard);
+    }
   }
 
   // Hermes lacks Array#toSorted; copy before sorting.
@@ -475,11 +507,14 @@ export function buildThreadQuotaOverview(input: {
     (card) => card.headlinePercent !== null || card.statusText !== null,
   );
 
-  const fallbackCard =
-    activeCard ??
-    orderedCards.find((card) => card.headlinePercent !== null) ??
-    orderedCards[0] ??
-    null;
+  // Never show an unrelated provider's quota when the active thread already selected a specific model.
+  const hasActiveSelection = activeInstanceId !== null;
+  const fallbackCard = hasActiveSelection
+    ? activeCard
+    : (activeCard ??
+      orderedCards.find((card) => card.headlinePercent !== null) ??
+      orderedCards[0] ??
+      null);
 
   const pillPercent = activeCard ? activeCard.headlinePercent : null;
   const pillTone: QuotaRemainingTone = activeCard

@@ -1003,4 +1003,153 @@ describe("Session Data HTTP routes", () => {
         );
       }),
   );
+
+  it.live(
+    "measures Chinese and multi-byte UTF-8 payloads by true byte length rather than SQLite character count",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeRouteHarness({ auth: "operate" });
+        const now = yield* Clock.currentTimeMillis;
+        const recentIso = isoAt(now - HOUR_MS);
+
+        const zhThreadPayload = JSON.stringify({ note: "微光中文会话属性".repeat(20) });
+        const zhMessagePayload1 = JSON.stringify({
+          text: "微光星尘会话存储体积统计按真实字节计费测试".repeat(80),
+        });
+        const zhMessagePayload2 = JSON.stringify({
+          text: "中文三字节与表情四字节🚀✨测试".repeat(40),
+        });
+        const zhTurnItemPayload = JSON.stringify({
+          title: "中文工具执行输出与思考过程".repeat(60),
+          output: "这是一段包含大量汉字的回归测试文本。".repeat(60),
+        });
+        // ASCII thread has MORE characters than Chinese messages+turnItems combined,
+        // yet FEWER UTF-8 bytes, so true UTF-8 accounting must rank Chinese thread first.
+        const asciiThreadPayload = "{}";
+        const asciiMessagePayload = JSON.stringify({ text: "a".repeat(7_000) });
+
+        const expectedZhBytes =
+          Buffer.byteLength(zhThreadPayload, "utf8") +
+          Buffer.byteLength(zhMessagePayload1, "utf8") +
+          Buffer.byteLength(zhMessagePayload2, "utf8") +
+          Buffer.byteLength(zhTurnItemPayload, "utf8");
+        const zhCharLength =
+          zhThreadPayload.length +
+          zhMessagePayload1.length +
+          zhMessagePayload2.length +
+          zhTurnItemPayload.length;
+        const expectedAsciiBytes =
+          Buffer.byteLength(asciiThreadPayload, "utf8") +
+          Buffer.byteLength(asciiMessagePayload, "utf8");
+
+        expect(zhCharLength).toBeLessThan(asciiMessagePayload.length);
+        expect(expectedZhBytes).toBeGreaterThan(expectedAsciiBytes);
+
+        const zhEventPayload = JSON.stringify({ summary: "历史事件中文负载".repeat(50) });
+        const zhEventMetadata = JSON.stringify({ actor: "星尘助手".repeat(20) });
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* harness.seed((sql) =>
+              Effect.gen(function* () {
+                yield* sql`
+                  INSERT INTO projection_projects (
+                    project_id, title, workspace_root, scripts_json, created_at, updated_at
+                  ) VALUES ('proj-utf8', '中文测试项目', '/repo', '[]', ${recentIso}, ${recentIso})
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_threads (
+                    thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                    created_at, updated_at, payload_json
+                  ) VALUES
+                    (
+                      'thread-utf8-zh', 'proj-utf8', '中文大体积会话', 'codex', 'full-access', 'default',
+                      ${recentIso}, ${recentIso}, ${zhThreadPayload}
+                    ),
+                    (
+                      'thread-ascii-wide', 'proj-utf8', 'ASCII Thread', 'codex', 'full-access', 'default',
+                      ${recentIso}, ${recentIso}, ${asciiThreadPayload}
+                    )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_messages (
+                    message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+                  ) VALUES
+                    ('msg-zh-1', 'thread-utf8-zh', 'assistant', 0, ${recentIso}, ${recentIso}, ${zhMessagePayload1}),
+                    ('msg-zh-2', 'thread-utf8-zh', 'user', 0, ${recentIso}, ${recentIso}, ${zhMessagePayload2}),
+                    ('msg-ascii-1', 'thread-ascii-wide', 'assistant', 0, ${recentIso}, ${recentIso}, ${asciiMessagePayload})
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_turn_items (
+                    turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+                  ) VALUES (
+                    'item-zh-1', 'thread-utf8-zh', 1, 'reasoning', 'completed', ${recentIso}, ${zhTurnItemPayload}
+                  )
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_events (
+                    event_id, aggregate_kind, stream_id, stream_version, event_type,
+                    occurred_at, actor_kind, payload_json, metadata_json
+                  ) VALUES (
+                    'evt-zh-1', 'thread', 'thread-utf8-zh', 1, 'thread.message',
+                    ${recentIso}, 'system', ${zhEventPayload}, ${zhEventMetadata}
+                  )
+                `;
+
+                const eventByteRows = yield* sql<{ readonly bytes: number }>`
+                  SELECT COALESCE(
+                    SUM(
+                      COALESCE(LENGTH(CAST(payload_json AS BLOB)), 0) +
+                      COALESCE(LENGTH(CAST(metadata_json AS BLOB)), 0)
+                    ),
+                    0
+                  ) AS bytes
+                  FROM orchestration_events
+                `;
+                expect(eventByteRows[0]?.bytes).toBe(
+                  Buffer.byteLength(zhEventPayload, "utf8") +
+                    Buffer.byteLength(zhEventMetadata, "utf8"),
+                );
+              }),
+            );
+
+            yield* Effect.promise(async () => {
+              const { handler, dispose } = harness.startHandler();
+              try {
+                const res = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`, {
+                    method: "GET",
+                  }),
+                );
+                expect(res.status).toBe(200);
+                const overview = (await res.json()) as {
+                  readonly threads: ReadonlyArray<{
+                    readonly threadId: string;
+                    readonly estimatedBytes: number;
+                    readonly messageCount: number;
+                    readonly turnItemCount: number;
+                  }>;
+                };
+
+                expect(overview.threads.map((t) => t.threadId)).toEqual([
+                  "thread-utf8-zh",
+                  "thread-ascii-wide",
+                ]);
+                const zhThread = overview.threads[0]!;
+                const asciiThread = overview.threads[1]!;
+
+                expect(zhThread.messageCount).toBe(2);
+                expect(zhThread.turnItemCount).toBe(1);
+                expect(zhThread.estimatedBytes).toBe(expectedZhBytes);
+                expect(zhThread.estimatedBytes).toBeGreaterThan(zhCharLength * 2);
+                expect(asciiThread.estimatedBytes).toBe(expectedAsciiBytes);
+              } finally {
+                await dispose();
+              }
+            });
+          }),
+          Effect.promise(() => harness.fixture.cleanup()),
+        );
+      }),
+  );
 });

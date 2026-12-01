@@ -186,14 +186,14 @@ export function ProviderInstanceIcon(props: {
         // An absolute badge alone is capped at icon width and clips initials.
         <View
           pointerEvents="none"
-          style={{ position: "absolute", right: -3, bottom: -3, width: 32, alignItems: "flex-end" }}
+          style={{ position: "absolute", right: -2, bottom: -2, width: 32, alignItems: "flex-end" }}
         >
           <View
             className={cn(!accentColor && "bg-card", !props.surfaceColor && "border-screen")}
             style={{
               height: 12,
               minWidth: 12,
-              paddingHorizontal: 2,
+              paddingHorizontal: 3,
               borderRadius: 999,
               borderWidth: 1,
               ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),

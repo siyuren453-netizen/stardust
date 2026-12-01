@@ -100,6 +100,7 @@ export interface HostFsListResult {
   readonly limit: number;
   readonly offset: number;
   readonly hasMore: boolean;
+  readonly nextCursor: string | null;
 }
 
 export interface HostFsUploadResult {
@@ -435,19 +436,174 @@ export function buildHostFsBreadcrumbs(
   return { parentPath, breadcrumbs };
 }
 
+type HostFsDirentBucket = 0 | 1 | 2;
+
+interface HostFsDirentCursor {
+  readonly v: 1;
+  readonly mode: "dirent";
+  readonly bucket: HostFsDirentBucket;
+  readonly name: string;
+}
+
+interface HostFsNameCursor {
+  readonly v: 1;
+  readonly mode: "name";
+  readonly kind: HostFsEntryKind;
+  readonly name: string;
+  readonly path: string;
+}
+
+interface HostFsMtimeCursor {
+  readonly v: 1;
+  readonly mode: "mtime";
+  readonly kind: HostFsEntryKind;
+  readonly mtimeMs: number;
+  readonly name: string;
+  readonly path: string;
+}
+
+type HostFsCursor = HostFsDirentCursor | HostFsNameCursor | HostFsMtimeCursor;
+
+const MAX_HOST_FS_CURSOR_LENGTH = 4_096;
+
+function compareCodeUnits(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function compareStableName(left: string, right: string): number {
+  const natural = NAME_COLLATOR.compare(left, right);
+  if (natural !== 0) {
+    return natural;
+  }
+  return compareCodeUnits(left, right);
+}
+
+function getDirentBucket(dirent: NodeFS.Dirent): HostFsDirentBucket {
+  if (dirent.isDirectory()) return 0;
+  if (dirent.isFile()) return 2;
+  return 1;
+}
+
+function compareDirentKey(
+  left: { readonly bucket: HostFsDirentBucket; readonly name: string },
+  right: { readonly bucket: HostFsDirentBucket; readonly name: string },
+): number {
+  if (left.bucket !== right.bucket) {
+    return left.bucket - right.bucket;
+  }
+  return compareStableName(left.name, right.name);
+}
+
+function compareHostFsEntryKey(
+  left: {
+    readonly kind: HostFsEntryKind;
+    readonly mtimeMs: number;
+    readonly name: string;
+    readonly path: string;
+  },
+  right: {
+    readonly kind: HostFsEntryKind;
+    readonly mtimeMs: number;
+    readonly name: string;
+    readonly path: string;
+  },
+  sort: HostFsSort,
+): number {
+  if (left.kind !== right.kind) {
+    return left.kind === "directory" ? -1 : 1;
+  }
+  if (sort === "mtime" && right.mtimeMs !== left.mtimeMs) {
+    return right.mtimeMs - left.mtimeMs;
+  }
+  const byName = compareStableName(left.name, right.name);
+  if (byName !== 0) {
+    return byName;
+  }
+  return compareCodeUnits(left.path, right.path);
+}
+
+function encodeHostFsCursor(cursor: HostFsCursor): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+function decodeHostFsCursor(raw: string): HostFsCursor | null {
+  if (raw.length === 0 || raw.length > MAX_HOST_FS_CURSOR_LENGTH) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    const decoded = Buffer.from(raw, "base64url").toString("utf8");
+    parsed = JSON.parse(decoded);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.v !== 1 || typeof record.name !== "string" || record.name.length === 0) {
+    return null;
+  }
+  if (record.mode === "dirent") {
+    if (record.bucket !== 0 && record.bucket !== 1 && record.bucket !== 2) {
+      return null;
+    }
+    return {
+      v: 1,
+      mode: "dirent",
+      bucket: record.bucket,
+      name: record.name,
+    };
+  }
+  if (
+    (record.kind !== "directory" && record.kind !== "file") ||
+    typeof record.path !== "string" ||
+    record.path.length === 0
+  ) {
+    return null;
+  }
+  if (record.mode === "name") {
+    return {
+      v: 1,
+      mode: "name",
+      kind: record.kind,
+      name: record.name,
+      path: record.path,
+    };
+  }
+  if (record.mode === "mtime") {
+    if (typeof record.mtimeMs !== "number" || !Number.isFinite(record.mtimeMs)) {
+      return null;
+    }
+    return {
+      v: 1,
+      mode: "mtime",
+      kind: record.kind,
+      mtimeMs: record.mtimeMs,
+      name: record.name,
+      path: record.path,
+    };
+  }
+  return null;
+}
+
+function findFirstIndexAfter<T>(items: readonly T[], isAfter: (item: T) => boolean): number {
+  let low = 0;
+  let high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (isAfter(items[mid]!)) {
+      high = mid;
+    } else {
+      low = mid + 1;
+    }
+  }
+  return low;
+}
+
 function sortHostFsEntries(entries: HostFsEntry[], sort: HostFsSort): HostFsEntry[] {
-  return entries.toSorted((left, right) => {
-    if (left.kind !== right.kind) {
-      return left.kind === "directory" ? -1 : 1;
-    }
-    if (sort === "name") {
-      return NAME_COLLATOR.compare(left.name, right.name);
-    }
-    if (right.mtimeMs !== left.mtimeMs) {
-      return right.mtimeMs - left.mtimeMs;
-    }
-    return NAME_COLLATOR.compare(left.name, right.name);
-  });
+  return entries.toSorted((left, right) => compareHostFsEntryKey(left, right, sort));
 }
 
 async function isReadableDirectory(dirPath: string): Promise<boolean> {
@@ -776,6 +932,7 @@ export async function listHostFsDirectory(input: {
   readonly sort?: string | null | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
+  readonly cursor?: string | null | undefined;
   readonly maxStatEntries?: number | undefined;
   readonly statImpl?: ((targetPath: string) => Promise<NodeFS.Stats>) | undefined;
   readonly platform: NodeJS.Platform;
@@ -833,59 +990,116 @@ export async function listHostFsDirectory(input: {
       ? Math.max(1, Math.trunc(input.maxStatEntries))
       : DEFAULT_HOST_FS_STAT_CAP;
 
-  const dirDirents: NodeFS.Dirent[] = [];
-  const fileDirents: NodeFS.Dirent[] = [];
-  const otherDirents: NodeFS.Dirent[] = [];
+  const rawCursor = typeof input.cursor === "string" ? input.cursor.trim() : "";
+  let parsedCursor: HostFsCursor | null = null;
+  if (rawCursor.length > 0) {
+    parsedCursor = decodeHostFsCursor(rawCursor);
+    if (parsedCursor === null) {
+      return {
+        ok: false,
+        error: new HostFsValidationError({ message: "分页游标无效，请重新加载目录。" }),
+      };
+    }
+    if (
+      (parsedCursor.mode === "mtime" && sort !== "mtime") ||
+      (parsedCursor.mode === "name" && sort !== "name")
+    ) {
+      return {
+        ok: false,
+        error: new HostFsValidationError({
+          message: "分页游标与当前排序方式不匹配，请重新加载目录。",
+        }),
+      };
+    }
+    if (
+      (parsedCursor.mode === "mtime" || parsedCursor.mode === "name") &&
+      matchingDirents.length > statCap
+    ) {
+      return {
+        ok: false,
+        error: new HostFsValidationError({
+          message: "目录条目数已超过完整排序上限，请重新加载目录。",
+        }),
+      };
+    }
+  }
+
+  let hasOtherDirents = false;
   for (const dirent of matchingDirents) {
-    if (dirent.isDirectory()) {
-      dirDirents.push(dirent);
-    } else if (dirent.isFile()) {
-      fileDirents.push(dirent);
-    } else {
-      otherDirents.push(dirent);
+    if (!dirent.isDirectory() && !dirent.isFile()) {
+      hasOtherDirents = true;
+      break;
     }
   }
 
   const { parentPath, breadcrumbs } = buildHostFsBreadcrumbs(resolvedPath, platform);
 
-  // Name sort with no symlinks can order directly from readdir and stat only the requested window.
-  if (sort === "name" && otherDirents.length === 0) {
-    const compareDirentName = (left: NodeFS.Dirent, right: NodeFS.Dirent) =>
-      NAME_COLLATOR.compare(left.name, right.name);
-    const orderedDirents = [
-      ...dirDirents.toSorted(compareDirentName),
-      ...fileDirents.toSorted(compareDirentName),
-    ];
+  // Use a single global stable pre-stat ordering whenever the directory exceeds the stat budget,
+  // when continuing a dirent cursor (so deletions crossing statCap cannot flip sort mode),
+  // or when name-sorting directories without symlinks.
+  const useWindowedStableOrder =
+    parsedCursor?.mode === "dirent" ||
+    matchingDirents.length > statCap ||
+    (sort === "name" && !hasOtherDirents && parsedCursor === null);
+
+  if (useWindowedStableOrder) {
+    const orderedItems = matchingDirents
+      .map((dirent) => ({
+        dirent,
+        bucket: getDirentBucket(dirent),
+        name: dirent.name,
+      }))
+      .toSorted(compareDirentKey);
+
+    const startIndex =
+      parsedCursor?.mode === "dirent"
+        ? findFirstIndexAfter(orderedItems, (item) => compareDirentKey(item, parsedCursor) > 0)
+        : Math.min(resolvedOffset, orderedItems.length);
+
     const entries: HostFsEntry[] = [];
     let skippedCount = 0;
     let ignoredCount = 0;
-    let cursor = resolvedOffset;
+    let scanIndex = startIndex;
     let statBudgetRemaining = statCap;
+    let lastInspectedItem: (typeof orderedItems)[number] | null = null;
 
     while (
-      cursor < orderedDirents.length &&
+      scanIndex < orderedItems.length &&
       entries.length < resolvedLimit &&
       statBudgetRemaining > 0
     ) {
       const needed = Math.min(
         resolvedLimit - entries.length,
         statBudgetRemaining,
-        orderedDirents.length - cursor,
+        orderedItems.length - scanIndex,
       );
-      const slice = orderedDirents.slice(cursor, cursor + needed);
-      cursor += slice.length;
+      const slice = orderedItems.slice(scanIndex, scanIndex + needed);
+      scanIndex += slice.length;
       statBudgetRemaining -= slice.length;
-      const batchResult = await statDirentsBatch(slice, resolvedPath, pathMod, statImpl);
+      lastInspectedItem = slice.at(-1) ?? lastInspectedItem;
+
+      const batchResult = await statDirentsBatch(
+        slice.map((item) => item.dirent),
+        resolvedPath,
+        pathMod,
+        statImpl,
+      );
       entries.push(...batchResult.entries);
       skippedCount += batchResult.skippedCount;
       ignoredCount += batchResult.ignoredCount;
     }
 
-    const totalCount = Math.max(
-      entries.length,
-      orderedDirents.length - skippedCount - ignoredCount,
-    );
-    const hasMore = cursor < orderedDirents.length;
+    const totalCount = Math.max(entries.length, orderedItems.length - skippedCount - ignoredCount);
+    const hasMore = scanIndex < orderedItems.length;
+    const nextCursor =
+      hasMore && lastInspectedItem !== null
+        ? encodeHostFsCursor({
+            v: 1,
+            mode: "dirent",
+            bucket: lastInspectedItem.bucket,
+            name: lastInspectedItem.name,
+          })
+        : null;
 
     return {
       ok: true,
@@ -898,53 +1112,53 @@ export async function listHostFsDirectory(input: {
         skippedCount,
         truncated: hasMore,
         limit: resolvedLimit,
-        offset: resolvedOffset,
+        offset: parsedCursor !== null ? startIndex : resolvedOffset,
         hasMore,
+        nextCursor,
       },
     };
   }
 
-  const prioritizedDirents = [...dirDirents, ...otherDirents, ...fileDirents];
-
-  if (prioritizedDirents.length <= statCap) {
-    const statted = await statDirentsBatch(prioritizedDirents, resolvedPath, pathMod, statImpl);
-    const sortedEntries = sortHostFsEntries(statted.entries, sort);
-    const pagedEntries = sortedEntries.slice(resolvedOffset, resolvedOffset + resolvedLimit);
-    const totalCount = sortedEntries.length;
-    const hasMore = resolvedOffset + pagedEntries.length < totalCount;
-
-    return {
-      ok: true,
-      data: {
-        path: resolvedPath,
-        parentPath,
-        breadcrumbs,
-        entries: pagedEntries,
-        totalCount,
-        skippedCount: statted.skippedCount,
-        truncated: hasMore,
-        limit: resolvedLimit,
-        offset: resolvedOffset,
-        hasMore,
-      },
-    };
-  }
-
-  // Cap stat syscalls on massive directories (e.g. Downloads/node_modules) while keeping directories first.
-  const windowFitsInCap = resolvedOffset + resolvedLimit <= statCap;
-  const targetSlice = windowFitsInCap
-    ? prioritizedDirents.slice(0, statCap)
-    : prioritizedDirents.slice(resolvedOffset, resolvedOffset + Math.min(resolvedLimit, statCap));
-  const statted = await statDirentsBatch(targetSlice, resolvedPath, pathMod, statImpl);
+  const statted = await statDirentsBatch(matchingDirents, resolvedPath, pathMod, statImpl);
   const sortedEntries = sortHostFsEntries(statted.entries, sort);
-  const pagedEntries = windowFitsInCap
-    ? sortedEntries.slice(resolvedOffset, resolvedOffset + resolvedLimit)
-    : sortedEntries;
-  const totalCount = Math.max(
-    pagedEntries.length,
-    prioritizedDirents.length - statted.skippedCount - statted.ignoredCount,
-  );
-  const hasMore = resolvedOffset + pagedEntries.length < totalCount;
+  const startIndex =
+    parsedCursor === null
+      ? Math.min(resolvedOffset, sortedEntries.length)
+      : parsedCursor.mode === "mtime"
+        ? findFirstIndexAfter(
+            sortedEntries,
+            (entry) => compareHostFsEntryKey(entry, parsedCursor, "mtime") > 0,
+          )
+        : parsedCursor.mode === "name"
+          ? findFirstIndexAfter(
+              sortedEntries,
+              (entry) => compareHostFsEntryKey(entry, { ...parsedCursor, mtimeMs: 0 }, "name") > 0,
+            )
+          : Math.min(resolvedOffset, sortedEntries.length);
+
+  const pagedEntries = sortedEntries.slice(startIndex, startIndex + resolvedLimit);
+  const totalCount = sortedEntries.length;
+  const hasMore = startIndex + pagedEntries.length < totalCount;
+  const lastEntry = pagedEntries.at(-1);
+  const nextCursor =
+    hasMore && lastEntry !== undefined
+      ? sort === "mtime"
+        ? encodeHostFsCursor({
+            v: 1,
+            mode: "mtime",
+            kind: lastEntry.kind,
+            mtimeMs: lastEntry.mtimeMs,
+            name: lastEntry.name,
+            path: lastEntry.path,
+          })
+        : encodeHostFsCursor({
+            v: 1,
+            mode: "name",
+            kind: lastEntry.kind,
+            name: lastEntry.name,
+            path: lastEntry.path,
+          })
+      : null;
 
   return {
     ok: true,
@@ -957,8 +1171,9 @@ export async function listHostFsDirectory(input: {
       skippedCount: statted.skippedCount,
       truncated: hasMore,
       limit: resolvedLimit,
-      offset: resolvedOffset,
+      offset: parsedCursor !== null ? startIndex : resolvedOffset,
       hasMore,
+      nextCursor,
     },
   };
 }
@@ -1630,6 +1845,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
       const sort = searchParams.get("sort");
       const limit = parseOptionalNonNegativeInt(searchParams.get("limit"));
       const offset = parseOptionalNonNegativeInt(searchParams.get("offset"));
+      const cursor = searchParams.get("cursor");
 
       const result = yield* Effect.promise(() =>
         listHostFsDirectory({
@@ -1638,6 +1854,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
           sort,
           limit,
           offset,
+          cursor,
           maxStatEntries: options.maxStatEntries,
           platform,
         }),

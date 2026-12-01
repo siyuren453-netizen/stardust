@@ -1056,6 +1056,173 @@ describe("CustomApiTools workspace boundary & approval policy", () => {
       ws.cleanup();
     }
   });
+
+  it("runs search_files asynchronously without blocking the event loop and enforces file/dir limits, cancellation, and timeout", async () => {
+    const ws = makeTempWorkspace();
+    const fsp = await import("node:fs/promises");
+    try {
+      // Populate nested directories, ignored directories, binary file, and UTF-8 Chinese text.
+      NodeFS.mkdirSync(NodePath.join(ws.dir, ".git"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(ws.dir, ".git", "ignored.txt"), "NEEDLE_TOKEN");
+      NodeFS.mkdirSync(NodePath.join(ws.dir, "node_modules", "pkg"), { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(ws.dir, "node_modules", "pkg", "ignored.js"),
+        "NEEDLE_TOKEN",
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(ws.dir, "binary.dat"),
+        Buffer.from([0x4e, 0x45, 0x45, 0x00, 0x44, 0x4c, 0x45]),
+      );
+
+      for (let d = 0; d < 6; d += 1) {
+        const sub = NodePath.join(ws.dir, `dir-${d}`);
+        NodeFS.mkdirSync(sub, { recursive: true });
+        for (let f = 0; f < 8; f += 1) {
+          NodeFS.writeFileSync(
+            NodePath.join(sub, `file-${f}.txt`),
+            `line 1\n微光 NEEDLE_TOKEN d=${d} f=${f}\nline 3\n`,
+            "utf8",
+          );
+        }
+      }
+
+      // 1) Basic correctness + non-blocking event loop verification.
+      let eventLoopTicks = 0;
+      let keepTicking = true;
+      const tickLoop = () => {
+        if (!keepTicking) return;
+        eventLoopTicks += 1;
+        setImmediate(tickLoop);
+      };
+      setImmediate(tickLoop);
+
+      const basicRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "微光 NEEDLE_TOKEN", case_sensitive: true },
+        { cwd: ws.dir },
+      );
+      keepTicking = false;
+      expect(basicRes.ok).toBe(true);
+      expect(basicRes.searchMatches).toHaveLength(48);
+      expect(basicRes.output).not.toContain(".git/");
+      expect(basicRes.output).not.toContain("node_modules/");
+      expect(basicRes.output).not.toContain("binary.dat");
+      expect(eventLoopTicks).toBeGreaterThan(0);
+
+      // Single-file search + case-sensitive mismatch + invalid regex fallback.
+      const singleFileRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "d=2 f=3", path: "dir-2/file-3.txt" },
+        { cwd: ws.dir },
+      );
+      expect(singleFileRes.ok).toBe(true);
+      expect(singleFileRes.searchMatches).toHaveLength(1);
+      expect(singleFileRes.searchMatches?.[0]?.line).toBe(2);
+
+      const caseMissRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "needle_token", case_sensitive: true },
+        { cwd: ws.dir },
+      );
+      expect(caseMissRes.ok).toBe(true);
+      expect(caseMissRes.searchMatches).toHaveLength(0);
+      expect(caseMissRes.output).toBe("No matches found.");
+
+      // 2) File scan limit truncates cleanly and reports cap.
+      const fileCapRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "NEEDLE_TOKEN" },
+        { cwd: ws.dir, searchOptions: { maxFiles: 5, concurrency: 2 } },
+      );
+      expect(fileCapRes.ok).toBe(true);
+      expect(fileCapRes.searchMatches?.length).toBeLessThanOrEqual(5);
+      expect(fileCapRes.output).toContain("Search truncated after scanning 5 files (limit 5)");
+
+      // 3) Directory visit limit truncates cleanly and reports cap (root + 2 subdirs = 3 dirs).
+      const dirCapRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "NEEDLE_TOKEN" },
+        { cwd: ws.dir, searchOptions: { maxDirs: 3 } },
+      );
+      expect(dirCapRes.ok).toBe(true);
+      expect(dirCapRes.searchMatches?.length).toBe(16);
+      expect(dirCapRes.output).toContain("Search truncated after visiting 3 directories (limit 3)");
+
+      // 4) Pre-aborted and mid-search AbortSignal cancellation.
+      const preAborted = new AbortController();
+      preAborted.abort();
+      const preAbortRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "NEEDLE_TOKEN" },
+        { cwd: ws.dir, signal: preAborted.signal },
+      );
+      expect(preAbortRes.ok).toBe(false);
+      expect(preAbortRes.output).toContain("Search cancelled");
+
+      const midAbort = new AbortController();
+      let readsBeforeAbort = 0;
+      const midAbortRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "NEEDLE_TOKEN" },
+        {
+          cwd: ws.dir,
+          signal: midAbort.signal,
+          searchOptions: {
+            concurrency: 1,
+            readFileImpl: async (filePath, options) => {
+              readsBeforeAbort += 1;
+              if (readsBeforeAbort >= 2) {
+                midAbort.abort();
+              }
+              return fsp.readFile(filePath, options);
+            },
+          },
+        },
+      );
+      expect(midAbortRes.ok).toBe(false);
+      expect(midAbortRes.output).toContain("Search cancelled");
+      expect(readsBeforeAbort).toBeLessThan(10);
+
+      // 5) Timeout cap aborts hung reads promptly via AbortSignal and stops traversal.
+      let timeoutObservedAbortSignal = false;
+      let filesAttemptedBeforeTimeout = 0;
+      const timeoutSearchRes = await executeCustomApiBuiltinTool(
+        "search_files",
+        { pattern: "NEEDLE_TOKEN" },
+        {
+          cwd: ws.dir,
+          searchOptions: {
+            timeoutMs: 20,
+            concurrency: 1,
+            readFileImpl: async (_filePath, options) => {
+              filesAttemptedBeforeTimeout += 1;
+              return await new Promise<Buffer>((_resolve, reject) => {
+                if (options.signal.aborted) {
+                  timeoutObservedAbortSignal = true;
+                  reject(new Error("aborted"));
+                  return;
+                }
+                options.signal.addEventListener(
+                  "abort",
+                  () => {
+                    timeoutObservedAbortSignal = true;
+                    reject(new Error("aborted"));
+                  },
+                  { once: true },
+                );
+              });
+            },
+          },
+        },
+      );
+      expect(timeoutSearchRes.ok).toBe(false);
+      expect(timeoutSearchRes.output).toContain("Search timed out");
+      expect(timeoutObservedAbortSignal).toBe(true);
+      expect(filesAttemptedBeforeTimeout).toBe(1);
+    } finally {
+      ws.cleanup();
+    }
+  });
 });
 
 describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => {

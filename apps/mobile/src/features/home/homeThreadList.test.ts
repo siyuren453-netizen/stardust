@@ -7,9 +7,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildHomeProjectScopes,
+  collectHomeActiveAssistantThreadKeys,
   extractHomeActiveAssistantThreads,
+  extractHomeGlimmerHeroSessions,
   extractHomeGlimmerHeroThreads,
   filterHomeThreadsByAssistantVisibility,
+  filterHomeThreadsByScope,
   findHomeProjectScope,
   isAssistantOwnedThread,
   resolveHomeAssistantChatTarget,
@@ -356,12 +359,44 @@ describe("home project scopes", () => {
       waitingAssistant.id,
     ]);
 
+    expect(filterHomeThreadsByScope(all, "sessions").map((t) => t.id)).toEqual([
+      regular.id,
+      delegated.id,
+      delegatedInheritedProfile.id,
+    ]);
+    expect(filterHomeThreadsByScope(all, "assistants").map((t) => t.id)).toEqual([
+      butler.id,
+      butlerChat.id,
+      activeButler.id,
+      waitingAssistant.id,
+    ]);
+
     const activeAssistants = extractHomeActiveAssistantThreads({
       threads: all,
       environmentId,
     });
     expect(activeAssistants.runningAssistants.map((t) => t.id)).toEqual([activeButler.id]);
     expect(activeAssistants.attentionAssistants.map((t) => t.id)).toEqual([waitingAssistant.id]);
+    expect([...collectHomeActiveAssistantThreadKeys(activeAssistants)].sort()).toEqual([
+      `${environmentId}:${waitingAssistant.id}`,
+      `${environmentId}:${activeButler.id}`,
+    ]);
+
+    const regularRunning = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("regular-running-hero"),
+      title: "普通开发会话",
+      runtime: activeButler.runtime,
+    });
+    const heroSessions = extractHomeGlimmerHeroSessions({
+      threads: [regularRunning, activeButler, waitingAssistant],
+      environmentId,
+      now: "2026-04-12T10:05:00.000Z",
+    });
+    expect(heroSessions.runningThreads.map((t) => t.id)).toEqual([regularRunning.id]);
+    expect(heroSessions.attentionThreads).toEqual([]);
+    expect([...heroSessions.heroThreadKeys]).toEqual([`${environmentId}:${regularRunning.id}`]);
 
     expect(resolveHomeAssistantChatTarget(waitingAssistant, all)).toEqual({
       environmentId: String(environmentId),

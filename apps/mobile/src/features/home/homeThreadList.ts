@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -13,12 +14,14 @@ import {
   getThreadSortTimestamp,
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
-import type {
-  AssistantPreset,
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-  SidebarProjectSortOrder,
+import {
+  isListedThreadLineage,
+  type AssistantPreset,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedProjectRef,
+  type SidebarProjectGroupingMode,
+  type SidebarProjectSortOrder,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -222,6 +225,106 @@ export function extractHomeGlimmerHeroThreads(
     runningThreads,
     heroItemKeys,
   };
+}
+
+export type HomeThreadListScope = "sessions" | "assistants";
+
+export function filterHomeThreadsByScope(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  scope: HomeThreadListScope,
+): ReadonlyArray<EnvironmentThreadShell> {
+  if (scope === "assistants") {
+    return threads.filter((thread) => isAssistantOwnedThread(thread));
+  }
+  return threads.filter((thread) => !isAssistantOwnedThread(thread));
+}
+
+export interface HomeGlimmerHeroSessionPartition {
+  readonly attentionThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly runningThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly heroThreadKeys: ReadonlySet<string>;
+}
+
+/**
+ * Extracts active/attention regular sessions for the top Cobalt Hero card independently of
+ * whether the lower segmented list is viewing "sessions" or "assistants".
+ */
+export function extractHomeGlimmerHeroSessions(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentId: EnvironmentId | null;
+  readonly projectRefs?: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }> | null;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+}): HomeGlimmerHeroSessionPartition {
+  const projectKeys = input.projectRefs
+    ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
+    : null;
+  const attentionThreads: EnvironmentThreadShell[] = [];
+  const runningThreads: EnvironmentThreadShell[] = [];
+  const heroThreadKeys = new Set<string>();
+
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    if (!isListedThreadLineage(thread.lineage)) continue;
+    if (isAssistantOwnedThread(thread)) continue;
+    if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
+    if (projectKeys !== null && !projectKeys.has(`${thread.environmentId}:${thread.projectId}`)) {
+      continue;
+    }
+    const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
+    if (supportsSnooze && effectiveSnoozed(thread, { now: input.now })) continue;
+    const threadKey = `${thread.environmentId}:${thread.id}`;
+    const hasQueuedMessages = input.queuedThreadKeys?.has(threadKey) === true;
+    const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
+    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) continue;
+
+    if (isGlimmerAttentionThread(thread)) {
+      attentionThreads.push(thread);
+      heroThreadKeys.add(threadKey);
+    } else if (isGlimmerRunningThread(thread)) {
+      runningThreads.push(thread);
+      heroThreadKeys.add(threadKey);
+    }
+  }
+
+  const sortActiveSessions = (list: ReadonlyArray<EnvironmentThreadShell>) =>
+    Arr.sort(
+      list,
+      Order.mapInput(
+        Order.Struct({
+          timestamp: Order.flip(Order.Number),
+          id: Order.String,
+        }),
+        (thread: EnvironmentThreadShell) => ({
+          timestamp: getThreadSortTimestamp(thread, "updated_at"),
+          id: String(thread.id),
+        }),
+      ),
+    );
+
+  return {
+    attentionThreads: sortActiveSessions(attentionThreads),
+    runningThreads: sortActiveSessions(runningThreads),
+    heroThreadKeys,
+  };
+}
+
+export function collectHomeActiveAssistantThreadKeys(
+  partition: HomeActiveAssistantPartition,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const thread of partition.attentionAssistants) {
+    keys.add(`${thread.environmentId}:${thread.id}`);
+  }
+  for (const thread of partition.runningAssistants) {
+    keys.add(`${thread.environmentId}:${thread.id}`);
+  }
+  return keys;
 }
 
 /**

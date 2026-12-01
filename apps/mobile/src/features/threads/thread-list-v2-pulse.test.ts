@@ -39,6 +39,14 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(workspaceLayoutDir, "./WorkspaceToolbar.tsx"),
     "utf8",
   );
+  const threadDetailSource = NodeFS.readFileSync(
+    NodePath.resolve(threadsDir, "./ThreadDetailScreen.tsx"),
+    "utf8",
+  );
+  const threadComposerSource = NodeFS.readFileSync(
+    NodePath.resolve(threadsDir, "./ThreadComposer.tsx"),
+    "utf8",
+  );
 
   it("bans both Reanimated withRepeat and Animated.loop across home and thread list items, using static GlimmerLampDot", () => {
     for (const source of [itemsSource, statusBarSource, heroSectionSource]) {
@@ -91,17 +99,31 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(heroCode).toContain("props.attentionThreads.slice(1)");
   });
 
-  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, HomeGlimmerActiveAssistantsCard, and inline threads filter header in HomeScreen", () => {
+  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, HomeGlimmerActiveAssistantsCard, and segmented sessions/assistants header in HomeScreen", () => {
     expect(homeScreenSource).not.toContain("HomeGlassFilterBar");
+    expect(homeScreenSource).not.toContain("含助手");
+    expect(homeScreenSource).not.toContain("assistants:toggle");
     expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
     expect(homeScreenSource).toContain("HomeGlimmerHeroSection");
     expect(homeScreenSource).toContain("HomeGlimmerActiveAssistantsCard");
-    expect(homeScreenSource).toContain("extractHomeGlimmerHeroThreads");
+    expect(homeScreenSource).toContain("extractHomeGlimmerHeroSessions");
     expect(homeScreenSource).toContain("extractHomeActiveAssistantThreads");
+    expect(homeScreenSource).toContain("collectHomeActiveAssistantThreadKeys");
+    expect(homeScreenSource).toContain("filterHomeThreadsByScope");
+    expect(homeScreenSource).toContain("HomeScopeSegmentedSwitch");
     expect(homeScreenSource).toContain("HomeGlimmerThreadsSectionHeader");
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
     expect(heroSectionSource).toContain("export const HomeGlimmerActiveAssistantsCard");
     expect(androidHeaderSource).not.toContain("onOpenSystemMetrics");
     expect(iosToolbarSource).not.toContain("workspace-system-metrics");
+  });
+
+  it("hides duplicate compact inline model control in existing threads and keeps roomy 30px quick pills", () => {
+    expect(threadDetailSource).toContain("hideCompactModelControl={!props.draftMode}");
+    expect(threadDetailSource).toContain("gap: 8");
+    expect(threadDetailSource).toContain("h-[30px]");
+    expect(threadComposerSource).toContain(
+      "props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl",
+    );
   });
 });

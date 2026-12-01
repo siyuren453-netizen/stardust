@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Workspace boundary enforcement and Windows-hidden shell execution require synchronous realpath and child_process spawn.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { ProviderRequestKind, RuntimeMode } from "@t3tools/contracts";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
@@ -12,6 +13,11 @@ const MAX_LIST_ENTRIES = 200;
 const MAX_LIST_DEPTH = 8;
 const MAX_SEARCH_FILE_BYTES = 1024 * 1024;
 const MAX_SEARCH_MATCHES = 100;
+const DEFAULT_SEARCH_MAX_FILES = 2_000;
+const DEFAULT_SEARCH_MAX_DIRS = 500;
+const DEFAULT_SEARCH_TIMEOUT_MS = 10_000;
+const DEFAULT_SEARCH_CONCURRENCY = 8;
+const SEARCH_LINE_YIELD_INTERVAL = 512;
 const MAX_COMMAND_OUTPUT_BYTES = 64 * 1024;
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_COMMAND_TIMEOUT_MS = 300_000;
@@ -387,12 +393,23 @@ export function resolveWorkspacePath(input: {
   };
 }
 
+export interface CustomApiSearchOptions {
+  readonly maxFiles?: number | undefined;
+  readonly maxDirs?: number | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly concurrency?: number | undefined;
+  readonly readFileImpl?:
+    | ((filePath: string, options: { readonly signal: AbortSignal }) => Promise<Buffer>)
+    | undefined;
+}
+
 export interface CustomApiToolExecutionContext {
   readonly cwd: string;
   readonly extraRoots?: ReadonlyArray<string> | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onCommandOutputDelta?: ((chunk: string) => void) | undefined;
+  readonly searchOptions?: CustomApiSearchOptions | undefined;
 }
 
 export interface CustomApiToolExecutionResult {
@@ -630,10 +647,17 @@ function executeListFiles(
   };
 }
 
-function executeSearchFiles(
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    // @effect-diagnostics-next-line globalTimers:off -- Yield cooperatively between file scan chunks inside async Node fs traversal.
+    setImmediate(resolve);
+  });
+}
+
+async function executeSearchFiles(
   ctx: CustomApiToolExecutionContext,
   args: Record<string, unknown>,
-): CustomApiToolExecutionResult {
+): Promise<CustomApiToolExecutionResult> {
   const pattern = typeof args.pattern === "string" ? args.pattern : "";
   if (!pattern) {
     return { ok: false, output: "search_files requires a non-empty `pattern`." };
@@ -649,6 +673,38 @@ function executeSearchFiles(
         : MAX_SEARCH_MATCHES,
     ),
   );
+  const maxFiles = Math.max(
+    1,
+    typeof ctx.searchOptions?.maxFiles === "number" && Number.isFinite(ctx.searchOptions.maxFiles)
+      ? Math.trunc(ctx.searchOptions.maxFiles)
+      : DEFAULT_SEARCH_MAX_FILES,
+  );
+  const maxDirs = Math.max(
+    1,
+    typeof ctx.searchOptions?.maxDirs === "number" && Number.isFinite(ctx.searchOptions.maxDirs)
+      ? Math.trunc(ctx.searchOptions.maxDirs)
+      : DEFAULT_SEARCH_MAX_DIRS,
+  );
+  const timeoutMs = Math.max(
+    1,
+    typeof ctx.searchOptions?.timeoutMs === "number" && Number.isFinite(ctx.searchOptions.timeoutMs)
+      ? Math.trunc(ctx.searchOptions.timeoutMs)
+      : DEFAULT_SEARCH_TIMEOUT_MS,
+  );
+  const concurrency = Math.min(
+    32,
+    Math.max(
+      1,
+      typeof ctx.searchOptions?.concurrency === "number" &&
+        Number.isFinite(ctx.searchOptions.concurrency)
+        ? Math.trunc(ctx.searchOptions.concurrency)
+        : DEFAULT_SEARCH_CONCURRENCY,
+    ),
+  );
+
+  if (ctx.signal?.aborted) {
+    return { ok: false, output: "Search cancelled.", searchMatches: [] };
+  }
 
   const resolved = resolveWorkspacePath({
     cwd: ctx.cwd,
@@ -656,7 +712,11 @@ function executeSearchFiles(
     targetPath: rawPath,
   });
   if (!resolved.ok) return { ok: false, output: resolved.error };
-  if (!NodeFS.existsSync(resolved.absolutePath)) {
+
+  let targetStat: NodeFS.Stats;
+  try {
+    targetStat = await NodeFSP.stat(resolved.absolutePath);
+  } catch {
     return { ok: false, output: `Search path not found: ${rawPath}` };
   }
 
@@ -668,74 +728,217 @@ function executeSearchFiles(
     regex = new RegExp(escaped, caseSensitive ? "" : "i");
   }
 
-  const matches: Array<{
+  type SearchMatch = {
     readonly fileName: string;
     readonly line: number;
     readonly preview: string;
-  }> = [];
+  };
 
-  const scanFile = (filePath: string) => {
-    if (matches.length >= maxMatches) return;
+  const matches: SearchMatch[] = [];
+  const timeoutController = new AbortController();
+  const deadlineMs = performance.now() + timeoutMs;
+  let timedOut = false;
+
+  const isCancelled = () => ctx.signal?.aborted === true;
+  const checkTimedOut = () => {
+    if (!timedOut && performance.now() >= deadlineMs) {
+      timedOut = true;
+      timeoutController.abort();
+    }
+    return timedOut;
+  };
+  const shouldStop = () => isCancelled() || checkTimedOut() || matches.length >= maxMatches;
+
+  // @effect-diagnostics-next-line globalTimers:off -- Bound async workspace search lifetime inside raw Node fs traversal.
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, timeoutMs);
+  timer.unref?.();
+
+  const combinedSignal = ctx.signal
+    ? AbortSignal.any([ctx.signal, timeoutController.signal])
+    : timeoutController.signal;
+
+  let visitedDirs = 0;
+  let scannedFiles = 0;
+  let truncatedReason: "files" | "dirs" | null = null;
+  const readFileImpl =
+    ctx.searchOptions?.readFileImpl ??
+    ((filePath: string, options: { readonly signal: AbortSignal }) =>
+      NodeFSP.readFile(filePath, options));
+
+  const scanFile = async (filePath: string, limitForFile: number): Promise<SearchMatch[]> => {
+    if (limitForFile <= 0 || shouldStop()) return [];
     let stat: NodeFS.Stats;
     try {
-      stat = NodeFS.statSync(filePath);
+      stat = await NodeFSP.stat(filePath);
     } catch {
-      return;
+      return [];
     }
-    if (!stat.isFile() || stat.size > MAX_SEARCH_FILE_BYTES) return;
+    if (shouldStop() || !stat.isFile() || stat.size > MAX_SEARCH_FILE_BYTES) return [];
+
     let buffer: Buffer;
     try {
-      buffer = NodeFS.readFileSync(filePath);
+      buffer = await readFileImpl(filePath, { signal: combinedSignal });
     } catch {
-      return;
+      return [];
     }
+    if (shouldStop()) return [];
     // Skip likely binary files containing NUL bytes.
-    if (buffer.includes(0)) return;
+    if (buffer.includes(0)) return [];
+
     const rel = NodePath.relative(ctx.cwd, filePath).replaceAll("\\", "/");
     const lines = buffer.toString("utf8").split(/\r?\n/);
+    const fileMatches: SearchMatch[] = [];
     for (let i = 0; i < lines.length; i++) {
+      if (i > 0 && i % SEARCH_LINE_YIELD_INTERVAL === 0) {
+        if (isCancelled() || checkTimedOut()) {
+          return fileMatches;
+        }
+        await yieldToEventLoop();
+        if (isCancelled() || checkTimedOut()) {
+          return fileMatches;
+        }
+      }
       const lineText = lines[i]!;
       if (regex.test(lineText)) {
-        matches.push({
+        fileMatches.push({
           fileName: rel,
           line: i + 1,
           preview: lineText.trim().slice(0, 200),
         });
-        if (matches.length >= maxMatches) return;
+        if (fileMatches.length >= limitForFile) {
+          return fileMatches;
+        }
       }
     }
+    return fileMatches;
   };
 
-  const walk = (target: string) => {
-    if (matches.length >= maxMatches) return;
-    let stat: NodeFS.Stats;
-    try {
-      stat = NodeFS.statSync(target);
-    } catch {
-      return;
-    }
-    if (stat.isFile()) {
-      scanFile(target);
-      return;
-    }
-    let items: NodeFS.Dirent[];
-    try {
-      items = NodeFS.readdirSync(target, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const item of items) {
-      if (matches.length >= maxMatches) return;
-      if (IGNORED_DIRS.has(item.name) || item.isSymbolicLink()) continue;
-      walk(NodePath.join(target, item.name));
-    }
-  };
+  try {
+    if (targetStat.isFile()) {
+      scannedFiles = 1;
+      const found = await scanFile(resolved.absolutePath, maxMatches);
+      matches.push(...found.slice(0, maxMatches));
+    } else if (targetStat.isDirectory()) {
+      const dirQueue: string[] = [resolved.absolutePath];
+      let queueIndex = 0;
 
-  walk(resolved.absolutePath);
+      while (queueIndex < dirQueue.length) {
+        if (shouldStop()) break;
+        if (visitedDirs >= maxDirs) {
+          truncatedReason = "dirs";
+          break;
+        }
+        const currentDir = dirQueue[queueIndex++]!;
+        visitedDirs += 1;
+
+        let items: NodeFS.Dirent[];
+        try {
+          items = await NodeFSP.readdir(currentDir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        if (shouldStop()) break;
+
+        items.sort((a, b) => a.name.localeCompare(b.name));
+        const childFiles: string[] = [];
+        const childDirs: string[] = [];
+        for (const item of items) {
+          if (IGNORED_DIRS.has(item.name) || item.isSymbolicLink()) continue;
+          const fullPath = NodePath.join(currentDir, item.name);
+          if (item.isDirectory()) {
+            childDirs.push(fullPath);
+          } else if (item.isFile()) {
+            childFiles.push(fullPath);
+          }
+        }
+
+        for (let fileIdx = 0; fileIdx < childFiles.length;) {
+          if (shouldStop()) break;
+          const remainingFileBudget = maxFiles - scannedFiles;
+          if (remainingFileBudget <= 0) {
+            truncatedReason = "files";
+            break;
+          }
+          const batchSize = Math.min(concurrency, remainingFileBudget, childFiles.length - fileIdx);
+          const batch = childFiles.slice(fileIdx, fileIdx + batchSize);
+          fileIdx += batchSize;
+          scannedFiles += batch.length;
+
+          const remainingMatchesBudget = maxMatches - matches.length;
+          const batchResults = await Promise.all(
+            batch.map((filePath) => scanFile(filePath, remainingMatchesBudget)),
+          );
+          for (const fileMatches of batchResults) {
+            for (const match of fileMatches) {
+              matches.push(match);
+              if (matches.length >= maxMatches) break;
+            }
+            if (matches.length >= maxMatches) break;
+          }
+
+          if (shouldStop()) break;
+          if (
+            scannedFiles >= maxFiles &&
+            (fileIdx < childFiles.length || childDirs.length > 0 || queueIndex < dirQueue.length)
+          ) {
+            truncatedReason = "files";
+            break;
+          }
+        }
+
+        if (shouldStop() || truncatedReason !== null) break;
+
+        if (childDirs.length > 0) {
+          const queuedDirsRemaining = dirQueue.length - queueIndex;
+          const dirBudgetSlots = Math.max(0, maxDirs - visitedDirs - queuedDirsRemaining);
+          const toEnqueue = childDirs.slice(0, dirBudgetSlots + 1);
+          dirQueue.push(...toEnqueue);
+        }
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
   const formatted =
     matches.length === 0
       ? "No matches found."
       : matches.map((m) => `${m.fileName}:${m.line}: ${m.preview}`).join("\n");
+
+  if (isCancelled()) {
+    const output = matches.length > 0 ? `${formatted}\n\n[Search cancelled]` : "Search cancelled.";
+    return {
+      ok: false,
+      output,
+      searchMatches: matches,
+    };
+  }
+  if (timedOut) {
+    const notice = `[Search timed out after ${timeoutMs} ms after scanning ${scannedFiles} files across ${visitedDirs} directories]`;
+    const output = matches.length > 0 ? `${formatted}\n\n${notice}` : notice;
+    return {
+      ok: false,
+      output,
+      searchMatches: matches,
+    };
+  }
+  if (truncatedReason === "files") {
+    return {
+      ok: true,
+      output: `${formatted}\n\n[Search truncated after scanning ${scannedFiles} files (limit ${maxFiles})]`,
+      searchMatches: matches,
+    };
+  }
+  if (truncatedReason === "dirs") {
+    return {
+      ok: true,
+      output: `${formatted}\n\n[Search truncated after visiting ${visitedDirs} directories (limit ${maxDirs})]`,
+      searchMatches: matches,
+    };
+  }
   return {
     ok: true,
     output: formatted,
