@@ -4,6 +4,7 @@ import {
   resolveScratchProjectScopeKey,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -13,6 +14,7 @@ import {
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import type {
+  AssistantPreset,
   EnvironmentId,
   ScopedProjectRef,
   SidebarProjectGroupingMode,
@@ -25,6 +27,7 @@ import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import type { ThreadListV2ListItem } from "../threads/threadListV2";
 
 export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 
@@ -138,14 +141,199 @@ export function isAssistantThreadActive(
   return false;
 }
 
+export function isHomeThreadNeedingAttention(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "interactionMode"
+    | "hasActionableProposedPlan"
+    | "pendingGuestMessageCount"
+  >,
+): boolean {
+  return (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) ||
+    (thread.pendingGuestMessageCount ?? 0) > 0
+  );
+}
+
+export function isGlimmerAttentionThread(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "interactionMode"
+    | "hasActionableProposedPlan"
+    | "pendingGuestMessageCount"
+  >,
+): boolean {
+  return isHomeThreadNeedingAttention(thread);
+}
+
+export function isGlimmerRunningThread(
+  thread: Pick<
+    EnvironmentThreadShell,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "interactionMode"
+    | "hasActionableProposedPlan"
+    | "pendingGuestMessageCount"
+    | "latestRun"
+    | "runtime"
+  >,
+): boolean {
+  return !isGlimmerAttentionThread(thread) && isThreadWorking(thread);
+}
+
+export interface HomeGlimmerHeroPartition {
+  readonly attentionThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly runningThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly heroItemKeys: ReadonlySet<string>;
+}
+
+export function extractHomeGlimmerHeroThreads(
+  items: ReadonlyArray<ThreadListV2ListItem>,
+): HomeGlimmerHeroPartition {
+  const attentionThreads: EnvironmentThreadShell[] = [];
+  const runningThreads: EnvironmentThreadShell[] = [];
+  const heroItemKeys = new Set<string>();
+
+  for (const item of items) {
+    if (item.type !== "v2-thread" || item.item.variant !== "card") continue;
+    const thread = item.item.thread;
+    if (isAssistantOwnedThread(thread)) continue;
+    if (isGlimmerAttentionThread(thread)) {
+      attentionThreads.push(thread);
+      heroItemKeys.add(item.key);
+    } else if (isGlimmerRunningThread(thread)) {
+      runningThreads.push(thread);
+      heroItemKeys.add(item.key);
+    }
+  }
+
+  return {
+    attentionThreads,
+    runningThreads,
+    heroItemKeys,
+  };
+}
+
+/**
+ * By default (`includeAssistants === false`), the Home sessions list only keeps regular
+ * sessions so assistant threads stay cleanly separated in their own card / tab.
+ */
 export function filterHomeThreadsByAssistantVisibility(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   includeAssistants: boolean,
 ): ReadonlyArray<EnvironmentThreadShell> {
   if (includeAssistants) return threads;
-  return threads.filter(
-    (thread) => !isAssistantOwnedThread(thread) || isAssistantThreadActive(thread),
-  );
+  return threads.filter((thread) => !isAssistantOwnedThread(thread));
+}
+
+export function resolveHomeGlimmerStatusEnvironment<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly connection: { readonly phase: string };
+  },
+>(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
+  if (selectedEnvironmentId !== null) {
+    return (
+      environments.find(
+        (entry) =>
+          entry.environmentId === selectedEnvironmentId && entry.connection.phase === "connected",
+      ) ?? null
+    );
+  }
+  return environments.find((entry) => entry.connection.phase === "connected") ?? null;
+}
+
+export interface HomeActiveAssistantPartition {
+  readonly attentionAssistants: ReadonlyArray<EnvironmentThreadShell>;
+  readonly runningAssistants: ReadonlyArray<EnvironmentThreadShell>;
+}
+
+export function extractHomeActiveAssistantThreads(input: {
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly environmentId: EnvironmentId | null;
+}): HomeActiveAssistantPartition {
+  const attentionAssistants: EnvironmentThreadShell[] = [];
+  const runningAssistants: EnvironmentThreadShell[] = [];
+
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
+    if (!isAssistantOwnedThread(thread) || !isAssistantThreadActive(thread)) continue;
+    if (isHomeThreadNeedingAttention(thread)) {
+      attentionAssistants.push(thread);
+    } else {
+      runningAssistants.push(thread);
+    }
+  }
+
+  const sortActiveAssistants = (list: ReadonlyArray<EnvironmentThreadShell>) =>
+    Arr.sort(
+      list,
+      Order.mapInput(
+        Order.Struct({
+          timestamp: Order.flip(Order.Number),
+          id: Order.String,
+        }),
+        (thread: EnvironmentThreadShell) => ({
+          timestamp: getThreadSortTimestamp(thread, "updated_at"),
+          id: String(thread.id),
+        }),
+      ),
+    );
+
+  return {
+    attentionAssistants: sortActiveAssistants(attentionAssistants),
+    runningAssistants: sortActiveAssistants(runningAssistants),
+  };
+}
+
+export interface HomeAssistantChatTarget {
+  readonly environmentId: string;
+  readonly assistantThreadId: string;
+  readonly conversationThreadId: string;
+  readonly name: string;
+  readonly role: string;
+  readonly preset?: AssistantPreset;
+  readonly isButler: boolean;
+  readonly parentTitle: string | null;
+}
+
+export function resolveHomeAssistantChatTarget(
+  thread: EnvironmentThreadShell,
+  allThreads: ReadonlyArray<EnvironmentThreadShell>,
+): HomeAssistantChatTarget {
+  const parentThread =
+    thread.assistantConversationOf !== undefined
+      ? (allThreads.find(
+          (candidate) =>
+            candidate.environmentId === thread.environmentId &&
+            candidate.id === thread.assistantConversationOf,
+        ) ?? null)
+      : null;
+  const profile = parentThread?.assistantProfile ?? thread.assistantProfile;
+  const isButler = profile?.kind === "butler";
+  const preset: AssistantPreset | undefined =
+    profile !== undefined ? (profile.kind === "butler" ? "butler" : profile.preset) : undefined;
+  return {
+    environmentId: String(thread.environmentId),
+    assistantThreadId: String(thread.assistantConversationOf ?? thread.id),
+    conversationThreadId: String(thread.id),
+    name: parentThread?.title ?? thread.title,
+    role: profile?.role ?? "",
+    ...(preset !== undefined ? { preset } : {}),
+    isButler,
+    parentTitle: parentThread?.title ?? null,
+  };
 }
 
 /** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */

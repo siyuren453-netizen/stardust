@@ -21,6 +21,7 @@ import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glim
 import { useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { resolveHomeGlimmerStatusEnvironment } from "./homeThreadList";
 
 export const HOME_GLIMMER_STATUS_POLL_INTERVAL_MS = 10_000;
 
@@ -95,17 +96,10 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
   const appActive = useAppActive();
   const { environments } = useEnvironments();
 
-  const activeEnvironment = useMemo(() => {
-    if (props.selectedEnvironmentId !== null) {
-      const matched = environments.find(
-        (entry) =>
-          entry.environmentId === props.selectedEnvironmentId &&
-          entry.connection.phase === "connected",
-      );
-      if (matched) return matched;
-    }
-    return environments.find((entry) => entry.connection.phase === "connected") ?? null;
-  }, [environments, props.selectedEnvironmentId]);
+  const activeEnvironment = useMemo(
+    () => resolveHomeGlimmerStatusEnvironment(environments, props.selectedEnvironmentId),
+    [environments, props.selectedEnvironmentId],
+  );
 
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
   const preparedOption = usePreparedConnection(activeEnvironmentId);

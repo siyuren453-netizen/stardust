@@ -437,12 +437,14 @@ describe("quota topbar data", () => {
         instanceId: customCodex.instanceId,
         driver: customCodex.driver,
         displayName: "ChatGPT - BB",
+        baseUrl: "https://bb.example.test/v1",
       },
       {
         environmentId: envId,
         instanceId: customClaude.instanceId,
         driver: customClaude.driver,
         displayName: "BB Claude",
+        baseUrl: "https://bb.example.test",
       },
     ]);
   });

@@ -1,8 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party API balance panel intentionally renders concise Chinese copy */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
@@ -22,7 +22,12 @@ import {
   quotaRemainingTone,
   type QuotaRemainingTone,
 } from "./codexQuotaPool";
-import { getCachedCustomApiBalance, recordCustomApiBalanceResult } from "./customApiBalanceStore";
+import {
+  getCustomApiBalanceSnapshotVersion,
+  getLatestGroupCachedCustomApiBalance,
+  recordCustomApiBalanceResult,
+  subscribeCustomApiBalanceStore,
+} from "./customApiBalanceStore";
 import {
   formatCustomApiBalanceAmount,
   queryCustomApiBalance,
@@ -259,6 +264,8 @@ export interface CustomApiBalancePanelProps {
   readonly environmentId?: EnvironmentId | undefined;
   readonly connection: CustomServerConnection | null;
   readonly queryInput: QueryCustomApiBalanceInput;
+  /** Optional sibling instance IDs belonging to the same deduplicated relay site. */
+  readonly memberInstanceIds?: ReadonlyArray<ProviderInstanceId> | undefined;
   readonly providerLabel?: string | undefined;
   readonly disabled?: boolean | undefined;
   /** Optional left-side header content (e.g. provider title row on Usage screen). */
@@ -275,13 +282,32 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
       ? getGlimmerDepthTokens(themeAppearance)
       : null;
 
-  const cachedEntry = getCachedCustomApiBalance(props.environmentId, props.queryInput.instanceId);
-  const [loading, setLoading] = useState(false);
-  const [balance, setBalance] = useState<CustomApiBalanceData | null>(
-    () => cachedEntry?.data ?? null,
+  useSyncExternalStore(
+    subscribeCustomApiBalanceStore,
+    getCustomApiBalanceSnapshotVersion,
+    getCustomApiBalanceSnapshotVersion,
   );
-  const [error, setError] = useState<string | null>(() => cachedEntry?.error ?? null);
+
+  const hasStoredTarget = Boolean(props.environmentId && props.queryInput.instanceId);
+  const effectiveMemberIds: ReadonlyArray<ProviderInstanceId> = props.queryInput.instanceId
+    ? props.memberInstanceIds && props.memberInstanceIds.length > 0
+      ? props.memberInstanceIds.includes(props.queryInput.instanceId)
+        ? props.memberInstanceIds
+        : [props.queryInput.instanceId, ...props.memberInstanceIds]
+      : [props.queryInput.instanceId]
+    : [];
+  const cachedEntry = hasStoredTarget
+    ? getLatestGroupCachedCustomApiBalance(props.environmentId, effectiveMemberIds)
+    : null;
+
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localBalance, setLocalBalance] = useState<CustomApiBalanceData | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+
+  const loading = localLoading || (hasStoredTarget && cachedEntry?.loading === true);
+  const balance = hasStoredTarget ? (cachedEntry?.data ?? null) : localBalance;
+  const error = hasStoredTarget ? (cachedEntry?.error ?? null) : localError;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight balance query HTTP request when the panel unmounts
   useEffect(
@@ -301,8 +327,10 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
     const controller = new AbortController();
     controllerRef.current = controller;
 
-    setLoading(true);
-    setError(null);
+    setLocalLoading(true);
+    if (!hasStoredTarget) {
+      setLocalError(null);
+    }
 
     const result = await queryCustomApiBalance(props.connection, props.queryInput, {
       signal: controller.signal,
@@ -312,21 +340,25 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
       controllerRef.current = null;
     }
     if (controller.signal.aborted) {
-      setLoading(false);
+      setLocalLoading(false);
       return;
     }
 
-    setLoading(false);
+    setLocalLoading(false);
     if (props.environmentId && props.queryInput.instanceId) {
       recordCustomApiBalanceResult(props.environmentId, props.queryInput.instanceId, result);
     }
     if (!result.ok) {
-      setError(result.error);
+      if (!hasStoredTarget) {
+        setLocalError(result.error);
+      }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
     }
 
-    setBalance(result);
+    if (!hasStoredTarget) {
+      setLocalBalance(result);
+    }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 

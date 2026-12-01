@@ -1,14 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
-import { useMobileCustomApiBalances } from "../../custom/customApiBalanceStore";
+import { isChineseLocale, useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
+import {
+  useMobileCustomApiBalances,
+  type MobileCustomApiBalanceSummary,
+} from "../../custom/customApiBalanceStore";
 import { buildThreadQuotaOverview, type ThreadQuotaProviderCard } from "../../custom/threadQuota";
 import { useAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -163,10 +166,22 @@ export interface HomeGlimmerQuotaCardProps {
   readonly onOpenUsage?: (() => void) | undefined;
 }
 
+export function resolveHomeQuotaBalanceTrailingLabel(
+  summary: Pick<MobileCustomApiBalanceSummary, "displayLabel">,
+  fallbackLabel: string,
+): { readonly label: string; readonly hasBalance: boolean } {
+  if (summary.displayLabel !== null) {
+    return { label: summary.displayLabel, hasBalance: true };
+  }
+  return { label: fallbackLabel, hasBalance: false };
+}
+
 export const HomeGlimmerQuotaCard = memo(function HomeGlimmerQuotaCard(
   props: HomeGlimmerQuotaCardProps,
 ) {
   const gt = useGT();
+  const locale = useLocale();
+  const balanceLocale = isChineseLocale(locale) ? "zh" : "en";
   const tPool = useCodexQuotaPoolText();
   const appActive = useAppActive();
   const nowMs = useNowMinuteMs();
@@ -212,20 +227,19 @@ export const HomeGlimmerQuotaCard = memo(function HomeGlimmerQuotaCard(
   const { summary: balanceSummary } = useMobileCustomApiBalances(
     activeEntry?.environmentId ?? null,
     serverConfig?.providers ?? [],
-    { enabled: props.visible && appActive && connected },
+    {
+      enabled: props.visible && appActive && connected,
+      providerInstances: serverConfig?.settings?.providerInstances,
+      locale: balanceLocale,
+    },
   );
 
   if (rings.length === 0 && balanceSummary.configuredCount === 0) {
     return null;
   }
 
-  const trailingLabel = balanceSummary.formattedAmount
-    ? gt("中转余额 {amount}", { amount: balanceSummary.formattedAmount })
-    : balanceSummary.hasUnlimited
-      ? gt("中转余额 不限量")
-      : gt("查看明细");
-
-  const hasBalanceAmount = balanceSummary.formattedAmount !== null || balanceSummary.hasUnlimited;
+  const { label: trailingLabel, hasBalance: hasBalanceAmount } =
+    resolveHomeQuotaBalanceTrailingLabel(balanceSummary, gt("查看明细"));
 
   return (
     <Pressable

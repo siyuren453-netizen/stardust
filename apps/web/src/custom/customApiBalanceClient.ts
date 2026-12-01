@@ -4,9 +4,30 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
+import {
+  computeBalanceRemainingAmount,
+  groupCustomApiBalanceProviders,
+  normalizeBalanceCurrencyKey,
+  normalizeCustomApiSiteUrl,
+  summarizeCustomApiBalancesBySite,
+  type CustomApiBalanceProviderMetadata,
+  type CustomApiBalanceSiteInput,
+  type CustomApiBalanceSummaryOptions,
+  type DeduplicatedCustomApiBalanceSite,
+  type SummarizedCustomApiBalances,
+} from "@t3tools/shared/customApiBalance";
 
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 import { customApiText, type CustomApiCopyKey } from "./i18n/customApiText";
+
+export {
+  groupCustomApiBalanceProviders,
+  type CustomApiBalanceProviderMetadata,
+  type CustomApiBalanceSiteInput,
+  type CustomApiBalanceSummaryOptions,
+  type DeduplicatedCustomApiBalanceSite,
+  type SummarizedCustomApiBalances,
+};
 
 export const MASKED_CUSTOM_API_KEY = "\u2022\u2022\u2022\u2022\u2022\u2022";
 export const CUSTOM_API_BALANCE_TTL_MS = 5 * 60_000;
@@ -435,33 +456,41 @@ export function fetchCachedCustomApiBalance(input: {
   return promise;
 }
 
-function normalizeBalanceCurrencyKey(currency: string): string {
-  const normalized = currency.trim().toUpperCase();
-  if (normalized === "$" || normalized === "USD") return "USD";
-  if (normalized === "¥" || normalized === "CNY" || normalized === "RMB") return "CNY";
-  if (normalized === "€" || normalized === "EUR") return "EUR";
-  return normalized;
+export function summarizeAutoCustomApiBalances<TProvider extends CustomApiBalanceProviderMetadata>(
+  items: ReadonlyArray<CustomApiBalanceSiteInput<TProvider, CustomApiBalanceResult>>,
+  options?: Omit<CustomApiBalanceSummaryOptions, "formatAmount">,
+): SummarizedCustomApiBalances<TProvider, CustomApiBalanceResult> {
+  return summarizeCustomApiBalancesBySite(items, {
+    ...options,
+    formatAmount: formatBalanceMoney,
+  });
 }
 
 export function formatAutoCustomApiBalanceSummary(
   results: readonly CustomApiBalanceResult[],
   unlimitedLabel?: string,
 ): string | null {
+  const dedupedBySite = new Map<string, CustomApiBalanceResult>();
+  results.forEach((result, index) => {
+    const normalized = normalizeCustomApiSiteUrl(result.endpoint);
+    const currencyKey = normalizeBalanceCurrencyKey(result.currency);
+    const key = normalized ? `${normalized.host}::${currencyKey}` : `idx:${index}`;
+    const existing = dedupedBySite.get(key);
+    if (!existing || Date.parse(result.checkedAt) >= Date.parse(existing.checkedAt)) {
+      dedupedBySite.set(key, result);
+    }
+  });
+
   const totalsByCurrency = new Map<string, number>();
   let hasUnlimited = false;
 
-  for (const result of results) {
+  for (const result of dedupedBySite.values()) {
     if (result.unlimited) {
       hasUnlimited = true;
       continue;
     }
-    const remaining =
-      result.remaining !== undefined
-        ? result.remaining
-        : result.used !== undefined && result.total !== undefined
-          ? Math.max(0, result.total - result.used)
-          : undefined;
-    if (remaining === undefined || !Number.isFinite(remaining)) {
+    const remaining = computeBalanceRemainingAmount(result);
+    if (remaining === null) {
       continue;
     }
     const currencyKey = normalizeBalanceCurrencyKey(result.currency);
@@ -470,6 +499,11 @@ export function formatAutoCustomApiBalanceSummary(
 
   if (totalsByCurrency.size > 0) {
     return [...totalsByCurrency.entries()]
+      .sort(([left], [right]) => {
+        if (left === "USD" && right !== "USD") return -1;
+        if (right === "USD" && left !== "USD") return 1;
+        return 0;
+      })
       .slice(0, 2)
       .map(([currency, amount]) => formatBalanceMoney(amount, currency))
       .join(" · ");

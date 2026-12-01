@@ -3469,6 +3469,16 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Delete only a thread with no runs and no messages; otherwise succeed without a change. */
     onlyIfUnused: Schema.optional(Schema.Boolean),
+    /** Delete only when live thread state still satisfies every cleanup guard under the thread lock. */
+    cleanupGuard: Schema.optional(
+      Schema.Struct({
+        requireUnpinned: Schema.optional(Schema.Boolean),
+        requireInactive: Schema.optional(Schema.Boolean),
+        requireSubagent: Schema.optional(Schema.Boolean),
+        requireArchivedBefore: Schema.optional(Schema.DateTimeUtc),
+        requireUpdatedBefore: Schema.optional(Schema.DateTimeUtc),
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.settle"),

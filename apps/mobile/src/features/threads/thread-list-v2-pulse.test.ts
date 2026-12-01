@@ -19,6 +19,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(homeDir, "./HomeGlimmerHeroSection.tsx"),
     "utf8",
   );
+  const homeThreadListSource = NodeFS.readFileSync(
+    NodePath.resolve(homeDir, "./homeThreadList.ts"),
+    "utf8",
+  );
   const homeScreenSource = NodeFS.readFileSync(
     NodePath.resolve(homeDir, "./HomeScreen.tsx"),
     "utf8",
@@ -87,12 +91,16 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(heroCode).toContain("props.attentionThreads.slice(1)");
   });
 
-  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, and inline threads filter header in HomeScreen", () => {
+  it("wires HomeGlimmerStatusBar, HomeGlimmerHeroSection, HomeGlimmerActiveAssistantsCard, and inline threads filter header in HomeScreen", () => {
     expect(homeScreenSource).not.toContain("HomeGlassFilterBar");
     expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
     expect(homeScreenSource).toContain("HomeGlimmerHeroSection");
+    expect(homeScreenSource).toContain("HomeGlimmerActiveAssistantsCard");
     expect(homeScreenSource).toContain("extractHomeGlimmerHeroThreads");
+    expect(homeScreenSource).toContain("extractHomeActiveAssistantThreads");
     expect(homeScreenSource).toContain("HomeGlimmerThreadsSectionHeader");
+    expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
+    expect(heroSectionSource).toContain("export const HomeGlimmerActiveAssistantsCard");
     expect(androidHeaderSource).not.toContain("onOpenSystemMetrics");
     expect(iosToolbarSource).not.toContain("workspace-system-metrics");
   });

@@ -248,7 +248,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { planThreadDeletion, threadProjectionHasActiveWork } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -16794,11 +16794,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }
         // The dispatch wrapper holds each side chat's lock, so none can commit after this plan.
+        const mainPlan = yield* planDeletion(command);
+        if (mainPlan.events.length === 0) {
+          return { events: [], effects: [] };
+        }
+        if (command.cleanupGuard?.requireInactive === true && sideChatIds.length > 0) {
+          for (const sideChatId of sideChatIds) {
+            const sideChatProjection = yield* projectionStore
+              .getThreadRecords(sideChatId, ["runs", "attempts", "nodes", "runtimeRequests"])
+              .pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: sideChatId, cause }),
+                ),
+              );
+            if (threadProjectionHasActiveWork(sideChatProjection)) {
+              return { events: [], effects: [] };
+            }
+          }
+        }
         const plans = [
-          yield* planDeletion(command),
+          mainPlan,
           ...(yield* Effect.forEach(sideChatIds, (threadId) =>
             planDeletion({
-              ...command,
+              type: "thread.delete",
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
               threadId,
             }),
@@ -17302,7 +17320,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           (command.type === "message.dispatch" && command.usageProtectionForRunId !== undefined) ||
-          (command.type === "thread.delete" && command.onlyIfUnused === true),
+          (command.type === "thread.delete" &&
+            (command.onlyIfUnused === true || command.cleanupGuard !== undefined)),
         (_planned) =>
           new OrchestratorDispatchError({
             commandId: command.commandId,

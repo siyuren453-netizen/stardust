@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ProjectId,
@@ -304,4 +305,127 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
       ],
     );
   }).pipe(Effect.provide(IdAllocator.layer)),
+);
+
+it.effect(
+  "skips deletion without cancelling active work when cleanupGuard preconditions no longer hold",
+  () =>
+    Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const base = makeProjection();
+      const oldTimestamp = DateTime.makeUnsafe("2026-08-20T00:00:00.000Z");
+      const cutoff = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
+      const recentTimestamp = DateTime.makeUnsafe("2026-09-03T22:00:00.000Z");
+
+      const idleEligible: OrchestrationV2ThreadProjection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          archivedAt: oldTimestamp,
+          updatedAt: oldTimestamp,
+        },
+        runs: base.runs.filter((run) => run.status === "completed"),
+        attempts: base.attempts.filter((attempt) => attempt.status === "completed"),
+        nodes: base.nodes.filter((node) => node.status === "completed"),
+        runtimeRequests: base.runtimeRequests.filter((request) => request.status === "resolved"),
+      };
+
+      type DeleteCleanupGuard = NonNullable<
+        Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>["cleanupGuard"]
+      >;
+      const fullGuard: DeleteCleanupGuard = {
+        requireUnpinned: true,
+        requireInactive: true,
+        requireArchivedBefore: cutoff,
+        requireUpdatedBefore: cutoff,
+      };
+
+      const blockedCases: ReadonlyArray<
+        readonly [string, OrchestrationV2ThreadProjection, DeleteCleanupGuard]
+      > = [
+        [
+          "pinned thread",
+          {
+            ...idleEligible,
+            thread: { ...idleEligible.thread, pinnedAt: recentTimestamp, pinOrderKey: "a" },
+          },
+          fullGuard,
+        ],
+        [
+          "active run thread",
+          {
+            ...idleEligible,
+            runs: base.runs,
+          },
+          fullGuard,
+        ],
+        [
+          "pending runtime request thread",
+          {
+            ...idleEligible,
+            runtimeRequests: base.runtimeRequests,
+          },
+          fullGuard,
+        ],
+        [
+          "unarchived thread",
+          {
+            ...idleEligible,
+            thread: { ...idleEligible.thread, archivedAt: null },
+          },
+          fullGuard,
+        ],
+        [
+          "updated inside protection window",
+          {
+            ...idleEligible,
+            thread: { ...idleEligible.thread, updatedAt: recentTimestamp },
+          },
+          fullGuard,
+        ],
+        [
+          "forked thread under requireSubagent",
+          {
+            ...idleEligible,
+            thread: {
+              ...idleEligible.thread,
+              lineage: {
+                parentThreadId: ThreadId.make("thread:parent"),
+                relationshipToParent: "fork",
+                rootThreadId: ThreadId.make("thread:parent"),
+              },
+            },
+          },
+          { ...fullGuard, requireSubagent: true },
+        ],
+      ];
+
+      for (const [label, projection, cleanupGuard] of blockedCases) {
+        const plan = yield* planThreadDeletion({
+          command: {
+            ...command,
+            cleanupGuard,
+          },
+          projection,
+          attachmentIds: [],
+          now: deletedAt,
+          idAllocator,
+        });
+        assert.deepEqual(plan.events, [], `expected no events for ${label}`);
+        assert.deepEqual(plan.effects, [], `expected no effects for ${label}`);
+      }
+
+      const allowedPlan = yield* planThreadDeletion({
+        command: {
+          ...command,
+          cleanupGuard: fullGuard,
+        },
+        projection: idleEligible,
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator,
+      });
+      assert.isTrue(allowedPlan.events.some((event) => event.type === "thread.deleted"));
+      assert.isAbove(allowedPlan.effects.length, 0);
+    }).pipe(Effect.provide(IdAllocator.layer)),
 );

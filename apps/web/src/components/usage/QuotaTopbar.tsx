@@ -1429,10 +1429,12 @@ export function QuotaTopbarView({
                             (relayExpanded || displayAccounts.length === 0) && "rotate-90",
                           )}
                         />
-                        <span>{gt("Relay balance (custom API)")}</span>
+                        <span className="truncate">
+                          {customBalances.siteNames ?? gt("Relay balance (custom API)")}
+                        </span>
                       </span>
                       <span className={styles["qh-bal"]} data-quota-relay-total="">
-                        {customBalances.summary ?? (customBalances.checking ? "…" : "–")}
+                        {customBalances.totalAmount ?? (customBalances.checking ? "…" : "–")}
                       </span>
                     </button>
                     {relayExpanded || displayAccounts.length === 0 ? (
@@ -1817,7 +1819,13 @@ export function SidebarQuotaSummaryCardView({
   const hasPopoverCards =
     cards.length > 0 || httpCards.length > 0 || customApiBalanceProviders.length > 0;
   const headerTitle =
-    customBalances.summary !== null ? gt("Subscription · Relay") : gt("Subscription quota");
+    rows.length > 0
+      ? gt("Subscription quota")
+      : (customBalances.siteNames ?? gt("Subscription quota"));
+  const headerBalance =
+    rows.length > 0
+      ? customBalances.summary
+      : (customBalances.totalAmount ?? (customBalances.checking ? "…" : null));
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setCodexAccountsExpanded(false);
@@ -1900,9 +1908,9 @@ export function SidebarQuotaSummaryCardView({
                   ) : null}
                   <span className="truncate">{headerTitle}</span>
                 </span>
-                {customBalances.summary ? (
+                {headerBalance ? (
                   <strong data-sidebar-quota-balance="" className={styles["quota-sidebar-balance"]}>
-                    {customBalances.summary}
+                    {headerBalance}
                   </strong>
                 ) : null}
               </div>

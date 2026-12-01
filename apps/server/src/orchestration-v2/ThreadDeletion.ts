@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ThreadProjection,
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -14,17 +15,80 @@ export interface ThreadDeletionPlan {
   readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
 }
 
+const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+type ThreadDeleteCommand = Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
+type ThreadDeletionProjection = Pick<
+  OrchestrationV2ThreadProjection,
+  "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
+>;
+
+export function threadProjectionHasActiveWork(
+  projection: Pick<ThreadDeletionProjection, "runs" | "attempts" | "nodes" | "runtimeRequests">,
+): boolean {
+  return (
+    projection.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status)) ||
+    projection.attempts.some(
+      (attempt) => attempt.status === "pending" || attempt.status === "running",
+    ) ||
+    projection.nodes.some(
+      (node) => node.status === "pending" || node.status === "running" || node.status === "waiting",
+    ) ||
+    projection.runtimeRequests.some((request) => request.status === "pending")
+  );
+}
+
+function matchesThreadDeleteCleanupGuard(
+  projection: Pick<
+    ThreadDeletionProjection,
+    "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests"
+  >,
+  guard: NonNullable<ThreadDeleteCommand["cleanupGuard"]>,
+): boolean {
+  const { thread } = projection;
+  if (thread.deletedAt !== null) return false;
+  if (guard.requireUnpinned === true && (thread.pinnedAt != null || thread.pinOrderKey != null)) {
+    return false;
+  }
+  if (guard.requireInactive === true && threadProjectionHasActiveWork(projection)) {
+    return false;
+  }
+  if (guard.requireSubagent === true && !isDelegatedAppThread(thread)) {
+    return false;
+  }
+  if (guard.requireArchivedBefore !== undefined) {
+    if (
+      thread.archivedAt === null ||
+      DateTime.toEpochMillis(thread.archivedAt) >=
+        DateTime.toEpochMillis(guard.requireArchivedBefore)
+    ) {
+      return false;
+    }
+  }
+  if (guard.requireUpdatedBefore !== undefined) {
+    if (
+      DateTime.toEpochMillis(thread.updatedAt) >= DateTime.toEpochMillis(guard.requireUpdatedBefore)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")(function* (input: {
-  readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
-  readonly projection: Pick<
-    OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
-  >;
+  readonly command: ThreadDeleteCommand;
+  readonly projection: ThreadDeletionProjection;
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
 }): Effect.fn.Return<ThreadDeletionPlan, IdAllocator.IdAllocatorV2Error> {
   const { command, projection, now, idAllocator } = input;
+  if (
+    command.cleanupGuard !== undefined &&
+    !matchesThreadDeleteCleanupGuard(projection, command.cleanupGuard)
+  ) {
+    return { events: [], effects: [] };
+  }
   const events: Array<OrchestrationV2DomainEvent> = [];
   const effects: Array<PendingOrchestrationEffectV2> = [];
   let current = projection;

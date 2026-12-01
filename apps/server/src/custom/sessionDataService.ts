@@ -2,7 +2,13 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { CommandId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ProviderSessionId,
+  ThreadId,
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -476,10 +482,24 @@ function parseThreadPayloadSummary(payloadJson: string): ThreadPayloadSummary {
       ACTIVE_THREAD_STATUSES.has(status) ||
       (Array.isArray(pendingBg) && pendingBg.length > 0) ||
       pendingReq != null;
-    const isSubagent =
-      (typeof lineage?.parentThreadId === "string" && lineage.parentThreadId.length > 0) ||
-      lineage?.relationshipToParent === "subagent" ||
-      parsed.relationshipToParent === "subagent";
+    const relationshipToParent =
+      lineage?.relationshipToParent === "subagent" || lineage?.relationshipToParent === "fork"
+        ? lineage.relationshipToParent
+        : parsed.relationshipToParent === "subagent" || parsed.relationshipToParent === "fork"
+          ? parsed.relationshipToParent
+          : null;
+    const delegatedFrom =
+      parsed.delegatedFrom && typeof parsed.delegatedFrom === "object"
+        ? (parsed.delegatedFrom as NonNullable<OrchestrationV2AppThread["delegatedFrom"]>)
+        : undefined;
+    const isSubagent = isDelegatedAppThread({
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent,
+        rootThreadId: ThreadId.make("root"),
+      },
+      ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
+    });
     return { pinned, active, isSubagent };
   } catch {
     return { pinned: false, active: false, isSubagent: false };
@@ -714,6 +734,51 @@ export const getSessionDataOverview = Effect.fn("SessionData.getOverview")(funct
   };
 });
 
+function matchesArchiveCutoff(
+  row: { readonly archived_at: string | null; readonly updated_at: string },
+  archiveCutoff: number,
+): boolean {
+  if (row.archived_at === null) return false;
+  const archivedMs = Date.parse(row.archived_at);
+  const updatedMs = Date.parse(row.updated_at);
+  if (!Number.isFinite(archivedMs) || !Number.isFinite(updatedMs)) return false;
+  return Math.max(archivedMs, updatedMs) < archiveCutoff;
+}
+
+const loadLiveThreadDeletionState = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [threadRows, activeRows] = yield* Effect.all([
+    sql<{
+      readonly thread_id: string;
+      readonly updated_at: string;
+      readonly archived_at: string | null;
+      readonly deleted_at: string | null;
+      readonly payload_json: string;
+    }>`
+      SELECT thread_id, updated_at, archived_at, deleted_at, payload_json
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId}
+    `.pipe(NodeSqliteClient.readOnly),
+    sql<{ readonly active: number }>`
+      SELECT 1 AS active FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId}
+        AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+      UNION ALL
+      SELECT 1 AS active FROM orchestration_v2_projection_runtime_requests
+      WHERE thread_id = ${threadId}
+        AND status IN ('pending', 'waiting')
+      LIMIT 1
+    `.pipe(NodeSqliteClient.readOnly),
+  ]);
+  const row = threadRows[0];
+  if (!row || row.deleted_at !== null) return null;
+  return {
+    row,
+    summary: parseThreadPayloadSummary(row.payload_json),
+    hasActiveWork: activeRows.length > 0,
+  };
+});
+
 export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(function* (
   config: SessionDataConfig,
   input: SessionDataDeleteThreadsInput,
@@ -728,6 +793,7 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
     input.archivedOlderThanDays === undefined
       ? null
       : sessionDataCutoff(now, input.archivedOlderThanDays);
+  const archiveCutoffUtc = archiveCutoff === null ? undefined : DateTime.makeUnsafe(archiveCutoff);
 
   const [rows, activeThreadIds] = yield* Effect.all([
     sql<{
@@ -751,20 +817,16 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
   let skippedCount = 0;
   let purgedRowCount = 0;
   const deletedSegments = new Set<string>();
+  const candidates: Array<{
+    readonly threadId: ThreadId;
+    readonly matchesExplicit: boolean;
+  }> = [];
 
   for (const row of rows) {
     const summary = parseThreadPayloadSummary(row.payload_json);
-    const matchesExplicit = requestedIds.has(ThreadId.make(row.thread_id));
-    let matchesArchiveAge = false;
-    if (archiveCutoff !== null && row.archived_at !== null) {
-      const archivedMs = Date.parse(row.archived_at);
-      const updatedMs = Date.parse(row.updated_at);
-      const effectiveMs = Math.max(
-        Number.isFinite(archivedMs) ? archivedMs : 0,
-        Number.isFinite(updatedMs) ? updatedMs : 0,
-      );
-      matchesArchiveAge = effectiveMs > 0 && effectiveMs < archiveCutoff;
-    }
+    const threadId = ThreadId.make(row.thread_id);
+    const matchesExplicit = requestedIds.has(threadId);
+    const matchesArchiveAge = archiveCutoff !== null && matchesArchiveCutoff(row, archiveCutoff);
 
     if (!matchesExplicit && !matchesArchiveAge) continue;
     if (input.includeSubagentsOnly === true && !summary.isSubagent) {
@@ -775,16 +837,51 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
       skippedCount++;
       continue;
     }
+    candidates.push({ threadId, matchesExplicit });
+  }
 
-    const threadId = ThreadId.make(row.thread_id);
+  for (const candidate of candidates) {
+    // Re-read live thread state immediately before each deletion to prevent deleting a thread
+    // that was unarchived, pinned, touched within the recent window, or resumed mid-batch.
+    const live = yield* loadLiveThreadDeletionState(candidate.threadId);
+    if (
+      live === null ||
+      live.summary.pinned ||
+      live.summary.active ||
+      live.hasActiveWork ||
+      (input.includeSubagentsOnly === true && !live.summary.isSubagent) ||
+      (!candidate.matchesExplicit &&
+        (archiveCutoff === null || !matchesArchiveCutoff(live.row, archiveCutoff)))
+    ) {
+      skippedCount++;
+      continue;
+    }
+
+    const cleanupGuard = {
+      requireUnpinned: true,
+      requireInactive: true,
+      ...(input.includeSubagentsOnly === true ? { requireSubagent: true } : {}),
+      ...(!candidate.matchesExplicit && archiveCutoffUtc !== undefined
+        ? {
+            requireArchivedBefore: archiveCutoffUtc,
+            requireUpdatedBefore: archiveCutoffUtc,
+          }
+        : {}),
+    };
+
     const dispatched = yield* orchestrator
       .dispatch({
         type: "thread.delete",
         commandId: CommandId.make(`session-data-delete:${NodeCrypto.randomUUID()}`),
-        threadId,
+        threadId: candidate.threadId,
+        cleanupGuard,
       })
       .pipe(
-        Effect.as(true),
+        Effect.map((result) =>
+          result.storedEvents === undefined
+            ? true
+            : result.storedEvents.some((entry) => entry.event.type === "thread.deleted"),
+        ),
         Effect.orElseSucceed(() => false),
       );
     if (!dispatched) {
@@ -792,10 +889,10 @@ export const deleteSessionDataThreads = Effect.fn("SessionData.deleteThreads")(f
       continue;
     }
     deletedCount++;
-    const segment = toSafeThreadAttachmentSegment(row.thread_id);
+    const segment = toSafeThreadAttachmentSegment(candidate.threadId);
     if (segment) deletedSegments.add(segment);
     purgedRowCount += yield* projectionMaintenance
-      .purgeDeletedThread(threadId)
+      .purgeDeletedThread(candidate.threadId)
       .pipe(Effect.orElseSucceed(() => 0));
   }
 

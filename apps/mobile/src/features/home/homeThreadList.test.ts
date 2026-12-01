@@ -7,9 +7,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildHomeProjectScopes,
+  extractHomeActiveAssistantThreads,
+  extractHomeGlimmerHeroThreads,
   filterHomeThreadsByAssistantVisibility,
   findHomeProjectScope,
   isAssistantOwnedThread,
+  resolveHomeAssistantChatTarget,
+  resolveHomeGlimmerStatusEnvironment,
 } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { buildThreadListV2Items } from "../threads/threadListV2";
@@ -341,8 +345,6 @@ describe("home project scopes", () => {
       regular.id,
       delegated.id,
       delegatedInheritedProfile.id,
-      activeButler.id,
-      waitingAssistant.id,
     ]);
     expect(filterHomeThreadsByAssistantVisibility(all, true).map((t) => t.id)).toEqual([
       regular.id,
@@ -353,5 +355,73 @@ describe("home project scopes", () => {
       activeButler.id,
       waitingAssistant.id,
     ]);
+
+    const activeAssistants = extractHomeActiveAssistantThreads({
+      threads: all,
+      environmentId,
+    });
+    expect(activeAssistants.runningAssistants.map((t) => t.id)).toEqual([activeButler.id]);
+    expect(activeAssistants.attentionAssistants.map((t) => t.id)).toEqual([waitingAssistant.id]);
+
+    expect(resolveHomeAssistantChatTarget(waitingAssistant, all)).toEqual({
+      environmentId: String(environmentId),
+      assistantThreadId: String(butler.id),
+      conversationThreadId: String(waitingAssistant.id),
+      name: "常驻管家",
+      role: "统筹",
+      preset: "butler",
+      isButler: true,
+      parentTitle: "常驻管家",
+    });
+
+    const heroItems = buildThreadListV2Items({
+      threads: [
+        makeThread({
+          environmentId,
+          projectId,
+          id: ThreadId.make("regular-running"),
+          title: "普通开发会话",
+          runtime: activeButler.runtime,
+        }),
+        activeButler,
+        waitingAssistant,
+      ],
+      environmentId: null,
+      projectRefs: null,
+      searchQuery: "",
+      now: "2026-04-12T10:05:00.000Z",
+    });
+    const hero = extractHomeGlimmerHeroThreads(
+      heroItems.items.map((item) => ({
+        type: "v2-thread" as const,
+        key: `${item.thread.environmentId}:${item.thread.id}`,
+        item,
+        hasQueuedMessages: false,
+        snoozePresetMinute: undefined,
+        snoozeWakeLabelText: undefined,
+        timeLabel: "",
+        showActiveDivider: false,
+        showTrailingDivider: false,
+        canMoveUp: false,
+        canMoveDown: false,
+      })),
+    );
+    expect(hero.runningThreads.map((t) => t.id)).toEqual([ThreadId.make("regular-running")]);
+    expect(hero.attentionThreads).toEqual([]);
+  });
+
+  it("does not borrow another online environment in the status bar when the selected environment is offline", () => {
+    const offlineHost = EnvironmentId.make("env-offline");
+    const onlineHost = EnvironmentId.make("env-online");
+    const environments = [
+      { environmentId: offlineHost, connection: { phase: "offline" } },
+      { environmentId: onlineHost, connection: { phase: "connected" } },
+    ] as const;
+
+    expect(resolveHomeGlimmerStatusEnvironment(environments, offlineHost)).toBeNull();
+    expect(resolveHomeGlimmerStatusEnvironment(environments, onlineHost)?.environmentId).toBe(
+      onlineHost,
+    );
+    expect(resolveHomeGlimmerStatusEnvironment(environments, null)?.environmentId).toBe(onlineHost);
   });
 });

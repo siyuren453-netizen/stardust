@@ -48,7 +48,6 @@ export async function refreshEnvironmentLimits(
     const failed = result._tag === "Failure";
     registry.set(limitsRefreshFailedAtom(environmentId), failed);
     if (!failed) {
-      // @effect-diagnostics-next-line globalDate:off
       registry.set(limitsLastRefreshedAtAtom(environmentId), Date.now());
     }
     return !failed;

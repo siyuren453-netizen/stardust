@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
   type SecretReference,
@@ -8,8 +9,11 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MASKED_CUSTOM_API_KEY,
+  formatAutoCustomApiBalanceSummary,
   formatBalanceMoney,
   queryCustomApiBalance,
+  summarizeAutoCustomApiBalances,
+  type CustomApiBalanceResult,
 } from "./customApiBalanceClient";
 import { fetchWebCustomApi } from "./customHttpClient";
 
@@ -259,5 +263,108 @@ describe("queryCustomApiBalance", () => {
       ok: false,
       error: "Unexpected balance response from server.",
     });
+  });
+});
+
+describe("web custom API balance deduplication & site summary", () => {
+  const makeResult = (
+    endpoint: string,
+    remaining: number,
+    overrides?: Partial<CustomApiBalanceResult>,
+  ): CustomApiBalanceResult => ({
+    ok: true,
+    checkedAt: "2026-12-01T06:00:00.000Z",
+    providerType: "sub2api",
+    endpoint,
+    currency: "USD",
+    unlimited: false,
+    remaining,
+    ...overrides,
+  });
+
+  it("never double-counts a relay site bridged to customApi, Claude Code, and Codex with different /v1 suffixes", () => {
+    const summarized = summarizeAutoCustomApiBalances(
+      [
+        {
+          provider: {
+            environmentId,
+            instanceId: ProviderInstanceId.make("bb-custom"),
+            driver: ProviderDriverKind.make("customApi"),
+            displayName: "BB",
+            baseUrl: "https://bb.relay.test/v1",
+          },
+          result: makeResult("https://bb.relay.test", 25.94),
+        },
+        {
+          provider: {
+            environmentId,
+            instanceId: ProviderInstanceId.make("bb-claude"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            displayName: "Claude Code - BB",
+            baseUrl: "https://bb.relay.test/",
+          },
+          result: makeResult("https://bb.relay.test", 25.94),
+        },
+        {
+          provider: {
+            environmentId,
+            instanceId: ProviderInstanceId.make("bb-codex"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex - BB",
+            baseUrl: "https://bb.relay.test/v1/responses",
+          },
+          result: makeResult("https://bb.relay.test", 25.94),
+        },
+      ],
+      { locale: "zh" },
+    );
+
+    expect(summarized.sites).toHaveLength(1);
+    expect(summarized.sites[0]?.siteName).toBe("BB");
+    expect(summarized.sites[0]?.remainingUsd).toBe(25.94);
+    expect(summarized.displayLabel).toBe("BB $25.94");
+    expect(summarized.totalAmountLabel).toBe("$25.94");
+    expect(summarized.siteNamesLabel).toBe("BB");
+
+    expect(
+      formatAutoCustomApiBalanceSummary([
+        makeResult("https://bb.relay.test", 25.94),
+        makeResult("https://bb.relay.test/v1", 25.94),
+        makeResult("https://bb.relay.test/v1/responses", 25.94),
+      ]),
+    ).toBe("$25.94");
+  });
+
+  it("displays 2 distinct relay sites separately and sums their balances accurately", () => {
+    const summarized = summarizeAutoCustomApiBalances(
+      [
+        {
+          provider: {
+            environmentId,
+            instanceId: ProviderInstanceId.make("bb-codex"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex - BB",
+            baseUrl: "https://bb.relay.test/v1",
+          },
+          result: makeResult("https://bb.relay.test", 25.94),
+        },
+        {
+          provider: {
+            environmentId,
+            instanceId: ProviderInstanceId.make("sub2-custom"),
+            driver: ProviderDriverKind.make("customApi"),
+            displayName: "AnyRouter",
+            baseUrl: "https://anyrouter.test/v1",
+          },
+          result: makeResult("https://anyrouter.test", 12),
+        },
+      ],
+      { locale: "zh" },
+    );
+
+    expect(summarized.sites).toHaveLength(2);
+    expect(summarized.displayLabel).toBe("BB $25.94 · AnyRouter $12.00");
+    expect(summarized.totalAmountLabel).toBe("$37.94");
+    expect(summarized.siteNamesLabel).toBe("BB · AnyRouter");
   });
 });

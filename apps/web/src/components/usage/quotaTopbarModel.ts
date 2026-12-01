@@ -11,6 +11,10 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
+  extractCustomApiProviderMetadata,
+  type CustomApiBalanceProviderMetadata,
+} from "@t3tools/shared/customApiBalance";
+import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -52,7 +56,9 @@ type QuotaTopbarPresentations = ReadonlyMap<
           readonly settings?: Pick<
             ServerSettings,
             "codexQuotaPoolEnabled" | "codexQuotaPoolThreshold"
-          >;
+          > & {
+            readonly providerInstances?: ServerSettings["providerInstances"];
+          };
         })
       | null;
   }
@@ -177,13 +183,7 @@ export function codexQuotaPool(
 
 export type CodexQuotaPool = NonNullable<ReturnType<typeof codexQuotaPool>>;
 
-export interface CustomApiBalanceProviderEntry {
-  readonly environmentId: EnvironmentId;
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly displayName: string;
-  readonly accentColor?: string | undefined;
-}
+export type CustomApiBalanceProviderEntry = CustomApiBalanceProviderMetadata;
 
 export function collectCustomApiBalanceProviders(
   presentations: QuotaTopbarPresentations,
@@ -199,15 +199,12 @@ export function collectCustomApiBalanceProviders(
   if (!candidate) return [];
   const [resolvedEnvironmentId, presentation] = candidate;
   const providers = presentation.serverConfig?.providers ?? [];
+  const providerInstances = presentation.serverConfig?.settings?.providerInstances;
   return providers
     .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
-    .map((provider) => ({
-      environmentId: resolvedEnvironmentId,
-      instanceId: provider.instanceId,
-      driver: provider.driver,
-      displayName: provider.displayName?.trim() || String(provider.instanceId),
-      ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
-    }));
+    .map((provider) =>
+      extractCustomApiProviderMetadata(provider, resolvedEnvironmentId, providerInstances),
+    );
 }
 
 export function isCodexPoolMemberAccount(
@@ -659,6 +656,7 @@ export function createQuotaTopbarSelector() {
     const poolInputs = [...presentations.values()].flatMap(({ serverConfig }) => [
       serverConfig?.settings?.codexQuotaPoolEnabled,
       serverConfig?.settings?.codexQuotaPoolThreshold,
+      serverConfig?.settings?.providerInstances,
       ...(serverConfig?.providers ?? [])
         .filter(isCodexQuotaPoolEligibleProvider)
         .map(({ continuation }) => continuation?.groupKey),

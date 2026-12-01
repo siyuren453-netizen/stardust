@@ -906,4 +906,16 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).not.toContain("正在执行工具");
     expect(workspaceSource).not.toContain("处理了 ");
   });
+
+  it("pushes AssistantChat onto the native navigation stack so iOS swipe-back and Android predictive back work natively", () => {
+    const stackSource = NodeFS.readFileSync(NodePath.resolve(__dirname, "../../Stack.tsx"), "utf8");
+    const workspaceSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
+      "utf8",
+    );
+    expect(stackSource).toContain("AssistantChat: createNativeStackScreen");
+    expect(stackSource).toContain("AssistantChatRouteScreen");
+    expect(workspaceSource).toContain('StackActions.push("AssistantChat"');
+    expect(workspaceSource).not.toContain("setActiveChat(");
+  });
 });

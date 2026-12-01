@@ -2,7 +2,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { CommonActions, useNavigation } from "@react-navigation/native";
+import { CommonActions, StackActions, useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
@@ -29,6 +29,8 @@ import {
 } from "./home-route-visibility";
 import {
   buildHomeProjectScopes,
+  isAssistantOwnedThread,
+  resolveHomeAssistantChatTarget,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -80,8 +82,30 @@ export function HomeRouteScreen() {
       runWhenHomeCovered(() => workspace.cancelSearch("threads"));
     selectDetail({ name: "Thread", params });
   };
-  const handleSelectThread = (thread: EnvironmentThreadShell) =>
+  const handleSelectAssistantThread = (thread: EnvironmentThreadShell) => {
+    if (searchQuery !== "" && clearsSearchOnOpen && workspace) {
+      runWhenHomeCovered(() => workspace.cancelSearch("threads"));
+    }
+    const target = resolveHomeAssistantChatTarget(thread, threads);
+    navigation.dispatch(
+      StackActions.push("AssistantChat", {
+        environmentId: target.environmentId,
+        assistantThreadId: target.assistantThreadId,
+        conversationThreadId: target.conversationThreadId,
+        name: target.name,
+        role: target.role,
+        ...(target.preset !== undefined ? { preset: target.preset } : {}),
+        isButler: target.isButler,
+      }),
+    );
+  };
+  const handleSelectThread = (thread: EnvironmentThreadShell) => {
+    if (isAssistantOwnedThread(thread)) {
+      handleSelectAssistantThread(thread);
+      return;
+    }
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
+  };
   const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
     selectThreadRoute({
       draft: {
@@ -151,11 +175,16 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
-  const handleOpenAssistants = () =>
+  const handleOpenAssistants = () => {
+    if (workspace !== null) {
+      selectTab("assistants");
+      return;
+    }
     navigation.navigate(
       "AssistantHub",
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
+  };
   const handleOpenFileTransfer = () =>
     navigation.navigate(
       "FileTransfer",
@@ -248,6 +277,7 @@ export function HomeRouteScreen() {
           onOpenSettings={() => selectTab("settings")}
           onSearchQueryChange={setSearchQuery}
           onSelectThread={handleSelectThread}
+          onSelectAssistantThread={handleSelectAssistantThread}
           onSelectPendingTask={openPendingTask}
           onDeletePendingTask={confirmDeletePendingTask}
           onNewThreadOnBranch={handleNewThreadOnBranch}

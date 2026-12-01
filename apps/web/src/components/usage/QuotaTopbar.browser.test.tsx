@@ -824,7 +824,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     expect(onOpenUsage).toHaveBeenCalledOnce();
   });
 
-  it("auto-fetches cached relay balance once across HUD & sidebar, renders total, and supports manual refresh", async () => {
+  it("deduplicates bridged relay instances on one site, shows site name with single balance, and supports manual refresh", async () => {
     using _theme = quotaTheme("stardust");
     clearCustomApiBalanceCache();
     await page.viewport(1440, 900);
@@ -874,9 +874,24 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       const customProviders: readonly CustomApiBalanceProviderEntry[] = [
         {
           environmentId: envId,
+          instanceId: ProviderInstanceId.make("bb-custom"),
+          driver: ProviderDriverKind.make("customApi"),
+          displayName: "BB",
+          baseUrl: "https://bb.example.test/v1",
+        },
+        {
+          environmentId: envId,
+          instanceId: ProviderInstanceId.make("bb-claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Claude Code - BB",
+          baseUrl: "https://bb.example.test/",
+        },
+        {
+          environmentId: envId,
           instanceId: ProviderInstanceId.make("bb-codex"),
           driver: ProviderDriverKind.make("codex"),
           displayName: "ChatGPT - BB",
+          baseUrl: "https://bb.example.test/v1/responses",
         },
       ];
 
@@ -902,24 +917,22 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         </div>,
       );
 
-      // Both QuotaTopbarView and SidebarQuotaSummaryCardView share one deduplicated auto-fetch.
+      // Bridged instances sharing one relay site trigger one deduplicated fetch and show site name + single balance.
       await vi.waitFor(() => {
         expect(screen.container.querySelector("[data-sidebar-quota-balance]")?.textContent).toBe(
-          "$18.40",
+          "BB $18.40",
         );
       });
-      expect(screen.container.textContent).toContain("Subscription · Relay");
+      expect(screen.container.textContent).toContain("Subscription quota");
       expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-      // Open the topbar HUD popover -> relay footer shows $18.40 and expands per-provider details.
+      // Open the topbar HUD popover -> relay footer shows site name BB and $18.40, expanding to 1 deduplicated item.
       screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
-      await expect
-        .element(page.getByRole("button", { name: /Relay balance \(custom API\)/ }))
-        .toBeVisible();
+      await expect.element(page.getByRole("button", { name: /^BB\s*\$18\.40$/ })).toBeVisible();
       expect(document.querySelector("[data-quota-relay-total]")?.textContent).toBe("$18.40");
 
-      await page.getByRole("button", { name: /Relay balance \(custom API\)/ }).click();
-      await expect.element(page.getByText("ChatGPT - BB", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: /^BB\s*\$18\.40$/ }).click();
+      expect(document.querySelectorAll("[data-custom-api-balance-item]")).toHaveLength(1);
       await expect.element(page.getByText("BB Pro", { exact: true })).toBeVisible();
 
       // Manual refresh bypasses TTL cache and updates both HUD & sidebar card reactively.
@@ -928,7 +941,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         expect(fetchSpy).toHaveBeenCalledTimes(2);
         expect(document.querySelector("[data-quota-relay-total]")?.textContent).toBe("$15.25");
         expect(screen.container.querySelector("[data-sidebar-quota-balance]")?.textContent).toBe(
-          "$15.25",
+          "BB $15.25",
         );
       });
     } finally {

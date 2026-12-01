@@ -9,10 +9,10 @@
 
     常用参数：
       -PackageId       Android 包名，默认 com.siyu.glimmer
-      -Version         显式指定 versionName（默认自动递增为 2.4.<BuildNumber>）
-      -VersionCode     显式指定 versionCode（默认 20400 + BuildNumber）
+      -Version         显式指定 versionName（默认从 GLIMMER_CHANGELOG.md 读取最新版本号，未找到时回退为 2.5.<BuildNumber>）
+      -VersionCode     显式指定 versionCode（默认按版本号换算，如 v2.5.0 -> 20600、v2.5.1 -> 20601；无法换算时回退为 20600 + BuildNumber）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
-      -OutApk          输出 APK 路径（默认 $env:USERPROFILE\Downloads\Glimmer-Android-v<版本号>.apk）
+      -OutApk          输出 APK 路径（默认 D:\ai\releases\Glimmer\Glimmer-Android-v<版本号>.apk）
       -KeystorePath    固定签名 keystore 路径（可选；默认自动复用 $env:USERPROFILE\.stardust-custom\glimmer-android-release.keystore，首次自动生成并持久化以便以后无缝覆盖升级）
       -KeyAlias        keystore 别名，默认 glimmer
       -SkipPrebuild    复用已有 apps/mobile/android 工程加速二次增量编译
@@ -139,14 +139,72 @@ if (-not [string]::IsNullOrWhiteSpace($GradleHome)) {
     $ResolvedGradleHome = "D:\ai\tools\gradle-home"
 }
 
-$BuildNumber = Resolve-BuildNumber -HomeDir $CustomHomeDir
-$ResolvedVersion = if (-not [string]::IsNullOrWhiteSpace($Version)) { $Version } else { "2.4.$BuildNumber" }
-$ResolvedVersionCode = if ($VersionCode -gt 0) { $VersionCode } else { 20400 + $BuildNumber }
+function Resolve-LatestChangelogVersion {
+    param([string]$ChangelogPath)
+    if (-not (Test-Path -LiteralPath $ChangelogPath -PathType Leaf)) {
+        return ""
+    }
+    foreach ($Line in [System.IO.File]::ReadAllLines($ChangelogPath, [System.Text.Encoding]::UTF8)) {
+        if ($Line -match '^##\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)\b') {
+            return $Matches[1]
+        }
+    }
+    return ""
+}
+
+function Resolve-AndroidVersionCode {
+    param([string]$VersionText)
+    if ([string]::IsNullOrWhiteSpace($VersionText)) {
+        return 0
+    }
+    $Normalized = $VersionText.Trim().TrimStart('v', 'V')
+    if ($Normalized -match '^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$') {
+        $Major = [int]$Matches[1]
+        $Minor = [int]$Matches[2]
+        $Patch = [int]$Matches[3]
+        # v2.4.100+ 已占用 20500..20599，因此 v2.5.0+ 将 minor 顺延 +1（2.5.0 -> 20600，2.5.1 -> 20601）。
+        $ShiftedMinor = if ($Major -gt 2 -or ($Major -eq 2 -and $Minor -ge 5)) { $Minor + 1 } else { $Minor }
+        $Code = $Major * 10000 + $ShiftedMinor * 100 + $Patch
+        if ($Code -gt 0) {
+            return $Code
+        }
+    }
+    return 0
+}
+
+$BuildNumber = $null
+$GetFallbackBuildNumber = {
+    if ($null -eq $BuildNumber) {
+        $BuildNumber = Resolve-BuildNumber -HomeDir $CustomHomeDir
+    }
+    return $BuildNumber
+}
+
+$ResolvedVersion = if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    $Version.Trim().TrimStart('v', 'V')
+} else {
+    $LatestVersion = Resolve-LatestChangelogVersion -ChangelogPath (Join-Path $RepoRoot "GLIMMER_CHANGELOG.md")
+    if (-not [string]::IsNullOrWhiteSpace($LatestVersion)) {
+        $LatestVersion
+    } else {
+        "2.5.$(& $GetFallbackBuildNumber)"
+    }
+}
+$ResolvedVersionCode = if ($VersionCode -gt 0) {
+    $VersionCode
+} else {
+    $ComputedCode = Resolve-AndroidVersionCode -VersionText $ResolvedVersion
+    if ($ComputedCode -gt 0) {
+        $ComputedCode
+    } else {
+        20600 + (& $GetFallbackBuildNumber)
+    }
+}
 $AndroidAbis = if ($Abi -eq "universal") { "armeabi-v7a,arm64-v8a" } else { "arm64-v8a" }
 $ResolvedOutApk = if (-not [string]::IsNullOrWhiteSpace($OutApk)) {
     if ([System.IO.Path]::IsPathRooted($OutApk)) { $OutApk } else { [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutApk)) }
 } else {
-    Join-Path $env:USERPROFILE ("Downloads\Glimmer-Android-v{0}.apk" -f $ResolvedVersion)
+    Join-Path "D:\ai\releases\Glimmer" ("Glimmer-Android-v{0}.apk" -f $ResolvedVersion)
 }
 
 $WorkDir = Join-Path (Split-Path -Path $RepoRoot -Parent) ("tmp-android-apk-" + $PID)

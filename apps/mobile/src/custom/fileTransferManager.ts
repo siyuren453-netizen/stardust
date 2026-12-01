@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer manager intentionally uses concise Chinese status and error copy */
-import { useSyncExternalStore } from "react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useCallback, useSyncExternalStore } from "react";
 
 import type { CustomServerConnection } from "./customHttp";
 import { inferDownloadedFileMimeType } from "./downloadedFiles";
@@ -30,6 +31,8 @@ export interface FileTransferUploadEntry {
 
 export interface ActiveFileTransferTask {
   readonly id: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly hostKey: string;
   readonly direction: FileTransferDirection;
   readonly scope: FileTransferScope;
   readonly fileName: string;
@@ -47,6 +50,8 @@ export interface ActiveFileTransferTask {
 
 export interface FileTransferNotice {
   readonly id: number;
+  readonly environmentId: EnvironmentId | null;
+  readonly hostKey: string;
   readonly tone: "default" | "danger";
   readonly message: string;
   readonly status: FileTransferOutcomeStatus;
@@ -64,6 +69,8 @@ export interface FileTransferManagerSnapshot {
 export interface FileTransferLifecycleSnapshot {
   readonly busy: boolean;
   readonly activeTaskId: string | null;
+  readonly activeEnvironmentId: EnvironmentId | null;
+  readonly activeHostKey: string | null;
   readonly activeDirection: FileTransferDirection | null;
   readonly activeScope: FileTransferScope | null;
   readonly activeItemId: string | null;
@@ -89,6 +96,8 @@ export interface FileTransferDownloadedFilePayload {
 export interface FileTransferCompletionEvent {
   readonly id: number;
   readonly taskId: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly hostKey: string;
   readonly direction: FileTransferDirection;
   readonly scope: FileTransferScope;
   readonly status: FileTransferOutcomeStatus;
@@ -106,6 +115,155 @@ export interface StartedFileTransfer {
   readonly promise: Promise<FileTransferCompletionEvent>;
 }
 
+export interface ScopedDropboxSyncState {
+  readonly hostKey: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly version: number;
+  readonly retentionDays: number;
+  readonly maxFileBytes: number;
+  readonly items: ReadonlyArray<FileTransferItem>;
+  readonly loaded: boolean;
+  readonly error: string | null;
+}
+
+export type ScopedDropboxStateMap = Readonly<Record<string, ScopedDropboxSyncState>>;
+
+export function resolveFileTransferEnvironmentId(
+  explicitEnvironmentId?: EnvironmentId | null | undefined,
+  connection?: CustomServerConnection | null | undefined,
+): EnvironmentId | null {
+  if (explicitEnvironmentId !== undefined && explicitEnvironmentId !== null) {
+    const trimmed = String(explicitEnvironmentId).trim();
+    if (trimmed.length > 0) {
+      return explicitEnvironmentId;
+    }
+  }
+  const dpopEnvId = connection?.dpop?.environmentId;
+  if (dpopEnvId !== undefined && String(dpopEnvId).trim().length > 0) {
+    return dpopEnvId;
+  }
+  return null;
+}
+
+export function resolveFileTransferHostKey(
+  explicitEnvironmentId?: EnvironmentId | null | undefined,
+  connection?: CustomServerConnection | null | undefined,
+): string | null {
+  const environmentId = resolveFileTransferEnvironmentId(explicitEnvironmentId, connection);
+  if (environmentId !== null) {
+    return `env:${String(environmentId)}`;
+  }
+  const baseUrl = connection?.httpBaseUrl?.trim().replace(/\/+$/u, "");
+  if (baseUrl && baseUrl.length > 0) {
+    return `url:${baseUrl}`;
+  }
+  return null;
+}
+
+export function doesFileTransferCompletionMatchHost(
+  event: Pick<FileTransferCompletionEvent, "environmentId" | "hostKey">,
+  activeHostKey: string | null,
+  activeEnvironmentId?: EnvironmentId | null,
+): boolean {
+  if (
+    activeEnvironmentId !== undefined &&
+    activeEnvironmentId !== null &&
+    event.environmentId !== null
+  ) {
+    return event.environmentId === activeEnvironmentId;
+  }
+  return activeHostKey !== null && event.hostKey === activeHostKey;
+}
+
+export function mergeDropboxItemsForHost(
+  prevByHost: ScopedDropboxStateMap,
+  input: {
+    readonly hostKey: string;
+    readonly environmentId: EnvironmentId | null;
+    readonly addedRecords: ReadonlyArray<FileTransferAddedDropboxRecord>;
+    readonly fallbackRetentionDays: number;
+    readonly fallbackMaxFileBytes: number;
+  },
+): {
+  readonly nextByHost: ScopedDropboxStateMap;
+  readonly nextVersion: number;
+} {
+  const prev = prevByHost[input.hostKey];
+  if (input.addedRecords.length === 0) {
+    return {
+      nextByHost: prevByHost,
+      nextVersion: prev?.version ?? 0,
+    };
+  }
+  let maxVersion = prev?.version ?? 0;
+  for (const record of input.addedRecords) {
+    maxVersion = Math.max(maxVersion, record.version);
+  }
+  const baseItems = prev?.items ?? [];
+  const addedIds = new Set(input.addedRecords.map((record) => record.item.id));
+  const addedList = [...input.addedRecords].reverse().map((record) => record.item);
+  const nextEntry: ScopedDropboxSyncState = {
+    hostKey: input.hostKey,
+    environmentId: input.environmentId ?? prev?.environmentId ?? null,
+    version: maxVersion,
+    retentionDays: prev?.retentionDays ?? input.fallbackRetentionDays,
+    maxFileBytes: prev?.maxFileBytes ?? input.fallbackMaxFileBytes,
+    items: [...addedList, ...baseItems.filter((existing) => !addedIds.has(existing.id))],
+    loaded: true,
+    error: null,
+  };
+  return {
+    nextByHost: {
+      ...prevByHost,
+      [input.hostKey]: nextEntry,
+    },
+    nextVersion: maxVersion,
+  };
+}
+
+export function applyFileTransferCompletionToDropboxStates(
+  prevByHost: ScopedDropboxStateMap,
+  event: FileTransferCompletionEvent,
+  options: {
+    readonly fallbackRetentionDays: number;
+    readonly fallbackMaxFileBytes: number;
+  },
+): {
+  readonly nextByHost: ScopedDropboxStateMap;
+  readonly updatedHostKey: string | null;
+  readonly nextVersion: number | null;
+} {
+  if (event.addedDropboxItems.length === 0) {
+    return {
+      nextByHost: prevByHost,
+      updatedHostKey: null,
+      nextVersion: null,
+    };
+  }
+  const merged = mergeDropboxItemsForHost(prevByHost, {
+    hostKey: event.hostKey,
+    environmentId: event.environmentId,
+    addedRecords: event.addedDropboxItems,
+    fallbackRetentionDays: options.fallbackRetentionDays,
+    fallbackMaxFileBytes: options.fallbackMaxFileBytes,
+  });
+  return {
+    nextByHost: merged.nextByHost,
+    updatedHostKey: event.hostKey,
+    nextVersion: merged.nextVersion,
+  };
+}
+
+interface ManagedTransferSlot {
+  readonly taskId: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly hostKey: string;
+  readonly controller: AbortController;
+  readonly runGeneration: number;
+  lastProgressEmitAtMs: number;
+  lastEmittedProgressPercent: number | null;
+}
+
 const INITIAL_SNAPSHOT: FileTransferManagerSnapshot = Object.freeze({
   activeTask: null,
   lastNotice: null,
@@ -114,6 +272,8 @@ const INITIAL_SNAPSHOT: FileTransferManagerSnapshot = Object.freeze({
 const INITIAL_LIFECYCLE_SNAPSHOT: FileTransferLifecycleSnapshot = Object.freeze({
   busy: false,
   activeTaskId: null,
+  activeEnvironmentId: null,
+  activeHostKey: null,
   activeDirection: null,
   activeScope: null,
   activeItemId: null,
@@ -125,15 +285,18 @@ const stateListeners = new Set<() => void>();
 const lifecycleListeners = new Set<() => void>();
 const completionListeners = new Set<(event: FileTransferCompletionEvent) => void>();
 
+const hostSnapshots = new Map<string, FileTransferManagerSnapshot>();
+const hostLifecycleSnapshots = new Map<string, FileTransferLifecycleSnapshot>();
+const hostStateListeners = new Map<string, Set<() => void>>();
+const hostLifecycleListeners = new Map<string, Set<() => void>>();
+const activeSlotsByHost = new Map<string, ManagedTransferSlot>();
+
 let currentSnapshot: FileTransferManagerSnapshot = INITIAL_SNAPSHOT;
 let currentLifecycleSnapshot: FileTransferLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;
-let activeController: AbortController | null = null;
-let activeTaskId: string | null = null;
+let primaryGlobalHostKey: string | null = null;
 let taskSequence = 0;
 let noticeSequence = 0;
 let managerGeneration = 0;
-let lastProgressEmitAtMs = 0;
-let lastEmittedProgressPercent: number | null = null;
 let managerNowMs: () => number = Date.now;
 
 export function __setFileTransferManagerClockForTests(clock: (() => number) | null): void {
@@ -152,6 +315,22 @@ function emitLifecycleChange(): void {
   }
 }
 
+function emitHostStateChange(hostKey: string): void {
+  const listeners = hostStateListeners.get(hostKey);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function emitHostLifecycleChange(hostKey: string): void {
+  const listeners = hostLifecycleListeners.get(hostKey);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
 function emitCompletion(event: FileTransferCompletionEvent): void {
   for (const listener of completionListeners) {
     listener(event);
@@ -165,6 +344,8 @@ function deriveLifecycleSnapshot(
   return Object.freeze({
     busy: active !== null,
     activeTaskId: active?.id ?? null,
+    activeEnvironmentId: active?.environmentId ?? null,
+    activeHostKey: active?.hostKey ?? null,
     activeDirection: active?.direction ?? null,
     activeScope: active?.scope ?? null,
     activeItemId: active?.itemId ?? null,
@@ -180,6 +361,8 @@ function isSameLifecycleSnapshot(
   return (
     left.busy === right.busy &&
     left.activeTaskId === right.activeTaskId &&
+    left.activeEnvironmentId === right.activeEnvironmentId &&
+    left.activeHostKey === right.activeHostKey &&
     left.activeDirection === right.activeDirection &&
     left.activeScope === right.activeScope &&
     left.activeItemId === right.activeItemId &&
@@ -188,7 +371,13 @@ function isSameLifecycleSnapshot(
   );
 }
 
-function setSnapshot(next: FileTransferManagerSnapshot): void {
+function setGlobalSnapshot(next: FileTransferManagerSnapshot): void {
+  if (
+    currentSnapshot.activeTask === next.activeTask &&
+    currentSnapshot.lastNotice === next.lastNotice
+  ) {
+    return;
+  }
   currentSnapshot = Object.freeze(next);
   emitStateChange();
   const nextLifecycle = deriveLifecycleSnapshot(currentSnapshot);
@@ -196,6 +385,56 @@ function setSnapshot(next: FileTransferManagerSnapshot): void {
     currentLifecycleSnapshot = nextLifecycle;
     emitLifecycleChange();
   }
+}
+
+function resolvePrimaryGlobalActiveTask(): ActiveFileTransferTask | null {
+  if (primaryGlobalHostKey !== null) {
+    const primary = hostSnapshots.get(primaryGlobalHostKey)?.activeTask ?? null;
+    if (primary !== null) {
+      return primary;
+    }
+  }
+  let fallback: ActiveFileTransferTask | null = null;
+  for (const hostKey of activeSlotsByHost.keys()) {
+    const candidate = hostSnapshots.get(hostKey)?.activeTask ?? null;
+    if (candidate !== null) {
+      fallback = candidate;
+      primaryGlobalHostKey = hostKey;
+    }
+  }
+  if (fallback === null) {
+    primaryGlobalHostKey = null;
+  }
+  return fallback;
+}
+
+function setHostSnapshot(
+  hostKey: string,
+  next: FileTransferManagerSnapshot,
+  options?: {
+    readonly globalNoticeOverride?: FileTransferNotice | null | undefined;
+    readonly hasGlobalNoticeOverride?: boolean | undefined;
+  },
+): void {
+  const frozen = Object.freeze(next);
+  hostSnapshots.set(hostKey, frozen);
+  emitHostStateChange(hostKey);
+
+  const prevHostLifecycle = hostLifecycleSnapshots.get(hostKey) ?? INITIAL_LIFECYCLE_SNAPSHOT;
+  const nextHostLifecycle = deriveLifecycleSnapshot(frozen);
+  if (!isSameLifecycleSnapshot(prevHostLifecycle, nextHostLifecycle)) {
+    hostLifecycleSnapshots.set(hostKey, nextHostLifecycle);
+    emitHostLifecycleChange(hostKey);
+  }
+
+  const nextGlobalActiveTask = resolvePrimaryGlobalActiveTask();
+  const nextGlobalNotice = options?.hasGlobalNoticeOverride
+    ? (options.globalNoticeOverride ?? null)
+    : currentSnapshot.lastNotice;
+  setGlobalSnapshot({
+    activeTask: nextGlobalActiveTask,
+    lastNotice: nextGlobalNotice,
+  });
 }
 
 function computeProgressMetrics(
@@ -228,6 +467,8 @@ function computeProgressMetrics(
 
 function buildInitialActiveTask(input: {
   readonly id: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly hostKey: string;
   readonly direction: FileTransferDirection;
   readonly scope: FileTransferScope;
   readonly fileName: string;
@@ -248,6 +489,8 @@ function buildInitialActiveTask(input: {
       : 0;
   return Object.freeze({
     id: input.id,
+    environmentId: input.environmentId,
+    hostKey: input.hostKey,
     direction: input.direction,
     scope: input.scope,
     fileName: input.fileName,
@@ -266,13 +509,16 @@ function buildInitialActiveTask(input: {
 
 function updateActiveTaskProgress(
   runGeneration: number,
+  hostKey: string,
   taskId: string,
   progress: MobileFileTransferProgress,
 ): void {
-  if (runGeneration !== managerGeneration || activeTaskId !== taskId) {
+  const slot = activeSlotsByHost.get(hostKey);
+  if (runGeneration !== managerGeneration || !slot || slot.taskId !== taskId) {
     return;
   }
-  const current = currentSnapshot.activeTask;
+  const hostSnapshot = hostSnapshots.get(hostKey) ?? INITIAL_SNAPSHOT;
+  const current = hostSnapshot.activeTask;
   if (!current || current.id !== taskId) {
     return;
   }
@@ -286,11 +532,11 @@ function updateActiveTaskProgress(
     return;
   }
   const nowMs = managerNowMs();
-  const elapsedMs = nowMs - lastProgressEmitAtMs;
+  const elapsedMs = nowMs - slot.lastProgressEmitAtMs;
   const percentChanged =
     metrics.percent !== null &&
-    (lastEmittedProgressPercent === null ||
-      Math.abs(metrics.percent - lastEmittedProgressPercent) >=
+    (slot.lastEmittedProgressPercent === null ||
+      Math.abs(metrics.percent - slot.lastEmittedProgressPercent) >=
         FILE_TRANSFER_PROGRESS_MIN_PERCENT_DELTA);
   const reachedCompletion = metrics.percent === 100 || metrics.fraction === 1;
   if (
@@ -302,9 +548,9 @@ function updateActiveTaskProgress(
     return;
   }
 
-  lastProgressEmitAtMs = nowMs;
-  lastEmittedProgressPercent = metrics.percent;
-  setSnapshot({
+  slot.lastProgressEmitAtMs = nowMs;
+  slot.lastEmittedProgressPercent = metrics.percent;
+  setHostSnapshot(hostKey, {
     activeTask: Object.freeze({
       ...current,
       bytesTransferred: metrics.bytesTransferred,
@@ -312,28 +558,33 @@ function updateActiveTaskProgress(
       fraction: metrics.fraction,
       percent: metrics.percent,
     }),
-    lastNotice: currentSnapshot.lastNotice,
+    lastNotice: hostSnapshot.lastNotice,
   });
 }
 
 function updateActiveTaskDescriptor(
   runGeneration: number,
+  hostKey: string,
   taskId: string,
   nextTask: ActiveFileTransferTask,
 ): void {
-  if (runGeneration !== managerGeneration || activeTaskId !== taskId) {
+  const slot = activeSlotsByHost.get(hostKey);
+  if (runGeneration !== managerGeneration || !slot || slot.taskId !== taskId) {
     return;
   }
-  lastProgressEmitAtMs = managerNowMs();
-  lastEmittedProgressPercent = nextTask.percent;
-  setSnapshot({
+  slot.lastProgressEmitAtMs = managerNowMs();
+  slot.lastEmittedProgressPercent = nextTask.percent;
+  const hostSnapshot = hostSnapshots.get(hostKey) ?? INITIAL_SNAPSHOT;
+  setHostSnapshot(hostKey, {
     activeTask: nextTask,
-    lastNotice: currentSnapshot.lastNotice,
+    lastNotice: hostSnapshot.lastNotice,
   });
 }
 
 function finalizeActiveTask(
   runGeneration: number,
+  hostKey: string,
+  environmentId: EnvironmentId | null,
   taskId: string,
   outcome: {
     readonly direction: FileTransferDirection;
@@ -353,6 +604,8 @@ function finalizeActiveTask(
   const eventId = noticeSequence;
   const notice: FileTransferNotice = Object.freeze({
     id: eventId,
+    environmentId,
+    hostKey,
     tone: outcome.tone,
     message: outcome.message,
     status: outcome.status,
@@ -364,6 +617,8 @@ function finalizeActiveTask(
   const event: FileTransferCompletionEvent = Object.freeze({
     id: eventId,
     taskId,
+    environmentId,
+    hostKey,
     direction: outcome.direction,
     scope: outcome.scope,
     status: outcome.status,
@@ -376,15 +631,23 @@ function finalizeActiveTask(
     ...(outcome.downloadedFile !== undefined ? { downloadedFile: outcome.downloadedFile } : {}),
   });
 
-  if (runGeneration === managerGeneration && activeTaskId === taskId) {
-    activeController = null;
-    activeTaskId = null;
-    lastProgressEmitAtMs = 0;
-    lastEmittedProgressPercent = null;
-    setSnapshot({
-      activeTask: null,
-      lastNotice: notice,
-    });
+  const slot = activeSlotsByHost.get(hostKey);
+  if (runGeneration === managerGeneration && slot?.taskId === taskId) {
+    activeSlotsByHost.delete(hostKey);
+    if (primaryGlobalHostKey === hostKey) {
+      primaryGlobalHostKey = null;
+    }
+    setHostSnapshot(
+      hostKey,
+      {
+        activeTask: null,
+        lastNotice: notice,
+      },
+      {
+        hasGlobalNoticeOverride: true,
+        globalNoticeOverride: notice,
+      },
+    );
     emitCompletion(event);
   }
 
@@ -399,6 +662,24 @@ export function getFileTransferLifecycleSnapshot(): FileTransferLifecycleSnapsho
   return currentLifecycleSnapshot;
 }
 
+export function getFileTransferManagerSnapshotForHost(
+  hostKey: string | null,
+): FileTransferManagerSnapshot {
+  if (hostKey === null) {
+    return INITIAL_SNAPSHOT;
+  }
+  return hostSnapshots.get(hostKey) ?? INITIAL_SNAPSHOT;
+}
+
+export function getFileTransferLifecycleSnapshotForHost(
+  hostKey: string | null,
+): FileTransferLifecycleSnapshot {
+  if (hostKey === null) {
+    return INITIAL_LIFECYCLE_SNAPSHOT;
+  }
+  return hostLifecycleSnapshots.get(hostKey) ?? INITIAL_LIFECYCLE_SNAPSHOT;
+}
+
 export function subscribeFileTransferManager(listener: () => void): () => void {
   stateListeners.add(listener);
   return () => {
@@ -410,6 +691,48 @@ export function subscribeFileTransferLifecycle(listener: () => void): () => void
   lifecycleListeners.add(listener);
   return () => {
     lifecycleListeners.delete(listener);
+  };
+}
+
+export function subscribeFileTransferManagerForHost(
+  hostKey: string | null,
+  listener: () => void,
+): () => void {
+  if (hostKey === null) {
+    return () => {};
+  }
+  let listeners = hostStateListeners.get(hostKey);
+  if (!listeners) {
+    listeners = new Set();
+    hostStateListeners.set(hostKey, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      hostStateListeners.delete(hostKey);
+    }
+  };
+}
+
+export function subscribeFileTransferLifecycleForHost(
+  hostKey: string | null,
+  listener: () => void,
+): () => void {
+  if (hostKey === null) {
+    return () => {};
+  }
+  let listeners = hostLifecycleListeners.get(hostKey);
+  if (!listeners) {
+    listeners = new Set();
+    hostLifecycleListeners.set(hostKey, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      hostLifecycleListeners.delete(hostKey);
+    }
   };
 }
 
@@ -429,6 +752,31 @@ export function useFileTransferLifecycleSnapshot(): FileTransferLifecycleSnapsho
   );
 }
 
+export function useFileTransferManagerSnapshotForHost(
+  hostKey: string | null,
+): FileTransferManagerSnapshot {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeFileTransferManagerForHost(hostKey, listener),
+    [hostKey],
+  );
+  const getSnapshot = useCallback(() => getFileTransferManagerSnapshotForHost(hostKey), [hostKey]);
+  return useSyncExternalStore(subscribe, getSnapshot, () => INITIAL_SNAPSHOT);
+}
+
+export function useFileTransferLifecycleSnapshotForHost(
+  hostKey: string | null,
+): FileTransferLifecycleSnapshot {
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeFileTransferLifecycleForHost(hostKey, listener),
+    [hostKey],
+  );
+  const getSnapshot = useCallback(
+    () => getFileTransferLifecycleSnapshotForHost(hostKey),
+    [hostKey],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, () => INITIAL_LIFECYCLE_SNAPSHOT);
+}
+
 export function subscribeFileTransferCompletion(
   listener: (event: FileTransferCompletionEvent) => void,
 ): () => void {
@@ -438,46 +786,113 @@ export function subscribeFileTransferCompletion(
   };
 }
 
-export function clearFileTransferNotice(): void {
-  if (currentSnapshot.lastNotice === null) {
+export function clearFileTransferNotice(hostKey?: string | null): void {
+  if (hostKey !== undefined) {
+    if (hostKey === null) {
+      return;
+    }
+    const existing = hostSnapshots.get(hostKey);
+    if (!existing || existing.lastNotice === null) {
+      return;
+    }
+    const clearGlobal = currentSnapshot.lastNotice?.hostKey === hostKey;
+    setHostSnapshot(
+      hostKey,
+      {
+        activeTask: existing.activeTask,
+        lastNotice: null,
+      },
+      clearGlobal
+        ? {
+            hasGlobalNoticeOverride: true,
+            globalNoticeOverride: null,
+          }
+        : undefined,
+    );
     return;
   }
-  setSnapshot({
-    activeTask: currentSnapshot.activeTask,
-    lastNotice: null,
-  });
+
+  let clearedAnyHost = false;
+  for (const [key, snapshot] of hostSnapshots.entries()) {
+    if (snapshot.lastNotice !== null) {
+      clearedAnyHost = true;
+      setHostSnapshot(
+        key,
+        {
+          activeTask: snapshot.activeTask,
+          lastNotice: null,
+        },
+        {
+          hasGlobalNoticeOverride: true,
+          globalNoticeOverride: null,
+        },
+      );
+    }
+  }
+  if (!clearedAnyHost && currentSnapshot.lastNotice !== null) {
+    setGlobalSnapshot({
+      activeTask: currentSnapshot.activeTask,
+      lastNotice: null,
+    });
+  }
 }
 
-export function cancelActiveFileTransfer(): boolean {
-  if (activeController === null || activeTaskId === null) {
+export function cancelActiveFileTransfer(hostKey?: string | null): boolean {
+  if (hostKey !== undefined) {
+    if (hostKey === null) {
+      return false;
+    }
+    const slot = activeSlotsByHost.get(hostKey);
+    if (!slot) {
+      return false;
+    }
+    if (!slot.controller.signal.aborted) {
+      slot.controller.abort();
+    }
+    return true;
+  }
+
+  const targetSlot =
+    (primaryGlobalHostKey !== null ? activeSlotsByHost.get(primaryGlobalHostKey) : undefined) ??
+    activeSlotsByHost.values().next().value;
+  if (!targetSlot) {
     return false;
   }
-  if (!activeController.signal.aborted) {
-    activeController.abort();
+  if (!targetSlot.controller.signal.aborted) {
+    targetSlot.controller.abort();
   }
   return true;
 }
 
-function beginManagedTransfer(initialTask: ActiveFileTransferTask): {
-  readonly taskId: string;
-  readonly controller: AbortController;
-  readonly runGeneration: number;
-} {
+function beginManagedTransfer(initialTask: ActiveFileTransferTask): ManagedTransferSlot {
   const controller = new AbortController();
   const runGeneration = managerGeneration;
-  activeController = controller;
-  activeTaskId = initialTask.id;
-  lastProgressEmitAtMs = managerNowMs();
-  lastEmittedProgressPercent = initialTask.percent;
-  setSnapshot({
-    activeTask: initialTask,
-    lastNotice: null,
-  });
-  return {
+  const slot: ManagedTransferSlot = {
     taskId: initialTask.id,
+    environmentId: initialTask.environmentId,
+    hostKey: initialTask.hostKey,
     controller,
     runGeneration,
+    lastProgressEmitAtMs: managerNowMs(),
+    lastEmittedProgressPercent: initialTask.percent,
   };
+  activeSlotsByHost.set(initialTask.hostKey, slot);
+  primaryGlobalHostKey = initialTask.hostKey;
+  const clearGlobalNotice = currentSnapshot.lastNotice?.hostKey === initialTask.hostKey;
+  setHostSnapshot(
+    initialTask.hostKey,
+    {
+      activeTask: initialTask,
+      lastNotice: null,
+    },
+    clearGlobalNotice
+      ? {
+          hasGlobalNoticeOverride: true,
+          globalNoticeOverride: null,
+        }
+      : undefined,
+  );
+  return slot;
 }
 
 function nextTaskId(): string {
@@ -487,13 +902,16 @@ function nextTaskId(): string {
 
 export function startDropboxUploadBatch(input: {
   readonly connection: CustomServerConnection | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly entries: ReadonlyArray<FileTransferUploadEntry>;
   readonly maxFileBytes: number;
   readonly sourceClient: FileTransferSourceClient;
   readonly transport?: MobileFileTransferUploadTransport | undefined;
 }): StartedFileTransfer | null {
   const firstEntry = input.entries[0];
-  if (!input.connection || !firstEntry || activeTaskId !== null) {
+  const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
+  const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
+  if (!input.connection || !firstEntry || hostKey === null || activeSlotsByHost.has(hostKey)) {
     return null;
   }
 
@@ -503,6 +921,8 @@ export function startDropboxUploadBatch(input: {
   const id = nextTaskId();
   const initialTask = buildInitialActiveTask({
     id,
+    environmentId,
+    hostKey,
     direction: "upload",
     scope: "dropbox",
     fileName: firstEntry.name,
@@ -531,9 +951,12 @@ export function startDropboxUploadBatch(input: {
         if (index > 0) {
           updateActiveTaskDescriptor(
             runGeneration,
+            hostKey,
             taskId,
             buildInitialActiveTask({
               id: taskId,
+              environmentId,
+              hostKey,
               direction: "upload",
               scope: "dropbox",
               fileName: entry.name,
@@ -556,7 +979,7 @@ export function startDropboxUploadBatch(input: {
           signal: controller.signal,
           transport: input.transport,
           onProgress: (progress) => {
-            updateActiveTaskProgress(runGeneration, taskId, progress);
+            updateActiveTaskProgress(runGeneration, hostKey, taskId, progress);
           },
         });
 
@@ -580,7 +1003,7 @@ export function startDropboxUploadBatch(input: {
     }
 
     if (cancelledByUser) {
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "dropbox",
         status: "cancelled",
@@ -594,7 +1017,7 @@ export function startDropboxUploadBatch(input: {
     }
 
     if (lastError !== null) {
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "dropbox",
         status: "failed",
@@ -609,7 +1032,7 @@ export function startDropboxUploadBatch(input: {
       });
     }
 
-    return finalizeActiveTask(runGeneration, taskId, {
+    return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
       direction: "upload",
       scope: "dropbox",
       status: "completed",
@@ -627,13 +1050,22 @@ export function startDropboxUploadBatch(input: {
 
 export function startHostFsUploadBatch(input: {
   readonly connection: CustomServerConnection | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly targetDir: string;
   readonly entries: ReadonlyArray<FileTransferUploadEntry>;
   readonly maxFileBytes?: number | undefined;
   readonly transport?: MobileFileTransferUploadTransport | undefined;
 }): StartedFileTransfer | null {
   const firstEntry = input.entries[0];
-  if (!input.connection || !input.targetDir || !firstEntry || activeTaskId !== null) {
+  const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
+  const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
+  if (
+    !input.connection ||
+    !input.targetDir ||
+    !firstEntry ||
+    hostKey === null ||
+    activeSlotsByHost.has(hostKey)
+  ) {
     return null;
   }
 
@@ -644,6 +1076,8 @@ export function startHostFsUploadBatch(input: {
   const id = nextTaskId();
   const initialTask = buildInitialActiveTask({
     id,
+    environmentId,
+    hostKey,
     direction: "upload",
     scope: "host-fs",
     fileName: firstEntry.name,
@@ -673,9 +1107,12 @@ export function startHostFsUploadBatch(input: {
         if (index > 0) {
           updateActiveTaskDescriptor(
             runGeneration,
+            hostKey,
             taskId,
             buildInitialActiveTask({
               id: taskId,
+              environmentId,
+              hostKey,
               direction: "upload",
               scope: "host-fs",
               fileName: entry.name,
@@ -698,7 +1135,7 @@ export function startHostFsUploadBatch(input: {
           signal: controller.signal,
           transport: input.transport,
           onProgress: (progress) => {
-            updateActiveTaskProgress(runGeneration, taskId, progress);
+            updateActiveTaskProgress(runGeneration, hostKey, taskId, progress);
           },
         });
 
@@ -724,7 +1161,7 @@ export function startHostFsUploadBatch(input: {
     const refreshHostDir = successCount > 0 ? targetDir : undefined;
 
     if (cancelledByUser) {
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "host-fs",
         status: "cancelled",
@@ -737,7 +1174,7 @@ export function startHostFsUploadBatch(input: {
     }
 
     if (lastError !== null) {
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "upload",
         scope: "host-fs",
         status: "failed",
@@ -751,7 +1188,7 @@ export function startHostFsUploadBatch(input: {
       });
     }
 
-    return finalizeActiveTask(runGeneration, taskId, {
+    return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
       direction: "upload",
       scope: "host-fs",
       status: "completed",
@@ -772,10 +1209,13 @@ export function startHostFsUploadBatch(input: {
 
 export function startDropboxDownload(input: {
   readonly connection: CustomServerConnection | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly item: FileTransferItem;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
 }): StartedFileTransfer | null {
-  if (!input.connection || activeTaskId !== null) {
+  const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
+  const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
+  if (!input.connection || hostKey === null || activeSlotsByHost.has(hostKey)) {
     return null;
   }
 
@@ -785,6 +1225,8 @@ export function startDropboxDownload(input: {
   const id = nextTaskId();
   const initialTask = buildInitialActiveTask({
     id,
+    environmentId,
+    hostKey,
     direction: "download",
     scope: "dropbox",
     itemId: item.id,
@@ -802,13 +1244,13 @@ export function startDropboxDownload(input: {
         signal: controller.signal,
         transport: input.transport,
         onProgress: (progress) => {
-          updateActiveTaskProgress(runGeneration, taskId, progress);
+          updateActiveTaskProgress(runGeneration, hostKey, taskId, progress);
         },
       });
 
       if (!result.ok) {
         const cancelled = result.aborted === true || controller.signal.aborted;
-        return finalizeActiveTask(runGeneration, taskId, {
+        return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
           direction: "download",
           scope: "dropbox",
           status: cancelled ? "cancelled" : "failed",
@@ -822,7 +1264,7 @@ export function startDropboxDownload(input: {
       const savedLocation = result.localUri.startsWith("content://media/")
         ? "系统下载/Glimmer"
         : "「已下载」列表";
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "dropbox",
         status: "completed",
@@ -839,7 +1281,7 @@ export function startDropboxDownload(input: {
       });
     } catch (error) {
       const cancelled = controller.signal.aborted;
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "dropbox",
         status: cancelled ? "cancelled" : "failed",
@@ -859,11 +1301,19 @@ export function startDropboxDownload(input: {
 
 export function startHostFsDownload(input: {
   readonly connection: CustomServerConnection | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly entry: Pick<HostFsEntry, "path" | "name" | "size" | "kind">;
   readonly mimeType?: string | undefined;
   readonly transport?: MobileFileTransferDownloadTransport | undefined;
 }): StartedFileTransfer | null {
-  if (!input.connection || input.entry.kind !== "file" || activeTaskId !== null) {
+  const environmentId = resolveFileTransferEnvironmentId(input.environmentId, input.connection);
+  const hostKey = resolveFileTransferHostKey(input.environmentId, input.connection);
+  if (
+    !input.connection ||
+    input.entry.kind !== "file" ||
+    hostKey === null ||
+    activeSlotsByHost.has(hostKey)
+  ) {
     return null;
   }
 
@@ -874,6 +1324,8 @@ export function startHostFsDownload(input: {
   const id = nextTaskId();
   const initialTask = buildInitialActiveTask({
     id,
+    environmentId,
+    hostKey,
     direction: "download",
     scope: "host-fs",
     hostPath: entry.path,
@@ -893,13 +1345,13 @@ export function startHostFsDownload(input: {
         signal: controller.signal,
         transport: input.transport,
         onProgress: (progress) => {
-          updateActiveTaskProgress(runGeneration, taskId, progress);
+          updateActiveTaskProgress(runGeneration, hostKey, taskId, progress);
         },
       });
 
       if (!result.ok) {
         const cancelled = result.aborted === true || controller.signal.aborted;
-        return finalizeActiveTask(runGeneration, taskId, {
+        return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
           direction: "download",
           scope: "host-fs",
           status: cancelled ? "cancelled" : "failed",
@@ -912,7 +1364,7 @@ export function startHostFsDownload(input: {
       const savedLocation = result.localUri.startsWith("content://media/")
         ? "系统下载/Glimmer"
         : "「已下载」列表";
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "host-fs",
         status: "completed",
@@ -929,7 +1381,7 @@ export function startHostFsDownload(input: {
       });
     } catch (error) {
       const cancelled = controller.signal.aborted;
-      return finalizeActiveTask(runGeneration, taskId, {
+      return finalizeActiveTask(runGeneration, hostKey, environmentId, taskId, {
         direction: "download",
         scope: "host-fs",
         status: cancelled ? "cancelled" : "failed",
@@ -949,13 +1401,17 @@ export function startHostFsDownload(input: {
 
 export function __resetFileTransferManagerForTests(): void {
   managerGeneration += 1;
-  activeController?.abort();
-  activeController = null;
-  activeTaskId = null;
+  for (const slot of activeSlotsByHost.values()) {
+    slot.controller.abort();
+  }
+  activeSlotsByHost.clear();
+  hostSnapshots.clear();
+  hostLifecycleSnapshots.clear();
+  hostStateListeners.clear();
+  hostLifecycleListeners.clear();
+  primaryGlobalHostKey = null;
   taskSequence = 0;
   noticeSequence = 0;
-  lastProgressEmitAtMs = 0;
-  lastEmittedProgressPercent = null;
   managerNowMs = Date.now;
   currentSnapshot = INITIAL_SNAPSHOT;
   currentLifecycleSnapshot = INITIAL_LIFECYCLE_SNAPSHOT;

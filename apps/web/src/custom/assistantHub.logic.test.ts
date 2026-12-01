@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - includes static source guard for assistant conversation timeline.
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

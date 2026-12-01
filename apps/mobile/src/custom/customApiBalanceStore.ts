@@ -3,7 +3,19 @@ import {
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import {
+  computeBalanceRemainingAmount,
+  defaultUnlimitedBalanceLabel,
+  extractCustomApiProviderMetadata,
+  groupCustomApiBalanceProviders,
+  normalizeBalanceCurrencyKey,
+  normalizeCustomApiSiteUrl,
+  summarizeCustomApiBalancesBySite,
+  type CustomApiBalanceProviderMetadata,
+  type DeduplicatedCustomApiBalanceSite,
+} from "@t3tools/shared/customApiBalance";
 import * as Option from "effect/Option";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
@@ -26,12 +38,28 @@ export interface CustomApiBalanceCacheEntry {
   readonly loading: boolean;
 }
 
+export type MobileCustomApiBalanceProviderEntry = CustomApiBalanceProviderMetadata & {
+  readonly provider?: ServerProvider | undefined;
+};
+
+export type MobileCustomApiBalanceSite = DeduplicatedCustomApiBalanceSite<
+  MobileCustomApiBalanceProviderEntry,
+  CustomApiBalanceData
+>;
+
 export interface MobileCustomApiBalanceSummary {
+  /** Site-named compact display label: e.g. `BB $25.94`, `BB 不限量`, `BB $25.94 · Sub2 $12.00`. */
+  readonly displayLabel: string | null;
+  /** Deduplicated amount-only total: e.g. `$25.94` or `$37.94`. */
   readonly formattedAmount: string | null;
+  /** Deduplicated site names: e.g. `BB` or `BB · Sub2`. */
+  readonly siteNamesLabel: string | null;
   readonly currency: string | null;
   readonly hasUnlimited: boolean;
   readonly configuredCount: number;
   readonly resolvedCount: number;
+  readonly sites: ReadonlyArray<MobileCustomApiBalanceSite>;
+  readonly resolvedSites: ReadonlyArray<MobileCustomApiBalanceSite>;
 }
 
 const cache = new Map<string, CustomApiBalanceCacheEntry>();
@@ -50,14 +78,14 @@ function notify(): void {
   }
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeCustomApiBalanceStore(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-function getSnapshotVersion(): number {
+export function getCustomApiBalanceSnapshotVersion(): number {
   return snapshotVersion;
 }
 
@@ -67,6 +95,33 @@ export function getCachedCustomApiBalance(
 ): CustomApiBalanceCacheEntry | null {
   if (!environmentId || !instanceId) return null;
   return cache.get(balanceCacheKey(environmentId, instanceId)) ?? null;
+}
+
+export function getLatestGroupCachedCustomApiBalance(
+  environmentId: EnvironmentId | null | undefined,
+  instanceIds: ReadonlyArray<ProviderInstanceId>,
+): CustomApiBalanceCacheEntry | null {
+  if (!environmentId || instanceIds.length === 0) return null;
+  let bestWithData: CustomApiBalanceCacheEntry | null = null;
+  let bestFallback: CustomApiBalanceCacheEntry | null = null;
+  let anyLoading = false;
+
+  for (const instanceId of instanceIds) {
+    const entry = cache.get(balanceCacheKey(environmentId, instanceId));
+    if (!entry) continue;
+    if (entry.loading) anyLoading = true;
+    if (entry.data !== null) {
+      if (!bestWithData || entry.fetchedAt >= bestWithData.fetchedAt) {
+        bestWithData = entry;
+      }
+    } else if (!bestFallback || entry.fetchedAt >= bestFallback.fetchedAt) {
+      bestFallback = entry;
+    }
+  }
+
+  const chosen = bestWithData ?? bestFallback;
+  if (!chosen) return null;
+  return anyLoading && !chosen.loading ? { ...chosen, loading: true } : chosen;
 }
 
 export function recordCustomApiBalanceResult(
@@ -146,36 +201,83 @@ export function fetchCachedCustomApiBalance(input: {
   return request;
 }
 
-function remainingAmountOf(balance: CustomApiBalanceData): number | null {
-  if (balance.remaining !== undefined && Number.isFinite(balance.remaining)) {
-    return balance.remaining;
-  }
-  if (
-    balance.total !== undefined &&
-    balance.used !== undefined &&
-    Number.isFinite(balance.total) &&
-    Number.isFinite(balance.used)
-  ) {
-    return Math.max(0, balance.total - balance.used);
-  }
-  return null;
+export function collectMobileCustomApiBalanceProviders(
+  environmentId: EnvironmentId,
+  providers: ReadonlyArray<ServerProvider>,
+  providerInstances?: ServerSettings["providerInstances"] | undefined,
+): ReadonlyArray<MobileCustomApiBalanceProviderEntry> {
+  return providers
+    .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
+    .map((provider) => ({
+      ...extractCustomApiProviderMetadata(provider, environmentId, providerInstances),
+      provider,
+    }));
+}
+
+export function summarizeMobileCustomApiBalanceEntries(
+  items: ReadonlyArray<{
+    readonly provider: MobileCustomApiBalanceProviderEntry;
+    readonly entry: CustomApiBalanceCacheEntry | null;
+  }>,
+  options?: { readonly locale?: "zh" | "en" | undefined },
+): MobileCustomApiBalanceSummary {
+  const locale = options?.locale ?? "zh";
+  const summarized = summarizeCustomApiBalancesBySite(
+    items.map(({ provider, entry }) => ({
+      provider,
+      result: entry?.data ?? null,
+      error: entry?.error ?? null,
+      checking: entry?.loading === true,
+      updatedAt: entry?.fetchedAt ?? 0,
+    })),
+    {
+      locale,
+      formatAmount: (amount, currency) => formatCustomApiBalanceAmount(amount, currency),
+    },
+  );
+
+  return {
+    displayLabel: summarized.displayLabel,
+    formattedAmount: summarized.totalAmountLabel,
+    siteNamesLabel: summarized.siteNamesLabel,
+    currency: summarized.currency,
+    hasUnlimited: summarized.hasUnlimited,
+    configuredCount: summarized.configuredSiteCount,
+    resolvedCount: summarized.resolvedSiteCount,
+    sites: summarized.sites,
+    resolvedSites: summarized.resolvedSites,
+  };
 }
 
 export function summarizeCustomApiBalances(
   entries: ReadonlyArray<CustomApiBalanceCacheEntry | null>,
   configuredCount: number,
 ): MobileCustomApiBalanceSummary {
-  const balances = entries
-    .map((entry) => entry?.data ?? null)
-    .filter((data): data is CustomApiBalanceData => data !== null);
+  const dedupedBySite = new Map<string, CustomApiBalanceData>();
+  entries.forEach((entry, index) => {
+    const balance = entry?.data ?? null;
+    if (!balance) return;
+    const normalized = normalizeCustomApiSiteUrl(balance.endpoint);
+    const currencyKey = normalizeBalanceCurrencyKey(balance.currency);
+    const key = normalized ? `${normalized.host}::${currencyKey}` : `idx:${index}`;
+    const existing = dedupedBySite.get(key);
+    if (!existing || Date.parse(balance.checkedAt) >= Date.parse(existing.checkedAt)) {
+      dedupedBySite.set(key, balance);
+    }
+  });
 
+  const balances = [...dedupedBySite.values()];
   if (balances.length === 0) {
     return {
+      displayLabel: null,
       formattedAmount: null,
+      siteNamesLabel: null,
       currency: null,
       hasUnlimited: false,
       configuredCount,
       resolvedCount: 0,
+      sites: [],
+      resolvedSites: [],
     };
   }
 
@@ -186,9 +288,9 @@ export function summarizeCustomApiBalances(
       hasUnlimited = true;
       continue;
     }
-    const remaining = remainingAmountOf(balance);
+    const remaining = computeBalanceRemainingAmount(balance);
     if (remaining === null) continue;
-    const currency = (balance.currency ?? "USD").trim().toUpperCase() || "USD";
+    const currency = normalizeBalanceCurrencyKey(balance.currency);
     amountsByCurrency.set(currency, (amountsByCurrency.get(currency) ?? 0) + remaining);
   }
 
@@ -197,79 +299,116 @@ export function summarizeCustomApiBalances(
       ? "USD"
       : [...amountsByCurrency.keys()][0]!;
     const amount = amountsByCurrency.get(preferredCurrency)!;
+    const formattedAmount = formatCustomApiBalanceAmount(amount, preferredCurrency);
     return {
-      formattedAmount: formatCustomApiBalanceAmount(amount, preferredCurrency),
+      displayLabel: formattedAmount,
+      formattedAmount,
+      siteNamesLabel: null,
       currency: preferredCurrency,
       hasUnlimited,
       configuredCount,
       resolvedCount: balances.length,
+      sites: [],
+      resolvedSites: [],
     };
   }
 
   return {
+    displayLabel: hasUnlimited ? defaultUnlimitedBalanceLabel("zh") : null,
     formattedAmount: null,
+    siteNamesLabel: null,
     currency: null,
     hasUnlimited,
     configuredCount,
     resolvedCount: balances.length,
+    sites: [],
+    resolvedSites: [],
   };
 }
 
 export function useMobileCustomApiBalances(
   environmentId: EnvironmentId | null,
   providers: ReadonlyArray<ServerProvider>,
-  options?: { readonly enabled?: boolean },
+  options?: {
+    readonly enabled?: boolean;
+    readonly providerInstances?: ServerSettings["providerInstances"] | undefined;
+    readonly locale?: "zh" | "en" | undefined;
+  },
 ): {
   readonly summary: MobileCustomApiBalanceSummary;
   readonly loading: boolean;
   readonly refresh: () => void;
 } {
   const enabled = options?.enabled !== false;
+  const locale = options?.locale ?? "zh";
   const preparedOption = usePreparedConnection(environmentId);
   const connection = useMemo(
     () => resolveMobileCustomApiConnection(Option.getOrNull(preparedOption)),
     [preparedOption],
   );
-  const customApiInstanceIds = useMemo(
+  const customApiProviders = useMemo(
     () =>
-      providers
-        .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
-        .map((provider) => provider.instanceId),
-    [providers],
+      environmentId
+        ? collectMobileCustomApiBalanceProviders(
+            environmentId,
+            providers,
+            options?.providerInstances,
+          )
+        : [],
+    [environmentId, options?.providerInstances, providers],
+  );
+  const configuredGroups = useMemo(
+    () => groupCustomApiBalanceProviders(customApiProviders),
+    [customApiProviders],
   );
 
   // Subscribe to cache revisions so updates from Settings / Usage / Home stay in sync.
-  useSyncExternalStore(subscribe, getSnapshotVersion, getSnapshotVersion);
+  useSyncExternalStore(
+    subscribeCustomApiBalanceStore,
+    getCustomApiBalanceSnapshotVersion,
+    getCustomApiBalanceSnapshotVersion,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes stale custom API balances under the 5-minute TTL cache when Home or Usage views are visible
   useEffect(() => {
-    if (!enabled || !environmentId || !connection || customApiInstanceIds.length === 0) return;
+    if (!enabled || !environmentId || !connection || configuredGroups.length === 0) return;
     const nowMs = Date.now();
-    for (const instanceId of customApiInstanceIds) {
-      const existing = cache.get(balanceCacheKey(environmentId, instanceId));
-      const stale =
-        !existing ||
-        existing.fetchedAt === 0 ||
-        nowMs - existing.fetchedAt >= CUSTOM_API_BALANCE_TTL_MS;
-      if (stale && !existing?.loading) {
-        void fetchCachedCustomApiBalance({ environmentId, instanceId, connection });
+    for (const group of configuredGroups) {
+      const hasFreshOrLoadingMember = group.providers.some((member) => {
+        const existing = cache.get(balanceCacheKey(environmentId, member.instanceId));
+        if (!existing) return false;
+        if (existing.loading) return true;
+        return existing.fetchedAt > 0 && nowMs - existing.fetchedAt < CUSTOM_API_BALANCE_TTL_MS;
+      });
+      if (!hasFreshOrLoadingMember) {
+        void fetchCachedCustomApiBalance({
+          environmentId,
+          instanceId: group.primaryProvider.instanceId,
+          connection,
+        });
       }
     }
-  }, [connection, customApiInstanceIds, enabled, environmentId]);
+  }, [configuredGroups, connection, enabled, environmentId]);
 
-  const entries = environmentId
-    ? customApiInstanceIds.map(
-        (instanceId) => cache.get(balanceCacheKey(environmentId, instanceId)) ?? null,
-      )
+  const items = environmentId
+    ? customApiProviders.map((provider) => ({
+        provider,
+        entry: cache.get(balanceCacheKey(environmentId, provider.instanceId)) ?? null,
+      }))
     : [];
 
-  const summary = summarizeCustomApiBalances(entries, customApiInstanceIds.length);
-  const loading = entries.some((entry) => entry?.loading === true);
+  const summary = summarizeMobileCustomApiBalanceEntries(items, { locale });
+  const loading = summary.sites.some((site) => site.checking);
 
   const refresh = () => {
     if (!environmentId || !connection) return;
-    for (const instanceId of customApiInstanceIds) {
-      void fetchCachedCustomApiBalance({ environmentId, instanceId, connection, force: true });
+    for (const site of summary.sites) {
+      void fetchCachedCustomApiBalance({
+        environmentId,
+        instanceId: site.primaryProvider.instanceId,
+        connection,
+        force: true,
+      });
     }
   };
 

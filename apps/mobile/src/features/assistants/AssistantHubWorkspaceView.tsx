@@ -113,7 +113,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 
-interface ActiveMobileAssistantChat {
+export interface ActiveMobileAssistantChat {
   readonly environmentId: EnvironmentId;
   readonly assistantThreadId: string;
   readonly conversationThreadId: string;
@@ -575,7 +575,7 @@ export function formatAssistantUserMessageMarkdown(text: string): string {
   );
 }
 
-function MobileAssistantConversationView(props: {
+export function MobileAssistantConversationView(props: {
   readonly mode: "workspace" | "route";
   readonly chat: ActiveMobileAssistantChat;
   readonly connectionPhase: EnvironmentConnectionPhase | null;
@@ -684,15 +684,15 @@ function MobileAssistantConversationView(props: {
     });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- maps Android hardware back to closing the inline assistant conversation back to the list
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- maps Android hardware back only when rendered inline without a native stack route
   useEffect(() => {
-    if (Platform.OS !== "android") return;
+    if (Platform.OS !== "android" || props.mode !== "workspace") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       onBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack]);
+  }, [onBack, props.mode]);
 
   const handleScrollBeginDrag = () => {
     userDraggingRef.current = true;
@@ -881,6 +881,31 @@ function MobileAssistantConversationView(props: {
               >
                 {props.chat.name}
               </AppText>
+              {props.chat.isButler ? (
+                <View
+                  style={{
+                    height: 19,
+                    paddingHorizontal: 6,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: depthTokens.t4,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <AppText
+                    style={{
+                      fontSize: 10.5,
+                      lineHeight: 13,
+                      fontWeight: "500",
+                      color: depthTokens.t2,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    常驻
+                  </AppText>
+                </View>
+              ) : null}
             </View>
           }
           onBack={props.onBack}
@@ -966,7 +991,12 @@ function MobileAssistantConversationView(props: {
           onScrollEndDrag={handleScrollEndDrag}
           onMomentumScrollEnd={handleMomentumScrollEnd}
           onContentSizeChange={handleContentSizeChange}
-          contentContainerClassName="gap-4 px-4 py-4"
+          contentContainerStyle={{
+            gap: 16,
+            paddingHorizontal: 16,
+            paddingTop: !showCustomIosBar && Platform.OS === "ios" ? props.topOverlap + 12 : 16,
+            paddingBottom: 16,
+          }}
         >
           {projection === null ? (
             <View className="items-center justify-center py-12">
@@ -1294,7 +1324,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [presetPickerOpen, setPresetPickerOpen] = useState(false);
-  const [activeChat, setActiveChat] = useState<ActiveMobileAssistantChat | null>(null);
   const localVisitsByKey = useMobileAssistantVisits();
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1303,12 +1332,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const isRainyWindow = themeId === "rainy-window";
   const isDark = themeAppearance === "dark";
   const depthTokens = getGlimmerDepthTokens(themeAppearance);
-  const chatSurfaceStyle: ViewStyle | undefined = isRainyWindow
-    ? {
-        backgroundColor: depthTokens.raise,
-        borderColor: depthTokens.line,
-      }
-    : undefined;
   const presetSheetStyle: ViewStyle = {
     backgroundColor: depthTokens.sheet,
     borderTopLeftRadius: 34,
@@ -1350,9 +1373,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     ? resolveButlerRunningStartedAtMs(existingButler)
     : null;
   const hasLiveRunningClock =
-    activeChat === null &&
-    (butlerRunningStartedAtMs !== null ||
-      hubSnapshot.tasks.some((task) => task.status === "running"));
+    butlerRunningStartedAtMs !== null ||
+    hubSnapshot.tasks.some((task) => task.status === "running");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates tabular elapsed clocks once per second only while this screen is visible in the foreground with a live task
   useEffect(() => {
@@ -1473,7 +1495,17 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       openFullThread(chat.environmentId, chat.conversationThreadId);
       return;
     }
-    setActiveChat(chat);
+    navigation.dispatch(
+      StackActions.push("AssistantChat", {
+        environmentId: String(chat.environmentId),
+        assistantThreadId: chat.assistantThreadId,
+        conversationThreadId: chat.conversationThreadId,
+        name: chat.name,
+        role: chat.role,
+        ...(chat.preset ? { preset: chat.preset } : {}),
+        isButler: chat.isButler,
+      }),
+    );
   };
 
   const handleOpenAssistant = (payload: OpenAssistantPayload) => {
@@ -1572,30 +1604,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     props.mode === "workspace"
       ? Math.max(insets.bottom + 36, (workspace?.bottomClearance ?? 96) + 20)
       : Math.max(insets.bottom + 28, 36);
-
-  if (activeChat !== null) {
-    const activeChatEnvironment =
-      environments.find((entry) => entry.environmentId === activeChat.environmentId) ??
-      activeEnvironment;
-    return (
-      <MobileAssistantConversationView
-        key={`${activeChat.environmentId}:${activeChat.conversationThreadId}`}
-        mode={props.mode}
-        chat={activeChat}
-        connectionPhase={activeChatEnvironment?.connection.phase ?? null}
-        isRainyWindow={isRainyWindow}
-        themeAppearance={themeAppearance}
-        cardStyle={chatSurfaceStyle}
-        inputStyle={chatSurfaceStyle}
-        bottomClearance={workspace?.bottomClearance ?? 24}
-        topOverlap={barOverlap}
-        onBack={() => setActiveChat(null)}
-        onOpenFullThread={() =>
-          openFullThread(activeChat.environmentId, activeChat.conversationThreadId)
-        }
-      />
-    );
-  }
 
   const butlerDraft = butlerPreset ?? createAssistantPresetDraft("butler");
   const butlerCreating = creatingPreset === "butler";

@@ -108,7 +108,11 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
-import { extractHomeGlimmerHeroThreads, HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
+import {
+  extractHomeGlimmerHeroThreads,
+  HomeGlimmerActiveAssistantsCard,
+  HomeGlimmerHeroSection,
+} from "./HomeGlimmerHeroSection";
 import { HomeGlimmerQuotaCard } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import type {
@@ -117,10 +121,10 @@ import type {
 } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
+  extractHomeActiveAssistantThreads,
   filterHomeThreadsByAssistantVisibility,
   findHomeProjectScope,
   isAssistantOwnedThread,
-  isAssistantThreadActive,
   type HomeProjectSortOrder,
   sortHomeProjectScopes,
 } from "./homeThreadList";
@@ -160,6 +164,7 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  readonly onSelectAssistantThread?: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -759,6 +764,14 @@ export function HomeScreen(props: HomeScreenProps) {
     () => filterHomeThreadsByAssistantVisibility(threads, showAssistants),
     [threads, showAssistants],
   );
+  const activeAssistantPartition = useMemo(
+    () =>
+      extractHomeActiveAssistantThreads({
+        threads,
+        environmentId: selectedEnvironmentId,
+      }),
+    [selectedEnvironmentId, threads],
+  );
   const workingThreadCount = useMemo(
     () =>
       visibleThreads.filter(
@@ -766,8 +779,18 @@ export function HomeScreen(props: HomeScreenProps) {
           thread.archivedAt === null &&
           (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId) &&
           resolveThreadListV2RowStatus(thread) === "working",
-      ).length,
-    [selectedEnvironmentId, visibleThreads],
+      ).length +
+      (showAssistants
+        ? 0
+        : activeAssistantPartition.runningAssistants.length +
+          activeAssistantPartition.attentionAssistants.length),
+    [
+      activeAssistantPartition.attentionAssistants.length,
+      activeAssistantPartition.runningAssistants.length,
+      selectedEnvironmentId,
+      showAssistants,
+      visibleThreads,
+    ],
   );
   const hiddenAssistantThreadCount = useMemo(
     () =>
@@ -777,8 +800,7 @@ export function HomeScreen(props: HomeScreenProps) {
             (thread) =>
               thread.archivedAt === null &&
               (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId) &&
-              isAssistantOwnedThread(thread) &&
-              !isAssistantThreadActive(thread),
+              isAssistantOwnedThread(thread),
           ).length,
     [selectedEnvironmentId, showAssistants, threads],
   );
@@ -1326,6 +1348,15 @@ export function HomeScreen(props: HomeScreenProps) {
             onSettleThread={handleSettleThread}
             onDeleteThread={handleDeleteThread}
           />
+          <HomeGlimmerActiveAssistantsCard
+            visible={props.visible}
+            appearance={themeAppearance}
+            attentionAssistants={activeAssistantPartition.attentionAssistants}
+            runningAssistants={activeAssistantPartition.runningAssistants}
+            allThreads={threads}
+            onSelectAssistant={props.onSelectAssistantThread ?? selectThread}
+            onOpenAssistants={props.onOpenAssistants}
+          />
           <HomeGlimmerQuotaCard
             visible={props.visible}
             appearance={themeAppearance}
@@ -1363,6 +1394,17 @@ export function HomeScreen(props: HomeScreenProps) {
     <>
       {listHeader}
       {statusBarRow}
+      {!hasSearchQuery ? (
+        <HomeGlimmerActiveAssistantsCard
+          visible={props.visible}
+          appearance={themeAppearance}
+          attentionAssistants={activeAssistantPartition.attentionAssistants}
+          runningAssistants={activeAssistantPartition.runningAssistants}
+          allThreads={threads}
+          onSelectAssistant={props.onSelectAssistantThread ?? selectThread}
+          onOpenAssistants={props.onOpenAssistants}
+        />
+      ) : null}
       {activeFilterNotice}
     </>
   );
@@ -1404,12 +1446,16 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : hiddenAssistantThreadCount > 0 && !showAssistants ? (
       <EmptyState
         title={gt("暂无普通会话")}
-        detail={gt("已默认隐藏 {count} 个助手对话，可切换到底部「助手」页或点下方查看。", {
+        detail={gt("已有 {count} 个助手对话，已与普通会话分开展示。", {
           count: hiddenAssistantThreadCount,
         })}
-        actionLabel={gt("显示助手")}
+        actionLabel={props.onOpenAssistants ? gt("前往助手") : gt("显示助手")}
         onAction={() => {
           void Haptics.selectionAsync();
+          if (props.onOpenAssistants) {
+            props.onOpenAssistants();
+            return;
+          }
           toggleShowAssistants();
         }}
         variant={emptyVariant}

@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -25,11 +26,15 @@ import {
 
 const ALLOW_PUBLIC_DNS: CustomApiDnsLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
-function makeAuthLayer(
-  mode: "unauthenticated" | "no-read-scope" | "read",
-): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
+type BalanceAuthMode = "unauthenticated" | "no-read-scope" | "read" | "read-and-providers-manage";
+
+function makeAuthLayer(mode: BalanceAuthMode): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
   const scopes: ReadonlyArray<AuthEnvironmentScope> =
-    mode === "read" ? [AuthOrchestrationReadScope] : [];
+    mode === "read-and-providers-manage"
+      ? [AuthOrchestrationReadScope, AuthProvidersManageScope]
+      : mode === "read"
+        ? [AuthOrchestrationReadScope]
+        : [];
 
   const stub = {
     authenticateHttpRequest: () =>
@@ -67,7 +72,7 @@ function makeSecretResolverLayer(
 }
 
 async function postBalance(input: {
-  readonly auth: "unauthenticated" | "no-read-scope" | "read";
+  readonly auth: BalanceAuthMode;
   readonly body: unknown;
   readonly fetchImpl?: typeof fetch;
   readonly dnsLookup?: CustomApiDnsLookup;
@@ -514,7 +519,7 @@ describe("POST /api/custom/custom-api-balance", () => {
 
     // 1. Saved customApi by instanceId only (omitting baseUrl & apiKey).
     const customRes = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: { instanceId: customId },
       settings,
       fetchImpl: makeOkFetch("https://custom.bb-api.com/v1/usage", "sk-saved-custom"),
@@ -524,7 +529,7 @@ describe("POST /api/custom/custom-api-balance", () => {
 
     // 2. Saved claudeAgent with Vault SecretReference resolved via SecretResolver.
     const claudeRes = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: claudeId,
         baseUrl: "https://claude.bb-api.com/v1/",
@@ -539,7 +544,7 @@ describe("POST /api/custom/custom-api-balance", () => {
 
     // 3. Saved codex custom API with SECRET_REDACTED and equivalent normalized URL.
     const codexRes = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: codexId,
         baseUrl: "https://codex.bb-api.com/v1/responses",
@@ -554,7 +559,7 @@ describe("POST /api/custom/custom-api-balance", () => {
     // 4. Tampered URL with SECRET_REDACTED (400) or SecretReference (403) must never fetch.
     const spyBlockedFetch = vi.fn<typeof fetch>();
     const tamperedRedacted = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: codexId,
         baseUrl: "https://attacker.example.com/v1",
@@ -567,7 +572,7 @@ describe("POST /api/custom/custom-api-balance", () => {
     expect(tamperedRedacted.json.code).toBe("base_url_changed");
 
     const tamperedOmittedKey = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: customId,
         baseUrl: "https://attacker.example.com/v1",
@@ -579,7 +584,7 @@ describe("POST /api/custom/custom-api-balance", () => {
     expect(tamperedOmittedKey.json.code).toBe("base_url_changed");
 
     const tamperedRef = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: claudeId,
         baseUrl: "https://attacker.example.com/v1",
@@ -594,7 +599,7 @@ describe("POST /api/custom/custom-api-balance", () => {
 
     // 5. Mismatched SecretReference returns 403.
     const mismatchedRef = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: {
         instanceId: claudeId,
         baseUrl: "https://claude.bb-api.com/v1",
@@ -609,7 +614,7 @@ describe("POST /api/custom/custom-api-balance", () => {
 
     // 6. Managed codex instance is rejected and never reuses customApiKey.
     const managedRejected = await postBalance({
-      auth: "read",
+      auth: "read-and-providers-manage",
       body: { instanceId: codexManagedId },
       settings,
       fetchImpl: spyBlockedFetch,
@@ -618,6 +623,72 @@ describe("POST /api/custom/custom-api-balance", () => {
     expect(managedRejected.json.code).toBe("missing_api_key");
 
     expect(spyBlockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("requires providers:manage (403) when resolving saved credentials or secret references while allowing typed API keys", async () => {
+    const claudeRef = {
+      provider: SecretProviderId.make("vault"),
+      reference: "op://team/claude-relay/api-key",
+    };
+    const customId = ProviderInstanceId.make("custom_saved_guard");
+    const claudeId = ProviderInstanceId.make("claude_saved_guard");
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://custom.bb-api.com/v1",
+            apiKey: "sk-saved-custom",
+          },
+        },
+        [claudeId]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {
+            customApiBaseUrl: "https://claude.bb-api.com/v1",
+            customApiKey: claudeRef,
+          },
+        },
+      },
+    };
+
+    const resolveSecret = vi.fn(() => ["sk-should-never-resolve"]);
+    const spyBlockedFetch = vi.fn<typeof fetch>();
+
+    for (const body of [
+      { instanceId: customId },
+      { instanceId: customId, baseUrl: "https://custom.bb-api.com/v1", apiKey: SECRET_REDACTED },
+      { instanceId: claudeId, baseUrl: "https://claude.bb-api.com/v1", apiKey: SECRET_REDACTED },
+      { instanceId: claudeId, baseUrl: "https://claude.bb-api.com/v1", apiKey: claudeRef },
+    ]) {
+      const res = await postBalance({
+        auth: "read",
+        body,
+        settings,
+        secretResolver: resolveSecret,
+        fetchImpl: spyBlockedFetch,
+      });
+      expect(res.status).toBe(403);
+      expect(res.json.code).toBe("forbidden");
+    }
+
+    expect(resolveSecret).not.toHaveBeenCalled();
+    expect(spyBlockedFetch).not.toHaveBeenCalled();
+
+    // A session with only orchestration:read can still query using an explicitly typed API key.
+    const typedRes = await postBalance({
+      auth: "read",
+      body: { baseUrl: "https://custom.bb-api.com/v1", apiKey: "sk-typed-only" },
+      settings,
+      fetchImpl: async () => Response.json({ balance: 9.5 }),
+    });
+    expect(typedRes.status).toBe(200);
+    expect(typedRes.json.remaining).toBe(9.5);
   });
 
   it("maps upstream 401/403 to HTTP 502 instead of 401 and blocks SSRF targets with 400", async () => {

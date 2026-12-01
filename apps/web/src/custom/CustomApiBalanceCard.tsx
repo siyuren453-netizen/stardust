@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CustomApiProtocol, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { useLocale } from "gt-react";
 import { Loader2Icon, RefreshCwIcon, WalletIcon } from "lucide-react";
 
 import { readUiLocale } from "~/i18n";
+import { isChineseLocale } from "~/i18n/customLocale";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { Badge } from "../components/ui/badge";
@@ -13,14 +15,16 @@ import {
   CUSTOM_API_BALANCE_TTL_MS,
   customApiBalanceCacheKey,
   fetchCachedCustomApiBalance,
-  formatAutoCustomApiBalanceSummary,
   formatBalanceMoney,
   getCustomApiBalanceCacheSnapshot,
+  groupCustomApiBalanceProviders,
   queryCustomApiBalance,
   subscribeCustomApiBalanceCache,
+  summarizeAutoCustomApiBalances,
   type CachedCustomApiBalanceEntry,
   type CustomApiBalanceResult,
   type CustomApiBalanceWindow,
+  type DeduplicatedCustomApiBalanceSite,
 } from "./customApiBalanceClient";
 import { useCustomApiText, type CustomApiCopyKey } from "./i18n/customApiText";
 
@@ -372,12 +376,52 @@ export function CustomApiBalanceButton({
   );
 }
 
+export type DeduplicatedWebCustomApiBalanceSite = DeduplicatedCustomApiBalanceSite<
+  CustomApiBalanceProviderEntry,
+  CustomApiBalanceResult
+>;
+
 export interface AutoCustomApiBalancesState {
   readonly entries: ReadonlyMap<string, CachedCustomApiBalanceEntry>;
+  readonly sites: ReadonlyArray<DeduplicatedWebCustomApiBalanceSite>;
+  readonly resolvedSites: ReadonlyArray<DeduplicatedWebCustomApiBalanceSite>;
   readonly results: readonly CustomApiBalanceResult[];
   readonly checking: boolean;
+  /** Compact site-named summary: e.g. `BB $25.94` or `BB $25.94 · Sub2 $12.00`. */
   readonly summary: string | null;
+  /** Deduplicated amount-only total: e.g. `$25.94` or `$37.94`. */
+  readonly totalAmount: string | null;
+  /** Deduplicated site names: e.g. `BB` or `BB · Sub2`. */
+  readonly siteNames: string | null;
   readonly refresh: () => void;
+}
+
+function buildSummarizedWebCustomApiBalances(
+  providers: readonly CustomApiBalanceProviderEntry[],
+  cacheSnapshot: ReadonlyMap<string, CachedCustomApiBalanceEntry>,
+  locale: "zh" | "en",
+  unlimitedLabel: string,
+) {
+  const entries = new Map<string, CachedCustomApiBalanceEntry>();
+  const siteInputs = providers.map((provider) => {
+    const key = customApiBalanceCacheKey(provider.environmentId, provider.instanceId);
+    const entry = cacheSnapshot.get(key);
+    if (entry) {
+      entries.set(key, entry);
+    }
+    return {
+      provider,
+      result: entry?.result ?? null,
+      error: entry?.error ?? null,
+      checking: entry?.checking === true,
+      updatedAt: entry?.updatedAt ?? 0,
+    };
+  });
+  const summarized = summarizeAutoCustomApiBalances(siteInputs, {
+    locale,
+    unlimitedLabel,
+  });
+  return { entries, summarized };
 }
 
 export function useAutoCustomApiBalances(
@@ -385,23 +429,55 @@ export function useAutoCustomApiBalances(
   options?: { readonly enabled?: boolean | undefined },
 ): AutoCustomApiBalancesState {
   const t = useCustomApiText();
+  const locale = isChineseLocale(useLocale()) ? "zh" : "en";
   const enabled = options?.enabled !== false;
   const cacheSnapshot = useSyncExternalStore(
     subscribeCustomApiBalanceCache,
     getCustomApiBalanceCacheSnapshot,
     getCustomApiBalanceCacheSnapshot,
   );
+  const configuredGroups = groupCustomApiBalanceProviders(providers);
   const providerListKey = enabled
-    ? providers
-        .map((provider) => customApiBalanceCacheKey(provider.environmentId, provider.instanceId))
+    ? configuredGroups
+        .map((group) =>
+          customApiBalanceCacheKey(
+            group.primaryProvider.environmentId,
+            group.primaryProvider.instanceId,
+          ),
+        )
         .join("|")
     : "";
 
   const fetchAll = useStableCallback((force: boolean) => {
-    for (const provider of providers) {
+    const latestSnapshot = getCustomApiBalanceCacheSnapshot();
+    const nowMs = Date.now();
+    const targets = force
+      ? buildSummarizedWebCustomApiBalances(
+          providers,
+          latestSnapshot,
+          locale,
+          t("Unlimited"),
+        ).summarized.sites.map((site) => ({
+          primaryProvider: site.primaryProvider,
+          providers: site.providers,
+        }))
+      : configuredGroups;
+
+    for (const group of targets) {
+      if (!force) {
+        const hasFreshOrCheckingMember = group.providers.some((member) => {
+          const entry = latestSnapshot.get(
+            customApiBalanceCacheKey(member.environmentId, member.instanceId),
+          );
+          if (!entry) return false;
+          if (entry.checking) return true;
+          return nowMs - entry.updatedAt < CUSTOM_API_BALANCE_TTL_MS;
+        });
+        if (hasFreshOrCheckingMember) continue;
+      }
       void fetchCachedCustomApiBalance({
-        environmentId: provider.environmentId,
-        instanceId: provider.instanceId,
+        environmentId: group.primaryProvider.environmentId,
+        instanceId: group.primaryProvider.instanceId,
         force,
         t,
       });
@@ -424,28 +500,30 @@ export function useAutoCustomApiBalances(
     };
   }, [providerListKey, fetchAll]);
 
-  const entries = new Map<string, CachedCustomApiBalanceEntry>();
-  const results: CustomApiBalanceResult[] = [];
-  let checking = false;
-  for (const provider of providers) {
-    const key = customApiBalanceCacheKey(provider.environmentId, provider.instanceId);
-    const entry = cacheSnapshot.get(key);
-    if (!entry) continue;
-    entries.set(key, entry);
-    if (entry.checking) checking = true;
-    if (entry.result) results.push(entry.result);
-  }
+  const { entries, summarized } = buildSummarizedWebCustomApiBalances(
+    providers,
+    cacheSnapshot,
+    locale,
+    t("Unlimited"),
+  );
+  const results = summarized.sites
+    .map((site) => site.result)
+    .filter((result): result is CustomApiBalanceResult => result !== null);
+  const checking = summarized.sites.some((site) => site.checking);
 
-  const summary = formatAutoCustomApiBalanceSummary(results, t("Unlimited"));
   const refresh = () => {
     fetchAll(true);
   };
 
   return {
     entries,
+    sites: summarized.sites,
+    resolvedSites: summarized.resolvedSites,
     results,
     checking,
-    summary,
+    summary: summarized.displayLabel,
+    totalAmount: summarized.totalAmountLabel,
+    siteNames: summarized.siteNamesLabel,
     refresh,
   };
 }
@@ -458,6 +536,7 @@ export function CustomApiBalanceList({
   readonly bordered?: boolean | undefined;
 }) {
   const t = useCustomApiText();
+  const locale = isChineseLocale(useLocale()) ? "zh" : "en";
   const cacheSnapshot = useSyncExternalStore(
     subscribeCustomApiBalanceCache,
     getCustomApiBalanceCacheSnapshot,
@@ -466,12 +545,18 @@ export function CustomApiBalanceList({
 
   if (providers.length === 0) return null;
 
-  const handleCheck = (entry: CustomApiBalanceProviderEntry) => {
-    const key = customApiBalanceCacheKey(entry.environmentId, entry.instanceId);
-    if (cacheSnapshot.get(key)?.checking) return;
+  const { summarized } = buildSummarizedWebCustomApiBalances(
+    providers,
+    cacheSnapshot,
+    locale,
+    t("Unlimited"),
+  );
+
+  const handleCheck = (site: DeduplicatedWebCustomApiBalanceSite) => {
+    if (site.checking) return;
     void fetchCachedCustomApiBalance({
-      environmentId: entry.environmentId,
-      instanceId: entry.instanceId,
+      environmentId: site.primaryProvider.environmentId,
+      instanceId: site.primaryProvider.instanceId,
       force: true,
       t,
     });
@@ -487,41 +572,41 @@ export function CustomApiBalanceList({
         {t("Third-party API balances")}
       </div>
       <ul className="flex flex-col gap-1.5">
-        {providers.map((entry) => {
-          const key = customApiBalanceCacheKey(entry.environmentId, entry.instanceId);
-          const state = cacheSnapshot.get(key);
+        {summarized.sites.map((site) => {
+          const entry = site.primaryProvider;
           return (
             <li
-              key={key}
+              key={site.key}
               data-custom-api-balance-item={entry.instanceId}
+              data-custom-api-balance-site={site.siteName}
               className="flex flex-col gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-1.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <ProviderInstanceIcon
                     driverKind={entry.driver}
-                    displayName={entry.displayName}
+                    displayName={site.siteName}
                     accentColor={entry.accentColor}
                     className="size-4 shrink-0"
                     iconClassName="size-3"
                   />
                   <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                    {entry.displayName}
+                    {site.siteName}
                   </span>
                 </div>
                 <CustomApiBalanceButton
-                  checking={state?.checking === true}
-                  hasResult={state?.result !== undefined}
+                  checking={site.checking}
+                  hasResult={site.result !== null}
                   size="xs"
-                  onClick={() => handleCheck(entry)}
+                  onClick={() => handleCheck(site)}
                 />
               </div>
-              {state?.error ? (
+              {site.error ? (
                 <p role="alert" className="text-2xs text-destructive-foreground">
-                  {state.error}
+                  {site.error}
                 </p>
-              ) : state?.result ? (
-                <CustomApiBalanceResultPanel result={state.result} compact />
+              ) : site.result ? (
+                <CustomApiBalanceResultPanel result={site.result} compact />
               ) : null}
             </li>
           );

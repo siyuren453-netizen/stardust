@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 
 import type { CustomServerConnection } from "./customHttp";
@@ -12,18 +13,26 @@ import {
   FILE_TRANSFER_PROGRESS_THROTTLE_MS,
   __resetFileTransferManagerForTests,
   __setFileTransferManagerClockForTests,
+  applyFileTransferCompletionToDropboxStates,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
+  doesFileTransferCompletionMatchHost,
   getFileTransferLifecycleSnapshot,
+  getFileTransferLifecycleSnapshotForHost,
   getFileTransferManagerSnapshot,
+  getFileTransferManagerSnapshotForHost,
+  resolveFileTransferHostKey,
   startDropboxDownload,
   startDropboxUploadBatch,
   startHostFsDownload,
   startHostFsUploadBatch,
   subscribeFileTransferCompletion,
   subscribeFileTransferLifecycle,
+  subscribeFileTransferLifecycleForHost,
   subscribeFileTransferManager,
+  subscribeFileTransferManagerForHost,
   type FileTransferCompletionEvent,
+  type ScopedDropboxStateMap,
 } from "./fileTransferManager";
 
 interface Deferred<T> {
@@ -489,5 +498,259 @@ describe("fileTransferManager", () => {
 
     unsubSnapshot();
     unsubLifecycle();
+  });
+
+  it("isolates upload progress, notices, and dropbox list/revision updates by environmentId when switching from host A to host B", async () => {
+    const envA = EnvironmentId.make("env-host-a");
+    const envB = EnvironmentId.make("env-host-b");
+    const connA: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.10:3773",
+      bearerToken: "token-a",
+    };
+    const connB: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.20:3773",
+      bearerToken: "token-b",
+    };
+    const hostKeyA = resolveFileTransferHostKey(envA, connA)!;
+    const hostKeyB = resolveFileTransferHostKey(envB, connB)!;
+
+    const itemA0 = makeDropboxFileItem({ id: "item-a-0", name: "existing-a.txt" });
+    const itemB0 = makeDropboxFileItem({ id: "item-b-0", name: "existing-b.txt" });
+    let dropboxStateByHost: ScopedDropboxStateMap = {
+      [hostKeyA]: {
+        hostKey: hostKeyA,
+        environmentId: envA,
+        version: 5,
+        retentionDays: 7,
+        maxFileBytes: 500 * 1024 * 1024,
+        items: [itemA0],
+        loaded: true,
+        error: null,
+      },
+      [hostKeyB]: {
+        hostKey: hostKeyB,
+        environmentId: envB,
+        version: 2,
+        retentionDays: 7,
+        maxFileBytes: 500 * 1024 * 1024,
+        items: [itemB0],
+        loaded: true,
+        error: null,
+      },
+    };
+    const initialHostBState = dropboxStateByHost[hostKeyB]!;
+
+    const deferredA = createDeferred<MobileFileTransferUploadTransportOutput>();
+    let capturedInputA: MobileFileTransferUploadTransportInput | null = null;
+
+    const hostAListener = vi.fn();
+    const hostBListener = vi.fn();
+    const hostBLifecycleListener = vi.fn();
+    const completionEvents: FileTransferCompletionEvent[] = [];
+
+    const unsubA = subscribeFileTransferManagerForHost(hostKeyA, hostAListener);
+    const unsubB = subscribeFileTransferManagerForHost(hostKeyB, hostBListener);
+    const unsubBLifecycle = subscribeFileTransferLifecycleForHost(hostKeyB, hostBLifecycleListener);
+    const unsubCompletion = subscribeFileTransferCompletion((event) => {
+      completionEvents.push(event);
+      dropboxStateByHost = applyFileTransferCompletionToDropboxStates(dropboxStateByHost, event, {
+        fallbackRetentionDays: 7,
+        fallbackMaxFileBytes: 500 * 1024 * 1024,
+      }).nextByHost;
+    });
+
+    // 1. Start uploading to host A.
+    const startedA = startDropboxUploadBatch({
+      connection: connA,
+      environmentId: envA,
+      entries: [
+        {
+          uri: "file:///cache/photo-a.jpg",
+          name: "photo-a.jpg",
+          mimeType: "image/jpeg",
+          sizeBytes: 10_000,
+        },
+      ],
+      maxFileBytes: 500 * 1024 * 1024,
+      sourceClient: "ios",
+      transport: async (input) => {
+        capturedInputA = input;
+        return await deferredA.promise;
+      },
+    });
+    expect(startedA).not.toBeNull();
+    expect(getFileTransferManagerSnapshotForHost(hostKeyA).activeTask).toMatchObject({
+      environmentId: envA,
+      hostKey: hostKeyA,
+      fileName: "photo-a.jpg",
+    });
+    expect(getFileTransferLifecycleSnapshotForHost(hostKeyA).busy).toBe(true);
+
+    // 2. Switch UI to host B while host A upload is still in progress.
+    expect(getFileTransferManagerSnapshotForHost(hostKeyB).activeTask).toBeNull();
+    expect(getFileTransferLifecycleSnapshotForHost(hostKeyB).busy).toBe(false);
+    expect(hostBListener).not.toHaveBeenCalled();
+    expect(hostBLifecycleListener).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => {
+      expect(capturedInputA).not.toBeNull();
+    });
+
+    // Host A progress updates only notify host A, never host B.
+    capturedInputA!.onProgress?.({
+      bytesTransferred: 5_000,
+      totalBytes: 10_000,
+      fraction: 0.5,
+    });
+    expect(getFileTransferManagerSnapshotForHost(hostKeyA).activeTask?.percent).toBe(50);
+    expect(getFileTransferManagerSnapshotForHost(hostKeyB).activeTask).toBeNull();
+    expect(hostBListener).not.toHaveBeenCalled();
+
+    // Cancelling on host B must NOT abort host A's transfer.
+    expect(cancelActiveFileTransfer(hostKeyB)).toBe(false);
+    expect(capturedInputA!.signal?.aborted).toBe(false);
+
+    // 3. Host A finishes while user is still viewing host B.
+    const uploadedItemA = makeDropboxFileItem({
+      id: "item-a-6",
+      name: "photo-a.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 10_000,
+      isImage: true,
+      sourceClient: "ios",
+      sourceLabel: "iOS",
+    });
+    deferredA.resolve({
+      status: 201,
+      body: JSON.stringify({
+        ok: true,
+        version: 19,
+        item: uploadedItemA,
+      }),
+    });
+
+    const outcomeA = await startedA!.promise;
+    expect(outcomeA.environmentId).toBe(envA);
+    expect(outcomeA.hostKey).toBe(hostKeyA);
+    expect(completionEvents).toHaveLength(1);
+    expect(doesFileTransferCompletionMatchHost(outcomeA, hostKeyB, envB)).toBe(false);
+    expect(doesFileTransferCompletionMatchHost(outcomeA, hostKeyA, envA)).toBe(true);
+
+    // Host B's dropbox list, version, active task, and notice are completely untouched.
+    expect(dropboxStateByHost[hostKeyB]).toBe(initialHostBState);
+    expect(dropboxStateByHost[hostKeyB]?.items).toEqual([itemB0]);
+    expect(dropboxStateByHost[hostKeyB]?.version).toBe(2);
+    expect(getFileTransferManagerSnapshotForHost(hostKeyB).lastNotice).toBeNull();
+    expect(hostBListener).not.toHaveBeenCalled();
+
+    // 4. Switching back to host A reveals host A's uploaded file, revision, and notice.
+    expect(dropboxStateByHost[hostKeyA]?.items.map((item) => item.id)).toEqual([
+      "item-a-6",
+      "item-a-0",
+    ]);
+    expect(dropboxStateByHost[hostKeyA]?.version).toBe(19);
+    expect(getFileTransferManagerSnapshotForHost(hostKeyA).activeTask).toBeNull();
+    expect(getFileTransferManagerSnapshotForHost(hostKeyA).lastNotice).toMatchObject({
+      environmentId: envA,
+      hostKey: hostKeyA,
+      status: "completed",
+      fileName: "photo-a.jpg",
+    });
+
+    // Clearing notice on host B does not erase host A's notice.
+    clearFileTransferNotice(hostKeyB);
+    expect(getFileTransferManagerSnapshotForHost(hostKeyA).lastNotice).not.toBeNull();
+
+    unsubA();
+    unsubB();
+    unsubBLifecycle();
+    unsubCompletion();
+  });
+
+  it("keeps host-fs uploads isolated across environments sharing the same folder path", async () => {
+    const envA = EnvironmentId.make("env-pc-a");
+    const envB = EnvironmentId.make("env-pc-b");
+    const connA: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.30:3773",
+      bearerToken: "token-a",
+    };
+    const connB: CustomServerConnection = {
+      httpBaseUrl: "http://192.168.1.40:3773",
+      bearerToken: "token-b",
+    };
+    const hostKeyB = resolveFileTransferHostKey(envB, connB)!;
+
+    const deferredA = createDeferred<MobileFileTransferUploadTransportOutput>();
+    const deferredB = createDeferred<MobileFileTransferUploadTransportOutput>();
+
+    const startedA = startHostFsUploadBatch({
+      connection: connA,
+      environmentId: envA,
+      targetDir: "D:\\Downloads",
+      entries: [{ uri: "file:///cache/a.bin", name: "a.bin", sizeBytes: 512 }],
+      transport: async () => await deferredA.promise,
+    });
+    // Starting an upload on host B while host A is active succeeds independently.
+    const startedB = startHostFsUploadBatch({
+      connection: connB,
+      environmentId: envB,
+      targetDir: "D:\\Downloads",
+      entries: [{ uri: "file:///cache/b.bin", name: "b.bin", sizeBytes: 512 }],
+      transport: async () => await deferredB.promise,
+    });
+    expect(startedA).not.toBeNull();
+    expect(startedB).not.toBeNull();
+
+    // Same-host duplicate start is still rejected.
+    expect(
+      startHostFsUploadBatch({
+        connection: connA,
+        environmentId: envA,
+        targetDir: "D:\\Downloads",
+        entries: [{ uri: "file:///cache/a2.bin", name: "a2.bin", sizeBytes: 512 }],
+      }),
+    ).toBeNull();
+
+    deferredA.resolve({
+      status: 201,
+      body: JSON.stringify({
+        ok: true,
+        entry: {
+          name: "a.bin",
+          path: "D:\\Downloads\\a.bin",
+          kind: "file",
+          size: 512,
+          mtimeMs: 1_760_000_000_000,
+          isImage: false,
+        },
+      }),
+    });
+
+    const outcomeA = await startedA!.promise;
+    expect(outcomeA.refreshHostDir).toBe("D:\\Downloads");
+    expect(outcomeA.environmentId).toBe(envA);
+    expect(doesFileTransferCompletionMatchHost(outcomeA, hostKeyB, envB)).toBe(false);
+    // Host B transfer remains active and untouched.
+    expect(getFileTransferManagerSnapshotForHost(hostKeyB).activeTask?.fileName).toBe("b.bin");
+
+    deferredB.resolve({
+      status: 201,
+      body: JSON.stringify({
+        ok: true,
+        entry: {
+          name: "b.bin",
+          path: "D:\\Downloads\\b.bin",
+          kind: "file",
+          size: 512,
+          mtimeMs: 1_760_000_001_000,
+          isImage: false,
+        },
+      }),
+    });
+
+    const outcomeB = await startedB!.promise;
+    expect(outcomeB.environmentId).toBe(envB);
+    expect(doesFileTransferCompletionMatchHost(outcomeB, hostKeyB, envB)).toBe(true);
+    expect(getFileTransferManagerSnapshotForHost(hostKeyB).activeTask).toBeNull();
   });
 });

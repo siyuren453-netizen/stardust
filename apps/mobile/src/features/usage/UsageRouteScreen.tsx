@@ -4,6 +4,7 @@ import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import {
   EnvironmentId,
+  ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
   isCustomApiEndpointProvider,
   type ServerProvider,
@@ -33,7 +34,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { use, useRef, useState, type ReactNode } from "react";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -48,7 +49,18 @@ import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-wid
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  extractCustomApiProviderMetadata,
+  groupCustomApiBalanceProviders,
+  type CustomApiBalanceProviderGroup,
+  type CustomApiBalanceProviderMetadata,
+} from "@t3tools/shared/customApiBalance";
 import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
+import {
+  CUSTOM_API_BALANCE_TTL_MS,
+  fetchCachedCustomApiBalance,
+  getLatestGroupCachedCustomApiBalance,
+} from "../../custom/customApiBalanceStore";
 import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
 import type { MessageResolver } from "../../i18n/messages";
@@ -558,43 +570,15 @@ function UsageUpdating({
 }
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party balance section intentionally renders concise Chinese copy */
-interface UsageCustomApiBalanceEntry {
-  readonly environmentId: EnvironmentId;
+interface UsageCustomApiBalanceMember extends CustomApiBalanceProviderMetadata {
   readonly environmentLabel: string;
   readonly provider: ServerProvider;
-  readonly displayName: string;
-  readonly driverBadge: string;
-  readonly endpointHost: string | null;
 }
 
-function readCustomApiEndpointHost(
-  provider: ServerProvider,
-  configuredBaseUrl: unknown,
-): string | null {
-  const candidates = [provider.auth.endpoint, configuredBaseUrl];
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    const trimmed = candidate.trim();
-    if (!trimmed) continue;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.host) return parsed.host;
-    } catch {
-      return trimmed;
-    }
-  }
-  return null;
-}
-
-function formatCustomApiDriverBadge(driver: string): string {
-  if (driver === "codex") return "Codex";
-  if (driver === "claudeAgent") return "Claude";
-  if (driver === "customApi") return "自定义接口";
-  return driver;
-}
+type UsageCustomApiBalanceSiteGroup = CustomApiBalanceProviderGroup<UsageCustomApiBalanceMember>;
 
 function UsageCustomApiBalanceRow(props: {
-  readonly entry: UsageCustomApiBalanceEntry;
+  readonly site: UsageCustomApiBalanceSiteGroup;
   readonly showEnvironmentLabel: boolean;
   readonly isFirst: boolean;
   readonly isRainyWindow: boolean;
@@ -602,19 +586,48 @@ function UsageCustomApiBalanceRow(props: {
   readonly rainyT1: string | null;
   readonly rainyT3: string | null;
 }) {
-  const { entry, isRainyWindow } = props;
-  const preparedOption = usePreparedConnection(entry.environmentId);
+  const { site, isRainyWindow } = props;
+  const primary = site.primaryProvider;
+  const preparedOption = usePreparedConnection(primary.environmentId);
   const connection = resolveMobileCustomApiConnection(Option.getOrNull(preparedOption));
+  const memberInstanceIds = site.providers
+    .filter((member) => member.environmentId === primary.environmentId)
+    .map((member) => member.instanceId);
+  const memberKey = memberInstanceIds.join("|");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-fetches stale site balance once under the 5-minute TTL cache when opening Usage directly
+  useEffect(() => {
+    if (!connection) return;
+    const ids = memberKey
+      .split("|")
+      .filter((id) => id.length > 0)
+      .map((id) => ProviderInstanceId.make(id));
+    const latest = getLatestGroupCachedCustomApiBalance(primary.environmentId, ids);
+    const nowMs = Date.now();
+    const fresh =
+      latest !== null &&
+      (latest.loading ||
+        (latest.fetchedAt > 0 && nowMs - latest.fetchedAt < CUSTOM_API_BALANCE_TTL_MS));
+    if (!fresh) {
+      void fetchCachedCustomApiBalance({
+        environmentId: primary.environmentId,
+        instanceId: primary.instanceId,
+        connection,
+      });
+    }
+  }, [connection, memberKey, primary.environmentId, primary.instanceId]);
+
+  const showHost =
+    site.host !== null && site.host.toLowerCase() !== site.siteName.trim().toLowerCase();
   const subtitleParts = [
-    entry.driverBadge,
-    entry.endpointHost,
-    props.showEnvironmentLabel ? entry.environmentLabel : null,
+    showHost ? site.host : null,
+    props.showEnvironmentLabel ? primary.environmentLabel : null,
   ].filter((part): part is string => Boolean(part));
 
   const header = (
     <View className="min-w-0 gap-0.5">
       <View className="flex-row items-center gap-2">
-        {entry.provider.driver === "customApi" ? (
+        {primary.provider.driver === "customApi" ? (
           <SymbolView
             name="cable.connector"
             size={14}
@@ -624,8 +637,8 @@ function UsageCustomApiBalanceRow(props: {
           />
         ) : (
           <ProviderIcon
-            iconUrl={entry.provider.iconUrl}
-            provider={entry.provider.driver}
+            iconUrl={primary.provider.iconUrl}
+            provider={primary.provider.driver}
             size={15}
           />
         )}
@@ -641,7 +654,7 @@ function UsageCustomApiBalanceRow(props: {
               : undefined
           }
         >
-          {entry.displayName}
+          {site.siteName}
         </Text>
       </View>
       {subtitleParts.length > 0 ? (
@@ -675,10 +688,11 @@ function UsageCustomApiBalanceRow(props: {
       }
     >
       <CustomApiBalancePanel
-        environmentId={entry.environmentId}
+        environmentId={primary.environmentId}
         connection={connection}
-        queryInput={{ instanceId: entry.provider.instanceId }}
-        providerLabel={entry.displayName}
+        queryInput={{ instanceId: primary.provider.instanceId }}
+        memberInstanceIds={memberInstanceIds}
+        providerLabel={site.siteName}
         header={header}
         flatRainySurface={isRainyWindow}
       />
@@ -699,45 +713,38 @@ function CustomApiBalancesSection(props: {
       ? presentations
       : new Map([...presentations].filter(([id]) => props.selectedEnvironmentIds!.has(id)));
 
-  const entries: UsageCustomApiBalanceEntry[] = [];
+  const members: UsageCustomApiBalanceMember[] = [];
   for (const [environmentId, presentation] of selected) {
     const serverConfig = presentation.serverConfig;
     if (!serverConfig) continue;
+    const providerInstances = serverConfig.settings?.providerInstances;
     for (const provider of serverConfig.providers) {
       if (!provider.enabled || !isCustomApiEndpointProvider(provider)) continue;
-      const instanceConfig = serverConfig.settings?.providerInstances[provider.instanceId]?.config;
-      const configuredBaseUrl =
-        instanceConfig !== null &&
-        typeof instanceConfig === "object" &&
-        !Array.isArray(instanceConfig) &&
-        "baseUrl" in instanceConfig
-          ? instanceConfig.baseUrl
-          : undefined;
-      entries.push({
-        environmentId,
+      members.push({
+        ...extractCustomApiProviderMetadata(provider, environmentId, providerInstances),
         environmentLabel: presentation.entry.target.label,
         provider,
-        displayName: provider.displayName?.trim() || provider.instanceId,
-        driverBadge: formatCustomApiDriverBadge(provider.driver),
-        endpointHost: readCustomApiEndpointHost(provider, configuredBaseUrl),
       });
     }
   }
 
-  if (entries.length === 0) return null;
+  const sites = groupCustomApiBalanceProviders(members);
+  if (sites.length === 0) return null;
 
   // Hermes lacks Array#toSorted; copy before sorting.
-  const ordered = [...entries].sort((left, right) => {
-    const envDiff = left.environmentLabel.localeCompare(right.environmentLabel);
+  const ordered = [...sites].sort((left, right) => {
+    const envDiff = left.primaryProvider.environmentLabel.localeCompare(
+      right.primaryProvider.environmentLabel,
+    );
     if (envDiff !== 0) return envDiff;
-    return left.displayName.localeCompare(right.displayName);
+    return left.siteName.localeCompare(right.siteName);
   });
   const showEnvironmentLabel = selected.size > 1;
 
-  const rows = ordered.map((entry, index) => (
+  const rows = ordered.map((site, index) => (
     <UsageCustomApiBalanceRow
-      key={`${entry.environmentId}:${entry.provider.instanceId}`}
-      entry={entry}
+      key={site.key}
+      site={site}
       showEnvironmentLabel={showEnvironmentLabel}
       isFirst={index === 0}
       isRainyWindow={isRainyWindow}

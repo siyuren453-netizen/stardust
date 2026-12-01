@@ -368,6 +368,13 @@ describe("Session Data HTTP routes", () => {
     options: {
       readonly auth?: "unauthenticated" | "read-only" | "operate";
       readonly settings?: ServerSettings;
+      readonly onDispatch?: (
+        command: OrchestrationV2ServerCommand,
+        sql: SqlClient.SqlClient,
+      ) => Effect.Effect<{
+        readonly sequence: number;
+        readonly storedEvents?: ReadonlyArray<{ readonly event: { readonly type: string } }>;
+      }>;
     } = {},
   ) =>
     Effect.gen(function* () {
@@ -386,12 +393,21 @@ describe("Session Data HTTP routes", () => {
       const sessionManagerLayer = Layer.succeed(ProviderSessionManagerV2, {
         isLive: () => Effect.succeed(false),
       } as unknown as ProviderSessionManagerV2["Service"]);
-      const orchestratorLayer = Layer.succeed(OrchestratorV2, {
-        dispatch: (command: OrchestrationV2ServerCommand) => {
-          dispatched.push(command);
-          return Effect.succeed({ sequence: 1 });
-        },
-      } as unknown as OrchestratorV2["Service"]);
+      const orchestratorLayer = Layer.effect(
+        OrchestratorV2,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return {
+            dispatch: (command: OrchestrationV2ServerCommand) => {
+              dispatched.push(command);
+              if (options.onDispatch) {
+                return options.onDispatch(command, sql);
+              }
+              return Effect.succeed({ sequence: 1 });
+            },
+          } as unknown as OrchestratorV2["Service"];
+        }),
+      ).pipe(Layer.provide(dbLayer));
       const storageCleanupLayer = Layer.succeed(StorageCleanup, {
         withMaintenanceLock: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           Effect.sync(() => maintenanceLockCalls()).pipe(Effect.andThen(effect)),
@@ -706,6 +722,282 @@ describe("Session Data HTTP routes", () => {
                 await dispose();
               }
             });
+          }),
+          Effect.promise(() => harness.fixture.cleanup()),
+        );
+      }),
+  );
+
+  it.live(
+    "does not misclassify forked threads as subagents in overview or includeSubagentsOnly cleanup",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeRouteHarness({ auth: "operate" });
+        const now = yield* Clock.currentTimeMillis;
+        const oldIso = isoAt(now - 30 * DAY_MS);
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* harness.seed((sql) =>
+              sql`
+                INSERT INTO orchestration_v2_projection_threads (
+                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                  created_at, updated_at, archived_at, payload_json
+                ) VALUES
+                  (
+                    'thread-root', 'proj-1', '主会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso},
+                    ${JSON.stringify({
+                      lineage: {
+                        parentThreadId: null,
+                        relationshipToParent: null,
+                        rootThreadId: "thread-root",
+                      },
+                    })}
+                  ),
+                  (
+                    'thread-forked', 'proj-1', '分叉会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso},
+                    ${JSON.stringify({
+                      lineage: {
+                        parentThreadId: "thread-root",
+                        relationshipToParent: "fork",
+                        rootThreadId: "thread-root",
+                      },
+                      delegatedFrom: null,
+                    })}
+                  ),
+                  (
+                    'thread-subagent', 'proj-1', '子智能体会话', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso},
+                    ${JSON.stringify({
+                      lineage: {
+                        parentThreadId: "thread-root",
+                        relationshipToParent: "subagent",
+                        rootThreadId: "thread-root",
+                      },
+                      delegatedFrom: null,
+                    })}
+                  ),
+                  (
+                    'thread-delegated', 'proj-1', '跨环境委派子任务', 'codex', 'full-access', 'default',
+                    ${oldIso}, ${oldIso}, ${oldIso},
+                    ${JSON.stringify({
+                      lineage: {
+                        parentThreadId: null,
+                        relationshipToParent: null,
+                        rootThreadId: "thread-delegated",
+                      },
+                      delegatedFrom: {
+                        environmentId: "env-remote",
+                        threadId: "thread-parent",
+                      },
+                    })}
+                  )
+              `.pipe(Effect.asVoid),
+            );
+
+            yield* Effect.promise(async () => {
+              const { handler, dispose } = harness.startHandler();
+              try {
+                const overviewRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`, {
+                    method: "GET",
+                  }),
+                );
+                expect(overviewRes.status).toBe(200);
+                const overview = (await overviewRes.json()) as {
+                  readonly threads: ReadonlyArray<{
+                    readonly threadId: string;
+                    readonly isSubagent: boolean;
+                  }>;
+                };
+                const byId = new Map(overview.threads.map((t) => [t.threadId, t.isSubagent]));
+                expect(byId.get("thread-root")).toBe(false);
+                expect(byId.get("thread-forked")).toBe(false);
+                expect(byId.get("thread-subagent")).toBe(true);
+                expect(byId.get("thread-delegated")).toBe(true);
+
+                const deleteRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_DELETE_THREADS_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      threadIds: [ThreadId.make("thread-forked")],
+                      archivedOlderThanDays: 7,
+                      includeSubagentsOnly: true,
+                    }),
+                  }),
+                );
+                expect(deleteRes.status).toBe(200);
+                const deleteJson = (await deleteRes.json()) as {
+                  readonly ok: boolean;
+                  readonly deletedCount: number;
+                  readonly skippedCount: number;
+                };
+                expect(deleteJson.ok).toBe(true);
+                expect(deleteJson.deletedCount).toBe(2);
+                expect(deleteJson.skippedCount).toBe(1);
+
+                const deletedIds = harness.dispatched
+                  .filter((cmd) => cmd.type === "thread.delete")
+                  .map((cmd) => cmd.threadId)
+                  .sort();
+                expect(deletedIds).toEqual(["thread-delegated", "thread-subagent"]);
+              } finally {
+                await dispose();
+              }
+            });
+          }),
+          Effect.promise(() => harness.fixture.cleanup()),
+        );
+      }),
+  );
+
+  it.live(
+    "re-validates live thread state before each deletion and respects atomic guard skips during concurrent changes",
+    () =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const oldIso = isoAt(now - 30 * DAY_MS);
+        const recentIso = isoAt(now - HOUR_MS);
+        let mutatedMidBatch = false;
+
+        const harness = yield* makeRouteHarness({
+          auth: "operate",
+          onDispatch: (command, sql) =>
+            Effect.gen(function* () {
+              if (command.type !== "thread.delete") {
+                return { sequence: 1 };
+              }
+              if (command.threadId === ThreadId.make("thread-01-first") && !mutatedMidBatch) {
+                mutatedMidBatch = true;
+                // Simulate concurrent user/agent mutations occurring after initial batch selection:
+                // 1) unarchived, 2) pinned, 3) resumed running, 4) updated inside the 6h recent window.
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET archived_at = NULL, updated_at = ${recentIso}
+                  WHERE thread_id = 'thread-02-unarchived'
+                `;
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET payload_json = ${JSON.stringify({ pinnedAt: recentIso, pinOrderKey: "p1" })}
+                  WHERE thread_id = 'thread-03-pinned'
+                `;
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_runs (
+                    run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+                  ) VALUES ('run-concurrent', 'thread-04-resumed', 1, 'codex', 'running', ${recentIso}, '{}')
+                `;
+                yield* sql`
+                  UPDATE orchestration_v2_projection_threads
+                  SET updated_at = ${recentIso}
+                  WHERE thread_id = 'thread-05-touched-recent'
+                `;
+                return {
+                  sequence: 1,
+                  storedEvents: [{ event: { type: "thread.deleted" } }],
+                };
+              }
+              if (command.threadId === ThreadId.make("thread-06-lock-guard-skip")) {
+                // Simulate an atomic lock-time guard rejection returning no domain events.
+                return {
+                  sequence: 2,
+                  storedEvents: [],
+                };
+              }
+              return {
+                sequence: 3,
+                storedEvents: [{ event: { type: "thread.deleted" } }],
+              };
+            }).pipe(Effect.orDie),
+        });
+
+        yield* Effect.ensuring(
+          Effect.gen(function* () {
+            yield* harness.seed((sql) =>
+              Effect.gen(function* () {
+                for (const id of [
+                  "thread-01-first",
+                  "thread-02-unarchived",
+                  "thread-03-pinned",
+                  "thread-04-resumed",
+                  "thread-05-touched-recent",
+                  "thread-06-lock-guard-skip",
+                ]) {
+                  yield* sql`
+                    INSERT INTO orchestration_v2_projection_threads (
+                      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                      created_at, updated_at, archived_at, payload_json
+                    ) VALUES (
+                      ${id}, 'proj-1', ${id}, 'codex', 'full-access', 'default',
+                      ${oldIso}, ${oldIso}, ${oldIso}, '{}'
+                    )
+                  `;
+                }
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_messages (
+                    message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+                  ) VALUES (
+                    'msg-lock-skip', 'thread-06-lock-guard-skip', 'user', 0, ${oldIso}, ${oldIso},
+                    '{"text":"must survive lock guard skip"}'
+                  )
+                `;
+              }),
+            );
+
+            yield* Effect.promise(async () => {
+              const { handler, dispose } = harness.startHandler();
+              try {
+                const deleteRes = await handler(
+                  new Request(`http://127.0.0.1:3773${SESSION_DATA_DELETE_THREADS_PATH}`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ archivedOlderThanDays: 7 }),
+                  }),
+                );
+                expect(deleteRes.status).toBe(200);
+                const deleteJson = (await deleteRes.json()) as {
+                  readonly ok: boolean;
+                  readonly deletedCount: number;
+                  readonly skippedCount: number;
+                };
+                expect(deleteJson.ok).toBe(true);
+                expect(deleteJson.deletedCount).toBe(1);
+                expect(deleteJson.skippedCount).toBe(5);
+
+                const deleteCommands = harness.dispatched.filter(
+                  (
+                    cmd,
+                  ): cmd is Extract<
+                    OrchestrationV2ServerCommand,
+                    { readonly type: "thread.delete" }
+                  > => cmd.type === "thread.delete",
+                );
+                expect(deleteCommands.map((cmd) => cmd.threadId)).toEqual([
+                  "thread-01-first",
+                  "thread-06-lock-guard-skip",
+                ]);
+                for (const cmd of deleteCommands) {
+                  expect(cmd.cleanupGuard?.requireUnpinned).toBe(true);
+                  expect(cmd.cleanupGuard?.requireInactive).toBe(true);
+                  expect(cmd.cleanupGuard?.requireArchivedBefore).toBeDefined();
+                  expect(cmd.cleanupGuard?.requireUpdatedBefore).toBeDefined();
+                }
+              } finally {
+                await dispose();
+              }
+            });
+
+            yield* harness.seed((sql) =>
+              Effect.gen(function* () {
+                const surviving = yield* sql<{ readonly message_id: string }>`
+                  SELECT message_id FROM orchestration_v2_projection_messages
+                  WHERE thread_id = 'thread-06-lock-guard-skip'
+                `;
+                expect(surviving.map((row) => row.message_id)).toEqual(["msg-lock-skip"]);
+              }),
+            );
           }),
           Effect.promise(() => harness.fixture.cleanup()),
         );

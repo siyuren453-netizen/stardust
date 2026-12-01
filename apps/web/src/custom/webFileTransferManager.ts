@@ -156,10 +156,13 @@ let pendingHostQueue: PendingHostUpload[] = [];
 const activeHostHandles = new Map<string, HostFsUploadHandle>();
 const hostProgressThrottles = new Map<string, ProgressThrottleSlot<FileTransferUploadProgress>>();
 
-let activeHostDownloadHandle: {
+interface ActiveHostDownloadSlot {
   readonly id: string;
   readonly handle: HostFsDownloadHandle;
-} | null = null;
+  readonly cancelAndSettle: () => void;
+}
+
+let activeHostDownloadHandle: ActiveHostDownloadSlot | null = null;
 let hostDownloadProgressThrottle: ProgressThrottleSlot<HostFsDownloadProgress> | null = null;
 
 function nextTaskId(prefix: "upload" | "host-upload" | "host-download"): string {
@@ -447,7 +450,7 @@ function pumpDropboxUploadQueue(): void {
       if (runGeneration !== managerGeneration) return;
       clearTaskProgressThrottle(dropboxProgressThrottles, nextEntry.id);
       const wasTracked = activeDropboxHandles.delete(nextEntry.id);
-      if (!wasTracked && result.ok === false && result.aborted) {
+      if (!wasTracked) {
         pumpDropboxUploadQueue();
         return;
       }
@@ -551,7 +554,7 @@ function pumpHostUploadQueue(): void {
       if (runGeneration !== managerGeneration) return;
       clearTaskProgressThrottle(hostProgressThrottles, nextEntry.id);
       const wasTracked = activeHostHandles.delete(nextEntry.id);
-      if (!wasTracked && result.ok === false && result.aborted) {
+      if (!wasTracked) {
         pumpHostUploadQueue();
         return;
       }
@@ -856,6 +859,7 @@ export function startWebHostDownload(
   const runGeneration = managerGeneration;
   const taskId = nextTaskId("host-download");
   const downloadImpl = options?.downloadImpl ?? downloadHostFsFile;
+  let settled = false;
 
   setSnapshot({
     ...currentSnapshot,
@@ -876,8 +880,9 @@ export function startWebHostDownload(
   const handle = downloadImpl(entry, {
     environmentId: options?.environmentId,
     onProgress: (progress) => {
+      if (settled) return;
       dispatchThrottledDownloadProgress(runGeneration, taskId, progress, (latest) => {
-        if (activeHostDownloadHandle?.id !== taskId) return;
+        if (settled || activeHostDownloadHandle?.id !== taskId) return;
         setSnapshot({
           ...currentSnapshot,
           activeHostDownload: {
@@ -891,25 +896,45 @@ export function startWebHostDownload(
       });
     },
   });
-  activeHostDownloadHandle = { id: taskId, handle };
 
-  void handle.promise.then((result) => {
-    if (runGeneration !== managerGeneration) return;
+  const settleDownload = (
+    outcome:
+      | { readonly status: "completed" }
+      | { readonly status: "cancelled"; readonly triggerCancel: boolean }
+      | { readonly status: "failed"; readonly error: string },
+  ): void => {
+    if (settled || runGeneration !== managerGeneration) {
+      return;
+    }
+    settled = true;
+
     if (activeHostDownloadHandle?.id === taskId) {
       clearProgressThrottleSlot(hostDownloadProgressThrottle);
       hostDownloadProgressThrottle = null;
       activeHostDownloadHandle = null;
+    }
+
+    if (currentSnapshot.activeHostDownload?.id === taskId) {
       setSnapshot({
         ...currentSnapshot,
         activeHostDownload: null,
         hostDownloadError:
-          !result.ok && !result.aborted
-            ? { id: taskId, name: entry.name, error: result.error }
+          outcome.status === "failed"
+            ? { id: taskId, name: entry.name, error: outcome.error }
             : currentSnapshot.hostDownloadError,
+      });
+    } else if (outcome.status === "failed") {
+      setSnapshot({
+        ...currentSnapshot,
+        hostDownloadError: { id: taskId, name: entry.name, error: outcome.error },
       });
     }
 
-    if (result.ok) {
+    if (outcome.status === "cancelled" && outcome.triggerCancel) {
+      handle.cancel();
+    }
+
+    if (outcome.status === "completed") {
       emitCompletion({
         kind: "host-download",
         taskId,
@@ -917,7 +942,7 @@ export function startWebHostDownload(
         path: entry.path,
         fileName: entry.name,
       });
-    } else if (result.aborted) {
+    } else if (outcome.status === "cancelled") {
       emitCompletion({
         kind: "host-download",
         taskId,
@@ -926,31 +951,58 @@ export function startWebHostDownload(
         fileName: entry.name,
       });
     } else {
-      emitNotice({ type: "error", title: result.error });
+      emitNotice({ type: "error", title: outcome.error });
       emitCompletion({
         kind: "host-download",
         taskId,
         status: "failed",
         path: entry.path,
         fileName: entry.name,
-        error: result.error,
+        error: outcome.error,
       });
     }
-  });
+  };
+
+  activeHostDownloadHandle = {
+    id: taskId,
+    handle,
+    cancelAndSettle: () => {
+      settleDownload({ status: "cancelled", triggerCancel: true });
+    },
+  };
+
+  void handle.promise.then(
+    (result) => {
+      if (result.ok) {
+        settleDownload({ status: "completed" });
+      } else if (result.aborted) {
+        settleDownload({ status: "cancelled", triggerCancel: false });
+      } else {
+        settleDownload({ status: "failed", error: result.error });
+      }
+    },
+    (error) => {
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : fileTransferText("Download failed");
+      settleDownload({ status: "failed", error: message });
+    },
+  );
 
   return taskId;
 }
 
 export function cancelWebHostDownload(): void {
   const existing = activeHostDownloadHandle;
+  if (existing) {
+    existing.cancelAndSettle();
+    return;
+  }
+
   const activeTask = currentSnapshot.activeHostDownload;
   clearProgressThrottleSlot(hostDownloadProgressThrottle);
   hostDownloadProgressThrottle = null;
-  activeHostDownloadHandle = null;
-
-  if (existing) {
-    existing.handle.cancel();
-  }
   if (activeTask !== null) {
     setSnapshot({
       ...currentSnapshot,

@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   ClaudeSettings,
   CodexSettings,
   CustomApiProtocol,
@@ -61,6 +62,7 @@ function jsonError(
 const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(function* (input: {
   readonly body: CustomApiScanModelsBody;
   readonly requestedNormalizedUrl: string;
+  readonly hasProvidersManageScope: boolean;
 }) {
   const rawKey = input.body.apiKey;
   if (rawKey === undefined || rawKey === "") {
@@ -70,6 +72,15 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
   const isRequestedSecretRef = isSecretReference(rawKey);
   if (!isRequestedSecretRef && rawKey !== SECRET_REDACTED) {
     return { ok: true as const, apiKey: rawKey.trim() };
+  }
+
+  if (!input.hasProvidersManageScope) {
+    return {
+      ok: false as const,
+      status: 403,
+      code: "forbidden",
+      error: "当前连接缺少读取已保存供应商凭据所需的管理权限。",
+    };
   }
 
   // Reusing a stored secret reference or redacted credential is only allowed for the exact
@@ -221,7 +232,7 @@ export function makeLayerCustomApiScanRoute(options?: {
     "POST",
     CUSTOM_API_SCAN_MODELS_PATH,
     Effect.gen(function* () {
-      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const session = yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
 
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawJson = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
@@ -250,6 +261,7 @@ export function makeLayerCustomApiScanRoute(options?: {
       const keyResolution = yield* resolveScanApiKey({
         body,
         requestedNormalizedUrl: urlValidation.normalizedUrl,
+        hasProvidersManageScope: session.scopes.includes(AuthProvidersManageScope),
       });
       if (!keyResolution.ok) {
         return jsonError(keyResolution.status, keyResolution.error, { code: keyResolution.code });

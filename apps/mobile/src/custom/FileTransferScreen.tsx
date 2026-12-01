@@ -86,16 +86,22 @@ import {
   type HostFsSort,
 } from "./fileTransfer";
 import {
+  applyFileTransferCompletionToDropboxStates,
   cancelActiveFileTransfer,
   clearFileTransferNotice,
+  doesFileTransferCompletionMatchHost,
+  mergeDropboxItemsForHost,
+  resolveFileTransferEnvironmentId,
+  resolveFileTransferHostKey,
   startDropboxDownload,
   startDropboxUploadBatch,
   startHostFsDownload,
   startHostFsUploadBatch,
   subscribeFileTransferCompletion,
-  useFileTransferLifecycleSnapshot,
-  useFileTransferManagerSnapshot,
+  useFileTransferLifecycleSnapshotForHost,
+  useFileTransferManagerSnapshotForHost,
   type FileTransferUploadEntry,
+  type ScopedDropboxStateMap,
 } from "./fileTransferManager";
 
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
@@ -125,6 +131,7 @@ export interface FileTransferScreenProps {
 interface StatusBanner {
   readonly tone: "default" | "danger";
   readonly message: string;
+  readonly hostKey?: string | null | undefined;
 }
 
 interface TextPreviewPayload {
@@ -133,16 +140,6 @@ interface TextPreviewPayload {
   readonly content: string;
   readonly sizeBytes: number;
   readonly sourceLabel: string;
-}
-
-interface SyncPayloadState {
-  readonly connectionKey: string;
-  readonly version: number;
-  readonly retentionDays: number;
-  readonly maxFileBytes: number;
-  readonly items: ReadonlyArray<FileTransferItem>;
-  readonly loaded: boolean;
-  readonly error: string | null;
 }
 
 interface HostFsState {
@@ -1891,12 +1888,13 @@ function TextContentPreviewModal(props: {
 }
 
 function ActiveTransferProgressCard(props: {
+  readonly hostKey: string | null;
   readonly isRainyWindow: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly surface: SurfacePalette;
   readonly onCancel: () => void;
 }) {
-  const transferManager = useFileTransferManagerSnapshot();
+  const transferManager = useFileTransferManagerSnapshotForHost(props.hostKey);
   const activeTransfer = transferManager.activeTask;
   if (!activeTransfer) {
     return null;
@@ -2073,16 +2071,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const isRainyWindow = props.isRainyWindow === true;
   const surface = resolveSurfacePalette(isRainyWindow, props.appearance);
   const sourceClient = resolveMobileSourceClient(Platform.OS);
-  const transferLifecycle = useFileTransferLifecycleSnapshot();
-
   const connection = props.connection;
+  const activeEnvironmentId = resolveFileTransferEnvironmentId(
+    props.selectedEnvironmentId,
+    connection,
+  );
+  const hostKey = resolveFileTransferHostKey(props.selectedEnvironmentId, connection);
+  const transferLifecycle = useFileTransferLifecycleSnapshotForHost(hostKey);
   const connectionKey = connection
     ? `${connection.httpBaseUrl}\0${connection.authorizationHeader ?? connection.bearerToken ?? ""}`
     : null;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("host-fs");
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
-  const [syncState, setSyncState] = useState<SyncPayloadState | null>(null);
+  const [syncStateByHost, setSyncStateByHost] = useState<ScopedDropboxStateMap>({});
   const [hostState, setHostState] = useState<HostFsState | null>(null);
   const [hostSort, setHostSort] = useState<HostFsSort>("mtime");
   const [hostSearchDraft, setHostSearchDraft] = useState("");
@@ -2115,8 +2117,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const hostListControllerRef = useRef<AbortController | null>(null);
   const hostLoadMoreControllerRef = useRef<AbortController | null>(null);
   const textFetchControllerRef = useRef<AbortController | null>(null);
+  const sendingTextRef = useRef(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestVersionRef = useRef(0);
+  const latestVersionByHostRef = useRef<Map<string, number>>(new Map());
   const manualRefreshRef = useRef<(() => Promise<void>) | null>(null);
   const hostPathRef = useRef("");
   const hostSortRef = useRef<HostFsSort>("mtime");
@@ -2126,6 +2129,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const isFocusedRef = useRef(false);
   const connectionRef = useRef<CustomServerConnection | null>(null);
   const connectionKeyRef = useRef<string | null>(null);
+  const hostKeyRef = useRef<string | null>(null);
+  const environmentIdRef = useRef<EnvironmentId | null>(null);
   const retentionDaysRef = useRef(7);
   const maxFileBytesRef = useRef(MOBILE_FILE_TRANSFER_MAX_BYTES);
 
@@ -2268,6 +2273,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     return () => {
       cancelled = true;
       controller.abort();
+      hostListControllerRef.current?.abort();
+      hostListControllerRef.current = null;
+      hostLoadMoreControllerRef.current?.abort();
+      hostLoadMoreControllerRef.current = null;
     };
   }, [connection, connectionKey]);
 
@@ -2340,7 +2349,14 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads dropbox items and runs /wait long-polling while screen is focused, app is active, and dropbox tab is open
   useEffect(() => {
-    if (!isFocused || !appActive || !connection || !connectionKey || activeTab !== "dropbox") {
+    if (
+      !isFocused ||
+      !appActive ||
+      !connection ||
+      !connectionKey ||
+      !hostKey ||
+      activeTab !== "dropbox"
+    ) {
       return;
     }
 
@@ -2355,30 +2371,38 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       if (cancelled || loopController.signal.aborted) return false;
       setNowMs(Date.now());
       if (result.ok) {
-        latestVersionRef.current = result.version;
-        setSyncState({
-          connectionKey,
-          version: result.version,
-          retentionDays: result.retentionDays,
-          maxFileBytes: result.maxFileBytes,
-          items: result.items,
-          loaded: true,
-          error: null,
-        });
+        latestVersionByHostRef.current.set(hostKey, result.version);
+        setSyncStateByHost((prevByHost) => ({
+          ...prevByHost,
+          [hostKey]: {
+            hostKey,
+            environmentId: activeEnvironmentId,
+            version: result.version,
+            retentionDays: result.retentionDays,
+            maxFileBytes: result.maxFileBytes,
+            items: result.items,
+            loaded: true,
+            error: null,
+          },
+        }));
         return true;
       }
-      setSyncState((prev) => ({
-        connectionKey,
-        version: prev?.connectionKey === connectionKey ? prev.version : 0,
-        retentionDays: prev?.connectionKey === connectionKey ? prev.retentionDays : 7,
-        maxFileBytes:
-          prev?.connectionKey === connectionKey
-            ? prev.maxFileBytes
-            : MOBILE_FILE_TRANSFER_MAX_BYTES,
-        items: prev?.connectionKey === connectionKey ? prev.items : [],
-        loaded: true,
-        error: result.error,
-      }));
+      setSyncStateByHost((prevByHost) => {
+        const prev = prevByHost[hostKey];
+        return {
+          ...prevByHost,
+          [hostKey]: {
+            hostKey,
+            environmentId: activeEnvironmentId,
+            version: prev?.version ?? 0,
+            retentionDays: prev?.retentionDays ?? 7,
+            maxFileBytes: prev?.maxFileBytes ?? MOBILE_FILE_TRANSFER_MAX_BYTES,
+            items: prev?.items ?? [],
+            loaded: true,
+            error: result.error,
+          },
+        };
+      });
       return false;
     };
 
@@ -2394,9 +2418,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       }
 
       while (!loopController.signal.aborted) {
+        const currentVersion = latestVersionByHostRef.current.get(hostKey) ?? 0;
         const waitResult = await waitForMobileFileTransferChange({
           connection,
-          sinceVersion: latestVersionRef.current,
+          sinceVersion: currentVersion,
           timeoutMs: MOBILE_FILE_TRANSFER_DEFAULT_WAIT_TIMEOUT_MS,
           signal: loopController.signal,
         });
@@ -2404,7 +2429,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
         if (waitResult.ok) {
           backoffMs = 2_000;
-          if (waitResult.changed || waitResult.version !== latestVersionRef.current) {
+          const latestKnownVersion = latestVersionByHostRef.current.get(hostKey) ?? 0;
+          if (waitResult.changed || waitResult.version !== latestKnownVersion) {
             await fetchLatestList();
           } else {
             setNowMs(Date.now());
@@ -2427,7 +2453,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       manualRefreshRef.current = null;
       loopController.abort();
     };
-  }, [activeTab, appActive, connection, connectionKey, isFocused]);
+  }, [activeEnvironmentId, activeTab, appActive, connection, connectionKey, hostKey, isFocused]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads locally persisted downloaded files on focus and foreground resume so offline management and badge count stay accurate
   useEffect(() => {
@@ -2458,10 +2484,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     };
   }, [appActive, isFocused]);
 
-  const currentSync =
-    syncState !== null && connectionKey !== null && syncState.connectionKey === connectionKey
-      ? syncState
-      : null;
+  const currentSync = hostKey !== null ? (syncStateByHost[hostKey] ?? null) : null;
   const currentHost =
     hostState !== null && connectionKey !== null && hostState.connectionKey === connectionKey
       ? hostState
@@ -2473,8 +2496,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const initialLoading = connection !== null && currentSync === null;
   const isConnected = connection !== null;
   const transferBusy = transferLifecycle.busy;
+  const scopedFeedback =
+    feedback !== null && (feedback.hostKey === undefined || feedback.hostKey === hostKey)
+      ? feedback
+      : null;
   const displayFeedback: StatusBanner | null =
-    feedback ??
+    scopedFeedback ??
     (transferLifecycle.lastNotice
       ? {
           tone: transferLifecycle.lastNotice.tone,
@@ -2487,43 +2514,56 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     isFocusedRef.current = isFocused;
     connectionRef.current = connection;
     connectionKeyRef.current = connectionKey;
+    hostKeyRef.current = hostKey;
+    environmentIdRef.current = activeEnvironmentId;
     retentionDaysRef.current = retentionDays;
     maxFileBytesRef.current = maxFileBytes;
-  }, [connection, connectionKey, isFocused, maxFileBytes, retentionDays]);
+  }, [
+    activeEnvironmentId,
+    connection,
+    connectionKey,
+    hostKey,
+    isFocused,
+    maxFileBytes,
+    retentionDays,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to module-level transfer completions so lists refresh and focused downloads open cleanly
   useEffect(() => {
     return subscribeFileTransferCompletion((event) => {
       if (!mountedRef.current) return;
-      setFeedback(null);
+      const isCurrentHost = doesFileTransferCompletionMatchHost(
+        event,
+        hostKeyRef.current,
+        environmentIdRef.current,
+      );
+      if (isCurrentHost) {
+        setFeedback(null);
+      }
 
       const activeConnectionKey = connectionKeyRef.current;
-      if (event.addedDropboxItems.length > 0 && activeConnectionKey) {
-        let maxVersion = latestVersionRef.current;
+      if (event.addedDropboxItems.length > 0) {
+        let maxVersion = latestVersionByHostRef.current.get(event.hostKey) ?? 0;
         for (const record of event.addedDropboxItems) {
           maxVersion = Math.max(maxVersion, record.version);
         }
-        latestVersionRef.current = maxVersion;
-        setNowMs(Date.now());
-        setSyncState((prev) => {
-          const baseItems = prev?.connectionKey === activeConnectionKey ? prev.items : [];
-          const addedIds = new Set(event.addedDropboxItems.map((record) => record.item.id));
-          const addedList = [...event.addedDropboxItems].reverse().map((record) => record.item);
-          return {
-            connectionKey: activeConnectionKey,
-            version: Math.max(prev?.version ?? 0, maxVersion),
-            retentionDays: prev?.retentionDays ?? retentionDaysRef.current,
-            maxFileBytes: prev?.maxFileBytes ?? maxFileBytesRef.current,
-            items: [...addedList, ...baseItems.filter((existing) => !addedIds.has(existing.id))],
-            loaded: true,
-            error: null,
-          };
-        });
-      } else if (event.refreshDropbox) {
+        latestVersionByHostRef.current.set(event.hostKey, maxVersion);
+        if (isCurrentHost) {
+          setNowMs(Date.now());
+        }
+        setSyncStateByHost(
+          (prevByHost) =>
+            applyFileTransferCompletionToDropboxStates(prevByHost, event, {
+              fallbackRetentionDays: retentionDaysRef.current,
+              fallbackMaxFileBytes: maxFileBytesRef.current,
+            }).nextByHost,
+        );
+      } else if (event.refreshDropbox && isCurrentHost) {
         void manualRefreshRef.current?.();
       }
 
       if (
+        isCurrentHost &&
         event.refreshHostDir &&
         hostPathRef.current === event.refreshHostDir &&
         connectionRef.current &&
@@ -2612,11 +2652,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           void openOrShareTransferLocalFileAsync(event.downloadedFile).then((shareError) => {
             if (!mountedRef.current) return;
             if (shareError) {
-              clearFileTransferNotice();
+              clearFileTransferNotice(event.hostKey);
               const savedWhere = Platform.OS === "android" ? "系统下载/Glimmer" : "「已下载」列表";
               setFeedback({
                 tone: "danger",
                 message: `文件已保存到${savedWhere}，但调起系统打开失败：${shareError}`,
+                hostKey: hostKeyRef.current,
               });
               return;
             }
@@ -2626,7 +2667,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         return;
       }
 
-      if (event.status === "completed" && isFocusedRef.current) {
+      if (event.status === "completed" && isCurrentHost && isFocusedRef.current) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
     });
@@ -2634,9 +2675,14 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const showFeedback = (next: StatusBanner | null) => {
     if (next !== null) {
-      clearFileTransferNotice();
+      clearFileTransferNotice(next.hostKey !== undefined ? next.hostKey : hostKey);
+      setFeedback({
+        ...next,
+        hostKey: next.hostKey !== undefined ? next.hostKey : hostKey,
+      });
+      return;
     }
-    setFeedback(next);
+    setFeedback(null);
   };
 
   const loadHostDirectoryNow = async (
@@ -2787,10 +2833,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   const reloadHostRootsAndDirectory = async () => {
     if (!connection || !connectionKey) return;
+    const targetConnectionKey = connectionKey;
     const rootsRes = await fetchMobileHostFsRoots({ connection });
+    if (!mountedRef.current || connectionKeyRef.current !== targetConnectionKey) return;
     if (!rootsRes.ok) {
       setHostState({
-        connectionKey,
+        connectionKey: targetConnectionKey,
         roots: [],
         rootsLoaded: true,
         rootsError: rootsRes.error,
@@ -2810,17 +2858,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     const targetPath = hostPathRef.current || rootsRes.defaultPath;
     hostPathRef.current = targetPath;
     setHostState((prev) => ({
-      connectionKey,
+      connectionKey: targetConnectionKey,
       roots: rootsRes.roots,
       rootsLoaded: true,
       rootsError: null,
       currentPath: targetPath,
-      parentPath: prev?.connectionKey === connectionKey ? prev.parentPath : null,
-      breadcrumbs: prev?.connectionKey === connectionKey ? prev.breadcrumbs : [],
-      entries: prev?.connectionKey === connectionKey ? prev.entries : [],
-      totalCount: prev?.connectionKey === connectionKey ? prev.totalCount : 0,
-      skippedCount: prev?.connectionKey === connectionKey ? prev.skippedCount : 0,
-      hasMore: prev?.connectionKey === connectionKey ? prev.hasMore : false,
+      parentPath: prev?.connectionKey === targetConnectionKey ? prev.parentPath : null,
+      breadcrumbs: prev?.connectionKey === targetConnectionKey ? prev.breadcrumbs : [],
+      entries: prev?.connectionKey === targetConnectionKey ? prev.entries : [],
+      totalCount: prev?.connectionKey === targetConnectionKey ? prev.totalCount : 0,
+      skippedCount: prev?.connectionKey === targetConnectionKey ? prev.skippedCount : 0,
+      hasMore: prev?.connectionKey === targetConnectionKey ? prev.hasMore : false,
       loadingMore: false,
       listLoading: targetPath.length > 0,
       listError: null,
@@ -2850,7 +2898,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       setManualRefreshing(false);
       return;
     }
-    if (!connection || !connectionKey) return;
+    if (!connection || !connectionKey || !hostKey) return;
+    const targetHostKey = hostKey;
+    const targetEnvironmentId = activeEnvironmentId;
     setManualRefreshing(true);
     if (activeTab === "host-fs") {
       if (hostPathRef.current) {
@@ -2863,41 +2913,52 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     }
 
     const result = await listMobileFileTransferItems({ connection });
-    setNowMs(Date.now());
+    if (!mountedRef.current) return;
     if (result.ok) {
-      latestVersionRef.current = result.version;
-      setSyncState({
-        connectionKey,
-        version: result.version,
-        retentionDays: result.retentionDays,
-        maxFileBytes: result.maxFileBytes,
-        items: result.items,
-        loaded: true,
-        error: null,
-      });
-    } else {
-      showFeedback({ tone: "danger", message: result.error });
+      latestVersionByHostRef.current.set(targetHostKey, result.version);
+      setSyncStateByHost((prevByHost) => ({
+        ...prevByHost,
+        [targetHostKey]: {
+          hostKey: targetHostKey,
+          environmentId: targetEnvironmentId,
+          version: result.version,
+          retentionDays: result.retentionDays,
+          maxFileBytes: result.maxFileBytes,
+          items: result.items,
+          loaded: true,
+          error: null,
+        },
+      }));
+      if (hostKeyRef.current === targetHostKey) {
+        setNowMs(Date.now());
+      }
+    } else if (hostKeyRef.current === targetHostKey) {
+      showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
     }
     setManualRefreshing(false);
   };
 
-  const applyAddedItem = (item: FileTransferItem, version: number) => {
-    if (!connectionKey) return;
-    latestVersionRef.current = Math.max(latestVersionRef.current, version);
-    setNowMs(Date.now());
-    setSyncState((prev) => {
-      const baseItems = prev?.connectionKey === connectionKey ? prev.items : [];
-      const deduped = [item, ...baseItems.filter((existing) => existing.id !== item.id)];
-      return {
-        connectionKey,
-        version: Math.max(prev?.version ?? 0, version),
-        retentionDays: prev?.retentionDays ?? retentionDays,
-        maxFileBytes: prev?.maxFileBytes ?? maxFileBytes,
-        items: deduped,
-        loaded: true,
-        error: null,
-      };
-    });
+  const applyAddedItemForHost = (
+    targetHostKey: string,
+    targetEnvironmentId: EnvironmentId | null,
+    item: FileTransferItem,
+    version: number,
+  ) => {
+    const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
+    latestVersionByHostRef.current.set(targetHostKey, Math.max(prevVersion, version));
+    if (hostKeyRef.current === targetHostKey) {
+      setNowMs(Date.now());
+    }
+    setSyncStateByHost(
+      (prevByHost) =>
+        mergeDropboxItemsForHost(prevByHost, {
+          hostKey: targetHostKey,
+          environmentId: targetEnvironmentId,
+          addedRecords: [{ item, version }],
+          fallbackRetentionDays: retentionDaysRef.current,
+          fallbackMaxFileBytes: maxFileBytesRef.current,
+        }).nextByHost,
+    );
   };
 
   const uploadBatchToHostDir = (entries: ReadonlyArray<FileTransferUploadEntry>) => {
@@ -2906,6 +2967,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setFeedback(null);
     startHostFsUploadBatch({
       connection,
+      environmentId: activeEnvironmentId,
       targetDir,
       entries,
       maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
@@ -2946,6 +3008,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setFeedback(null);
     startHostFsDownload({
       connection,
+      environmentId: activeEnvironmentId,
       entry,
       mimeType: inferDownloadedFileMimeType(entry.name),
     });
@@ -2956,6 +3019,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setFeedback(null);
     startDropboxUploadBatch({
       connection,
+      environmentId: activeEnvironmentId,
       entries,
       maxFileBytes,
       sourceClient,
@@ -3021,28 +3085,41 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const handleSendText = async () => {
-    if (!connection || sendingText) return;
-    const trimmed = textDraft.trim();
-    if (trimmed.length === 0) return;
+    if (!connection || !hostKey || sendingTextRef.current) return;
+    const draftSnapshot = textDraft;
+    if (draftSnapshot.trim().length === 0) return;
+    const targetHostKey = hostKey;
+    const targetEnvironmentId = activeEnvironmentId;
     Keyboard.dismiss();
+    sendingTextRef.current = true;
     setSendingText(true);
+    setTextDraft("");
     setFeedback(null);
 
     const result = await sendMobileFileTransferText({
       connection,
-      text: textDraft,
+      text: draftSnapshot,
       sourceClient,
     });
+    sendingTextRef.current = false;
     setSendingText(false);
 
     if (!result.ok) {
-      showFeedback({ tone: "danger", message: result.error });
+      setTextDraft((current) => (current.length === 0 ? draftSnapshot : current));
+      if (hostKeyRef.current === targetHostKey) {
+        showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
+      }
       return;
     }
-    setTextDraft("");
-    applyAddedItem(result.item, result.version);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    showFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
+    applyAddedItemForHost(targetHostKey, targetEnvironmentId, result.item, result.version);
+    if (hostKeyRef.current === targetHostKey) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showFeedback({
+        tone: "default",
+        message: "文字已发送，已同步到其他设备。",
+        hostKey: targetHostKey,
+      });
+    }
   };
 
   const resolveTextContentForItem = async (item: FileTransferItem): Promise<string | null> => {
@@ -3052,10 +3129,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     if (!needsFileTransferFullText(item)) {
       return item.textPreview ?? item.name;
     }
-    if (!connection || !connectionKey) {
+    if (!connection || !hostKey) {
       showFeedback({ tone: "danger", message: "当前未连接到微光服务端。" });
       return null;
     }
+    const targetHostKey = hostKey;
     textFetchControllerRef.current?.abort();
     const controller = new AbortController();
     textFetchControllerRef.current = controller;
@@ -3073,19 +3151,24 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     }
     setLoadingTextId((current) => (current === item.id ? null : current));
     if (!result.ok) {
-      showFeedback({ tone: "danger", message: result.error });
+      if (hostKeyRef.current === targetHostKey) {
+        showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
+      }
       return null;
     }
-    setSyncState((prev) =>
-      prev && prev.connectionKey === connectionKey
-        ? {
-            ...prev,
-            items: prev.items.map((entry) =>
-              entry.id === item.id ? { ...entry, textContent: result.textContent } : entry,
-            ),
-          }
-        : prev,
-    );
+    setSyncStateByHost((prevByHost) => {
+      const prev = prevByHost[targetHostKey];
+      if (!prev) return prevByHost;
+      return {
+        ...prevByHost,
+        [targetHostKey]: {
+          ...prev,
+          items: prev.items.map((entry) =>
+            entry.id === item.id ? { ...entry, textContent: result.textContent } : entry,
+          ),
+        },
+      };
+    });
     return result.textContent;
   };
 
@@ -3142,17 +3225,19 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setFeedback(null);
     startDropboxDownload({
       connection,
+      environmentId: activeEnvironmentId,
       item,
     });
   };
 
   const handleCancelActiveTransfer = () => {
     void Haptics.selectionAsync();
-    cancelActiveFileTransfer();
+    cancelActiveFileTransfer(hostKey);
   };
 
   const handleDeleteItem = (item: FileTransferItem) => {
-    if (!connection || deletingId !== null) return;
+    if (!connection || !hostKey || deletingId !== null) return;
+    const targetHostKey = hostKey;
     void Haptics.selectionAsync();
     const executeDelete = async () => {
       setDeletingId(item.id);
@@ -3162,26 +3247,39 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setDeletingId(null);
       if (!result.ok) {
-        showFeedback({ tone: "danger", message: result.error });
+        if (hostKeyRef.current === targetHostKey) {
+          showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
+        }
         return;
       }
-      latestVersionRef.current = Math.max(latestVersionRef.current, result.version);
-      setSyncState((prev) =>
-        prev && prev.connectionKey === connectionKey
-          ? {
-              ...prev,
-              version: Math.max(prev.version, result.version),
-              items: prev.items.filter((entry) => entry.id !== item.id),
-            }
-          : prev,
-      );
-      showFeedback({ tone: "default", message: `已删除「${item.name}」。` });
+      const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
+      latestVersionByHostRef.current.set(targetHostKey, Math.max(prevVersion, result.version));
+      setSyncStateByHost((prevByHost) => {
+        const prev = prevByHost[targetHostKey];
+        if (!prev) return prevByHost;
+        return {
+          ...prevByHost,
+          [targetHostKey]: {
+            ...prev,
+            version: Math.max(prev.version, result.version),
+            items: prev.items.filter((entry) => entry.id !== item.id),
+          },
+        };
+      });
+      if (hostKeyRef.current === targetHostKey) {
+        showFeedback({
+          tone: "default",
+          message: `已删除「${item.name}」。`,
+          hostKey: targetHostKey,
+        });
+      }
     };
     void executeDelete();
   };
 
   const handleClear = (scope: "expired" | "all") => {
-    if (!connection || clearing) return;
+    if (!connection || !hostKey || clearing) return;
+    const targetHostKey = hostKey;
     const executeClear = async () => {
       setClearing(true);
       const result = await clearMobileFileTransferItems({
@@ -3190,20 +3288,40 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       });
       setClearing(false);
       if (!result.ok) {
-        showFeedback({ tone: "danger", message: result.error });
+        if (hostKeyRef.current === targetHostKey) {
+          showFeedback({ tone: "danger", message: result.error, hostKey: targetHostKey });
+        }
         return;
       }
-      latestVersionRef.current = Math.max(latestVersionRef.current, result.version);
-      await manualRefreshRef.current?.();
-      showFeedback({
-        tone: "default",
-        message:
-          scope === "all"
-            ? `已清空 ${result.deletedCount} 条互传记录。`
-            : result.deletedCount > 0
-              ? `已清理 ${result.deletedCount} 条过期记录。`
-              : "当前没有已过期的记录。",
-      });
+      const prevVersion = latestVersionByHostRef.current.get(targetHostKey) ?? 0;
+      latestVersionByHostRef.current.set(targetHostKey, Math.max(prevVersion, result.version));
+      if (scope === "all") {
+        setSyncStateByHost((prevByHost) => {
+          const prev = prevByHost[targetHostKey];
+          if (!prev) return prevByHost;
+          return {
+            ...prevByHost,
+            [targetHostKey]: {
+              ...prev,
+              version: Math.max(prev.version, result.version),
+              items: [],
+            },
+          };
+        });
+      }
+      if (hostKeyRef.current === targetHostKey) {
+        await manualRefreshRef.current?.();
+        showFeedback({
+          tone: "default",
+          message:
+            scope === "all"
+              ? `已清空 ${result.deletedCount} 条互传记录。`
+              : result.deletedCount > 0
+                ? `已清理 ${result.deletedCount} 条过期记录。`
+                : "当前没有已过期的记录。",
+          hostKey: targetHostKey,
+        });
+      }
     };
 
     if (scope === "all") {
@@ -3676,6 +3794,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
       {/* Isolated active transfer progress card: subscribes to throttled progress without re-rendering FileTransferScreen */}
       <ActiveTransferProgressCard
+        hostKey={hostKey}
         isRainyWindow={isRainyWindow}
         appearance={props.appearance}
         surface={surface}
@@ -4922,7 +5041,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             }
             onDismiss={() => {
               setFeedback(null);
-              clearFileTransferNotice();
+              clearFileTransferNotice(hostKey);
             }}
           />
         </View>

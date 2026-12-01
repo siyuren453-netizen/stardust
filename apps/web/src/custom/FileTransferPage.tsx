@@ -194,6 +194,10 @@ function isEditableElement(target: EventTarget | null): boolean {
   return false;
 }
 
+export function restoreTextDraftAfterFailedSend(currentDraft: string, failedDraft: string): string {
+  return currentDraft.length === 0 ? failedDraft : currentDraft;
+}
+
 function mergeTransferItem(
   current: readonly FileTransferItem[],
   incoming: FileTransferItem,
@@ -862,6 +866,7 @@ export function FileTransferPage() {
   const loadedTextByIdRef = useRef<Readonly<Record<string, string>>>({});
   const textFetchInFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const textFetchAbortRef = useRef<AbortController | null>(null);
+  const sendingTextRef = useRef(false);
   const copiedTimerRef = useRef<number | null>(null);
   const maxFileBytesRef = useRef(DEFAULT_MAX_FILE_BYTES);
   const lastSyncedVersionRef = useRef<number | null>(null);
@@ -1126,15 +1131,32 @@ export function FileTransferPage() {
   });
 
   const handleSendText = async () => {
-    const trimmed = textDraft.trim();
-    if (!trimmed) {
+    if (sendingTextRef.current) return;
+    const draftSnapshot = textDraft;
+    if (!draftSnapshot.trim()) {
       toastManager.add({ type: "info", title: t("Text send empty") });
       return;
     }
-    if (sendingText) return;
-    const draftSnapshot = textDraft;
+    sendingTextRef.current = true;
     setSendingText(true);
-    const result = await sendFileTransferText({ text: draftSnapshot });
+    setTextDraft("");
+    let result: Awaited<ReturnType<typeof sendFileTransferText>>;
+    try {
+      result = await sendFileTransferText({ text: draftSnapshot });
+    } catch (error) {
+      sendingTextRef.current = false;
+      setSendingText(false);
+      setTextDraft((current) => restoreTextDraftAfterFailedSend(current, draftSnapshot));
+      toastManager.add({
+        type: "error",
+        title:
+          error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : t("Text send error"),
+      });
+      return;
+    }
+    sendingTextRef.current = false;
     setSendingText(false);
     if (result.ok) {
       setNowMs(readNowMs());
@@ -1150,9 +1172,9 @@ export function FileTransferPage() {
         }));
       }
       setItems((current) => mergeTransferItem(current, result.item));
-      setTextDraft("");
       toastManager.add({ type: "success", title: t("Text sent") });
     } else {
+      setTextDraft((current) => restoreTextDraftAfterFailedSend(current, draftSnapshot));
       toastManager.add({ type: "error", title: result.error });
     }
   };

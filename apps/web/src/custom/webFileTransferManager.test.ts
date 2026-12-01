@@ -392,4 +392,130 @@ describe("webFileTransferManager", () => {
 
     unsub();
   });
+
+  it("emits host download terminal state only once across manual cancel, async abort settlement, and immediate next download", async () => {
+    const completions: WebFileTransferCompletionEvent[] = [];
+    const notices: WebFileTransferNotice[] = [];
+    const unsub = subscribeWebFileTransferCompletion((event) => completions.push(event));
+    setWebFileTransferNotifier((notice) => notices.push(notice));
+
+    const download = createControlledHostDownload();
+
+    const firstTaskId = startWebHostDownload(
+      { path: "D:\\Videos\\first.mp4", name: "first.mp4", size: 1_000 },
+      { downloadImpl: download.downloadImpl },
+    );
+    download.handles[0]!.emitProgress({ loaded: 300, total: 1_000, percent: 30 });
+
+    // Manual cancel settles task 1 immediately and calls handle.cancel() (which schedules async abort resolution).
+    cancelWebHostDownload();
+    // Repeated manual cancel must be a complete no-op.
+    cancelWebHostDownload();
+
+    expect(download.handles[0]!.cancelSpy).toHaveBeenCalledTimes(1);
+    expect(getWebFileTransferSnapshot().activeHostDownload).toBeNull();
+    expect(completions).toEqual([
+      {
+        kind: "host-download",
+        taskId: firstTaskId,
+        status: "cancelled",
+        path: "D:\\Videos\\first.mp4",
+        fileName: "first.mp4",
+      },
+    ]);
+
+    // Immediately start a second download before task 1's async abort microtask runs.
+    const secondTaskId = startWebHostDownload(
+      { path: "D:\\Videos\\second.mp4", name: "second.mp4", size: 2_000 },
+      { downloadImpl: download.downloadImpl },
+    );
+    expect(secondTaskId).not.toBe(firstTaskId);
+
+    // Flushing task 1's async abort settlement must NOT emit a duplicate cancel or disturb task 2.
+    await flushMicrotasks();
+    expect(completions).toHaveLength(1);
+    expect(getWebFileTransferSnapshot().activeHostDownload).toMatchObject({
+      id: secondTaskId,
+      path: "D:\\Videos\\second.mp4",
+      name: "second.mp4",
+    });
+
+    // Task 2 progresses and completes independently, emitting its own terminal event exactly once.
+    download.handles[1]!.emitProgress({ loaded: 1_000, total: 2_000, percent: 50 });
+    expect(getWebFileTransferSnapshot().activeHostDownload?.progress.percent).toBe(50);
+
+    download.handles[1]!.resolve({ ok: true });
+    await flushMicrotasks();
+
+    expect(getWebFileTransferSnapshot().activeHostDownload).toBeNull();
+    expect(notices).toHaveLength(0);
+    expect(completions).toEqual([
+      {
+        kind: "host-download",
+        taskId: firstTaskId,
+        status: "cancelled",
+        path: "D:\\Videos\\first.mp4",
+        fileName: "first.mp4",
+      },
+      {
+        kind: "host-download",
+        taskId: secondTaskId,
+        status: "completed",
+        path: "D:\\Videos\\second.mp4",
+        fileName: "second.mp4",
+      },
+    ]);
+
+    unsub();
+  });
+
+  it("ignores late non-abort resolution from an implicitly cancelled host download", async () => {
+    const completions: WebFileTransferCompletionEvent[] = [];
+    const notices: WebFileTransferNotice[] = [];
+    const unsub = subscribeWebFileTransferCompletion((event) => completions.push(event));
+    setWebFileTransferNotifier((notice) => notices.push(notice));
+
+    const resolvers: Array<(result: HostFsDownloadResult) => void> = [];
+    const cancelSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const downloadImpl = vi.fn((): HostFsDownloadHandle => {
+      let resolvePromise!: (result: HostFsDownloadResult) => void;
+      const promise = new Promise<HostFsDownloadResult>((resolve) => {
+        resolvePromise = resolve;
+      });
+      const cancelSpy = vi.fn();
+      resolvers.push(resolvePromise);
+      cancelSpies.push(cancelSpy);
+      return { promise, cancel: cancelSpy };
+    });
+
+    const firstTaskId = startWebHostDownload(
+      { path: "D:\\Docs\\a.zip", name: "a.zip", size: 500 },
+      { downloadImpl },
+    );
+    // Starting task 2 implicitly cancels task 1 once.
+    const secondTaskId = startWebHostDownload(
+      { path: "D:\\Docs\\b.zip", name: "b.zip", size: 600 },
+      { downloadImpl },
+    );
+
+    expect(cancelSpies[0]).toHaveBeenCalledTimes(1);
+    expect(completions).toHaveLength(1);
+    expect(completions[0]).toMatchObject({ taskId: firstTaskId, status: "cancelled" });
+
+    // Even if task 1 later resolves with an error or success, it must be completely ignored.
+    resolvers[0]!({ ok: false, error: "迟到的网络错误" });
+    await flushMicrotasks();
+
+    expect(completions).toHaveLength(1);
+    expect(notices).toHaveLength(0);
+    expect(getWebFileTransferSnapshot().hostDownloadError).toBeNull();
+    expect(getWebFileTransferSnapshot().activeHostDownload?.id).toBe(secondTaskId);
+
+    resolvers[1]!({ ok: true });
+    await flushMicrotasks();
+
+    expect(completions).toHaveLength(2);
+    expect(completions[1]).toMatchObject({ taskId: secondTaskId, status: "completed" });
+    unsub();
+  });
 });

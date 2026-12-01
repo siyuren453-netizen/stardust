@@ -85,11 +85,19 @@ jobs:
               ;;
           esac
           if [[ -n "$REQUESTED_VERSION" ]]; then
-            resolved_mobile_version="$REQUESTED_VERSION"
+            resolved_mobile_version="${REQUESTED_VERSION#[vV]}"
           else
-            resolved_mobile_version="2.4.${GITHUB_RUN_NUMBER}"
+            latest_from_changelog="$(node .github/scripts/extract-glimmer-release-notes.mjs --changelog GLIMMER_CHANGELOG.md --print-latest-version || true)"
+            if [[ -n "$latest_from_changelog" ]]; then
+              resolved_mobile_version="$latest_from_changelog"
+            else
+              resolved_mobile_version="2.5.${GITHUB_RUN_NUMBER}"
+            fi
           fi
-          resolved_version_code=$((20400 + GITHUB_RUN_NUMBER))
+          resolved_version_code="$(node .github/scripts/extract-glimmer-release-notes.mjs --version "$resolved_mobile_version" --print-android-version-code || true)"
+          if [[ -z "$resolved_version_code" ]]; then
+            resolved_version_code=$((20600 + GITHUB_RUN_NUMBER))
+          fi
           {
             echo "SELECTED_ABI=$REQUESTED_ABI"
             echo "ANDROID_ABIS=$android_abis"

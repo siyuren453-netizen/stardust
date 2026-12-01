@@ -700,6 +700,10 @@
     "./failureDiagnostics": {
       "types": "./src/failureDiagnostics.ts",
       "import": "./src/failureDiagnostics.ts"
+    },
+    "./customApiBalance": {
+      "types": "./src/customApiBalance.ts",
+      "import": "./src/customApiBalance.ts"
     }
   },
   "scripts": {

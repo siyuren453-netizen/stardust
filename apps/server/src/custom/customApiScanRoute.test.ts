@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -23,13 +24,15 @@ import { CUSTOM_API_SCAN_MODELS_PATH, makeLayerCustomApiScanRoute } from "./cust
 
 const ALLOW_PUBLIC_DNS: CustomApiDnsLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
-function makeAuthLayer(
-  mode: "unauthenticated" | "read-only" | "operate",
-): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
+type ScanAuthMode = "unauthenticated" | "read-only" | "operate" | "operate-and-providers-manage";
+
+function makeAuthLayer(mode: ScanAuthMode): Layer.Layer<EnvironmentAuth.EnvironmentAuth> {
   const scopes: ReadonlyArray<AuthEnvironmentScope> =
-    mode === "operate"
-      ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
-      : [AuthOrchestrationReadScope];
+    mode === "operate-and-providers-manage"
+      ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthProvidersManageScope]
+      : mode === "operate"
+        ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+        : [AuthOrchestrationReadScope];
 
   const stub = {
     authenticateHttpRequest: () =>
@@ -67,7 +70,7 @@ function makeSecretResolverLayer(
 }
 
 async function postScan(input: {
-  readonly auth: "unauthenticated" | "read-only" | "operate";
+  readonly auth: ScanAuthMode;
   readonly body: unknown;
   readonly fetchImpl?: typeof fetch;
   readonly dnsLookup?: CustomApiDnsLookup;
@@ -273,7 +276,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 1. Missing instanceId with SecretReference -> rejected (400), never resolves secret or fetches.
     const missingInstance = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v1",
@@ -288,7 +291,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 2. Cross-instance SecretReference (using instanceA's ID with instanceB's ref) -> rejected (403).
     const crossInstance = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v1",
@@ -304,7 +307,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 3. Non-customApi instanceId with SecretReference -> rejected (403).
     const wrongDriver = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v1",
@@ -320,7 +323,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 4. Modified Base URL (different host or different path) with saved SecretReference -> rejected (403).
     const changedHost = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://attacker.example.com/v1",
@@ -335,7 +338,7 @@ describe("POST /api/custom/scan-models", () => {
     expect(changedHost.json.code).toBe("base_url_changed");
 
     const changedPath = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v2",
@@ -351,7 +354,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 5. Redacted key reuse with changed Base URL path -> rejected (400).
     const redactedPathChanged = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v2",
@@ -370,7 +373,7 @@ describe("POST /api/custom/scan-models", () => {
 
     // 6. Matching instanceId + matching SecretReference + matching normalized Base URL -> allowed (200).
     const allowed = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://relay-a.example.com/v1",
@@ -417,7 +420,7 @@ describe("POST /api/custom/scan-models", () => {
     });
 
     const res = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "  https://relay.example.com/v1/v1/chat/completions/  ",
@@ -554,7 +557,7 @@ describe("POST /api/custom/scan-models", () => {
       return Response.json({ data: [{ id: "claude-sonnet-4-6" }] });
     });
     const claudeLiteralRes = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "anthropic-compatible",
         baseUrl: "https://claude-relay.example.com/v1/",
@@ -576,7 +579,7 @@ describe("POST /api/custom/scan-models", () => {
       return Response.json({ data: [{ id: "claude-opus-4-6" }] });
     });
     const claudeVaultRes = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "anthropic-compatible",
         baseUrl: "https://claude-vault.example.com/proxy/models",
@@ -599,7 +602,7 @@ describe("POST /api/custom/scan-models", () => {
       return Response.json({ data: [{ id: "gpt-5.4" }] });
     });
     const codexLiteralRes = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://codex-relay.example.com/v1/responses",
@@ -621,7 +624,7 @@ describe("POST /api/custom/scan-models", () => {
       return Response.json({ data: [{ id: "gpt-5.4-codex" }] });
     });
     const codexVaultRes = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://codex-vault.example.com/v1",
@@ -639,7 +642,7 @@ describe("POST /api/custom/scan-models", () => {
 
     const spyBlockedFetch = vi.fn<typeof fetch>();
     const claudeUrlMismatch = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "anthropic-compatible",
         baseUrl: "https://attacker.example.com",
@@ -654,7 +657,7 @@ describe("POST /api/custom/scan-models", () => {
     expect(claudeUrlMismatch.json.code).toBe("base_url_changed");
 
     const codexUrlMismatch = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://codex-relay.example.com/v2",
@@ -668,7 +671,7 @@ describe("POST /api/custom/scan-models", () => {
     expect(codexUrlMismatch.json.code).toBe("base_url_changed");
 
     const codexManagedRejected = await postScan({
-      auth: "operate",
+      auth: "operate-and-providers-manage",
       body: {
         protocol: "openai-compatible",
         baseUrl: "https://codex-managed.example.com/v1",
@@ -682,5 +685,92 @@ describe("POST /api/custom/scan-models", () => {
     expect(codexManagedRejected.json.code).toBe("missing_api_key");
 
     expect(spyBlockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("requires providers:manage (403) when resolving saved credentials or secret references while allowing keyless and typed scans", async () => {
+    const vaultRef = {
+      provider: SecretProviderId.make("vault"),
+      reference: "op://team/relay-guard/api-key",
+    };
+    const literalId = ProviderInstanceId.make("custom_guard_literal");
+    const vaultId = ProviderInstanceId.make("custom_guard_vault");
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [literalId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://literal.example.com/v1",
+            apiKey: "sk-saved-literal",
+          },
+        },
+        [vaultId]: {
+          driver: ProviderDriverKind.make("customApi"),
+          enabled: true,
+          config: {
+            enabled: true,
+            protocol: "openai-compatible",
+            baseUrl: "https://vault.example.com/v1",
+            apiKey: vaultRef,
+          },
+        },
+      },
+    };
+
+    const resolveSecret = vi.fn(() => ["sk-should-never-resolve"]);
+    const spyBlockedFetch = vi.fn<typeof fetch>();
+
+    for (const body of [
+      {
+        protocol: "openai-compatible",
+        baseUrl: "https://literal.example.com/v1",
+        instanceId: literalId,
+        apiKey: SECRET_REDACTED,
+      },
+      {
+        protocol: "openai-compatible",
+        baseUrl: "https://vault.example.com/v1",
+        instanceId: vaultId,
+        apiKey: SECRET_REDACTED,
+      },
+      {
+        protocol: "openai-compatible",
+        baseUrl: "https://vault.example.com/v1",
+        instanceId: vaultId,
+        apiKey: vaultRef,
+      },
+    ]) {
+      const res = await postScan({
+        auth: "operate",
+        body,
+        settings,
+        secretResolver: resolveSecret,
+        fetchImpl: spyBlockedFetch,
+      });
+      expect(res.status).toBe(403);
+      expect(res.json.code).toBe("forbidden");
+    }
+
+    expect(resolveSecret).not.toHaveBeenCalled();
+    expect(spyBlockedFetch).not.toHaveBeenCalled();
+
+    const typedRes = await postScan({
+      auth: "operate",
+      body: {
+        protocol: "openai-compatible",
+        baseUrl: "https://literal.example.com/v1",
+        apiKey: "sk-typed-direct",
+      },
+      settings,
+      fetchImpl: async () => Response.json({ data: [{ id: "gpt-5.4" }] }),
+    });
+    expect(typedRes.status).toBe(200);
+    expect((typedRes.json.models as Array<{ slug: string }>).map((m) => m.slug)).toEqual([
+      "gpt-5.4",
+    ]);
   });
 });

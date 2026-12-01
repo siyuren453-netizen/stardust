@@ -4,18 +4,42 @@
  * (or any Markdown changelog using `## vX.Y.Z...` headings) for GitHub Releases.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 const HEADING_RE = /^##\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)\b(.*)$/;
 
 export function normalizeVersion(raw) {
-  return String(raw ?? "").trim().replace(/^v/i, "");
+  return String(raw ?? "")
+    .trim()
+    .replace(/^v/i, "");
+}
+
+export function computeAndroidVersionCode(rawVersion) {
+  const normalized = normalizeVersion(rawVersion);
+  const match = normalized.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
+  if (!match) return null;
+  const major = Number.parseInt(match[1], 10);
+  const minor = Number.parseInt(match[2], 10);
+  const patch = Number.parseInt(match[3], 10);
+  if (
+    !Number.isSafeInteger(major) ||
+    !Number.isSafeInteger(minor) ||
+    !Number.isSafeInteger(patch)
+  ) {
+    return null;
+  }
+  // v2.4.100+ occupied 20500..20599, so v2.5.0+ shifts minor by +1 (2.5.0 -> 20600, 2.5.1 -> 20601).
+  const shiftedMinor = major > 2 || (major === 2 && minor >= 5) ? minor + 1 : minor;
+  const code = major * 10_000 + shiftedMinor * 100 + patch;
+  return Number.isSafeInteger(code) && code > 0 ? code : null;
 }
 
 export function parseChangelogSections(markdown) {
-  const lines = String(markdown ?? "").replace(/\r\n/g, "\n").split("\n");
+  const lines = String(markdown ?? "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
   const sections = [];
   let current = null;
 
@@ -128,6 +152,10 @@ function parseCliArgs(argv) {
       args.printLatestVersion = true;
       continue;
     }
+    if (token === "--print-android-version-code") {
+      args.printAndroidVersionCode = true;
+      continue;
+    }
     if (token.startsWith("--") && i + 1 < argv.length) {
       args[token.slice(2)] = argv[i + 1];
       i += 1;
@@ -137,14 +165,15 @@ function parseCliArgs(argv) {
 }
 
 const isMain =
-  process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+  process.argv[1] &&
+  NodePath.resolve(process.argv[1]) === NodePath.resolve(NodeURL.fileURLToPath(import.meta.url));
 
 if (isMain) {
   const args = parseCliArgs(process.argv.slice(2));
-  const changelogPath = resolve(args.changelog || "GLIMMER_CHANGELOG.md");
+  const changelogPath = NodePath.resolve(args.changelog || "GLIMMER_CHANGELOG.md");
   let markdown = "";
   try {
-    markdown = readFileSync(changelogPath, "utf8");
+    markdown = NodeFS.readFileSync(changelogPath, "utf8");
   } catch {
     markdown = "";
   }
@@ -153,6 +182,15 @@ if (isMain) {
     const sections = parseChangelogSections(markdown);
     if (sections.length > 0) {
       process.stdout.write(sections[0].version);
+    }
+    process.exit(0);
+  }
+
+  if (args.printAndroidVersionCode) {
+    const targetVersion = args.version || parseChangelogSections(markdown)[0]?.version || "";
+    const versionCode = computeAndroidVersionCode(targetVersion);
+    if (versionCode !== null) {
+      process.stdout.write(String(versionCode));
     }
     process.exit(0);
   }

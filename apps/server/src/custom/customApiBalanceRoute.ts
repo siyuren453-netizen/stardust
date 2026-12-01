@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   ClaudeSettings,
   CodexSettings,
   CustomApiProtocol,
@@ -596,6 +597,7 @@ type BalanceTargetResolution =
 
 const resolveBalanceTarget = Effect.fn("CustomApiBalanceRoute.resolveBalanceTarget")(function* (
   body: CustomApiBalanceBody,
+  options: { readonly hasProvidersManageScope: boolean },
 ): Effect.fn.Return<BalanceTargetResolution> {
   const rawKey = body.apiKey;
   const isRequestedSecretRef = rawKey !== undefined && isSecretReference(rawKey);
@@ -628,6 +630,15 @@ const resolveBalanceTarget = Effect.fn("CustomApiBalanceRoute.resolveBalanceTarg
   }
 
   if (wantsSavedKey) {
+    if (!options.hasProvidersManageScope) {
+      return {
+        ok: false,
+        status: 403,
+        code: "forbidden",
+        error: "当前连接缺少读取已保存供应商凭据所需的管理权限。",
+      };
+    }
+
     const instanceId = body.instanceId;
     if (!instanceId) {
       return {
@@ -1043,7 +1054,7 @@ export function makeLayerCustomApiBalanceRoute(options?: {
     "POST",
     CUSTOM_API_BALANCE_PATH,
     Effect.gen(function* () {
-      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
 
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawJson = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
@@ -1062,7 +1073,9 @@ export function makeLayerCustomApiBalanceRoute(options?: {
         return jsonError(400, decoded.error, { code: "invalid_body" });
       }
 
-      const target = yield* resolveBalanceTarget(decoded.body);
+      const target = yield* resolveBalanceTarget(decoded.body, {
+        hasProvidersManageScope: session.scopes.includes(AuthProvidersManageScope),
+      });
       if (!target.ok) {
         return jsonError(target.status, target.error, { code: target.code });
       }

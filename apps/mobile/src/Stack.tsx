@@ -49,6 +49,7 @@ import {
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
+import { AssistantChatRouteScreen } from "./features/assistants/AssistantChatRouteScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
 import { SystemMetricsRouteScreen } from "./features/metrics/SystemMetricsRouteScreen";
@@ -212,6 +213,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsUsage: msg("Usage"),
   ComponentCatalog: msg("UI components"),
   AssistantHub: msg("助手"),
+  AssistantChat: msg("助手"),
   FileTransfer: msg("文件互传"),
   SystemMetrics: msg("电脑性能"),
   SettingsQuotaPool: msg("智能额度池与回退"),
@@ -680,6 +682,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: AssistantHubRouteScreen,
       linking: "assistants",
       options: pageRoute(),
+    }),
+    AssistantChat: createNativeStackScreen({
+      screen: AssistantChatRouteScreen,
+      linking: "assistants/chat/:environmentId/:assistantThreadId/:conversationThreadId",
+      options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     FileTransfer: createNativeStackScreen({
       screen: FileTransferRouteScreen,
