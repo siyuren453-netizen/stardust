@@ -1,5 +1,4 @@
 import {
-  isCustomApiEndpointProvider,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -10,6 +9,7 @@ import {
   defaultUnlimitedBalanceLabel,
   extractCustomApiProviderMetadata,
   groupCustomApiBalanceProviders,
+  isCustomApiBalanceEligibleProvider,
   normalizeBalanceCurrencyKey,
   normalizeCustomApiSiteUrl,
   summarizeCustomApiBalancesBySite,
@@ -207,7 +207,7 @@ export function collectMobileCustomApiBalanceProviders(
   providerInstances?: ServerSettings["providerInstances"] | undefined,
 ): ReadonlyArray<MobileCustomApiBalanceProviderEntry> {
   return providers
-    .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
+    .filter((provider) => isCustomApiBalanceEligibleProvider(provider, providerInstances))
     .map((provider) => ({
       ...extractCustomApiProviderMetadata(provider, environmentId, providerInstances),
       provider,

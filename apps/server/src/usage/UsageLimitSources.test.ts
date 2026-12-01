@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as HttpClientError from "effect/http/HttpClientError";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -184,6 +185,106 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
     ]),
   );
 });
+
+it.effect(
+  "retries transient HTTP transport errors and preserves last-good HTTP quotas across a single transient miss",
+  () => {
+    const window = { id: "primary", kind: "session", label: "5 hours", usedPercent: 18 };
+    const accounts = [
+      { id: "codex/a", label: "a (Team·Fast)", providerInstanceId: "codex", windows: [window] },
+    ];
+    let mode: "ok" | "failOnceThenOk" | "alwaysFail" = "ok";
+    let failOnceRemaining = 0;
+    let attempts = 0;
+    const client = HttpClient.make((request) =>
+      Effect.suspend(() => {
+        attempts += 1;
+        if (mode === "alwaysFail" || (mode === "failOnceThenOk" && failOnceRemaining > 0)) {
+          if (mode === "failOnceThenOk") failOnceRemaining -= 1;
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({
+                request,
+                cause: new Error("ECONNREFUSED"),
+              }),
+            }),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ version: 1, accounts })),
+        );
+      }),
+    );
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.refresh;
+      yield* Effect.yieldNow;
+      yield* sources.refresh;
+      const initial = (yield* sources.current)[0];
+      expect(initial).toMatchObject({ kind: "http", quotaAccounts: accounts });
+      expect(initial?.error).toBeUndefined();
+
+      // Transient single failure recovers transparently on retry.
+      mode = "failOnceThenOk";
+      failOnceRemaining = 1;
+      attempts = 0;
+      const retryFiber = yield* Effect.forkChild(sources.refresh);
+      yield* TestClock.adjust("500 millis");
+      yield* Fiber.join(retryFiber);
+      expect(failOnceRemaining).toBe(0);
+      expect(attempts).toBe(2);
+      const recovered = (yield* sources.current)[0];
+      expect(recovered).toMatchObject({ kind: "http", quotaAccounts: accounts });
+      expect(recovered?.error).toBeUndefined();
+
+      // First full transient miss preserves previous valid quotaAccounts instead of flashing red.
+      mode = "alwaysFail";
+      attempts = 0;
+      const miss1 = yield* Effect.forkChild(sources.refresh);
+      yield* TestClock.adjust("500 millis");
+      yield* Fiber.join(miss1);
+      expect(attempts).toBe(2);
+      const preserved = (yield* sources.current)[0];
+      expect(preserved).toMatchObject({ kind: "http", quotaAccounts: accounts });
+      expect(preserved?.error).toBeUndefined();
+
+      // Second consecutive full failure surfaces the real error honestly.
+      attempts = 0;
+      const miss2 = yield* Effect.forkChild(sources.refresh);
+      yield* TestClock.adjust("500 millis");
+      yield* Fiber.join(miss2);
+      expect((yield* sources.current)[0]).toMatchObject({
+        kind: "http",
+        accounts: [],
+        error: "Could not read the HTTP quota source.",
+      });
+      expect((yield* sources.current)[0]?.quotaAccounts).toBeUndefined();
+    }).pipe(
+      Effect.provide([
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("magpie-quotas")]: {
+              kind: "http",
+              url: "http://127.0.0.1:3479/quotas",
+              managementKey: "test-token",
+              enabled: true,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
 
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];

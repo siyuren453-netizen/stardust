@@ -1,7 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   isCodexQuotaPoolEligibleProvider,
-  isCustomApiEndpointProvider,
   isProviderAvailable,
   ProviderDriverKind,
   type EnvironmentId,
@@ -12,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   extractCustomApiProviderMetadata,
+  isCustomApiBalanceEligibleProvider,
   type CustomApiBalanceProviderMetadata,
 } from "@t3tools/shared/customApiBalance";
 import {
@@ -201,7 +201,7 @@ export function collectCustomApiBalanceProviders(
   const providers = presentation.serverConfig?.providers ?? [];
   const providerInstances = presentation.serverConfig?.settings?.providerInstances;
   return providers
-    .filter((provider) => provider.enabled && isCustomApiEndpointProvider(provider))
+    .filter((provider) => isCustomApiBalanceEligibleProvider(provider, providerInstances))
     .map((provider) =>
       extractCustomApiProviderMetadata(provider, resolvedEnvironmentId, providerInstances),
     );

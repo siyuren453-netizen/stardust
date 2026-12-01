@@ -2177,10 +2177,11 @@ export function UsageLimitsPooled({
         (p.serverConfig?.providers ?? [])
           .filter(
             (provider) =>
-              (provider.driver === "codex"
+              provider.usageLimits?.coveredByHttpPool !== true &&
+              ((provider.driver === "codex"
                 ? isCodexQuotaPoolEligibleProvider(provider)
                 : ["claudeAgent", "grok", "antigravity", "cursor"].includes(provider.driver)) ||
-              (provider.status === "ready" && !isCustomApiEndpointProvider(provider)),
+                (provider.status === "ready" && !isCustomApiEndpointProvider(provider))),
           )
           .map((provider) => provider.driver),
       ),

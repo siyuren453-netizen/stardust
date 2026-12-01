@@ -6,7 +6,6 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
-  isCustomApiEndpointProvider,
   type ServerProvider,
   type UsageProviderKind,
 } from "@t3tools/contracts";
@@ -52,6 +51,7 @@ import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glim
 import {
   extractCustomApiProviderMetadata,
   groupCustomApiBalanceProviders,
+  isCustomApiBalanceEligibleProvider,
   type CustomApiBalanceProviderGroup,
   type CustomApiBalanceProviderMetadata,
 } from "@t3tools/shared/customApiBalance";
@@ -719,7 +719,7 @@ function CustomApiBalancesSection(props: {
     if (!serverConfig) continue;
     const providerInstances = serverConfig.settings?.providerInstances;
     for (const provider of serverConfig.providers) {
-      if (!provider.enabled || !isCustomApiEndpointProvider(provider)) continue;
+      if (!isCustomApiBalanceEligibleProvider(provider, providerInstances)) continue;
       members.push({
         ...extractCustomApiProviderMetadata(provider, environmentId, providerInstances),
         environmentLabel: presentation.entry.target.label,

@@ -13,6 +13,7 @@ import {
   extractCustomApiProviderMetadata,
   formatConciseSiteHost,
   groupCustomApiBalanceProviders,
+  isCustomApiBalanceEligibleProvider,
   normalizeCustomApiSiteUrl,
   summarizeCustomApiBalancesBySite,
   type CustomApiBalanceProviderMetadata,
@@ -139,6 +140,49 @@ describe("extractCustomApiProviderMetadata", () => {
       baseUrl: "https://bb.example.test/v1/responses",
       secretRefKey: "ref:vault:bb-key",
     });
+  });
+
+  it("excludes local-gateway ChatGPT Codex without customApiBaseUrl from third-party balance eligibility", () => {
+    const magpieGatewayCodex: Pick<ServerProvider, "instanceId" | "driver" | "enabled" | "auth"> = {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      auth: {
+        status: "authenticated",
+        type: "chatgpt",
+        label: "ChatGPT Business Subscription",
+        endpoint: "http://127.0.0.1:3425",
+      },
+    };
+    const bbCodex: Pick<ServerProvider, "instanceId" | "driver" | "enabled" | "auth"> = {
+      instanceId: ProviderInstanceId.make("codex-bb"),
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        endpoint: "https://www.bb-api.com",
+      },
+    };
+    const providerInstances: ServerSettings["providerInstances"] = {
+      [magpieGatewayCodex.instanceId]: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex (Magpie 智能换号)",
+        config: {
+          launchArgs: '-c openai_base_url="http://127.0.0.1:3425/backend-api/codex"',
+        },
+      },
+      [bbCodex.instanceId]: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "BB codex",
+        config: {
+          customApiBaseUrl: "https://www.bb-api.com",
+        },
+      },
+    };
+
+    expect(isCustomApiBalanceEligibleProvider(magpieGatewayCodex, providerInstances)).toBe(false);
+    expect(isCustomApiBalanceEligibleProvider(bbCodex, providerInstances)).toBe(true);
   });
 });
 

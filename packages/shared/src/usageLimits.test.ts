@@ -2103,4 +2103,76 @@ describe("suppressHttpQuotaCoveredProviders", () => {
     expect(fallback[0]!.usageLimits?.windows).toHaveLength(1);
     expect(sameHttpQuotaCoverage(activeHttpPool, failedHttpPool)).toBe(false);
   });
+
+  it("strips local-gateway auth.endpoint for Codex routed via Magpie while preserving real third-party custom APIs", () => {
+    const checkedAt = "2026-12-01T12:00:00.000Z";
+    const magpieCodex = provider({
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      auth: {
+        status: "authenticated",
+        type: "chatgpt",
+        label: "ChatGPT Business Subscription",
+        endpoint: "http://127.0.0.1:3425",
+      },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const bbCodex = provider({
+      instanceId: ProviderInstanceId.make("codex-bb"),
+      driver: ProviderDriverKind.make("codex"),
+      auth: {
+        status: "authenticated",
+        type: "customEndpoint",
+        label: "Custom API endpoint",
+        endpoint: "https://www.bb-api.com",
+      },
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const activeHttpPool: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("magpie-quotas"),
+        kind: "http",
+        label: "Magpie Codex 总池",
+        checkedAt,
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "codex/a",
+            label: "a (Team·Fast)",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            windows: [{ id: "primary", kind: "session", label: "5 hours", usedPercent: 8 }],
+          },
+        ],
+      },
+    ];
+    const failedHttpPool: UsageLimitSourceSnapshots = [
+      { ...activeHttpPool[0]!, quotaAccounts: undefined, error: "offline" },
+    ];
+
+    // Active HTTP pool: Magpie gateway Codex is neither a custom API balance target nor a duplicate Codex pool card.
+    const activeShaped = suppressHttpQuotaCoveredProviders([magpieCodex, bbCodex], activeHttpPool);
+    expect(activeShaped[0]!.auth.endpoint).toBeUndefined();
+    expect(activeShaped[0]!.auth.type).toBe("chatgpt");
+    expect(isCustomApiEndpointProvider(activeShaped[0]!)).toBe(false);
+    expect(isCodexQuotaPoolEligibleProvider(activeShaped[0]!)).toBe(false);
+    expect(activeShaped[0]!.usageLimits?.coveredByHttpPool).toBe(true);
+    // Third-party BB codex remains untouched.
+    expect(activeShaped[1]).toEqual(bbCodex);
+    expect(isCustomApiEndpointProvider(activeShaped[1]!)).toBe(true);
+
+    // Even when the HTTP quota feed temporarily fails, local-gateway Codex must not leak into third-party balance cards.
+    const offlineShaped = suppressHttpQuotaCoveredProviders([magpieCodex, bbCodex], failedHttpPool);
+    expect(offlineShaped[0]!.auth.endpoint).toBeUndefined();
+    expect(isCustomApiEndpointProvider(offlineShaped[0]!)).toBe(false);
+    expect(isCodexQuotaPoolEligibleProvider(offlineShaped[0]!)).toBe(false);
+    expect(offlineShaped[1]).toEqual(bbCodex);
+  });
 });

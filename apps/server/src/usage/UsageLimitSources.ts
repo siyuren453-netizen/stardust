@@ -21,6 +21,7 @@ import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -127,6 +128,20 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
+function isTransientHttpQuotaError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("_tag" in error && (error as { readonly _tag?: unknown })._tag === "TimeoutError") {
+    return true;
+  }
+  if (HttpClientError.isHttpClientError(error)) {
+    if (error.reason._tag === "TransportError") return true;
+    if (error.reason._tag === "StatusCodeError") {
+      return error.reason.response.status >= 500;
+    }
+  }
+  return false;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
@@ -141,6 +156,7 @@ export const make = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
+  const transientHttpMisses = new Map<string, number>();
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
     PubSub.shutdown,
@@ -167,15 +183,17 @@ export const make = Effect.gen(function* () {
     const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
+        transientHttpMisses.delete(String(id));
         return { ...base, accounts: [], error: "Invalid HTTP quota source URL." };
       }
       if (typeof config.managementKey !== "string" && !managementKey) {
+        transientHttpMisses.delete(String(id));
         return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/json"),
       );
-      const result = yield* http
+      const executeHttpQuota = http
         .execute(
           managementKey
             ? request.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${managementKey}`))
@@ -186,11 +204,40 @@ export const make = Effect.gen(function* () {
           Effect.flatMap(decodeHttpQuotaResponse),
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.timeout("10 seconds"),
-          Effect.result,
         );
-      return result._tag === "Success"
-        ? { ...base, accounts: [], quotaAccounts: result.success.accounts }
-        : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
+      const result = yield* executeHttpQuota.pipe(
+        Effect.retry({
+          times: 1,
+          schedule: Schedule.spaced("400 millis"),
+          while: isTransientHttpQuotaError,
+        }),
+        Effect.result,
+      );
+      if (result._tag === "Success") {
+        transientHttpMisses.delete(String(id));
+        return { ...base, accounts: [], quotaAccounts: result.success.accounts };
+      }
+      yield* Effect.logDebug("HTTP usage limit source read failed", { id, cause: result.failure });
+      if (isTransientHttpQuotaError(result.failure)) {
+        const misses = (transientHttpMisses.get(String(id)) ?? 0) + 1;
+        transientHttpMisses.set(String(id), misses);
+        if (misses < 2) {
+          const previous = (yield* Ref.get(stateRef)).find(
+            (candidate) => candidate.id === id && candidate.kind === "http",
+          );
+          if (previous?.quotaAccounts && previous.quotaAccounts.length > 0) {
+            return {
+              ...base,
+              checkedAt: previous.checkedAt,
+              accounts: [],
+              quotaAccounts: previous.quotaAccounts,
+            };
+          }
+        }
+      } else {
+        transientHttpMisses.delete(String(id));
+      }
+      return { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {
       return { ...base, accounts: [], error: missingManagementKey(config) };

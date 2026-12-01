@@ -1,4 +1,5 @@
 import {
+  isCustomApiEndpointProvider,
   isSecretReference,
   type EnvironmentId,
   type ProviderDriverKind,
@@ -275,6 +276,25 @@ export function cleanCustomApiSiteDisplayName(
   }
 
   return cleaned;
+}
+
+export function isCustomApiBalanceEligibleProvider(
+  provider: Pick<ServerProvider, "instanceId" | "driver" | "enabled" | "auth">,
+  providerInstances?: ServerSettings["providerInstances"] | undefined,
+): boolean {
+  if (!provider.enabled || !isCustomApiEndpointProvider(provider)) return false;
+  if (provider.driver === "customApi" || provider.auth.type === "customEndpoint") {
+    return true;
+  }
+  const savedInstance = providerInstances?.[provider.instanceId];
+  const config = isPlainRecord(savedInstance?.config) ? savedInstance.config : undefined;
+  const configuredUrl =
+    typeof config?.customApiBaseUrl === "string"
+      ? config.customApiBaseUrl.trim()
+      : typeof config?.baseUrl === "string"
+        ? config.baseUrl.trim()
+        : "";
+  return configuredUrl.length > 0;
 }
 
 export function extractCustomApiProviderMetadata(

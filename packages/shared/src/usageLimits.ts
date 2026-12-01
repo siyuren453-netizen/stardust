@@ -937,10 +937,23 @@ function httpQuotaCoveredInstanceIds(sources: UsageLimitSourceSnapshots): Readon
   );
 }
 
+function isLocalNonHubEndpoint(
+  endpoint: string | undefined,
+  sources: UsageLimitSourceSnapshots,
+): boolean {
+  if (typeof endpoint !== "string" || endpoint.trim().length === 0) return false;
+  const parsed = URL.parse(endpoint);
+  if (!parsed || !isLocalLoopbackHost(parsed.hostname)) return false;
+  return !sources.some((source) => source.kind === "cliproxy" && source.origin === parsed.origin);
+}
+
 export function sameHttpQuotaCoverage(
   previous: UsageLimitSourceSnapshots,
   next: UsageLimitSourceSnapshots,
 ): boolean {
+  const beforeHasHttp = previous.some((source) => source.kind === "http");
+  const afterHasHttp = next.some((source) => source.kind === "http");
+  if (beforeHasHttp !== afterHasHttp) return false;
   const before = httpQuotaCoveredInstanceIds(previous);
   const after = httpQuotaCoveredInstanceIds(next);
   return before.size === after.size && [...before].every((id) => after.has(id));
@@ -949,17 +962,35 @@ export function sameHttpQuotaCoverage(
 /**
  * When an active HTTP quota pool explicitly covers a provider instance via `providerInstanceId`,
  * suppress that instance's redundant single-account quota card so clients display only the pool.
+ * Also strip local-gateway `auth.endpoint` from non-customApi providers routed through a local
+ * switcher (such as Magpie) so clients do not misclassify them as third-party billing APIs.
  */
 export function suppressHttpQuotaCoveredProviders(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
   const covered = httpQuotaCoveredInstanceIds(sources);
-  if (covered.size === 0) return [...providers];
+  const hasHttpSource = sources.some((source) => source.kind === "http");
+  if (covered.size === 0 && !hasHttpSource) return [...providers];
   return providers.map((provider) => {
-    if (!covered.has(String(provider.instanceId))) return provider;
+    const isCovered = covered.has(String(provider.instanceId));
+    const isLocalGatewayWithoutNativeUsage =
+      !isCovered &&
+      hasHttpSource &&
+      provider.driver !== "customApi" &&
+      provider.auth.type !== "customEndpoint" &&
+      provider.usageLimits?.unavailable?.reason === "unsupported" &&
+      isLocalNonHubEndpoint(provider.auth.endpoint, sources);
+    if (!isCovered && !isLocalGatewayWithoutNativeUsage) return provider;
+    const auth =
+      provider.driver !== "customApi" &&
+      provider.auth.type !== "customEndpoint" &&
+      provider.auth.endpoint !== undefined
+        ? (({ endpoint: _endpoint, ...rest }) => rest)(provider.auth)
+        : provider.auth;
     return {
       ...provider,
+      auth,
       usageLimits: {
         checkedAt: provider.usageLimits?.checkedAt ?? provider.checkedAt,
         windows: [],
