@@ -286,17 +286,81 @@ try {
     $ShortCxxRoot = Join-Path $DriveRoot "c"
     New-Item -ItemType Directory -Path $ShortCxxRoot -Force | Out-Null
     $ShortCxxRootGroovy = $ShortCxxRoot.Replace("\", "/")
-    $NodeExitGuardJs = Join-Path $WorkDir "node-win-exit-guard.cjs"
+    $GuardDir = Join-Path $ShortCxxRoot "node-guard"
+    New-Item -ItemType Directory -Path $GuardDir -Force | Out-Null
+    $SyncWriteHookJs = Join-Path $GuardDir "sync-bundle-write.cjs"
+    $SyncWriteHookContent = @'
+const fs = require("node:fs");
+const path = require("node:path");
+const origWriteFile = fs.promises.writeFile;
+const origCopyFile = fs.promises.copyFile;
+const SYNC_EXTS = new Set([".bundle", ".map", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ttf", ".otf", ".svg", ".json"]);
+fs.promises.writeFile = function patchedWriteFile(file, data, options) {
+  if (typeof file === "string" && (file.endsWith(".bundle") || file.endsWith(".packager.map") || SYNC_EXTS.has(path.extname(file).toLowerCase()))) {
+    try {
+      fs.writeFileSync(file, data, options);
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+  return origWriteFile.call(this, file, data, options);
+};
+fs.promises.copyFile = function patchedCopyFile(src, dest, mode) {
+  if (typeof src === "string" && typeof dest === "string") {
+    try {
+      fs.copyFileSync(src, dest, mode);
+      return Promise.resolve();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+  return origCopyFile.call(this, src, dest, mode);
+};
+'@
+    Set-Content -LiteralPath $SyncWriteHookJs -Value $SyncWriteHookContent -Encoding ASCII
+    $NodeExitGuardJs = Join-Path $GuardDir "node-win-exit-guard.cjs"
     $NodeExitGuardContent = @'
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const childArgs = process.argv.slice(2);
+const syncHookPath = path.join(__dirname, "sync-bundle-write.cjs");
+const isEmbed = childArgs.includes("export:embed");
+const spawnArgs = isEmbed ? ["-r", syncHookPath, ...childArgs] : childArgs;
 const startMs = Date.now() - 1000;
-const res = spawnSync(process.execPath, childArgs, { stdio: "inherit" });
+const res = spawnSync(process.execPath, spawnArgs, { stdio: "inherit" });
 const code = res.status;
 if (code === 0) process.exit(0);
+
+function readTail(filePath, bytes = 256) {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const stat = fs.fstatSync(fd);
+    const len = Math.min(stat.size, bytes);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, stat.size - len);
+    return buf.toString("utf8").trim();
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function hasZeroByteFile(dirPath) {
+  if (!dirPath || !fs.existsSync(dirPath)) return false;
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (hasZeroByteFile(full)) return true;
+    } else if (entry.isFile()) {
+      if (fs.statSync(full).size === 0) return true;
+    }
+  }
+  return false;
+}
+
 // Node 24 on Windows can hit 0xC0000005 during Metro teardown after writing outputs completely.
 if (code === 3221225477 || code === -1073741819) {
   const scriptArg = childArgs[0] || "";
@@ -312,19 +376,27 @@ if (code === 3221225477 || code === -1073741819) {
     } catch {}
   }
   const bundleIdx = childArgs.indexOf("--bundle-output");
-  if (childArgs.includes("export:embed") && bundleIdx >= 0 && childArgs[bundleIdx + 1]) {
+  if (isEmbed && bundleIdx >= 0 && childArgs[bundleIdx + 1]) {
     const bundlePath = childArgs[bundleIdx + 1];
     const mapIdx = childArgs.indexOf("--sourcemap-output");
     const mapPath = mapIdx >= 0 ? childArgs[mapIdx + 1] : "";
+    const assetsDestIdx = childArgs.indexOf("--assets-dest");
+    const assetsDest = assetsDestIdx >= 0 ? childArgs[assetsDestIdx + 1] : "";
     try {
       const bStat = fs.statSync(bundlePath);
+      const bTail = readTail(bundlePath);
+      const bundleComplete =
+        bStat.mtimeMs >= startMs &&
+        bStat.size > 500000 &&
+        (bTail.includes("//# sourceMappingURL=") || bTail.endsWith(");"));
       const mapOk =
         !mapPath ||
         (() => {
           const mStat = fs.statSync(mapPath);
-          return mStat.mtimeMs >= startMs && mStat.size > 100000;
+          return mStat.mtimeMs >= startMs && mStat.size > 100000 && readTail(mapPath).endsWith("}");
         })();
-      if (bStat.mtimeMs >= startMs && bStat.size > 500000 && mapOk) {
+      const assetsOk = !assetsDest || !hasZeroByteFile(assetsDest);
+      if (bundleComplete && mapOk && assetsOk) {
         process.exit(0);
       }
     } catch {}
