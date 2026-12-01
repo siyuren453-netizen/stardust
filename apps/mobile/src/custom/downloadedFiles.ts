@@ -519,8 +519,9 @@ export function configureDownloadedFilesStorage(
 export async function createExpoDownloadedFilesStorageAdapter(): Promise<DownloadedFilesStorageAdapter | null> {
   try {
     const { Directory, File, Paths } = await import("expo-file-system");
-    const { Platform } = await import("react-native");
-    const android = Platform.OS === "android" ? await getAndroidDownloadedFilesModule() : null;
+    const { getNativePlatformOS } = await import("./nativePlatform");
+    const android =
+      getNativePlatformOS() === "android" ? await getAndroidDownloadedFilesModule() : null;
     const persistentRoot = new Directory(Paths.document, MOBILE_DOWNLOADED_FILES_DIR_NAME);
     const legacyCacheRoot = new Directory(Paths.cache, MOBILE_LEGACY_DOWNLOADED_FILES_DIR_NAME);
 

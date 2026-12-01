@@ -1645,14 +1645,10 @@ function DownloadedImagePreviewModal(props: {
 }) {
   const insets = useSafeAreaInsets();
   const file = props.file;
+  if (file === null) return null;
 
   return (
-    <Modal
-      visible={file !== null}
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={props.onClose}
-    >
+    <Modal visible animationType="fade" statusBarTranslucent onRequestClose={props.onClose}>
       <View
         className="flex-1 bg-black"
         style={{
@@ -1739,10 +1735,11 @@ function TextContentPreviewModal(props: {
   const insets = useSafeAreaInsets();
   const item = props.item;
   const tokens = props.surface.tokens;
+  if (item === null) return null;
 
   return (
     <Modal
-      visible={item !== null}
+      visible
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={props.onClose}
@@ -2441,14 +2438,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     const seq = downloadsSeqRef.current + 1;
     downloadsSeqRef.current = seq;
 
-    void listDownloadedMobileFiles().then((snapshot) => {
-      if (cancelled || downloadsSeqRef.current !== seq) return;
-      setNowMs(Date.now());
-      setDownloadedFiles(snapshot.files);
-      setDownloadedTotalBytes(snapshot.totalBytes);
-      setDownloadsLoaded(true);
-      setDownloadsLoading(false);
-    });
+    void listDownloadedMobileFiles()
+      .then((snapshot) => {
+        if (cancelled || downloadsSeqRef.current !== seq) return;
+        setNowMs(Date.now());
+        setDownloadedFiles(snapshot.files);
+        setDownloadedTotalBytes(snapshot.totalBytes);
+        setDownloadsLoaded(true);
+        setDownloadsLoading(false);
+      })
+      .catch(() => {
+        if (cancelled || downloadsSeqRef.current !== seq) return;
+        setDownloadsLoaded(true);
+        setDownloadsLoading(false);
+      });
 
     return () => {
       cancelled = true;
@@ -2588,14 +2591,20 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         const seq = downloadsSeqRef.current + 1;
         downloadsSeqRef.current = seq;
         setDownloadsLoading(true);
-        void listDownloadedMobileFiles().then((snapshot) => {
-          if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
-          setNowMs(Date.now());
-          setDownloadedFiles(snapshot.files);
-          setDownloadedTotalBytes(snapshot.totalBytes);
-          setDownloadsLoaded(true);
-          setDownloadsLoading(false);
-        });
+        void listDownloadedMobileFiles()
+          .then((snapshot) => {
+            if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
+            setNowMs(Date.now());
+            setDownloadedFiles(snapshot.files);
+            setDownloadedTotalBytes(snapshot.totalBytes);
+            setDownloadsLoaded(true);
+            setDownloadsLoading(false);
+          })
+          .catch(() => {
+            if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
+            setDownloadsLoaded(true);
+            setDownloadsLoading(false);
+          });
       }
 
       if (event.downloadedFile) {

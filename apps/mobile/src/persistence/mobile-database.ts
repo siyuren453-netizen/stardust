@@ -275,13 +275,21 @@ const makeAvailable = Effect.gen(function* () {
     ),
     clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
       Effect.tryPromise({
-        try: () =>
-          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
+        try: async () => {
+          await database.runAsync(
+            "DELETE FROM client_cache WHERE environment_id = ?",
+            environmentId,
+          );
+          await reclaimDatabaseSpace(database);
+        },
         catch: databaseError("clear-environment-cache"),
       }).pipe(Effect.asVoid),
     ),
     clearAllCaches: Effect.tryPromise({
-      try: () => database.runAsync("DELETE FROM client_cache"),
+      try: async () => {
+        await database.runAsync("DELETE FROM client_cache");
+        await reclaimDatabaseSpace(database);
+      },
       catch: databaseError("clear-all-caches"),
     }).pipe(Effect.asVoid),
     inspectCaches: Effect.tryPromise({
@@ -335,6 +343,15 @@ const makeAvailable = Effect.gen(function* () {
     ),
   });
 });
+
+async function reclaimDatabaseSpace(database: SQLiteDatabase): Promise<void> {
+  try {
+    // WAL mode keeps deleted pages on disk until truncated and vacuumed.
+    await database.execAsync("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+  } catch {
+    // Best-effort compaction; deleted rows are already committed.
+  }
+}
 
 function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] {
   const fail = Effect.fail(error);

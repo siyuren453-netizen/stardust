@@ -326,8 +326,8 @@ export function resolveMobileSourceClient(os?: string): FileTransferSourceClient
 async function resolveDefaultSourceClientAsync(): Promise<FileTransferSourceClient> {
   if (typeof navigator !== "undefined" && navigator.product === "ReactNative") {
     try {
-      const { Platform } = await import("react-native");
-      return resolveMobileSourceClient(Platform.OS);
+      const { getNativePlatformOS } = await import("./nativePlatform");
+      return resolveMobileSourceClient(getNativePlatformOS());
     } catch {
       return "unknown";
     }
@@ -1171,21 +1171,13 @@ async function downloadFileWithExpoFs(
 async function runNativeFileDownload(
   input: MobileFileTransferDownloadTransportInput,
 ): Promise<MobileFileTransferDownloadTransportOutput> {
-  const expoFs = await import("expo-file-system");
-  const { PermissionsAndroid, Platform } = await import("react-native");
+  const [expoFs, { getNativePlatformOS, requestAndroidLegacyStoragePermission }] =
+    await Promise.all([import("expo-file-system"), import("./nativePlatform")]);
   const fs = expoFs as unknown as PersistentDownloadFsModuleLike;
-  if (Platform.OS !== "android") return runFileDownloadWithExpoFs(fs, input);
-  const androidApiLevel =
-    typeof Platform.Version === "number"
-      ? Platform.Version
-      : Number.parseInt(String(Platform.Version), 10);
-  if (Number.isFinite(androidApiLevel) && androidApiLevel < 29) {
-    const result = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE,
-    );
-    if (result !== PermissionsAndroid.RESULTS.GRANTED) {
-      throw new Error("请在系统设置里允许微光访问存储，再下载文件。");
-    }
+  if (getNativePlatformOS() !== "android") return runFileDownloadWithExpoFs(fs, input);
+  const granted = await requestAndroidLegacyStoragePermission();
+  if (!granted) {
+    throw new Error("请在系统设置里允许微光访问存储，再下载文件。");
   }
   const [native, { randomUUID }] = await Promise.all([
     getAndroidDownloadedFilesModule(),

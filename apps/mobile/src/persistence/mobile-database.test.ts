@@ -13,12 +13,13 @@ describe("offline pull request cache", () => {
   const environmentId = "cached-environment" as import("@t3tools/contracts").EnvironmentId;
   const otherEnvironment = "other-environment" as import("@t3tools/contracts").EnvironmentId;
 
-  async function sqliteDatabase() {
+  async function sqliteDatabase(execStatements?: string[]) {
     const { DatabaseSync } = await import("node:sqlite");
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec("PRAGMA user_version = 1");
     const database = {
       execAsync: async (sql: string) => {
+        execStatements?.push(sql);
         sqlite.exec(sql);
       },
       runAsync: async (sql: string, ...args: Array<string | number>) =>
@@ -40,7 +41,8 @@ describe("offline pull request cache", () => {
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {
-      yield* Effect.promise(sqliteDatabase);
+      const execStatements: string[] = [];
+      yield* Effect.promise(() => sqliteDatabase(execStatements));
       const database = yield* MobileDatabase.make;
       yield* database.saveCache(environmentId, "pull-request", "v1:list", 1, '{"entries":[]}');
       yield* database.saveCache(otherEnvironment, "pull-request", "v1:list", 1, "other");
@@ -54,6 +56,13 @@ describe("offline pull request cache", () => {
       expect((yield* database.loadCache(otherEnvironment, "pull-request", "v1:list"))._tag).toBe(
         "Some",
       );
+      expect(execStatements).toContain("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+      execStatements.length = 0;
+      yield* database.clearAllCaches;
+      expect((yield* database.loadCache(otherEnvironment, "pull-request", "v1:list"))._tag).toBe(
+        "None",
+      );
+      expect(execStatements).toContain("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
     }),
   );
 });
