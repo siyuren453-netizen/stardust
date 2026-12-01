@@ -83,7 +83,7 @@ export function getThreadListV2RowAppearance(
   if (sidebarPane) {
     const darkRainySidebar = options?.themeId === "rainy-window" && appearance === "dark";
     const sidebarBg = darkRainySidebar ? "transparent" : theme["--color-drawer"];
-    const selectedSidebarBg = darkRainySidebar ? "#162844" : selectedBackgroundColor;
+    const selectedSidebarBg = darkRainySidebar ? "#1D2028" : selectedBackgroundColor;
     const style: ViewStyle = {
       backgroundColor: selected
         ? selectedSidebarBg
@@ -94,7 +94,7 @@ export function getThreadListV2RowAppearance(
       ...(darkRainySidebar && selected
         ? {
             borderWidth: 0.5,
-            borderColor: "rgba(160, 210, 255, 0.2)",
+            borderColor: "rgba(255, 255, 255, 0.075)",
           }
         : isWorking && !selected
           ? {
@@ -120,7 +120,7 @@ export function getThreadListV2RowAppearance(
       providerIconSurfaceColor: selected
         ? selectedSidebarBg
         : darkRainySidebar
-          ? "#0B1526"
+          ? "#0C0D10"
           : theme["--color-drawer"],
     };
   }

@@ -1,6 +1,6 @@
 import { UsageSegments } from "./UsageSegments";
 import { Toggle } from "../ui/toggle-group";
-import { useLocale } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope, type ServerProviderUsageWindow } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
@@ -49,6 +49,7 @@ import {
   QuotaPreferencesSchema,
   SIDEBAR_QUOTA_COLLAPSED_KEY,
   SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT,
+  SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT,
   buildSidebarHttpQuotaCards,
   buildSidebarQuotaCards,
   buildSidebarQuotaSummaryRows,
@@ -65,6 +66,8 @@ import {
   quotaShownIds,
   quotaState,
   quotaWindow,
+  resolveQuotaVisualTone,
+  selectQuotaTopbarCapsuleAccounts,
   selectQuotaTopbarPrimaryAccount,
   shortQuotaAccountLabel,
   sidebarQuotaSummaryAlertHealth,
@@ -73,12 +76,14 @@ import {
   type CustomApiBalanceProviderEntry,
   type QuotaAccount,
   type QuotaPreferences,
+  type QuotaTopbarCapsuleItem,
+  type QuotaVisualTone,
   type SidebarHttpQuotaCardItem,
   type SidebarQuotaCardItem,
   type SidebarQuotaHealthLevel,
   type SidebarQuotaSummaryRow,
 } from "./quotaTopbarModel";
-import { CustomApiBalanceList } from "../../custom/CustomApiBalanceCard";
+import { CustomApiBalanceList, useAutoCustomApiBalances } from "../../custom/CustomApiBalanceCard";
 import styles from "./quotaTopbar.module.css";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
@@ -92,6 +97,9 @@ import {
 } from "./quotaPanelPresentation";
 import { Badge } from "../ui/badge";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+
+const RING_RADIUS = 5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact = false) {
   if (window.id === "3p-weekly") return copy("Claude/GPT shared · wk");
@@ -121,18 +129,37 @@ function windowName(window: NonNullable<ReturnType<typeof quotaWindow>>, compact
     return copy("{count}h", { count: window.windowDurationMins / 60 });
   return quotaWindowLabel(window.label, readUiLocale() === "zh-CN");
 }
-function NameTip({ account }: { readonly account: QuotaAccount }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<strong />}>{account.title}</TooltipTrigger>
-      <TooltipPopup side="top">{fullName(account)}</TooltipPopup>
-    </Tooltip>
-  );
+
+function shortHudWindowTag(window: ServerProviderUsageWindow): string {
+  if (window.kind === "session") {
+    const hours = window.windowDurationMins ? Math.round(window.windowDurationMins / 60) : 5;
+    return `${hours}h`;
+  }
+  if (window.kind === "weekly") return copy("Weekly");
+  if (window.kind === "monthly") return copy("Monthly");
+  return quotaWindowLabel(window.label, readUiLocale() === "zh-CN");
 }
-/** The name shown for a login, with its driver after it when they differ. */
+
 function fullName(account: QuotaAccount) {
   return account.title === account.label ? account.label : `${account.title} · ${account.label}`;
 }
+
+function NameTip({ account, label }: { readonly account: QuotaAccount; readonly label?: string }) {
+  const full = fullName(account);
+  const shown = label ?? account.title;
+  if (full === shown) {
+    return <strong className={styles["qh-row-title"]}>{shown}</strong>;
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<strong className={styles["qh-row-title"]} />}>
+        {shown}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{full}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 function stateLabel(state: ReturnType<typeof quotaState>["state"]) {
   return state === "unknown"
     ? copy("Quota unavailable")
@@ -142,48 +169,13 @@ function stateLabel(state: ReturnType<typeof quotaState>["state"]) {
         ? copy("Cached")
         : "";
 }
-/** When a window resets, as a plain time ("今天 02:20 重置"); countdowns live on the limits page. */
-function resetLabel(window: ReturnType<typeof quotaWindow>, now: number, bare = false) {
-  const reset = Date.parse(window?.resetsAt ?? "");
-  if (!Number.isFinite(reset) || reset <= now) return "";
-  const at = new Date(reset);
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  const days = Math.floor((at.getTime() - today.getTime()) / 86_400_000);
-  const locale = readUiLocale();
-  const time = at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
-  const day =
-    days === 0
-      ? copy("Today")
-      : days === 1
-        ? copy("Tomorrow")
-        : days < 7
-          ? at.toLocaleDateString(locale, { weekday: "short" })
-          : at.toLocaleDateString(locale, { month: "numeric", day: "numeric" });
-  return bare ? `${day} ${time}` : copy("Resets {day} {time}", { day, time });
+
+function latestCheckedTimestamp(accounts: readonly QuotaAccount[]): number {
+  return Math.max(...accounts.map((a) => Date.parse(a.limits?.checkedAt ?? "") || 0), 0);
 }
-type QuotaWindowRow = NonNullable<ReturnType<typeof quotaWindow>>;
-/** Splits "Gemini · 本周" into a group and a window so shared pools read as small groups. */
-function windowParts(window: QuotaWindowRow) {
-  if (window.id === "3p-weekly") return { group: copy("Claude/GPT shared"), name: copy("Weekly") };
-  const name = windowName(window);
-  const at = name.lastIndexOf(" · ");
-  return at > 0 ? { group: name.slice(0, at), name: name.slice(at + 3) } : { group: "", name };
-}
-function groupedWindows(windows: readonly QuotaWindowRow[]) {
-  const groups = new Map<string, Array<{ window: QuotaWindowRow; name: string }>>();
-  for (const window of windows) {
-    const { group, name } = windowParts(window);
-    groups.set(group, [...(groups.get(group) ?? []), { window, name }]);
-  }
-  const order = (w: QuotaWindowRow) => (w.kind === "session" ? 0 : w.kind === "weekly" ? 1 : 2);
-  return [...groups].map(([group, rows]) => ({
-    group,
-    rows: rows.toSorted((a, b) => order(a.window) - order(b.window)),
-  }));
-}
+
 function latestStamp(accounts: readonly QuotaAccount[]) {
-  const checked = Math.max(...accounts.map((a) => Date.parse(a.limits?.checkedAt ?? "") || 0), 0);
+  const checked = latestCheckedTimestamp(accounts);
   return checked
     ? new Date(checked).toLocaleString(readUiLocale(), {
         month: "numeric",
@@ -193,44 +185,75 @@ function latestStamp(accounts: readonly QuotaAccount[]) {
       })
     : "";
 }
-function QuotaIcon({
-  account,
+
+function formatRelativeRefreshLabel(
+  checkedMs: number,
+  now: number,
+  gt: ReturnType<typeof useGT>,
+): string {
+  if (!checkedMs || !Number.isFinite(checkedMs)) return "";
+  const ageMs = Math.max(0, now - checkedMs);
+  if (ageMs < 90_000) return gt("Just updated");
+  if (ageMs < 60 * 60_000) {
+    return gt("Updated {minutes}m ago", { minutes: Math.max(1, Math.floor(ageMs / 60_000)) });
+  }
+  return new Date(checkedMs).toLocaleTimeString(readUiLocale(), {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function QuotaRingGauge({
+  driver,
   remaining,
-  dim = false,
-  compact = false,
+  tone,
 }: {
-  readonly account: QuotaAccount;
+  readonly driver: QuotaAccount["driver"];
   readonly remaining: number | null;
-  readonly dim?: boolean;
-  readonly compact?: boolean;
+  readonly tone: QuotaVisualTone;
 }) {
+  const clamped = remaining === null ? 0 : Math.max(0, Math.min(100, remaining));
+  const dashOffset = RING_CIRCUMFERENCE * (1 - clamped / 100);
   return (
-    <span
-      className={styles["quota-ring"]}
-      data-dim={dim || undefined}
-      data-compact={compact || undefined}
-      data-driver={account.driver}
-      data-remaining={remaining ?? undefined}
-      data-apple-low={remaining !== null && remaining <= 30 ? "" : undefined}
-      data-critical={remaining !== null && remaining <= 10 ? "" : undefined}
-      aria-hidden={compact || undefined}
-      style={{ "--quota-progress": `${remaining ?? 0}%` } as CSSProperties}
+    <svg
+      className={styles["qs-ring"]}
+      width="13"
+      height="13"
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      data-quota-ring=""
+      data-driver={driver}
+      data-tone={tone}
     >
-      {!compact ? (
-        <ProviderInstanceIcon
-          driverKind={account.driver}
-          displayName={account.title}
-          className="size-5"
-          iconClassName="size-3.5"
+      <circle
+        className={styles["qs-ring-track"]}
+        cx="7"
+        cy="7"
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth="2.2"
+      />
+      {clamped > 0 ? (
+        <circle
+          className={styles["qs-ring-fill"]}
+          cx="7"
+          cy="7"
+          r={RING_RADIUS}
+          fill="none"
+          strokeWidth="2.2"
+          strokeDasharray={RING_CIRCUMFERENCE}
+          strokeDashoffset={dashOffset}
+          strokeLinecap={clamped < 100 ? "round" : "butt"}
+          transform="rotate(-90 7 7)"
         />
-      ) : (
-        <span />
-      )}
-    </span>
+      ) : null}
+    </svg>
   );
 }
-/** The popup's open spring (apple.css, 360ms) plus a frame; deferred work starts after it settles. */
-const QUOTA_OPEN_SETTLE_MS = 380;
+
+/** The popup's open settle duration; deferred refresh runs after it settles. */
+const QUOTA_OPEN_SETTLE_MS = 320;
 
 /** Smoothly counts numeric percentage updates on the text node without triggering extra React renders. */
 function SmoothPercent({ value }: { readonly value: number | null }) {
@@ -270,61 +293,32 @@ function SmoothPercent({ value }: { readonly value: number | null }) {
 
 const QUOTA_ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
-function splitRemainingTemplate(template: string): {
-  readonly prefix: string;
-  readonly suffix: string;
-} {
-  const token = "__PCT__%";
-  const index = template.indexOf(token);
-  if (index >= 0) {
-    return {
-      prefix: template.slice(0, index),
-      suffix: template.slice(index + token.length),
-    };
-  }
-  const fallback = "__PCT__";
-  const fallbackIndex = template.indexOf(fallback);
-  if (fallbackIndex >= 0) {
-    return {
-      prefix: template.slice(0, fallbackIndex),
-      suffix: template.slice(fallbackIndex + fallback.length),
-    };
-  }
-  return { prefix: "", suffix: "" };
-}
-
-function isCriticalRemaining(remaining: number | null): boolean {
-  return (
-    remaining !== null &&
-    Number.isFinite(remaining) &&
-    remaining <= SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT
-  );
-}
-
 const POOL_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-foreground/82",
-  warning: "bg-foreground/82",
-  critical: "bg-(--glimmer-bad)",
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
   unavailable: "bg-muted-foreground/35",
 };
 
 const POOL_TEXT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
   healthy: "text-foreground",
-  warning: "text-foreground",
-  critical: "text-(--glimmer-bad)",
+  warning: "text-warning-foreground",
+  critical: "text-destructive-foreground",
   unavailable: "text-muted-foreground",
 };
 
 const POOL_DOT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-foreground/55",
-  warning: "bg-foreground/55",
-  critical: "bg-(--glimmer-bad)",
+  healthy: "bg-success",
+  warning: "bg-warning",
+  critical: "bg-destructive",
   unavailable: "bg-muted-foreground/45",
 };
 
 function poolWindowTone(percent: number | null): QuotaRemainingTone {
   if (percent === null || !Number.isFinite(percent)) return "unavailable";
-  return isCriticalRemaining(percent) ? "critical" : "healthy";
+  if (percent <= SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT) return "critical";
+  if (percent <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) return "warning";
+  return "healthy";
 }
 
 function CodexPoolWindowBar({
@@ -618,12 +612,12 @@ function CodexPoolDetails({
         data-codex-pool-toggle=""
         aria-expanded={expanded}
         onClick={() => onExpandedChange(!expanded)}
-        className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent/60 hover:text-foreground active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-9 motion-reduce:transition-colors motion-reduce:active:scale-100"
+        className="flex min-h-6 w-full cursor-pointer items-center gap-1 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ChevronRightIcon
           aria-hidden
           className={cn(
-            "size-3.5 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none",
+            "size-3 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
             expanded && "rotate-90",
           )}
         />
@@ -643,6 +637,7 @@ function poolRemaining(account: QuotaAccount, kind: "session" | "weekly") {
   const value = window ? remainingPercent(window) : null;
   return value === null ? "–" : `${value}%`;
 }
+
 function placeQuotaPopupOrigin(
   popup: HTMLElement | null,
   host: HTMLElement | null,
@@ -683,37 +678,45 @@ function buildOverviewAccounts({
   return sortQuotaAccounts(list, preferences, now, followedId);
 }
 
-function buildPrimaryAriaLabel({
-  primary,
-  primaryPoolAuthIssue,
-  t,
-}: {
-  readonly primary: ReturnType<typeof selectQuotaTopbarPrimaryAccount>;
-  readonly primaryPoolAuthIssue: ReturnType<typeof codexPoolAuthSummary>;
-  readonly t: ReturnType<typeof useCodexSwitchText>;
-}): string {
-  if (primary === null) return copy("View quotas");
-  if (primary.account.id === CODEX_QUOTA_POOL_ID) {
-    return primaryPoolAuthIssue
-      ? `${t("Codex smart account pool")} · ${t(primaryPoolAuthIssue)}`
-      : `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(primary.account, "session")} · ${t("This week")} ${poolRemaining(primary.account, "weekly")}`;
+function buildCapsuleItemAriaLabel(
+  item: QuotaTopbarCapsuleItem,
+  t: ReturnType<typeof useCodexSwitchText>,
+): string {
+  if (item.account.id === CODEX_QUOTA_POOL_ID) {
+    return item.poolAuthIssue
+      ? `${t("Codex smart account pool")} · ${t(item.poolAuthIssue)}`
+      : `${t("Codex smart account pool")} · ${t("5 hours")} ${poolRemaining(item.account, "session")} · ${t("This week")} ${poolRemaining(item.account, "weekly")}`;
   }
-  if (primary.blocked) {
-    return `${fullName(primary.account)} · ${t(primary.blocked)}`;
+  if (item.blocked) {
+    return `${fullName(item.account)} · ${t(item.blocked)}`;
   }
-  const checkedAt = Date.parse(primary.account.limits?.checkedAt ?? "");
+  const checkedAt = Date.parse(item.account.limits?.checkedAt ?? "");
   const readTime =
-    primary.state === "stale" && Number.isFinite(checkedAt)
+    item.state === "stale" && Number.isFinite(checkedAt)
       ? ` ${new Date(checkedAt).toLocaleTimeString(readUiLocale(), { hour: "2-digit", minute: "2-digit" })}`
       : "";
   return copy("{provider} · {plan} · {window} · {state}{time} · {remaining}%", {
-    provider: fullName(primary.account),
-    plan: quotaPlanLabel(primary.account.alias),
-    window: primary.window ? windowName(primary.window) : "",
-    state: stateLabel(primary.state),
+    provider: fullName(item.account),
+    plan: quotaPlanLabel(item.account.alias),
+    window: item.window ? windowName(item.window) : "",
+    state: stateLabel(item.state),
     time: readTime,
-    remaining: primary.remaining === null ? "–" : primary.remaining,
+    remaining: item.remaining === null ? "–" : item.remaining,
   });
+}
+
+function pickHudPrimaryWindow(
+  account: QuotaAccount,
+  windows: readonly ServerProviderUsageWindow[],
+  preferences: QuotaPreferences,
+): ServerProviderUsageWindow | null {
+  if (windows.length === 0) return null;
+  const wanted = preferences.windows[account.id];
+  if (wanted) {
+    const matched = windows.find((w) => `${w.kind}:${w.id}` === wanted);
+    if (matched) return matched;
+  }
+  return windows.find((w) => w.kind === "session") ?? windows[0] ?? null;
 }
 
 export function QuotaTopbarView({
@@ -728,6 +731,7 @@ export function QuotaTopbarView({
   current = null,
   codexPool = null,
   customApiBalanceProviders = [],
+  openOnHover = false,
 }: {
   readonly accounts: readonly QuotaAccount[];
   readonly now: number;
@@ -741,21 +745,21 @@ export function QuotaTopbarView({
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
   readonly codexPool?: CodexQuotaPool | null;
   readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[];
+  readonly openOnHover?: boolean;
 }) {
+  const gt = useGT();
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
+  const customBalances = useAutoCustomApiBalances(customApiBalanceProviders);
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"overview" | "all" | "settings">("overview");
-  // Which top-bar chip opened the panel (for aria-expanded); rows no longer collapse.
   const [expanded, setExpanded] = useState<string | null>(null);
   const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
+  const [relayExpanded, setRelayExpanded] = useState(false);
   const [feedback, setFeedback] = useState("");
-  // V9: the panel grows out of (and shrinks back into) whichever chip or button opened it.
   const topbarRef = useRef<HTMLDivElement>(null);
   const originRef = useRef<HTMLElement | null>(null);
   const popupRef = useRef<HTMLDivElement>(null);
-  // V11 smoothness: the automatic quota probe re-renders provider state app-wide, so it starts
-  // only after the 360ms open spring instead of competing with it for frames.
   const refreshTimerRef = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the deferred open-refresh timeout on unmount
   useEffect(
@@ -771,10 +775,9 @@ export function QuotaTopbarView({
       originEl ?? originRef.current ?? topbarRef.current,
     );
   const syncPopupOrigin = useStableCallback(() => applyTransformOrigin());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the popup DOM node's transform-origin on the opening chip before the open transition paints
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the popup DOM node's transform-origin aligned with the capsule trigger
   useLayoutEffect(() => {
     if (!open) return;
-    // The portal can mount (and get its width) a frame after `open` flips; retry briefly.
     let frame = 0;
     const retry = { left: 6 };
     const place = () => {
@@ -786,15 +789,25 @@ export function QuotaTopbarView({
     place();
     return () => cancelAnimationFrame(frame);
   }, [open, syncPopupOrigin]);
+
   const pins = quotaPins(preferences, accounts);
   const shown = quotaShownIds(preferences, accounts, current);
   const primary = selectQuotaTopbarPrimaryAccount({ accounts, preferences, current, now });
+  const capsuleItems = selectQuotaTopbarCapsuleAccounts({
+    accounts,
+    preferences,
+    current,
+    codexPool,
+    now,
+    limit: 3,
+  });
   const selected = sortQuotaAccounts(
     shown.ids.flatMap((id) => accounts.find((a) => a.id === id) ?? []),
     preferences,
     now,
     shown.followedId,
   ).slice(0, 4);
+
   const update = (patch: Partial<QuotaPreferences>) => onPreferences({ ...preferences, ...patch });
   const choose = (id: string, checked: boolean) => {
     if (checked && pins.length >= 4) {
@@ -812,32 +825,27 @@ export function QuotaTopbarView({
     [next[index], next[target]] = [next[target]!, next[index]!];
     update({ pins: next, pinsEdited: true, sortByRemaining: false });
   };
-  const show = (id: string | null, from: HTMLElement | null) => {
-    originRef.current = from;
-    if (open && expanded === id && view === "overview") {
-      applyTransformOrigin(from);
-      setOpen(false);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      applyTransformOrigin();
       setCodexAccountsExpanded(false);
-      onOpenChange?.(false);
-      return;
     }
-    setView("overview");
-    setExpanded(id);
-    if (id !== CODEX_QUOTA_POOL_ID) setCodexAccountsExpanded(false);
-    if (open) {
-      applyTransformOrigin(from);
-      return;
+    setOpen(next);
+    onOpenChange?.(next);
+    if (next) {
+      setView("overview");
+      setExpanded(primary?.account.id ?? capsuleItems[0]?.account.id ?? null);
+      setCodexAccountsExpanded(false);
+      setFeedback("");
+      if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        onRefresh(true);
+      }, QUOTA_OPEN_SETTLE_MS);
     }
-    setCodexAccountsExpanded(false);
-    setOpen(true);
-    onOpenChange?.(true);
-    if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
-    refreshTimerRef.current = window.setTimeout(() => {
-      refreshTimerRef.current = null;
-      onRefresh(true);
-    }, QUOTA_OPEN_SETTLE_MS);
   };
-  const title = copy("Quotas");
+
   const followedId = primary?.account.id ?? shown.followedId;
   const overviewCandidates = buildOverviewAccounts({
     accounts,
@@ -848,194 +856,136 @@ export function QuotaTopbarView({
   });
   const displayAccounts =
     view === "all" ? sortQuotaAccounts(accounts, preferences, now, followedId) : overviewCandidates;
-  const quotaStamp = latestStamp(
+  const latestCheckedMs = latestCheckedTimestamp(
     displayAccounts.filter((account) => account.id !== CODEX_QUOTA_POOL_ID),
   );
-  const remainingParts = splitRemainingTemplate(
-    copy("{remaining}% left", { remaining: "__PCT__" }),
-  );
-  const primaryPoolAuthIssue =
-    primary?.account.id === CODEX_QUOTA_POOL_ID ? codexPoolAuthSummary(codexPool) : undefined;
-  const primaryDisplayName = primary ? shortQuotaAccountLabel(primary.account) : "";
-  const primaryIsCritical =
-    primary !== null &&
-    (Boolean(primaryPoolAuthIssue) ||
-      Boolean(primary.blocked) ||
-      (primary.state === "current" && isCriticalRemaining(primary.remaining)));
-  const primaryAriaLabel = buildPrimaryAriaLabel({ primary, primaryPoolAuthIssue, t });
-  const triggerButton =
-    primary !== null ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              className={cn(
-                styles["quota-mini-trigger"],
-                primaryIsCritical && styles["quota-mini-critical"],
-              )}
-              data-quota-id={primary.account.id}
-              data-quota-driver={primary.account.driver}
-              data-current={primary.followed || undefined}
-              data-critical={primaryIsCritical || undefined}
-              data-stale={primary.state !== "current" || undefined}
-              aria-label={primaryAriaLabel}
-              aria-expanded={open}
-              onPointerDown={(event) => {
-                if (open) event.stopPropagation();
-              }}
-              onClick={(event) => show(primary.account.id, event.currentTarget)}
-            />
-          }
-        >
-          {preferences.showNames ? (
-            <>
-              <span className={styles["quota-mini-name"]} data-quota-name="">
-                {primaryDisplayName}
-              </span>{" "}
-            </>
-          ) : null}
-          {primaryPoolAuthIssue ? (
-            <span className={styles["quota-mini-value"]}>{t(primaryPoolAuthIssue)}</span>
-          ) : primary.blocked ? (
-            <span className={styles["quota-mini-value"]}>{t(primary.blocked)}</span>
-          ) : primary.remaining !== null ? (
-            <span className={styles["quota-mini-reading"]}>
-              {remainingParts.prefix ? <span>{remainingParts.prefix}</span> : null}
-              <b className={styles["quota-mini-value"]}>
-                <SmoothPercent key={primary.account.id} value={primary.remaining} />
-              </b>
-              {remainingParts.suffix ? <span>{remainingParts.suffix}</span> : null}
-            </span>
-          ) : (
-            <span className={styles["quota-mini-value"]}>–</span>
-          )}
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{primaryAriaLabel}</TooltipPopup>
-      </Tooltip>
-    ) : (
-      <button
-        type="button"
-        className={styles["quota-mini-trigger"]}
-        aria-label={copy("View quotas")}
-        aria-expanded={open}
-        onPointerDown={(event) => {
-          if (open) event.stopPropagation();
-        }}
-        onClick={(event) => show(null, event.currentTarget)}
-      >
-        <span>{qt("Quota")}</span>
-      </button>
-    );
+  const relativeUpdated = formatRelativeRefreshLabel(latestCheckedMs, now, gt);
+  const triggerAriaLabel =
+    capsuleItems.length > 0
+      ? capsuleItems.map((item) => buildCapsuleItemAriaLabel(item, t)).join(" · ")
+      : copy("View quotas");
+
   return (
     <div
       ref={topbarRef}
-      className={cn(
-        styles["quota-topbar"],
-        "inline-flex! h-7! min-h-7! max-h-7! items-center! gap-0! rounded-lg! border-0! bg-transparent! p-0! shadow-none! backdrop-blur-none!",
-      )}
+      className={styles["quota-topbar"]}
       data-quota-topbar=""
       data-names={preferences.showNames}
-      data-has-chips={primary !== null || undefined}
+      data-has-chips={capsuleItems.length > 0 || undefined}
     >
-      {triggerButton}
-      <Popover
-        open={open}
-        onOpenChange={(next, eventDetails) => {
-          if (
-            !next &&
-            eventDetails.reason === "outside-press" &&
-            eventDetails.event?.target instanceof Node &&
-            topbarRef.current?.contains(eventDetails.event.target)
-          ) {
-            eventDetails.cancel();
-            return;
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <PopoverTrigger
+          openOnHover={openOnHover}
+          delay={240}
+          closeDelay={180}
+          render={
+            <button
+              type="button"
+              className={styles["quota-strip-btn"]}
+              data-quota-capsule-trigger=""
+              aria-label={triggerAriaLabel}
+              onClick={(event) => {
+                originRef.current = event.currentTarget;
+                applyTransformOrigin(event.currentTarget);
+              }}
+            />
           }
-          if (!next) {
-            applyTransformOrigin();
-            setCodexAccountsExpanded(false);
-          }
-          setOpen(next);
-          onOpenChange?.(next);
-          if (next) {
-            setView("overview");
-            setExpanded(primary?.account.id ?? null);
-            setCodexAccountsExpanded(false);
-            setFeedback("");
-            onRefresh(true);
-          }
-        }}
-      >
+        >
+          {capsuleItems.length > 0 ? (
+            capsuleItems.map((item) => {
+              const isAlertText = Boolean(item.poolAuthIssue || item.blocked);
+              return (
+                <span
+                  key={item.account.id}
+                  className={styles["qs-item"]}
+                  data-quota-id={item.account.id}
+                  data-quota-driver={item.account.driver}
+                  data-current={item.followed || undefined}
+                  data-low={item.tone === "warning" || undefined}
+                  data-critical={item.tone === "critical" || undefined}
+                  data-stale={item.state !== "current" || undefined}
+                >
+                  <QuotaRingGauge
+                    driver={item.account.driver}
+                    remaining={item.remaining}
+                    tone={item.tone}
+                  />
+                  <span className={styles["qs-val"]} data-tone={item.tone}>
+                    {isAlertText ? (
+                      "!"
+                    ) : item.remaining !== null ? (
+                      <SmoothPercent key={item.account.id} value={item.remaining} />
+                    ) : (
+                      "–"
+                    )}
+                  </span>
+                </span>
+              );
+            })
+          ) : (
+            <span>{qt("Quota")}</span>
+          )}
+        </PopoverTrigger>
         <PopoverPopup
           ref={popupRef}
           anchor={topbarRef}
           initialFocus={popupRef}
-          sideOffset={10}
+          sideOffset={8}
           data-usage-portal
           data-liquid-quota-popup=""
           align="end"
-          width="lg"
-          padding="default"
+          width="md"
+          padding="compact"
           keepMounted
           touchBackdrop
         >
           <div className={styles["quota-panel"]}>
-            <div className={styles["quota-panel-heading"]}>
-              {view !== "overview" ? (
-                <Button
-                  variant="ghost-muted"
-                  size="icon-sm"
-                  aria-label={copy("Back to quotas")}
-                  onClick={() => {
-                    setView("overview");
-                    setFeedback("");
-                  }}
-                >
-                  <ArrowLeftIcon />
-                </Button>
-              ) : null}
-              <div className={styles["quota-heading-copy"]}>
+            <div className={styles["qh-head"]}>
+              <div className={styles["qh-head-left"]}>
+                {view !== "overview" ? (
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={copy("Back to quotas")}
+                    onClick={() => {
+                      setView("overview");
+                      setFeedback("");
+                    }}
+                  >
+                    <ArrowLeftIcon />
+                  </Button>
+                ) : null}
                 <PopoverTitle>
                   {view === "settings"
                     ? copy("Pinned quotas")
                     : view === "all"
                       ? copy("All quotas")
-                      : title}
+                      : gt("Live quota & reset countdown")}
                 </PopoverTitle>
-                <p>
-                  {view === "settings"
-                    ? copy("Choose accounts, windows and order")
-                    : copy("Remaining · resets")}
-                </p>
               </div>
               {view === "settings" ? (
                 <span className={styles["quota-counter"]}>{pins.length} / 4</span>
               ) : (
-                <div className={styles["quota-heading-actions"]}>
+                <div className={styles["qh-head-right"]}>
+                  {relativeUpdated ? (
+                    <span className={styles["qh-sub"]}>{relativeUpdated}</span>
+                  ) : null}
                   <Button
                     variant="ghost-muted"
-                    size="icon-sm"
-                    disabled={refreshing}
+                    size="icon-xs"
+                    disabled={refreshing || customBalances.checking}
                     aria-label={copy("Refresh quotas")}
-                    onClick={() => onRefresh(false)}
+                    onClick={() => {
+                      onRefresh(false);
+                      customBalances.refresh();
+                    }}
                   >
                     <RefreshCwIcon />
                   </Button>
-                  <button
-                    type="button"
-                    className={styles["quota-done-btn"]}
-                    onClick={() => {
-                      applyTransformOrigin();
-                      setOpen(false);
-                      setCodexAccountsExpanded(false);
-                      onOpenChange?.(false);
-                    }}
-                  >
-                    {copy("Finish setup")}
-                  </button>
                 </div>
               )}
             </div>
+
             {view === "settings" ? (
               <>
                 <div className={styles["quota-list"]}>
@@ -1055,8 +1005,13 @@ export function QuotaTopbarView({
                           <div className={styles["quota-pick-content"]}>
                             <label htmlFor={`quota-pin-${account.id}`}>
                               <span className="sr-only">{copy("Pin ")}</span>
-                              <QuotaIcon account={account} remaining={null} />
-                              <span>
+                              <ProviderInstanceIcon
+                                driverKind={account.driver}
+                                displayName={account.title}
+                                className="size-4 shrink-0"
+                                iconClassName="size-3.5"
+                              />
+                              <span className="min-w-0 flex-1">
                                 {account.id === CODEX_QUOTA_POOL_ID ? (
                                   <strong>{t("Codex smart account pool")}</strong>
                                 ) : (
@@ -1150,15 +1105,6 @@ export function QuotaTopbarView({
                   ) : null}
                 </div>
                 <div className={styles["quota-name-setting"]}>
-                  <label htmlFor="quota-show-names">{copy("Show provider names")}</label>
-                  <Switch
-                    id="quota-show-names"
-                    size="sm"
-                    checked={preferences.showNames}
-                    onCheckedChange={(value) => update({ showNames: value })}
-                  />
-                </div>
-                <div className={styles["quota-name-setting"]}>
                   <label htmlFor="quota-sort-remaining">{copy("Sort by remaining quota")}</label>
                   <Switch
                     id="quota-sort-remaining"
@@ -1188,66 +1134,193 @@ export function QuotaTopbarView({
             ) : (
               <>
                 <div className={styles["quota-list"]} data-quota-list="">
-                  {displayAccounts.map((account, accountIndex) => {
+                  {displayAccounts.map((account) => {
                     if (account.id === CODEX_QUOTA_POOL_ID && codexPool) {
+                      const poolAuthIssue = codexPoolAuthSummary(codexPool);
+                      const poolWindows = codexPool.account.limits?.windows ?? [];
+                      const primaryPoolWindow = pickHudPrimaryWindow(
+                        codexPool.account,
+                        poolWindows,
+                        preferences,
+                      );
+                      const primaryPoolStatus = quotaState(
+                        codexPool.account,
+                        primaryPoolWindow,
+                        now,
+                      );
+                      const poolTone = resolveQuotaVisualTone({
+                        remaining: primaryPoolStatus.remaining,
+                        state: primaryPoolStatus.state,
+                        hasError: Boolean(poolAuthIssue),
+                      });
+                      const poolReset = primaryPoolWindow
+                        ? formatQuotaResetCountdown(primaryPoolWindow, now, qt, "header")
+                        : null;
+                      const isMultiCodex = codexPool.accounts.length >= 2;
+                      const headingText = isMultiCodex
+                        ? gt(
+                            "Codex pool ({count, plural, one {{count} account} other {{count} accounts}})",
+                            { count: codexPool.accounts.length },
+                          )
+                        : primaryPoolWindow
+                          ? gt("{provider} · {window} window", {
+                              provider: "Codex",
+                              window: shortHudWindowTag(primaryPoolWindow),
+                            })
+                          : "Codex";
+                      const extraWindows = poolWindows.filter((w) => w !== primaryPoolWindow);
+                      const rightStat = poolAuthIssue
+                        ? t(poolAuthIssue)
+                        : primaryPoolStatus.remaining !== null
+                          ? `${primaryPoolStatus.remaining}%${poolReset ? ` · ${poolReset}` : ""}`
+                          : t("No quota data");
                       return (
                         <div
                           key={account.id}
-                          className={cn(styles["quota-account"], "quota-panel-reveal")}
-                          style={
-                            {
-                              "--quota-row-delay": `${Math.min(accountIndex, 7) * 28}ms`,
-                            } as CSSProperties
-                          }
+                          className={styles["qh-account"]}
                           data-focused={expanded === account.id || undefined}
                           role="group"
                           aria-label={t("Codex smart account pool")}
                         >
-                          <div className="flex items-center justify-between gap-2 px-1">
-                            <span className="text-stardust-body font-semibold text-foreground">
-                              {t("Codex smart account pool")}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {t(codexPool.settings.codexQuotaPoolEnabled ? "On" : "Off")}
-                            </span>
-                          </div>
-                          <div className="mt-1.5">
+                          {isMultiCodex ? (
+                            <button
+                              type="button"
+                              className={styles["qh-row-title-btn"]}
+                              aria-expanded={codexAccountsExpanded}
+                              onClick={() => setCodexAccountsExpanded((value) => !value)}
+                            >
+                              <strong className={styles["qh-row-title"]}>{headingText}</strong>
+                              <span className={styles["qh-row-stat"]} data-tone={poolTone}>
+                                {rightStat}
+                              </span>
+                            </button>
+                          ) : (
+                            <div className={styles["qh-row-top"]}>
+                              <strong className={styles["qh-row-title"]}>{headingText}</strong>
+                              <span className={styles["qh-row-stat"]} data-tone={poolTone}>
+                                {rightStat}
+                              </span>
+                            </div>
+                          )}
+                          <span
+                            className={styles["qh-bar-track"]}
+                            data-quota-window=""
+                            role="progressbar"
+                            aria-label={qt("{percent}% remaining", {
+                              percent: primaryPoolStatus.remaining ?? 0,
+                            })}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={primaryPoolStatus.remaining ?? 0}
+                          >
+                            <span
+                              className={styles["qh-bar-fill"]}
+                              data-driver="codex"
+                              data-tone={poolTone}
+                              style={{
+                                width:
+                                  primaryPoolStatus.remaining !== null &&
+                                  primaryPoolStatus.remaining > 0
+                                    ? `max(3px, ${primaryPoolStatus.remaining}%)`
+                                    : "0%",
+                              }}
+                            />
+                          </span>
+                          {extraWindows.length > 0 ? (
+                            <div className={styles["qh-sub-windows"]}>
+                              {extraWindows.map((extra) => {
+                                const left = Math.max(
+                                  0,
+                                  Math.min(100, Math.round(100 - extra.usedPercent)),
+                                );
+                                const extraTone = resolveQuotaVisualTone({ remaining: left });
+                                const extraReset = formatQuotaResetCountdown(extra, now, qt, "row");
+                                return (
+                                  <div
+                                    key={`${extra.kind}:${extra.id}`}
+                                    className={styles["qh-sub-window"]}
+                                    data-quota-window=""
+                                  >
+                                    <span className={styles["qh-sub-window-label"]}>
+                                      {windowName(extra, true)}
+                                    </span>
+                                    <span className={styles["qh-bar-track"]}>
+                                      <span
+                                        className={styles["qh-bar-fill"]}
+                                        data-driver="codex"
+                                        data-tone={extraTone}
+                                        style={{ width: left > 0 ? `max(3px, ${left}%)` : "0%" }}
+                                      />
+                                    </span>
+                                    <span
+                                      className={styles["qh-sub-window-pct"]}
+                                      data-tone={extraTone}
+                                    >
+                                      {left}%
+                                    </span>
+                                    <span className={styles["qh-sub-window-reset"]}>
+                                      {extraReset ?? ""}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                          {isMultiCodex ? (
                             <CodexPoolDetails
                               pool={codexPool}
                               now={now}
                               expanded={codexAccountsExpanded}
                               onExpandedChange={setCodexAccountsExpanded}
+                              showSummary={false}
                             />
-                          </div>
+                          ) : null}
                         </div>
                       );
                     }
-                    const window = quotaWindow(account, preferences),
-                      status = quotaState(account, window, now);
+
                     const blocked = quotaBlockReason(account.limits);
                     const rawWindows =
                       account.limits?.unavailable?.reason === "unsupported"
                         ? []
-                        : account.limits?.windows.length
-                          ? account.limits.windows
-                          : window
-                            ? [window]
-                            : [];
+                        : (account.limits?.windows ?? []);
                     const windows = orderAccountQuotaWindows(account.driver, rawWindows);
-                    const showRows = status.state !== "unknown" && windows.length > 0;
+                    const primaryWin = pickHudPrimaryWindow(account, windows, preferences);
+                    const primaryStatus = quotaState(account, primaryWin, now);
+                    const primaryTone = resolveQuotaVisualTone({
+                      remaining: primaryStatus.remaining,
+                      state: primaryStatus.state,
+                      blocked: Boolean(blocked),
+                    });
+                    const displayName = shortQuotaAccountLabel(account);
+                    const rowHeading = primaryWin
+                      ? gt("{provider} · {window} window", {
+                          provider: displayName,
+                          window: shortHudWindowTag(primaryWin),
+                        })
+                      : displayName;
+                    const primaryReset = primaryWin
+                      ? formatQuotaResetCountdown(primaryWin, now, qt, "header")
+                      : null;
+                    const statText = blocked
+                      ? t(blocked)
+                      : primaryStatus.remaining === null
+                        ? stateLabel(primaryStatus.state)
+                        : primaryStatus.state === "stale"
+                          ? `${primaryStatus.remaining}% · ${copy("Cached")}`
+                          : primaryStatus.state === "reset"
+                            ? `${primaryStatus.remaining}% · ${copy("Refresh due")}`
+                            : `${primaryStatus.remaining}%${primaryReset ? ` · ${primaryReset}` : ""}`;
+                    const extraWindows = windows.filter((w) => w !== primaryWin);
                     const note = !account.connected
                       ? copy("Offline · showing cached data")
                       : account.failed
                         ? copy("Probe failed; showing cached data")
                         : "";
+
                     return (
                       <div
-                        className={cn(styles["quota-account"], "quota-panel-reveal")}
-                        style={
-                          {
-                            "--quota-row-delay": `${Math.min(accountIndex, 7) * 28}ms`,
-                          } as CSSProperties
-                        }
+                        className={styles["qh-account"]}
                         data-focused={expanded === account.id || undefined}
                         key={account.id}
                         role="group"
@@ -1256,89 +1329,78 @@ export function QuotaTopbarView({
                           plan: quotaPlanLabel(account.alias),
                         })}
                       >
-                        <div className={styles["quota-account-row"]}>
-                          <QuotaIcon
-                            account={account}
-                            remaining={status.remaining}
-                            dim={status.state !== "current"}
-                          />
-                          <span className={styles["quota-identity"]}>
-                            <NameTip account={account} />
-                            <small>
-                              <span className={styles["quota-account-prefix"]}>
-                                {copy("Account ")}
-                              </span>
-                              {quotaPlanLabel(account.alias)}
-                            </small>
-                          </span>
-                          <span
-                            className={styles["quota-numbers"]}
-                            data-critical={
-                              (status.state === "current" &&
-                                isCriticalRemaining(status.remaining)) ||
-                              Boolean(blocked) ||
-                              undefined
-                            }
-                          >
-                            <strong>
-                              {blocked
-                                ? t(blocked)
-                                : status.remaining === null
-                                  ? stateLabel(status.state)
-                                  : `${status.remaining}%`}
-                            </strong>
-                            {!blocked &&
-                            (status.state === "stale" || status.state === "reset" || !showRows) ? (
-                              <small>
-                                {status.state === "stale"
-                                  ? copy("Cached.")
-                                  : status.state === "reset"
-                                    ? stateLabel(status.state)
-                                    : account.limits?.unavailable?.reason === "unsupported"
-                                      ? copy("No quota interface for this channel")
-                                      : copy("No verified quota available")}
-                              </small>
-                            ) : null}
+                        <div className={styles["qh-row-top"]}>
+                          <NameTip account={account} label={rowHeading} />
+                          <span className={styles["qh-row-stat"]} data-tone={primaryTone}>
+                            {statText}
                           </span>
                         </div>
-                        {showRows ? (
-                          <div className={styles["quota-detail"]}>
-                            {groupedWindows(windows).map(({ group, rows }) => (
-                              <div className={styles["quota-group"]} key={group || "main"}>
-                                {group ? (
-                                  <p className={styles["quota-group-name"]}>{group}</p>
-                                ) : null}
-                                {rows.map(({ window: w, name }) => {
-                                  const left = Math.max(
-                                    0,
-                                    Math.min(100, Math.round(100 - w.usedPercent)),
-                                  );
-                                  const reset = resetLabel(w, now, true);
-                                  return (
-                                    <div
-                                      className={styles["quota-window"]}
-                                      key={`${w.kind}:${w.id}`}
-                                      data-quota-window
-                                    >
-                                      <span>{name}</span>
-                                      <span className={styles["quota-track"]}>
-                                        <i
-                                          data-critical={isCriticalRemaining(left) || undefined}
-                                          style={{ width: `${left}%` }}
-                                        />
-                                      </span>
-                                      <b>{left}%</b>
-                                      <small className={styles["quota-window-reset"]}>
-                                        {reset || copy("Not started")}
-                                      </small>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ))}
-                            {note ? <p>{note}</p> : null}
+                        {primaryWin && !blocked && primaryStatus.remaining !== null ? (
+                          <span
+                            className={styles["qh-bar-track"]}
+                            data-quota-window=""
+                            role="progressbar"
+                            aria-label={qt("{percent}% remaining", {
+                              percent: primaryStatus.remaining,
+                            })}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={primaryStatus.remaining}
+                          >
+                            <span
+                              className={styles["qh-bar-fill"]}
+                              data-driver={account.driver}
+                              data-tone={primaryTone}
+                              style={{
+                                width:
+                                  primaryStatus.remaining > 0
+                                    ? `max(3px, ${primaryStatus.remaining}%)`
+                                    : "0%",
+                              }}
+                            />
+                          </span>
+                        ) : null}
+                        {!blocked && extraWindows.length > 0 ? (
+                          <div className={styles["qh-sub-windows"]}>
+                            {extraWindows.map((w) => {
+                              const left = Math.max(
+                                0,
+                                Math.min(100, Math.round(100 - w.usedPercent)),
+                              );
+                              const wTone = resolveQuotaVisualTone({
+                                remaining: left,
+                                state: primaryStatus.state,
+                              });
+                              const wReset = formatQuotaResetCountdown(w, now, qt, "row");
+                              return (
+                                <div
+                                  className={styles["qh-sub-window"]}
+                                  key={`${w.kind}:${w.id}`}
+                                  data-quota-window=""
+                                >
+                                  <span className={styles["qh-sub-window-label"]}>
+                                    {windowName(w, true)}
+                                  </span>
+                                  <span className={styles["qh-bar-track"]}>
+                                    <span
+                                      className={styles["qh-bar-fill"]}
+                                      data-driver={account.driver}
+                                      data-tone={wTone}
+                                      style={{ width: left > 0 ? `max(3px, ${left}%)` : "0%" }}
+                                    />
+                                  </span>
+                                  <span className={styles["qh-sub-window-pct"]} data-tone={wTone}>
+                                    {left}%
+                                  </span>
+                                  <span className={styles["qh-sub-window-reset"]}>
+                                    {wReset ?? ""}
+                                  </span>
+                                </div>
+                              );
+                            })}
                           </div>
                         ) : null}
+                        {note ? <span className={styles["qh-note"]}>{note}</span> : null}
                       </div>
                     );
                   })}
@@ -1349,34 +1411,57 @@ export function QuotaTopbarView({
                         : copy("No quota sources yet. Connect or refresh to check.")}
                     </p>
                   ) : null}
-                  {customApiBalanceProviders.length > 0 ? (
-                    <CustomApiBalanceList
-                      providers={customApiBalanceProviders}
-                      bordered={displayAccounts.length > 0}
-                    />
-                  ) : null}
                 </div>
-                {quotaStamp ? (
-                  <p className={styles["quota-stamp"]}>
-                    {copy("Updated ")}
-                    {quotaStamp}
-                  </p>
-                ) : null}
-                <div className={styles["quota-panel-footer"]}>
-                  <Button variant="ghost-muted" size="xs" onClick={() => setView("settings")}>
-                    <SlidersHorizontalIcon />
-                    {copy("Customize")}
-                  </Button>
-                  <Button
-                    variant="ghost-muted"
-                    size="xs"
-                    onClick={() => setView(view === "all" ? "overview" : "all")}
-                  >
-                    {view === "all"
-                      ? copy("Pinned.")
-                      : copy("All {count} sources", { count: accounts.length })}
-                  </Button>
 
+                {customApiBalanceProviders.length > 0 ? (
+                  <div className={styles["qh-relay-section"]} data-quota-relay-footer="">
+                    <button
+                      type="button"
+                      className={styles["qh-relay-trigger"]}
+                      aria-expanded={relayExpanded || displayAccounts.length === 0}
+                      onClick={() => setRelayExpanded((value) => !value)}
+                    >
+                      <span className={styles["qh-relay-label"]}>
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className={cn(
+                            "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                            (relayExpanded || displayAccounts.length === 0) && "rotate-90",
+                          )}
+                        />
+                        <span>{gt("Relay balance (custom API)")}</span>
+                      </span>
+                      <span className={styles["qh-bal"]} data-quota-relay-total="">
+                        {customBalances.summary ?? (customBalances.checking ? "…" : "–")}
+                      </span>
+                    </button>
+                    {relayExpanded || displayAccounts.length === 0 ? (
+                      <CustomApiBalanceList
+                        providers={customApiBalanceProviders}
+                        bordered={false}
+                      />
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className={styles["quota-panel-footer"]}>
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost-muted" size="xs" onClick={() => setView("settings")}>
+                      <SlidersHorizontalIcon />
+                      {copy("Customize")}
+                    </Button>
+                    {accounts.length > overviewCandidates.length || view === "all" ? (
+                      <Button
+                        variant="ghost-muted"
+                        size="xs"
+                        onClick={() => setView(view === "all" ? "overview" : "all")}
+                      >
+                        {view === "all"
+                          ? copy("Pinned.")
+                          : copy("All {count} sources", { count: accounts.length })}
+                      </Button>
+                    ) : null}
+                  </div>
                   <Button
                     variant="ghost-muted"
                     size="xs"
@@ -1385,7 +1470,8 @@ export function QuotaTopbarView({
                       onUsage();
                     }}
                   >
-                    {copy("Full usage and costs")}
+                    <span>{copy("Full usage and costs")}</span>
+                    <ArrowUpRightIcon aria-hidden />
                   </Button>
                 </div>
               </>
@@ -1401,8 +1487,10 @@ export function QuotaTopbarView({
     </div>
   );
 }
+
 export function QuotaTopbar() {
   useLocale();
+  const isMobile = useIsMobile();
   const [selectTopbar] = useState(createQuotaTopbarSelector);
   const { accounts, presentations } = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -1441,7 +1529,6 @@ export function QuotaTopbar() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maintain the visibility listener and minute timer that advance quota age labels.
   useEffect(() => {
     if (!panelOpen) return;
-    // While the popup is open only the age labels advance; probes come from the visible-only refresh timer.
     const advance = () => {
       if (!document.hidden) setNow(Date.now());
     };
@@ -1502,8 +1589,6 @@ export function QuotaTopbar() {
   const autoRefresh = useStableCallback(() => refresh(true));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only quota refresh timer so readings stay current without opening the popup.
   useEffect(() => {
-    // Every 10 minutes while the window is visible, and on return to it. `refreshUsageLimits`
-    // already skips automatic refreshes within 5 minutes of the last one, so this never probes faster.
     const tick = () => {
       if (!document.hidden) void autoRefresh();
     };
@@ -1514,9 +1599,10 @@ export function QuotaTopbar() {
       document.removeEventListener("visibilitychange", tick);
     };
   }, [autoRefresh]);
-  // Until some login reports a quota (fresh install, nothing signed in, or no readable limits),
-  // an empty "Remaining quota" pill is only clutter.
-  if (!codexPool && !accounts.some(hasQuotaDetails)) return null;
+
+  if (!codexPool && !accounts.some(hasQuotaDetails) && customApiBalanceProviders.length === 0) {
+    return null;
+  }
   const visibleAccounts = codexPool
     ? [
         codexPool.account,
@@ -1542,6 +1628,7 @@ export function QuotaTopbar() {
         onRefresh={(automatic) => void refresh(automatic)}
         refreshing={refreshing}
         onUsage={() => void navigate({ to: "/usage" })}
+        openOnHover={!isMobile}
       />
       {failed ? (
         <span className="sr-only" role="status">
@@ -1552,29 +1639,12 @@ export function QuotaTopbar() {
   );
 }
 
-const SUMMARY_BAR_CLASS: Record<SidebarQuotaHealthLevel, string> = {
-  healthy: "bg-sidebar-foreground/82",
-  warning: "bg-sidebar-foreground/82",
-  critical: "bg-(--glimmer-bad)",
-  error: "bg-(--glimmer-bad)",
-  unknown: "bg-sidebar-muted-foreground/30",
-};
-
-const SUMMARY_LABEL_CLASS: Record<SidebarQuotaHealthLevel, string> = {
-  healthy: "text-(--glimmer-t2)",
-  warning: "text-(--glimmer-t2)",
-  critical: "text-(--glimmer-bad)",
-  error: "text-(--glimmer-bad)",
-  unknown: "text-sidebar-muted-foreground",
-};
-
-const SUMMARY_PERCENT_CLASS: Record<SidebarQuotaHealthLevel, string> = {
-  healthy: "text-sidebar-foreground",
-  warning: "text-sidebar-foreground",
-  critical: "text-(--glimmer-bad)",
-  error: "text-(--glimmer-bad)",
-  unknown: "text-sidebar-muted-foreground",
-};
+function sidebarRowTone(health: SidebarQuotaHealthLevel): QuotaVisualTone {
+  if (health === "critical" || health === "error") return "critical";
+  if (health === "warning") return "warning";
+  if (health === "unknown") return "unknown";
+  return "healthy";
+}
 
 function formatSummaryPercentText(row: SidebarQuotaSummaryRow): string {
   if (row.remainingPercent !== null) return `${row.remainingPercent}%`;
@@ -1597,6 +1667,7 @@ function SidebarQuotaWindowRow({
     usageWindow.resetsAt === undefined ? Number.NaN : Date.parse(usageWindow.resetsAt);
   const percent = resetAt <= now ? 100 : remainingPercent(usageWindow);
   const tone = poolWindowTone(percent);
+  const barTone = resolveQuotaVisualTone({ remaining: percent });
   const label =
     driver === "antigravity"
       ? windowName(usageWindow, true)
@@ -1612,7 +1683,7 @@ function SidebarQuotaWindowRow({
     <div className="flex items-center gap-2 text-2xs leading-tight tabular-nums">
       <span className="w-18 shrink-0 truncate text-muted-foreground">{label}</span>
       <span
-        className="quota-account-track quota-account-track-fluid"
+        className={cn(styles["qh-bar-track"], "flex-1")}
         role="progressbar"
         aria-label={qt("{percent}% remaining", { percent })}
         aria-valuemin={0}
@@ -1620,7 +1691,9 @@ function SidebarQuotaWindowRow({
         aria-valuenow={percent}
       >
         <span
-          className={cn("quota-account-fill", POOL_BAR_TONE_CLASS[tone])}
+          className={styles["qh-bar-fill"]}
+          data-driver={driver}
+          data-tone={barTone}
           style={
             {
               width: percent > 0 ? `max(3px, ${percent}%)` : "0%",
@@ -1684,8 +1757,10 @@ export function SidebarQuotaSummaryCardView({
   openOnHover = true,
   className,
 }: SidebarQuotaSummaryCardViewProps) {
+  const gt = useGT();
   const t = useCodexSwitchText();
   const { t: qt } = useQuotaPanelText();
+  const customBalances = useAutoCustomApiBalances(customApiBalanceProviders);
   const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -1696,22 +1771,20 @@ export function SidebarQuotaSummaryCardView({
         data-state="loading"
         aria-busy="true"
         aria-label={copy("Loading")}
-        className={cn("flex flex-col gap-1 px-2 pt-1.5 pb-0.5", className)}
+        className={cn(styles["quota-sidebar-card"], "flex flex-col gap-1.5 px-2.5 py-2", className)}
       >
-        <div className="flex h-5.5 items-center justify-between gap-2">
-          <span className="text-xs leading-5.5 text-sidebar-muted-foreground">
-            {copy("Remaining quota")}
-          </span>
+        <div className="flex h-4 items-center justify-between gap-2">
+          <span className="text-2xs text-sidebar-muted-foreground">{gt("Subscription quota")}</span>
         </div>
-        <div className="flex flex-col" aria-hidden="true">
+        <div className="flex flex-col gap-1" aria-hidden="true">
           <div className={styles["quota-summary-skeleton-row"]}>
             <span className="h-2.5 w-11 rounded bg-sidebar-foreground/10" />
-            <span className="h-0.75 rounded-xs bg-sidebar-foreground/12" />
+            <span className="h-0.75 rounded-full bg-sidebar-foreground/12" />
             <span className="ml-auto h-2.5 w-7 rounded bg-sidebar-foreground/10" />
           </div>
           <div className={styles["quota-summary-skeleton-row"]}>
             <span className="h-2.5 w-10 rounded bg-sidebar-foreground/8" />
-            <span className="h-0.75 rounded-xs bg-sidebar-foreground/10" />
+            <span className="h-0.75 rounded-full bg-sidebar-foreground/10" />
             <span className="ml-auto h-2.5 w-7 rounded bg-sidebar-foreground/8" />
           </div>
         </div>
@@ -1719,7 +1792,7 @@ export function SidebarQuotaSummaryCardView({
     );
   }
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && customApiBalanceProviders.length === 0) {
     return (
       <button
         type="button"
@@ -1727,7 +1800,7 @@ export function SidebarQuotaSummaryCardView({
         data-state="empty"
         onClick={onOpenUsage}
         className={cn(
-          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           active && "text-sidebar-foreground",
           className,
         )}
@@ -1740,9 +1813,11 @@ export function SidebarQuotaSummaryCardView({
   }
 
   const alertHealth = sidebarQuotaSummaryAlertHealth(rows);
-  const triggerAriaLabel = `${qt("Quota")} · ${rows.map((row) => row.tooltip).join(" · ")}`;
+  const triggerAriaLabel = `${qt("Quota")} · ${rows.map((row) => row.tooltip).join(" · ")}${customBalances.summary ? ` · ${customBalances.summary}` : ""}`;
   const hasPopoverCards =
     cards.length > 0 || httpCards.length > 0 || customApiBalanceProviders.length > 0;
+  const headerTitle =
+    customBalances.summary !== null ? gt("Subscription · Relay") : gt("Subscription quota");
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setCodexAccountsExpanded(false);
@@ -1756,7 +1831,7 @@ export function SidebarQuotaSummaryCardView({
       data-sidebar-quota-summary=""
       data-state="ready"
       data-collapsed={collapsed ? "true" : "false"}
-      className={cn("relative pt-1", className)}
+      className={cn(styles["quota-sidebar-card"], className)}
     >
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
@@ -1767,118 +1842,123 @@ export function SidebarQuotaSummaryCardView({
             <button
               type="button"
               data-sidebar-quota-trigger=""
+              data-collapsed={collapsed ? "true" : "false"}
               aria-label={triggerAriaLabel}
-              className={cn(
-                "block w-full cursor-pointer rounded-lg text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                (active || open) && "bg-(--glimmer-hover)",
-                collapsed ? "py-1 pl-2 pr-7" : "px-2 pt-1 pb-1.5",
-              )}
+              className={styles["quota-sidebar-trigger"]}
             />
           }
         >
           {collapsed ? (
             <span
               data-sidebar-quota-collapsed-strip=""
-              className="block min-w-0 truncate text-xs leading-5 text-sidebar-foreground/80"
+              className="block min-w-0 truncate text-2xs leading-4.5 text-sidebar-foreground/85"
             >
-              {rows.map((row, index) => (
-                <span key={row.id} data-sidebar-quota-compact-item={row.id} className="inline">
-                  {index > 0 ? (
+              {rows.map((row, index) => {
+                const tone = sidebarRowTone(row.health);
+                return (
+                  <span key={row.id} data-sidebar-quota-compact-item={row.id} className="inline">
+                    {index > 0 ? (
+                      <span aria-hidden="true" className="mx-1.5 text-sidebar-muted-foreground/55">
+                        ·
+                      </span>
+                    ) : null}
+                    <span className={styles["quota-summary-label"]} data-tone={tone}>
+                      {row.shortLabel}
+                    </span>{" "}
+                    <span
+                      className={cn(QUOTA_ROUNDED_NUM_CLASS, styles["quota-summary-pct"])}
+                      data-tone={tone}
+                    >
+                      {formatSummaryPercentText(row)}
+                    </span>
+                  </span>
+                );
+              })}
+              {customBalances.summary ? (
+                <>
+                  {rows.length > 0 ? (
                     <span aria-hidden="true" className="mx-1.5 text-sidebar-muted-foreground/55">
                       ·
                     </span>
                   ) : null}
-                  <span className={cn("font-normal", SUMMARY_LABEL_CLASS[row.health])}>
-                    {row.shortLabel}
-                  </span>{" "}
-                  <span
-                    className={cn(
-                      QUOTA_ROUNDED_NUM_CLASS,
-                      "font-semibold",
-                      SUMMARY_PERCENT_CLASS[row.health],
-                    )}
-                  >
-                    {formatSummaryPercentText(row)}
-                  </span>
-                </span>
-              ))}
+                  <strong className={styles["quota-sidebar-balance"]}>
+                    {customBalances.summary}
+                  </strong>
+                </>
+              ) : null}
             </span>
           ) : (
             <>
-              <div className="flex h-5.5 items-center gap-1.5 pr-6">
-                {alertHealth === "critical" ? (
-                  <span
-                    aria-hidden="true"
-                    data-sidebar-quota-alert="critical"
-                    className="size-1.25 shrink-0 rounded-full bg-(--glimmer-bad)"
-                  />
-                ) : null}
-                <span className="text-xs leading-5.5 font-normal text-sidebar-muted-foreground">
-                  {copy("Remaining quota")}
+              <div className={styles["quota-sidebar-head"]}>
+                <span className={styles["quota-sidebar-title"]}>
+                  {alertHealth === "critical" ? (
+                    <span
+                      aria-hidden="true"
+                      data-sidebar-quota-alert="critical"
+                      className="size-1.25 shrink-0 rounded-full bg-destructive"
+                    />
+                  ) : null}
+                  <span className="truncate">{headerTitle}</span>
                 </span>
+                {customBalances.summary ? (
+                  <strong data-sidebar-quota-balance="" className={styles["quota-sidebar-balance"]}>
+                    {customBalances.summary}
+                  </strong>
+                ) : null}
               </div>
-              <div className="flex max-h-36 flex-col overflow-x-hidden overflow-y-auto">
-                {rows.map((row) => {
-                  const isHot = row.health === "critical" || row.health === "error";
-                  return (
-                    <div
-                      key={row.id}
-                      data-sidebar-quota-row={row.id}
-                      data-health={row.health}
-                      data-hot={isHot || undefined}
-                      className={styles["quota-summary-row"]}
-                    >
-                      <span
-                        className={cn(
-                          "flex max-w-17 min-w-0 items-center gap-1 text-xs leading-4 font-normal",
-                          SUMMARY_LABEL_CLASS[row.health],
-                        )}
+              {rows.length > 0 ? (
+                <div className={styles["quota-summary-rows"]}>
+                  {rows.map((row) => {
+                    const tone = sidebarRowTone(row.health);
+                    const isHot = row.health === "critical" || row.health === "error";
+                    return (
+                      <div
+                        key={row.id}
+                        data-sidebar-quota-row={row.id}
+                        data-health={row.health}
+                        data-hot={isHot || undefined}
+                        className={styles["quota-summary-row"]}
                       >
-                        <span className="min-w-0 truncate">{row.shortLabel}</span>
-                        {row.accountCount !== undefined && row.accountCount > 1 ? (
+                        <span className={styles["quota-summary-label"]} data-tone={tone}>
+                          <span className="min-w-0 truncate">{row.shortLabel}</span>
+                          {row.accountCount !== undefined && row.accountCount > 1 ? (
+                            <span
+                              data-sidebar-quota-count={row.accountCount}
+                              className={cn(
+                                QUOTA_ROUNDED_NUM_CLASS,
+                                "shrink-0 text-3xs leading-none text-sidebar-muted-foreground",
+                              )}
+                            >
+                              {row.accountCount}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span aria-hidden="true" className={styles["qh-bar-track"]}>
                           <span
-                            data-sidebar-quota-count={row.accountCount}
-                            className={cn(
-                              QUOTA_ROUNDED_NUM_CLASS,
-                              "shrink-0 text-2xs leading-none text-sidebar-muted-foreground",
-                            )}
-                          >
-                            {row.accountCount}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="relative h-0.75 min-w-6 overflow-hidden rounded-xs bg-(--glimmer-line-strong)"
-                      >
+                            data-sidebar-quota-bar={row.health}
+                            data-driver={row.provider}
+                            data-tone={tone}
+                            className={styles["qh-bar-fill"]}
+                            style={{
+                              width:
+                                row.remainingPercent !== null && row.remainingPercent > 0
+                                  ? `max(3px, ${row.remainingPercent}%)`
+                                  : "0%",
+                            }}
+                          />
+                        </span>
                         <span
-                          data-sidebar-quota-bar={row.health}
-                          className={cn(
-                            "block h-full rounded-xs transition-[width] duration-200 motion-reduce:transition-none",
-                            SUMMARY_BAR_CLASS[row.health],
-                          )}
-                          style={{
-                            width:
-                              row.remainingPercent !== null && row.remainingPercent > 0
-                                ? `max(3px, ${row.remainingPercent}%)`
-                                : "0%",
-                          }}
-                        />
-                      </span>
-                      <span
-                        data-sidebar-quota-value=""
-                        className={cn(
-                          QUOTA_ROUNDED_NUM_CLASS,
-                          "text-right text-xs leading-4 font-semibold",
-                          SUMMARY_PERCENT_CLASS[row.health],
-                        )}
-                      >
-                        {formatSummaryPercentText(row)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+                          data-sidebar-quota-value=""
+                          data-tone={tone}
+                          className={cn(QUOTA_ROUNDED_NUM_CLASS, styles["quota-summary-pct"])}
+                        >
+                          {formatSummaryPercentText(row)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </>
           )}
         </PopoverTrigger>
@@ -1893,20 +1973,23 @@ export function SidebarQuotaSummaryCardView({
           data-sidebar-quota-popup=""
         >
           <div className="flex items-center justify-between gap-2">
-            <PopoverTitle>{qt("Quota")}</PopoverTitle>
+            <PopoverTitle>{gt("Live quota & reset countdown")}</PopoverTitle>
             <Button
               variant="ghost-muted"
               size="icon-xs"
-              disabled={refreshing}
+              disabled={refreshing || customBalances.checking}
               aria-label={copy("Refresh quotas")}
               title={copy("Refresh quotas")}
-              onClick={() => onRefresh(false)}
+              onClick={() => {
+                onRefresh(false);
+                customBalances.refresh();
+              }}
             >
               <RefreshCwIcon />
             </Button>
           </div>
 
-          <div className="mt-2 flex max-h-80 flex-col divide-y divide-(--glimmer-line) overflow-x-hidden overflow-y-auto pr-0.5">
+          <div className="mt-2 flex max-h-80 flex-col divide-y divide-border overflow-x-hidden overflow-y-auto pr-0.5">
             {hasPopoverCards ? (
               <>
                 {cards.map((card, cardIndex) => {
@@ -1934,7 +2017,7 @@ export function SidebarQuotaSummaryCardView({
                           className="size-4 shrink-0"
                           iconClassName="size-3.5"
                         />
-                        <span className="min-w-0 truncate text-stardust-body font-semibold text-foreground">
+                        <span className="min-w-0 truncate text-xs font-medium text-foreground">
                           {displayTitle}
                         </span>
                         <span className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -1958,11 +2041,11 @@ export function SidebarQuotaSummaryCardView({
                       </div>
 
                       {card.authIssue ? (
-                        <p className="text-xs font-medium text-(--glimmer-bad)">
+                        <p className="text-xs font-medium text-destructive-foreground">
                           {t(card.authIssue)}
                         </p>
                       ) : card.blocked ? (
-                        <p className="text-xs font-medium text-(--glimmer-bad)">
+                        <p className="text-xs font-medium text-destructive-foreground">
                           {t(card.blocked as Parameters<typeof t>[0])}
                         </p>
                       ) : card.windows.length > 0 ? (
@@ -2003,7 +2086,7 @@ export function SidebarQuotaSummaryCardView({
                   >
                     <div className="flex items-center gap-1.5">
                       <GlobeIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 truncate text-stardust-body font-semibold text-foreground">
+                      <span className="min-w-0 truncate text-xs font-medium text-foreground">
                         {source.label}
                       </span>
                       {source.accountCount > 1 ? (
@@ -2018,7 +2101,9 @@ export function SidebarQuotaSummaryCardView({
                       ) : null}
                     </div>
                     {source.error ? (
-                      <p className="text-xs font-medium text-(--glimmer-bad)">{source.error}</p>
+                      <p className="text-xs font-medium text-destructive-foreground">
+                        {source.error}
+                      </p>
                     ) : source.windows.length > 0 ? (
                       <div className="flex flex-col gap-1">
                         {source.windows.map((window, windowIndex) => (
@@ -2049,7 +2134,7 @@ export function SidebarQuotaSummaryCardView({
             )}
           </div>
 
-          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-(--glimmer-line) pt-2">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
             <span className="truncate text-xs text-muted-foreground tabular-nums">
               {updatedLabel ? `${copy("Updated ")}${updatedLabel}` : ""}
             </span>
@@ -2085,7 +2170,7 @@ export function SidebarQuotaSummaryCardView({
                 if (open) onOpenChange(false);
                 onCollapsedChange(!collapsed);
               }}
-              className="absolute top-2 right-1.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              className="absolute top-1.5 right-1.5 inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >

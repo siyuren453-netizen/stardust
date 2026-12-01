@@ -7,10 +7,19 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
-import { ActivityIcon, ArrowUpDownIcon, LayoutGridIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowUpDownIcon,
+  BotMessageSquareIcon,
+  MessagesSquareIcon,
+} from "lucide-react";
 import { useEffect, useRef } from "react";
 
+import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
+import { useUiText } from "../i18n/useUiText";
+import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
@@ -18,7 +27,6 @@ import { useEnvironmentScope } from "../state/session";
 import { threadFamilies } from "../state/threads";
 import { useUiStateStore } from "../uiStateStore";
 import { classifyPersonalActiveThread } from "./activeThreadStatus";
-import { AssistantAvatar } from "./AssistantAvatar";
 import {
   assistantThreadKey,
   summarizeAssistantHubStatus,
@@ -32,17 +40,34 @@ import { useWebFileTransferBadge } from "./webFileTransferManager";
 
 const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
 
-const butlerRowClass =
-  "relative flex h-8.5 w-full min-w-0 items-center gap-2.25 rounded-lg px-2 text-stardust-body leading-4.5 font-medium text-sidebar-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[status=active]:bg-(--glimmer-pick) data-[status=active]:shadow-glimmer-pick";
+function isDedicatedDockPath(pathname: string): boolean {
+  return (
+    pathname === "/bots" ||
+    pathname === "/transfer" ||
+    pathname === "/metrics" ||
+    pathname === "/overview" ||
+    pathname === "/usage" ||
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/")
+  );
+}
 
-const mobileNavRowClass =
-  "relative flex h-8 min-w-0 items-center gap-2 rounded-lg bg-(--glimmer-hover) px-2 text-xs leading-4 font-medium text-(--glimmer-t2) outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg) hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[status=active]:bg-(--glimmer-pick) data-[status=active]:text-sidebar-foreground data-[status=active]:shadow-glimmer-pick";
+function dockSlotClass(active: boolean): string {
+  return cn(
+    "relative flex h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-composer-control px-1 outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:h-7 md:flex-row md:gap-0 md:px-0",
+    active
+      ? "bg-(--glimmer-pick) text-(--glimmer-accent) shadow-glimmer-pick"
+      : "text-(--glimmer-t3) hover:text-(--glimmer-t1)",
+  );
+}
 
 const LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
 
-const ATTENTION_DOT_CLASS = "inline-block size-1.75 shrink-0 rounded-full bg-(--glimmer-inv)";
+const ATTENTION_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn)";
 
-const ERROR_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-bad)";
+const ERROR_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-del)";
+
+const UNREAD_DOT_CLASS = "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-accent)";
 
 export type ButlerSidebarIndicator =
   | { readonly kind: "waiting"; readonly count: number }
@@ -252,12 +277,16 @@ export function useAssistantSidebarEntryState(enabled: boolean) {
 }
 
 export function AssistantSidebarEntry() {
+  const uiText = useUiText();
   const t = useAssistantText();
   const { t: overview } = useOverviewText();
   const { t: fileTransfer } = useFileTransferText();
   const { t: systemMetrics } = useSystemMetricsText();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
-  const { environmentId, hubStatus } = useAssistantSidebarEntryState(isMobile);
+  // Keep assistant family state live on both desktop and mobile now that the unified sidebar owns navigation.
+  const { environmentId, hubStatus } = useAssistantSidebarEntryState(true);
   const transferBadge = useWebFileTransferBadge();
   const transferActiveCount = Math.max(0, Math.trunc(transferBadge.activeCount));
   const transferProgressPercent =
@@ -268,122 +297,201 @@ export function AssistantSidebarEntry() {
 
   const indicator = resolveButlerSidebarIndicator(hubStatus);
   const unreadLabel = hubStatus.unreadCount > 99 ? "99+" : String(hubStatus.unreadCount);
+
+  const isBots = pathname === "/bots";
+  const isTransfer = pathname === "/transfer";
+  const isMetrics = pathname === "/metrics";
+  const isChat = !isDedicatedDockPath(pathname);
+
+  const assistantStatusText =
+    indicator?.kind === "waiting"
+      ? indicator.count > 1
+        ? t("{count} waiting", { count: String(indicator.count) })
+        : t("Waiting")
+      : indicator?.kind === "error"
+        ? indicator.count > 1
+          ? t("{count} failed", { count: String(indicator.count) })
+          : t("Error")
+        : indicator?.kind === "working"
+          ? indicator.count > 1
+            ? t("{count} running", { count: String(indicator.count) })
+            : t("Running")
+          : indicator?.kind === "unread"
+            ? t("{count} unread", { count: unreadLabel })
+            : null;
+  const assistantTooltip = assistantStatusText
+    ? `${t("Assistant messages")} · ${assistantStatusText}`
+    : t("Assistant messages");
+  const assistantDotClass =
+    indicator?.kind === "error"
+      ? ERROR_DOT_CLASS
+      : indicator?.kind === "waiting"
+        ? ATTENTION_DOT_CLASS
+        : indicator?.kind === "working"
+          ? LAMP_DOT_SM_CLASS
+          : indicator?.kind === "unread"
+            ? UNREAD_DOT_CLASS
+            : null;
+
+  const transferStatusText =
+    transferActiveCount > 0
+      ? transferProgressPercent !== null
+        ? `${transferCountLabel} · ${transferProgressPercent}%`
+        : t("{count} running", { count: transferCountLabel })
+      : transferBadge.hasError
+        ? t("Error")
+        : null;
+  const transferLabel = fileTransfer("File transfer");
+  const transferTooltip = transferStatusText
+    ? `${transferLabel} · ${transferStatusText}`
+    : transferLabel;
+
+  const chatLabel = overview("Col conversation");
+  const assistantShortLabel = t("Assistant");
+  const metricsLabel = systemMetrics("System metrics");
+
   const closeSidebar = () => {
     if (isMobile) setOpenMobile(false);
   };
+  const handleChatClick = () => {
+    closeSidebar();
+    if (!isChat) {
+      void navigateToMainApp();
+    }
+  };
 
   return (
-    <div data-slot="assistant-sidebar-entry" className="mt-2 flex flex-col gap-1">
-      <Link
-        to="/bots"
-        search={{ host: environmentId ?? undefined }}
-        activeOptions={{ includeSearch: false }}
-        onClick={closeSidebar}
-        data-butler-sidebar-row=""
-        className={butlerRowClass}
+    <div data-slot="assistant-sidebar-entry" className="mb-1.5">
+      <nav
+        aria-label={uiText("Navigation")}
+        data-slot="sidebar-mode-dock"
+        className="grid grid-cols-4 gap-0.5 rounded-rail-item bg-(--glimmer-seg) p-0.75"
       >
-        <AssistantAvatar preset="butler" size="sm" hideStatusDot className="size-5.5" />
-        <span className="min-w-0 flex-1 truncate">{t("Butler")}</span>
-        {indicator?.kind === "waiting" ? (
-          <span
-            data-butler-status="waiting"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.75 text-xs leading-4 font-normal whitespace-nowrap tabular-nums text-sidebar-muted-foreground"
-          >
-            <span aria-hidden="true" className={ATTENTION_DOT_CLASS} />
-            <span>
-              {indicator.count > 1
-                ? t("{count} waiting", { count: String(indicator.count) })
-                : t("Waiting")}
-            </span>
-          </span>
-        ) : indicator?.kind === "error" ? (
-          <span
-            data-butler-status="error"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.75 text-xs leading-4 font-normal whitespace-nowrap tabular-nums text-(--glimmer-bad)"
-          >
-            <span aria-hidden="true" className={ERROR_DOT_CLASS} />
-            <span>
-              {indicator.count > 1
-                ? t("{count} failed", { count: String(indicator.count) })
-                : t("Error")}
-            </span>
-          </span>
-        ) : indicator?.kind === "working" ? (
-          <span
-            data-butler-status="working"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.75 text-xs leading-4 font-normal whitespace-nowrap tabular-nums text-sidebar-muted-foreground"
-          >
-            <span aria-hidden="true" className={LAMP_DOT_SM_CLASS} />
-            <span>
-              {indicator.count > 1
-                ? t("{count} running", { count: String(indicator.count) })
-                : t("Running")}
-            </span>
-          </span>
-        ) : indicator?.kind === "unread" ? (
-          <span
-            data-butler-status="unread"
-            className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs leading-4 font-medium whitespace-nowrap tabular-nums text-sidebar-foreground/80"
-          >
-            <span
-              aria-hidden="true"
-              className="inline-block size-1.25 rounded-full bg-sidebar-foreground"
-            />
-            <span>{t("{count} unread", { count: unreadLabel })}</span>
-          </span>
-        ) : null}
-      </Link>
-
-      {/* Mobile lacks the 48px desktop activity rail, so expose the other top-level destinations softly here. */}
-      <div className="grid grid-cols-3 gap-1 pt-0.5 md:hidden">
-        <Link to="/overview" onClick={closeSidebar} className={mobileNavRowClass}>
-          <LayoutGridIcon
-            className="size-3.5 shrink-0 text-(--sidebar-icon-color)"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 truncate">{overview("Panoramic board")}</span>
-        </Link>
-
-        <Link to="/transfer" onClick={closeSidebar} className={mobileNavRowClass}>
-          <ArrowUpDownIcon
-            className="size-3.5 shrink-0 text-(--sidebar-icon-color)"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 truncate">{fileTransfer("File transfer")}</span>
-          {transferActiveCount > 0 ? (
-            <span
-              data-sidebar-transfer-badge="active"
-              className="inline-flex shrink-0 items-center gap-1 text-2xs font-medium tabular-nums text-(--glimmer-lamp-text)"
-              aria-label={
-                transferProgressPercent !== null
-                  ? `${transferCountLabel} · ${transferProgressPercent}%`
-                  : t("{count} running", { count: transferCountLabel })
-              }
+        <SharedTooltipTrigger
+          side="bottom"
+          label={chatLabel}
+          render={
+            <button
+              type="button"
+              aria-label={chatLabel}
+              aria-current={isChat ? "page" : undefined}
+              data-mode-dock-item="chat"
+              onClick={handleChatClick}
+              className={dockSlotClass(isChat)}
             >
-              <span aria-hidden="true" className={LAMP_DOT_SM_CLASS} />
-              <span>
-                {transferProgressPercent !== null
-                  ? `${transferProgressPercent}%`
-                  : transferCountLabel}
+              <MessagesSquareIcon className="size-4 shrink-0 md:size-[15px]" aria-hidden="true" />
+              <span className="max-w-full truncate text-3xs leading-3 font-medium md:hidden">
+                {chatLabel}
               </span>
-            </span>
-          ) : transferBadge.hasError ? (
-            <span
-              data-sidebar-transfer-badge="error"
-              className={ERROR_DOT_CLASS}
-              aria-label={t("Error")}
-            />
-          ) : null}
-        </Link>
+            </button>
+          }
+        />
 
-        <Link to="/metrics" onClick={closeSidebar} className={mobileNavRowClass}>
-          <ActivityIcon
-            className="size-3.5 shrink-0 text-(--sidebar-icon-color)"
-            aria-hidden="true"
-          />
-          <span className="min-w-0 flex-1 truncate">{systemMetrics("System metrics")}</span>
-        </Link>
-      </div>
+        <SharedTooltipTrigger
+          side="bottom"
+          label={assistantTooltip}
+          render={
+            <Link
+              to="/bots"
+              search={{ host: environmentId ?? undefined }}
+              activeOptions={{ includeSearch: false }}
+              aria-label={assistantTooltip}
+              aria-current={isBots ? "page" : undefined}
+              onClick={closeSidebar}
+              data-butler-sidebar-row=""
+              data-mode-dock-item="bots"
+              className={dockSlotClass(isBots)}
+            >
+              <BotMessageSquareIcon className="size-4 shrink-0 md:size-[15px]" aria-hidden="true" />
+              <span className="max-w-full truncate text-3xs leading-3 font-medium md:hidden">
+                {assistantShortLabel}
+              </span>
+              {indicator && assistantDotClass ? (
+                <span
+                  aria-hidden="true"
+                  data-butler-status={indicator.kind}
+                  className={cn(
+                    "pointer-events-none absolute top-1 right-1.5 md:top-1 md:right-1.5",
+                    assistantDotClass,
+                  )}
+                />
+              ) : null}
+            </Link>
+          }
+        />
+
+        <SharedTooltipTrigger
+          side="bottom"
+          label={transferTooltip}
+          render={
+            <Link
+              to="/transfer"
+              aria-label={transferTooltip}
+              aria-current={isTransfer ? "page" : undefined}
+              onClick={closeSidebar}
+              data-mode-dock-item="transfer"
+              className={dockSlotClass(isTransfer)}
+            >
+              <ArrowUpDownIcon className="size-4 shrink-0 md:size-[15px]" aria-hidden="true" />
+              <span className="max-w-full truncate text-3xs leading-3 font-medium md:hidden">
+                {transferLabel}
+              </span>
+              {transferActiveCount > 0 ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    data-sidebar-transfer-badge="active"
+                    className="glimmer-num pointer-events-none absolute top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--glimmer-accent) px-1 text-4xs leading-none font-medium text-(--glimmer-accent-fg)"
+                  >
+                    {transferCountLabel}
+                  </span>
+                  {transferProgressPercent !== null ? (
+                    <span
+                      aria-hidden="true"
+                      data-sidebar-transfer-progress={String(transferProgressPercent)}
+                      className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-(--glimmer-track)"
+                    >
+                      <span
+                        className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
+                        style={{ width: `${transferProgressPercent}%` }}
+                      />
+                    </span>
+                  ) : null}
+                </>
+              ) : transferBadge.hasError ? (
+                <span
+                  aria-hidden="true"
+                  data-sidebar-transfer-badge="error"
+                  className={cn(
+                    "pointer-events-none absolute top-1 right-1.5 md:top-1 md:right-1.5",
+                    ERROR_DOT_CLASS,
+                  )}
+                />
+              ) : null}
+            </Link>
+          }
+        />
+
+        <SharedTooltipTrigger
+          side="bottom"
+          label={metricsLabel}
+          render={
+            <Link
+              to="/metrics"
+              aria-label={metricsLabel}
+              aria-current={isMetrics ? "page" : undefined}
+              onClick={closeSidebar}
+              data-mode-dock-item="metrics"
+              className={dockSlotClass(isMetrics)}
+            >
+              <ActivityIcon className="size-4 shrink-0 md:size-[15px]" aria-hidden="true" />
+              <span className="max-w-full truncate text-3xs leading-3 font-medium md:hidden">
+                {metricsLabel}
+              </span>
+            </Link>
+          }
+        />
+      </nav>
     </div>
   );
 }

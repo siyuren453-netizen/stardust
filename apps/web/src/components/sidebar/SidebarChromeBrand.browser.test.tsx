@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import { SidebarProvider } from "../ui/sidebar";
 import { render } from "../../../test/render";
 import { testUiLocale } from "../../../test/uiLocale";
+import { AssistantSidebarEntry } from "../../custom/AssistantSidebarEntry";
 import { SidebarChromeHeader } from "./SidebarChrome";
 
 // A stable release has no dev/nightly artwork behind the brand.
@@ -69,4 +70,49 @@ describe("sidebar brand", () => {
       }
     },
   );
+});
+
+describe("sidebar segmented mode dock", () => {
+  it("keeps all 4 mode buttons including file transfer visible across desktop wide, desktop narrow, and mobile", async () => {
+    using _locale = testUiLocale("zh-CN");
+
+    for (const scenario of [
+      { name: "desktop-wide", viewport: [1280, 800] as const, width: 256, mobile: false },
+      { name: "desktop-narrow", viewport: [1280, 800] as const, width: 208, mobile: false },
+      { name: "mobile", viewport: [390, 844] as const, width: 288, mobile: true },
+    ]) {
+      await page.viewport(scenario.viewport[0], scenario.viewport[1]);
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="w-full bg-sidebar p-2 text-foreground" data-app-sidebar="">
+            <AssistantSidebarEntry />
+          </div>
+        </SidebarProvider>,
+        { container: frame(scenario.width), router: "/" },
+      );
+
+      const dock = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-mode-dock"]');
+      expect(dock, scenario.name).not.toBeNull();
+
+      for (const item of ["chat", "bots", "transfer", "metrics"] as const) {
+        const el = screen.container.querySelector<HTMLElement>(`[data-mode-dock-item="${item}"]`);
+        expect(el, `${scenario.name}:${item}`).not.toBeNull();
+        const rect = el!.getBoundingClientRect();
+        expect(rect.width, `${scenario.name}:${item} width`).toBeGreaterThan(24);
+        expect(rect.height, `${scenario.name}:${item} height`).toBeGreaterThan(24);
+      }
+
+      const transferLink = screen.container.querySelector<HTMLAnchorElement>(
+        '[data-mode-dock-item="transfer"]',
+      )!;
+      expect(transferLink.getAttribute("href")).toBe("/transfer");
+      expect(transferLink.getAttribute("aria-label")).toContain("文件互传");
+      if (scenario.mobile) {
+        const mobileLabel = transferLink.querySelector("span");
+        expect(mobileLabel).not.toBeNull();
+        expect(getComputedStyle(mobileLabel!).display).not.toBe("none");
+        expect(mobileLabel!.textContent).toBe("文件互传");
+      }
+    }
+  });
 });

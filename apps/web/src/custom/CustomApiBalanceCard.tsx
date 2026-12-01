@@ -1,16 +1,24 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CustomApiProtocol, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { Loader2Icon, RefreshCwIcon, WalletIcon } from "lucide-react";
 
 import { readUiLocale } from "~/i18n";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { CustomApiBalanceProviderEntry } from "../components/usage/quotaTopbarModel";
 import { cn } from "../lib/utils";
 import {
+  CUSTOM_API_BALANCE_TTL_MS,
+  customApiBalanceCacheKey,
+  fetchCachedCustomApiBalance,
+  formatAutoCustomApiBalanceSummary,
   formatBalanceMoney,
+  getCustomApiBalanceCacheSnapshot,
   queryCustomApiBalance,
+  subscribeCustomApiBalanceCache,
+  type CachedCustomApiBalanceEntry,
   type CustomApiBalanceResult,
   type CustomApiBalanceWindow,
 } from "./customApiBalanceClient";
@@ -364,10 +372,82 @@ export function CustomApiBalanceButton({
   );
 }
 
-interface ProviderBalanceItemState {
+export interface AutoCustomApiBalancesState {
+  readonly entries: ReadonlyMap<string, CachedCustomApiBalanceEntry>;
+  readonly results: readonly CustomApiBalanceResult[];
   readonly checking: boolean;
-  readonly result?: CustomApiBalanceResult | undefined;
-  readonly error?: string | undefined;
+  readonly summary: string | null;
+  readonly refresh: () => void;
+}
+
+export function useAutoCustomApiBalances(
+  providers: readonly CustomApiBalanceProviderEntry[],
+  options?: { readonly enabled?: boolean | undefined },
+): AutoCustomApiBalancesState {
+  const t = useCustomApiText();
+  const enabled = options?.enabled !== false;
+  const cacheSnapshot = useSyncExternalStore(
+    subscribeCustomApiBalanceCache,
+    getCustomApiBalanceCacheSnapshot,
+    getCustomApiBalanceCacheSnapshot,
+  );
+  const providerListKey = enabled
+    ? providers
+        .map((provider) => customApiBalanceCacheKey(provider.environmentId, provider.instanceId))
+        .join("|")
+    : "";
+
+  const fetchAll = useStableCallback((force: boolean) => {
+    for (const provider of providers) {
+      void fetchCachedCustomApiBalance({
+        environmentId: provider.environmentId,
+        instanceId: provider.instanceId,
+        force,
+        t,
+      });
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries configured custom-API balances on mount and TTL interval while visible
+  useEffect(() => {
+    if (providerListKey.length === 0) return;
+    const run = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchAll(false);
+    };
+    run();
+    const timer = window.setInterval(run, CUSTOM_API_BALANCE_TTL_MS);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [providerListKey, fetchAll]);
+
+  const entries = new Map<string, CachedCustomApiBalanceEntry>();
+  const results: CustomApiBalanceResult[] = [];
+  let checking = false;
+  for (const provider of providers) {
+    const key = customApiBalanceCacheKey(provider.environmentId, provider.instanceId);
+    const entry = cacheSnapshot.get(key);
+    if (!entry) continue;
+    entries.set(key, entry);
+    if (entry.checking) checking = true;
+    if (entry.result) results.push(entry.result);
+  }
+
+  const summary = formatAutoCustomApiBalanceSummary(results, t("Unlimited"));
+  const refresh = () => {
+    fetchAll(true);
+  };
+
+  return {
+    entries,
+    results,
+    checking,
+    summary,
+    refresh,
+  };
 }
 
 export function CustomApiBalanceList({
@@ -378,34 +458,23 @@ export function CustomApiBalanceList({
   readonly bordered?: boolean | undefined;
 }) {
   const t = useCustomApiText();
-  const [itemsByKey, setItemsByKey] = useState<Readonly<Record<string, ProviderBalanceItemState>>>(
-    {},
+  const cacheSnapshot = useSyncExternalStore(
+    subscribeCustomApiBalanceCache,
+    getCustomApiBalanceCacheSnapshot,
+    getCustomApiBalanceCacheSnapshot,
   );
-  const requestSeqByKeyRef = useRef<Record<string, number>>({});
 
   if (providers.length === 0) return null;
 
-  const handleCheck = async (entry: CustomApiBalanceProviderEntry) => {
-    const key = `${entry.environmentId}:${entry.instanceId}`;
-    if (itemsByKey[key]?.checking) return;
-    const seq = (requestSeqByKeyRef.current[key] ?? 0) + 1;
-    requestSeqByKeyRef.current[key] = seq;
-    setItemsByKey((previous) => ({
-      ...previous,
-      [key]: { checking: true, result: previous[key]?.result },
-    }));
-    const outcome = await queryCustomApiBalance({
+  const handleCheck = (entry: CustomApiBalanceProviderEntry) => {
+    const key = customApiBalanceCacheKey(entry.environmentId, entry.instanceId);
+    if (cacheSnapshot.get(key)?.checking) return;
+    void fetchCachedCustomApiBalance({
       environmentId: entry.environmentId,
       instanceId: entry.instanceId,
+      force: true,
       t,
     });
-    if (requestSeqByKeyRef.current[key] !== seq) return;
-    setItemsByKey((previous) => ({
-      ...previous,
-      [key]: outcome.ok
-        ? { checking: false, result: outcome }
-        : { checking: false, error: outcome.error },
-    }));
   };
 
   return (
@@ -419,8 +488,8 @@ export function CustomApiBalanceList({
       </div>
       <ul className="flex flex-col gap-1.5">
         {providers.map((entry) => {
-          const key = `${entry.environmentId}:${entry.instanceId}`;
-          const state = itemsByKey[key];
+          const key = customApiBalanceCacheKey(entry.environmentId, entry.instanceId);
+          const state = cacheSnapshot.get(key);
           return (
             <li
               key={key}
@@ -444,7 +513,7 @@ export function CustomApiBalanceList({
                   checking={state?.checking === true}
                   hasResult={state?.result !== undefined}
                   size="xs"
-                  onClick={() => void handleCheck(entry)}
+                  onClick={() => handleCheck(entry)}
                 />
               </div>
               {state?.error ? (

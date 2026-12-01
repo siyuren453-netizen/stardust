@@ -363,6 +363,8 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ChatHeader } from "./chat/ChatHeader";
+import { TopbarDiffPill } from "./chat/TopbarDiffPill";
+import { QuotaTopbar } from "./usage/QuotaTopbar";
 import { consumeSideChatComposerFocus, useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2633,6 +2635,7 @@ export default function ChatView(props: ChatViewProps) {
     duplicateBrowserSurfaceStable,
     moveRightPanelSurfaceStable,
     onOpenToolDiffStable,
+    onToggleDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
@@ -4083,10 +4086,36 @@ export default function ChatView(props: ChatViewProps) {
       showSplitWorkbenchControl={!splitPane && !isMobile}
     />
   );
+  const topbarTelemetryControls = !isMobile ? (
+    <div
+      data-chat-header-telemetry=""
+      className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
+    >
+      <QuotaTopbar />
+      {isServerThread && diffAvailable ? (
+        <TopbarDiffPill
+          environmentId={environmentId}
+          cwd={gitStatusCwd}
+          diffOpen={diffOpen}
+          onToggleDiff={onToggleDiffStable}
+        />
+      ) : null}
+    </div>
+  ) : null;
   const paneToolbarControls =
     paneToolbarTarget !== null && !rightPanelControlsInPanel
       ? createPortal(
           <>
+            {!isMobile && !splitPane ? (
+              topbarTelemetryControls
+            ) : !isMobile && isServerThread && diffAvailable ? (
+              <TopbarDiffPill
+                environmentId={environmentId}
+                cwd={gitStatusCwd}
+                diffOpen={diffOpen}
+                onToggleDiff={onToggleDiffStable}
+              />
+            ) : null}
             {swarmBoardControl}
             {rightPanelOpen && !shouldUsePlanSidebarSheet && !rightPanelFillsPane ? (
               <RightPanelMaximizeControl
@@ -4117,6 +4146,7 @@ export default function ChatView(props: ChatViewProps) {
       onToggleMaximized={toggleRightPanelMaximizedStable}
     >
       <div className="flex h-full items-center gap-1.5">
+        {splitManagedHeader ? topbarTelemetryControls : null}
         {splitManagedHeader ? swarmBoardControl : null}
         {panelToggleControls}
       </div>
@@ -4180,7 +4210,7 @@ export default function ChatView(props: ChatViewProps) {
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
             className={cn(
-              "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              "@container/quota-header relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               isElectron
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -4222,6 +4252,25 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
+            {!isMobile ? (
+              <div
+                data-chat-header-telemetry=""
+                className={cn(
+                  "ml-2 flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]",
+                  inlineRightPanelOwnsTitleBar && "pr-10",
+                )}
+              >
+                <QuotaTopbar />
+                {isServerThread && diffAvailable ? (
+                  <TopbarDiffPill
+                    environmentId={environmentId}
+                    cwd={gitStatusCwd}
+                    diffOpen={diffOpen}
+                    onToggleDiff={onToggleDiffStable}
+                  />
+                ) : null}
+              </div>
+            ) : null}
           </header>
         )}
 

@@ -59,35 +59,35 @@ function resolveQuotaPalette(
   switch (tone) {
     case "critical":
       return {
-        bg: isDark ? "rgba(255, 111, 97, 0.15)" : "rgba(220, 38, 38, 0.10)",
-        border: isDark ? "rgba(255, 133, 122, 0.32)" : "rgba(220, 38, 38, 0.28)",
-        dot: isDark ? "#FF7B6E" : "#DC2626",
-        text: isDark ? "#FFB4AB" : "#B91C1C",
-        bar: isDark ? "#FF7B6E" : "#DC2626",
+        bg: isDark ? "rgba(249, 112, 102, 0.14)" : "rgba(217, 56, 58, 0.08)",
+        border: isDark ? "rgba(249, 112, 102, 0.28)" : "rgba(217, 56, 58, 0.24)",
+        dot: isDark ? "#F97066" : "#D9383A",
+        text: isDark ? "#FDA29B" : "#B42318",
+        bar: isDark ? "#F97066" : "#D9383A",
       };
     case "warning":
       return {
-        bg: isDark ? "rgba(242, 188, 110, 0.14)" : "rgba(217, 119, 6, 0.11)",
-        border: isDark ? "rgba(242, 188, 110, 0.30)" : "rgba(217, 119, 6, 0.28)",
-        dot: isDark ? "#F2BC6E" : "#D97706",
-        text: isDark ? "#F6D29B" : "#B45309",
-        bar: isDark ? "#F2BC6E" : "#D97706",
+        bg: isDark ? "rgba(251, 191, 36, 0.13)" : "rgba(217, 119, 6, 0.10)",
+        border: isDark ? "rgba(251, 191, 36, 0.28)" : "rgba(217, 119, 6, 0.24)",
+        dot: isDark ? "#FBBF24" : "#D97706",
+        text: isDark ? "#FDE68A" : "#B45309",
+        bar: isDark ? "#FBBF24" : "#D97706",
       };
     case "healthy":
       return {
-        bg: isDark ? "rgba(17, 32, 54, 0.85)" : "rgba(5, 150, 105, 0.10)",
-        border: isDark ? "rgba(155, 205, 250, 0.18)" : "rgba(5, 150, 105, 0.24)",
-        dot: isDark ? "#9BE3F5" : "#059669",
-        text: isDark ? "#D6EAFC" : "#047857",
-        bar: isDark ? "#74C2FA" : "#059669",
+        bg: isDark ? "#191C22" : "rgba(18, 148, 91, 0.085)",
+        border: isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(18, 148, 91, 0.22)",
+        dot: isDark ? "#32D583" : "#12945B",
+        text: isDark ? "#F3F5F8" : "#12945B",
+        bar: isDark ? "#3B9EFF" : "#0071E3",
       };
     default:
       return {
-        bg: isDark ? "rgba(17, 32, 54, 0.72)" : "rgba(100, 116, 139, 0.10)",
-        border: isDark ? "rgba(150, 195, 240, 0.14)" : "rgba(100, 116, 139, 0.22)",
-        dot: isDark ? "#7E97B8" : "#64748B",
-        text: isDark ? "#A8BDD8" : "#475569",
-        bar: isDark ? "#7E97B8" : "#64748B",
+        bg: isDark ? "#191C22" : "rgba(15, 23, 36, 0.055)",
+        border: isDark ? "rgba(255, 255, 255, 0.075)" : "rgba(15, 23, 36, 0.09)",
+        dot: isDark ? "#6E7685" : "#838B99",
+        text: isDark ? "#A0A7B4" : "#4E5562",
+        bar: isDark ? "#6E7685" : "#838B99",
       };
   }
 }

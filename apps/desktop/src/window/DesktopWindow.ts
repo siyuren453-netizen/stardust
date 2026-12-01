@@ -103,8 +103,8 @@ function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
 }
 
 const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linux
-const TITLEBAR_LIGHT_SYMBOL_COLOR = "#3A474E";
-const TITLEBAR_DARK_SYMBOL_COLOR = "#C8D8EC";
+const TITLEBAR_LIGHT_SYMBOL_COLOR = "#4E5562";
+const TITLEBAR_DARK_SYMBOL_COLOR = "#A0A7B4";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 const MAIN_WINDOW_HIDDEN_CACHE_TRIM_DELAY_MS = 30_000;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000] as const;
@@ -189,7 +189,7 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  return shouldUseDarkColors ? "#080C16" : "#F6F7F9";
+  return shouldUseDarkColors ? "#0C0D10" : "#F6F7F9";
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
@@ -292,9 +292,10 @@ function buildConnectingSplashDataUrl(
   mode: "local" | "wsl" | "closing" = "wsl",
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
-  const label = shouldUseDarkColors ? "#94A8C4" : "#4B5B63";
-  const accent = shouldUseDarkColors ? "#EDF3FC" : "#0E1A20";
-  const track = shouldUseDarkColors ? "rgba(148,188,255,0.22)" : "rgba(14,26,32,0.16)";
+  const label = shouldUseDarkColors ? "#A0A7B4" : "#4E5562";
+  const titleColor = shouldUseDarkColors ? "#F3F5F8" : "#111317";
+  const accent = shouldUseDarkColors ? "#3B9EFF" : "#0071E3";
+  const track = shouldUseDarkColors ? "rgba(255,255,255,0.12)" : "rgba(15,23,36,0.1)";
   const message =
     mode === "closing"
       ? "Closing Stardust…"
@@ -307,7 +308,7 @@ function buildConnectingSplashDataUrl(
     mode === "closing"
       ? "Stopping local services. Running local tasks will be interrupted."
       : "Opening your workspace. Your history stays on this device.";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%}.label{font-size:14px;color:${accent}}.detail{font-size:12px;line-height:1.5;text-align:center;max-width:280px;padding:0 20px}</style></head><body><main role="status" aria-live="polite" style="display:contents"><div class="mark" aria-hidden="true"></div><div class="label">${message}</div><div class="detail">${detail}</div></main></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%}.label{font-size:14px;font-weight:500;color:${titleColor}}.detail{font-size:12px;line-height:1.5;text-align:center;max-width:280px;padding:0 20px}</style></head><body><main role="status" aria-live="polite" style="display:contents"><div class="mark" aria-hidden="true"></div><div class="label">${message}</div><div class="detail">${detail}</div></main></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 

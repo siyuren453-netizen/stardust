@@ -19,7 +19,7 @@ vi.mock("../../state/session", async (importOriginal) => {
   };
 });
 import { render } from "../../../test/render";
-import { testUiLocale } from "../../../test/uiLocale";
+import { clearCustomApiBalanceCache } from "../../custom/customApiBalanceClient";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import "~/index.css";
 import { applyThemePalette } from "~/themePalette";
@@ -33,6 +33,7 @@ import {
   buildSidebarQuotaCards,
   buildSidebarQuotaSummaryRows,
   codexQuotaPool,
+  type CustomApiBalanceProviderEntry,
   type QuotaAccount,
   type QuotaPreferences,
 } from "./quotaTopbarModel";
@@ -91,11 +92,13 @@ function Harness({
   usage = noop,
   fresh = accounts,
   current = null,
+  customApiBalanceProviders = [],
 }: {
   readonly refresh?: (automatic: boolean) => void;
   readonly usage?: () => void;
   readonly fresh?: readonly QuotaAccount[];
   readonly current?: { readonly environmentId: string; readonly instanceId: string } | null;
+  readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[];
 }) {
   const [prefs, set] = useState(DEFAULT_QUOTA_PREFERENCES);
   return (
@@ -103,6 +106,7 @@ function Harness({
       <QuotaTopbarView
         accounts={fresh}
         current={current}
+        customApiBalanceProviders={customApiBalanceProviders}
         now={now}
         preferences={prefs}
         onPreferences={set}
@@ -175,32 +179,38 @@ function Following({
   );
 }
 
-describe("quota topbar single-line interactions", () => {
-  it("renders a single frameless line for the active provider and opens full multi-provider details on click", async () => {
-    using _theme = quotaTheme(null);
+describe("quota topbar Cobalt B ring capsule & HUD popover", () => {
+  it("renders up to 3 hollow ring gauges (Claude, Codex, Gemini) in a 26px capsule and opens the HUD popover", async () => {
+    using _theme = quotaTheme("stardust");
     await page.viewport(1440, 900);
     await using screen = await render(
       <Harness current={{ environmentId: "env", instanceId: "inst-2" }} />,
     );
 
-    // Topbar renders only one lightweight provider line instead of three crowded capsules.
-    const triggers = [...screen.container.querySelectorAll<HTMLButtonElement>("[data-quota-id]")];
-    expect(triggers).toHaveLength(1);
-    const trigger = triggers[0]!;
-    expect(trigger.getAttribute("data-quota-id")).toBe("2");
-    expect(trigger.hasAttribute("data-current")).toBe(true);
-    expect(trigger.textContent).toContain("Gemini");
-    expect(trigger.textContent).toContain("62%");
+    const capsuleBtn = screen.container.querySelector<HTMLButtonElement>(
+      "[data-quota-capsule-trigger]",
+    )!;
+    expect(Math.round(capsuleBtn.getBoundingClientRect().height)).toBe(26);
 
-    trigger.click();
+    const items = [...screen.container.querySelectorAll<HTMLElement>("[data-quota-id]")];
+    expect(items.map((el) => el.getAttribute("data-quota-driver"))).toEqual([
+      "claudeAgent",
+      "codex",
+      "antigravity",
+    ]);
+    expect(items[2]?.hasAttribute("data-current")).toBe(true);
+    expect(items.every((el) => el.querySelector("[data-quota-ring]") !== null)).toBe(true);
+    expect(items.map((el) => el.textContent?.trim())).toEqual(["62%", "62%", "62%"]);
+
+    capsuleBtn.click();
     const popup = await vi.waitFor(() => {
       const node = document.querySelector<HTMLElement>("[data-liquid-quota-popup]");
       expect(node?.hasAttribute("data-open")).toBe(true);
-      expect(node?.style.transformOrigin).toMatch(/^\d+px -16px$/);
       return node!;
     });
 
-    // The popover displays all quota-capable providers, with the active provider focused.
+    await expect.element(page.getByText("Live quota & reset countdown")).toBeVisible();
+    await expect.element(page.getByText("Just updated")).toBeVisible();
     expect(popup.querySelector('[role="group"][aria-label="Codex · 1 quota"]')).not.toBeNull();
     expect(popup.querySelector('[role="group"][aria-label="Claude · 1 quota"]')).not.toBeNull();
     expect(popup.querySelector('[role="group"][aria-label="Gemini · 1 quota"]')).not.toBeNull();
@@ -212,57 +222,23 @@ describe("quota topbar single-line interactions", () => {
     });
   });
 
-  it("formats Chinese single-line copy cleanly as 'Gemini 剩 56%'", async () => {
-    using _theme = quotaTheme(null);
-    using _locale = testUiLocale("zh-CN");
-    await page.viewport(1440, 900);
-    const gemini56: QuotaAccount = {
-      ...accounts[2]!,
-      id: "agy-56",
-      label: "Antigravity",
-      title: "Antigravity",
-      limits: {
-        checkedAt: new Date(now).toISOString(),
-        windows: [
-          {
-            id: "gemini-weekly",
-            kind: "weekly",
-            label: "Gemini · Weekly",
-            usedPercent: 44,
-            resetsAt: new Date(now + 86_400_000).toISOString(),
-          },
-        ],
-      },
-    };
-    await using screen = await render(
-      <Harness
-        fresh={[accounts[0]!, accounts[1]!, gemini56]}
-        current={{ environmentId: "env", instanceId: "inst-2" }}
-      />,
-    );
-    const trigger = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="agy-56"]')!;
-    expect(trigger.textContent?.replace(/\s+/g, " ").trim()).toBe("Gemini 剩 56%");
-  });
-
-  it("shows each window's reset time exactly once inside the popover", async () => {
-    using _theme = quotaTheme(null);
+  it("shows primary 5h window and secondary weekly window inside the HUD popover", async () => {
+    using _theme = quotaTheme("stardust");
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
-    screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
     const claude = await vi.waitFor(() => {
       const node = document.querySelector('[role="group"][aria-label="Claude · 1 quota"]');
       expect(node).not.toBeNull();
       return node!;
     });
     expect(claude.querySelectorAll("[data-quota-window]")).toHaveLength(2);
-    const stamps = [...claude.querySelectorAll("small")].map((e) => e.textContent ?? "");
-    const times = stamps.join(" ").match(/\d{2}:\d{2}/g) ?? [];
-    expect(times).toHaveLength(2);
-    expect(new Set(times).size).toBe(2);
-    expect(claude.textContent).not.toMatch(/Resets/);
+    expect(claude.textContent).toContain("Claude · 5h window");
+    expect(claude.textContent).toContain("72%");
+    expect(claude.textContent).toContain("62%");
   });
 
-  it("keeps unavailable distinct from zero and shows cached values with their read time", async () => {
+  it("keeps unavailable distinct from zero and shows cached status without inventing percentages", async () => {
     using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     const fresh = accounts.map((account, index) =>
@@ -273,12 +249,14 @@ describe("quota topbar single-line interactions", () => {
           : account,
     );
     await using screen = await render(<Harness fresh={fresh} />);
-    const cached = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="0"]')!;
-    expect(cached.textContent).toContain("62%");
-    expect(cached.textContent).not.toMatch(/Readings expired/);
-    expect(cached.hasAttribute("data-stale")).toBe(true);
-    expect(cached.getAttribute("aria-label")).toMatch(/Cached \d{1,2}:\d{2}.* 62%/);
-    cached.click();
+    const cachedItem = screen.container.querySelector<HTMLElement>('[data-quota-id="0"]')!;
+    expect(cachedItem.textContent).toContain("62%");
+    expect(cachedItem.hasAttribute("data-stale")).toBe(true);
+    const capsuleBtn = screen.container.querySelector<HTMLButtonElement>(
+      "[data-quota-capsule-trigger]",
+    )!;
+    expect(capsuleBtn.getAttribute("aria-label")).toMatch(/Cached \d{1,2}:\d{2}.* 62%/);
+    capsuleBtn.click();
     await page.getByRole("button", { name: "All 5 sources" }).click();
     await expect
       .element(page.getByRole("group", { name: "Claude · 1 quota" }))
@@ -288,11 +266,11 @@ describe("quota topbar single-line interactions", () => {
       .not.toMatchTextContent(/0%/);
   });
 
-  it("supports customizing windows, pin ordering, 4-pin cap, hiding names, and empty pin fallback", async () => {
+  it("supports customizing windows, pin ordering, 4-pin cap, and empty pin fallback", async () => {
     using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Harness />);
-    screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
     await page.getByRole("button", { name: "Customize", exact: true }).click();
 
     const shortWindow = page
@@ -300,9 +278,8 @@ describe("quota topbar single-line interactions", () => {
       .getByRole("button", { name: "5h · 72%", exact: true });
     await shortWindow.click();
     await expect.element(shortWindow).toHaveAttribute("aria-pressed", "true");
-    // Now Claude (62%) is tighter than Codex (72%), so automatic mode picks Claude in the slim line.
     await vi.waitFor(() =>
-      expect(screen.container.querySelector('[data-quota-id="1"]')?.textContent).toContain("62%"),
+      expect(screen.container.querySelector('[data-quota-id="0"]')?.textContent).toContain("72%"),
     );
 
     await page.getByRole("button", { name: "Move up Claude · 1" }).click();
@@ -319,9 +296,6 @@ describe("quota topbar single-line interactions", () => {
       .element(page.getByRole("status"))
       .toHaveTextContent("Unpin an item before adding a fifth.");
 
-    await page.getByRole("switch", { name: "Show provider names" }).click();
-    expect(screen.container.querySelectorAll("[data-quota-name]").length).toBe(0);
-
     for (const label of ["Codex", "Claude", "Gemini", "Cursor"]) {
       await page.getByRole("checkbox", { name: new RegExp(`Pin ${label}.*Account 1`) }).click();
     }
@@ -335,7 +309,7 @@ describe("quota topbar single-line interactions", () => {
     localStorage.removeItem(QUOTA_PREFERENCES_KEY);
     try {
       await using screen = await render(<Persisted />);
-      screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
       await page.getByRole("button", { name: "Customize", exact: true }).click();
       const shortWindow = page
         .getByRole("group", { name: "Quota window Codex · 1" })
@@ -355,7 +329,7 @@ describe("quota topbar single-line interactions", () => {
   it("keeps the popover open across repeated snapshot rerenders", async () => {
     using _theme = quotaTheme(null);
     await using screen = await render(<Harness />);
-    screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
     for (let i = 0; i < 12; i++) {
       await screen.rerender(
         <Harness
@@ -366,8 +340,7 @@ describe("quota topbar single-line interactions", () => {
         />,
       );
     }
-    await expect.element(page.getByText("Remaining · resets")).toBeVisible();
-    await page.getByRole("button", { name: "All 5 sources" }).click();
+    await expect.element(page.getByText("Live quota & reset countdown")).toBeVisible();
     await expect.element(page.getByRole("group", { name: "Grok · 1 quota" })).toBeVisible();
   });
 
@@ -381,7 +354,7 @@ describe("quota topbar single-line interactions", () => {
       await using screen = await render(<Harness refresh={refresh} usage={usage} />);
       expect(refresh).not.toHaveBeenCalled();
       expect(screen.container.scrollWidth).toBeLessThanOrEqual(screen.container.clientWidth);
-      screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
       await vi.waitFor(() => expect(refresh).toHaveBeenCalledWith(true));
       const rect = document.querySelector('[data-slot="popover-popup"]')!.getBoundingClientRect();
       expect(rect.right).toBeLessThanOrEqual(width);
@@ -394,13 +367,13 @@ describe("quota topbar single-line interactions", () => {
     },
   );
 
-  it("marks critical alert only when remaining quota is at or below 15%", async () => {
+  it("marks warning at <= 30% and critical at <= 15% on the ring gauge", async () => {
     using _theme = quotaTheme("stardust");
     await page.viewport(1280, 720);
     const makeSingle = (usedPercent: number): readonly QuotaAccount[] => [
       {
         ...accounts[0]!,
-        id: "codex-crit",
+        id: "codex-tone",
         limits: {
           checkedAt: new Date(now).toISOString(),
           windows: [
@@ -415,51 +388,49 @@ describe("quota topbar single-line interactions", () => {
         },
       },
     ];
-    await using screen = await render(<Harness fresh={makeSingle(84)} />);
-    const at16 = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="codex-crit"]')!;
-    expect(at16.textContent).toContain("16%");
-    expect(at16.hasAttribute("data-critical")).toBe(false);
+    await using screen = await render(<Harness fresh={makeSingle(69)} />);
+    const at31 = screen.container.querySelector<HTMLElement>('[data-quota-id="codex-tone"]')!;
+    expect(at31.textContent).toContain("31%");
+    expect(at31.hasAttribute("data-low")).toBe(false);
+    expect(at31.hasAttribute("data-critical")).toBe(false);
+
+    await screen.rerender(<Harness fresh={makeSingle(74)} />);
+    const at26 = screen.container.querySelector<HTMLElement>('[data-quota-id="codex-tone"]')!;
+    expect(at26.hasAttribute("data-low")).toBe(true);
+    expect(at26.hasAttribute("data-critical")).toBe(false);
+    await vi.waitFor(() => expect(at26.textContent).toContain("26%"));
 
     await screen.rerender(<Harness fresh={makeSingle(85)} />);
-    const at15 = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="codex-crit"]')!;
+    const at15 = screen.container.querySelector<HTMLElement>('[data-quota-id="codex-tone"]')!;
     expect(at15.hasAttribute("data-critical")).toBe(true);
     await vi.waitFor(() => expect(at15.textContent).toContain("15%"));
   });
 
-  it("follows the open thread's login in the single topbar line and falls back to the pinned account", async () => {
+  it("follows the open thread's login in the topbar capsule and respects followSession toggle", async () => {
     using _theme = quotaTheme(null);
     await page.viewport(1440, 900);
     await using screen = await render(<Following current={null} />);
-    const chip = () => screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!;
+    const items = () => [...screen.container.querySelectorAll<HTMLElement>("[data-quota-id]")];
 
-    expect(chip().getAttribute("data-quota-id")).toBe("pro2");
-    expect(chip().getAttribute("aria-label")).toContain("Claude 小号 Pro 的一个特别长");
-    expect(chip().hasAttribute("data-current")).toBe(false);
-    const name = chip().querySelector<HTMLElement>("[data-quota-name]")!;
-    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
+    expect(items().map((el) => el.getAttribute("data-quota-id"))).toEqual(["pro2"]);
+    expect(items()[0]?.hasAttribute("data-current")).toBe(false);
 
     await screen.rerender(<Following current={{ environmentId: "env", instanceId: "pro3" }} />);
-    expect(screen.container.querySelectorAll("[data-quota-id]")).toHaveLength(1);
-    expect(chip().getAttribute("data-quota-id")).toBe("pro3");
-    expect(chip().hasAttribute("data-current")).toBe(true);
-    expect(chip().textContent).toContain("40%");
-
-    await screen.rerender(<Following current={{ environmentId: "env", instanceId: "pro2" }} />);
-    expect(chip().getAttribute("data-quota-id")).toBe("pro2");
-    expect(chip().hasAttribute("data-current")).toBe(true);
+    expect(items().map((el) => el.getAttribute("data-quota-id"))).toEqual(["pro3", "pro2"]);
+    expect(items()[0]?.hasAttribute("data-current")).toBe(true);
+    expect(items()[0]?.textContent).toContain("40%");
 
     await screen.rerender(<Following current={{ environmentId: "env", instanceId: "gone" }} />);
-    expect(chip().getAttribute("data-quota-id")).toBe("pro2");
-    expect(chip().hasAttribute("data-current")).toBe(false);
+    expect(items().map((el) => el.getAttribute("data-quota-id"))).toEqual(["pro2"]);
 
     await screen.rerender(<Following current={{ environmentId: "env", instanceId: "pro3" }} />);
-    chip().click();
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
     await page.getByRole("button", { name: "Customize", exact: true }).click();
     await page.getByRole("switch", { name: "Follow the open thread's account" }).click();
-    expect(chip().getAttribute("data-quota-id")).toBe("pro2");
+    expect(items().map((el) => el.getAttribute("data-quota-id"))).toEqual(["pro2"]);
   });
 
-  it("shows the single Codex pool line and expands all pool accounts plus other providers in the popover", async () => {
+  it("renders Codex pool in the capsule and expands multi-account pool details in the HUD popover", async () => {
     await page.viewport(900, 700);
     const environmentId = EnvironmentId.make("env");
     const providers = ["Codex Team", "Codex Plus"].map((displayName, index) => ({
@@ -509,14 +480,14 @@ describe("quota topbar single-line interactions", () => {
     );
     await using screen = await render(view(700));
     using _theme = quotaTheme("stardust");
-    const trigger = screen.getByRole("button", {
-      name: /Codex smart account pool · 5 hours 72% · This week 62%/,
-    });
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      "[data-quota-capsule-trigger]",
+    )!;
     expect(
       screen.container.querySelectorAll(`[data-quota-id="${CODEX_QUOTA_POOL_ID}"]`),
     ).toHaveLength(1);
-    await trigger.click();
-    await expect.element(page.getByText("Codex smart account pool", { exact: true })).toBeVisible();
+    trigger.click();
+    await expect.element(page.getByText("Codex pool (2 accounts)", { exact: true })).toBeVisible();
     await expect.element(page.getByRole("group", { name: "Claude · 1 quota" })).toBeVisible();
     const toggle = page.getByRole("button", { name: "Show 2 accounts", exact: true });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
@@ -528,11 +499,11 @@ describe("quota topbar single-line interactions", () => {
     await expect.element(page.getByText("Codex Plus", { exact: true })).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await screen.rerender(view(320));
-    await expect.element(trigger).toBeVisible();
+    expect(getComputedStyle(trigger).display).not.toBe("none");
   });
 
-  it("shows Antigravity Gemini quota instead of exhausted third-party shared quota in the slim topbar", async () => {
-    using _theme = quotaTheme(null);
+  it("prioritizes Antigravity Gemini quota over exhausted third-party shared bucket", async () => {
+    using _theme = quotaTheme("stardust");
     await page.viewport(1440, 900);
     const agyAccount: QuotaAccount = {
       ...accounts[2]!,
@@ -577,14 +548,12 @@ describe("quota topbar single-line interactions", () => {
         current={{ environmentId: "env", instanceId: "agy-inst" }}
       />,
     );
-    const agyTrigger = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="agy"]')!;
-    expect(agyTrigger.textContent).toContain("Gemini");
-    expect(agyTrigger.textContent).toContain("81%");
-    expect(agyTrigger.textContent).not.toContain("Claude/GPT");
-    expect(agyTrigger.hasAttribute("data-critical")).toBe(false);
+    const agyItem = screen.container.querySelector<HTMLElement>('[data-quota-id="agy"]')!;
+    expect(agyItem.textContent).toContain("81%");
+    expect(agyItem.hasAttribute("data-critical")).toBe(false);
   });
 
-  it("keeps the slim topbar percentage visible in Apple and Stardust themes", async () => {
+  it("keeps topbar ring percentages visible in Apple and Stardust themes", async () => {
     await page.viewport(1280, 720);
     const root = document.documentElement;
     const before = root.getAttribute("data-theme-id");
@@ -594,10 +563,9 @@ describe("quota topbar single-line interactions", () => {
       await using screen = await render(
         <Harness current={{ environmentId: "env", instanceId: "inst-0" }} />,
       );
-      const trigger = screen.container.querySelector<HTMLButtonElement>('[data-quota-id="0"]')!;
-      const value = trigger.querySelector<HTMLElement>("b")!;
-      expect(getComputedStyle(value).display).not.toBe("none");
-      expect(value.textContent).toBe("62%");
+      const item = screen.container.querySelector<HTMLElement>('[data-quota-id="0"]')!;
+      expect(getComputedStyle(item).display).not.toBe("none");
+      expect(item.textContent).toBe("62%");
     } finally {
       if (beforeStyle === null) root.removeAttribute("style");
       else root.setAttribute("style", beforeStyle);
@@ -607,16 +575,18 @@ describe("quota topbar single-line interactions", () => {
   });
 });
 
-describe("sidebar flush minimal quota summary", () => {
+describe("sidebar quota card & auto-cached custom API relay balance", () => {
   function SidebarSummaryHarness({
     freshAccounts,
     codexPool = null,
+    customApiBalanceProviders = [],
     loading = false,
     onRefresh = noop,
     onOpenUsage = noop,
   }: {
     readonly freshAccounts: readonly QuotaAccount[];
     readonly codexPool?: ReturnType<typeof codexQuotaPool>;
+    readonly customApiBalanceProviders?: readonly CustomApiBalanceProviderEntry[];
     readonly loading?: boolean;
     readonly onRefresh?: (automatic: boolean) => void;
     readonly onOpenUsage?: () => void;
@@ -634,6 +604,7 @@ describe("sidebar flush minimal quota summary", () => {
         <SidebarQuotaSummaryCardView
           rows={rows}
           cards={cards}
+          customApiBalanceProviders={customApiBalanceProviders}
           now={now}
           loading={loading}
           collapsed={collapsed}
@@ -648,8 +619,8 @@ describe("sidebar flush minimal quota summary", () => {
     );
   }
 
-  it("renders frameless 3-line progress bars, flags only <= 15% as hot, persists collapse, and opens details on click", async () => {
-    using _theme = quotaTheme(null);
+  it("renders full provider names, amber <= 30%, critical <= 15%, persists collapse, and opens details on click", async () => {
+    using _theme = quotaTheme("stardust");
     localStorage.removeItem(SIDEBAR_QUOTA_COLLAPSED_KEY);
     await page.viewport(1280, 800);
     const environmentId = EnvironmentId.make("env");
@@ -753,19 +724,31 @@ describe("sidebar flush minimal quota summary", () => {
 
       const summary = screen.container.querySelector<HTMLElement>("[data-sidebar-quota-summary]")!;
       expect(summary.getAttribute("data-collapsed")).toBe("false");
+      expect(summary.textContent).toContain("Subscription quota");
       expect(summary.querySelectorAll("[data-sidebar-quota-row]")).toHaveLength(3);
       expect(summary.querySelector('[data-sidebar-quota-alert="critical"]')).not.toBeNull();
 
-      // Only Codex (7% left <= 15%) is marked hot; Claude (21% left) and Gemini (100% left) stay restrained.
+      // Codex (7% <= 15%) is critical/hot; Claude (21% <= 30%) is warning; Gemini (100%) is healthy.
       expect(
         summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.hasAttribute("data-hot"),
       ).toBe(true);
       expect(
-        summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.hasAttribute("data-hot"),
-      ).toBe(false);
+        summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.getAttribute("data-health"),
+      ).toBe("warning");
       expect(
-        summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.hasAttribute("data-hot"),
-      ).toBe(false);
+        summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.getAttribute("data-health"),
+      ).toBe("healthy");
+
+      // Full provider names are shown (never Cl/Cx/Ge abbreviations).
+      expect(summary.querySelector('[data-sidebar-quota-row="codex-pool"]')?.textContent).toContain(
+        "Codex",
+      );
+      expect(summary.querySelector('[data-sidebar-quota-row="claude-mod"]')?.textContent).toContain(
+        "Claude",
+      );
+      expect(summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.textContent).toContain(
+        "Gemini",
+      );
 
       expect(
         summary.querySelector('[data-sidebar-quota-row="codex-pool"] [data-sidebar-quota-count]')
@@ -779,9 +762,6 @@ describe("sidebar flush minimal quota summary", () => {
         summary.querySelector('[data-sidebar-quota-row="claude-mod"] [data-sidebar-quota-value]')
           ?.textContent,
       ).toBe("21%");
-      expect(summary.querySelector('[data-sidebar-quota-row="agy-full"]')?.textContent).toContain(
-        "Gemini",
-      );
       expect(
         summary.querySelector('[data-sidebar-quota-row="agy-full"] [data-sidebar-quota-value]')
           ?.textContent,
@@ -844,8 +824,9 @@ describe("sidebar flush minimal quota summary", () => {
     expect(onOpenUsage).toHaveBeenCalledOnce();
   });
 
-  it("shows third-party API balance section inside the popover and renders checked balance inline", async () => {
-    using _theme = quotaTheme(null);
+  it("auto-fetches cached relay balance once across HUD & sidebar, renders total, and supports manual refresh", async () => {
+    using _theme = quotaTheme("stardust");
+    clearCustomApiBalanceCache();
     await page.viewport(1440, 900);
     const envId = EnvironmentId.make("env");
     sessionMocks.readPreparedConnection.mockReturnValue({
@@ -861,60 +842,97 @@ describe("sidebar flush minimal quota summary", () => {
         wsBaseUrl: "ws://127.0.0.1:3773",
       }),
     });
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      Response.json({
-        ok: true,
-        checkedAt: new Date(now).toISOString(),
-        providerType: "sub2api",
-        endpoint: "https://bb.example.test",
-        currency: "USD",
-        unlimited: false,
-        planName: "BB Pro",
-        remaining: 12.34,
-        todayCost: 0.56,
-      }),
-    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          checkedAt: new Date(now).toISOString(),
+          providerType: "sub2api",
+          endpoint: "https://bb.example.test",
+          currency: "USD",
+          unlimited: false,
+          planName: "BB Pro",
+          remaining: 18.4,
+          todayCost: 0.56,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          checkedAt: new Date(now + 1000).toISOString(),
+          providerType: "sub2api",
+          endpoint: "https://bb.example.test",
+          currency: "USD",
+          unlimited: false,
+          planName: "BB Pro",
+          remaining: 15.25,
+          todayCost: 0.8,
+        }),
+      );
     try {
-      const customProviders = [
+      const customProviders: readonly CustomApiBalanceProviderEntry[] = [
         {
           environmentId: envId,
           instanceId: ProviderInstanceId.make("bb-codex"),
           driver: ProviderDriverKind.make("codex"),
           displayName: "ChatGPT - BB",
         },
-      ] as const;
+      ];
 
       await using screen = await render(
-        <div style={{ containerType: "inline-size", containerName: "quota-header", width: "100%" }}>
-          <QuotaTopbarView
-            accounts={accounts}
+        <div className="flex flex-col gap-4">
+          <div
+            style={{ containerType: "inline-size", containerName: "quota-header", width: "100%" }}
+          >
+            <QuotaTopbarView
+              accounts={accounts}
+              customApiBalanceProviders={customProviders}
+              now={now}
+              preferences={DEFAULT_QUOTA_PREFERENCES}
+              onPreferences={noop}
+              onRefresh={noop}
+              onUsage={noop}
+            />
+          </div>
+          <SidebarSummaryHarness
+            freshAccounts={accounts}
             customApiBalanceProviders={customProviders}
-            now={now}
-            preferences={DEFAULT_QUOTA_PREFERENCES}
-            onPreferences={noop}
-            onRefresh={noop}
-            onUsage={noop}
           />
         </div>,
       );
 
-      // Outer topbar still shows only a single provider trigger with no extra permanent element.
-      expect(screen.container.querySelectorAll("[data-quota-id]")).toHaveLength(1);
-      expect(screen.container.querySelector("[data-custom-api-balance-section]")).toBeNull();
+      // Both QuotaTopbarView and SidebarQuotaSummaryCardView share one deduplicated auto-fetch.
+      await vi.waitFor(() => {
+        expect(screen.container.querySelector("[data-sidebar-quota-balance]")?.textContent).toBe(
+          "$18.40",
+        );
+      });
+      expect(screen.container.textContent).toContain("Subscription · Relay");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-      screen.container.querySelector<HTMLButtonElement>("[data-quota-id]")!.click();
+      // Open the topbar HUD popover -> relay footer shows $18.40 and expands per-provider details.
+      screen.container.querySelector<HTMLButtonElement>("[data-quota-capsule-trigger]")!.click();
       await expect
-        .element(page.getByText("Third-party API balances", { exact: true }))
+        .element(page.getByRole("button", { name: /Relay balance \(custom API\)/ }))
         .toBeVisible();
+      expect(document.querySelector("[data-quota-relay-total]")?.textContent).toBe("$18.40");
+
+      await page.getByRole("button", { name: /Relay balance \(custom API\)/ }).click();
       await expect.element(page.getByText("ChatGPT - BB", { exact: true })).toBeVisible();
-
-      await page.getByRole("button", { name: "Check balance", exact: true }).click();
-      await expect.element(page.getByText("$12.34", { exact: true })).toBeVisible();
       await expect.element(page.getByText("BB Pro", { exact: true })).toBeVisible();
-      await expect
-        .element(page.getByRole("button", { name: "Refresh balance", exact: true }))
-        .toBeVisible();
+
+      // Manual refresh bypasses TTL cache and updates both HUD & sidebar card reactively.
+      await page.getByRole("button", { name: "Refresh balance", exact: true }).click();
+      await vi.waitFor(() => {
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(document.querySelector("[data-quota-relay-total]")?.textContent).toBe("$15.25");
+        expect(screen.container.querySelector("[data-sidebar-quota-balance]")?.textContent).toBe(
+          "$15.25",
+        );
+      });
     } finally {
+      clearCustomApiBalanceCache();
       fetchSpy.mockRestore();
       sessionMocks.readPreparedConnection.mockReset();
     }

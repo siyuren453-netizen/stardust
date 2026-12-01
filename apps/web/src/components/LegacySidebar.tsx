@@ -21,6 +21,7 @@ import {
   ChevronsDownUpIcon,
   FolderPlusIcon,
   Globe2Icon,
+  PlusIcon,
   SearchIcon,
   SquarePenIcon,
   TriangleAlertIcon,
@@ -3831,37 +3832,42 @@ const SidebarProjectsContent = memo(function SidebarProjectsContent(
           <WorkspaceSpaceSegmentedBar />
           {!chatSpaceActive ? (
             <>
-              <SidebarMenu>
+              <AssistantSidebarEntry />
+              <SidebarMenu className="mt-1.5">
                 <SidebarMenuItem>
-                  <div className="flex w-full items-center gap-1">
+                  <div className="flex w-full items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-slot="sidebar-new-thread-pill"
+                      onClick={() => openCommandPalette({ open: "new-thread-in" })}
+                      className="flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-between rounded-lg border border-(--glimmer-line,var(--border)) bg-(--glimmer-pick,var(--card)) px-2.5 text-xs font-medium text-sidebar-foreground shadow-glimmer-pick transition-colors hover:bg-(--glimmer-hover,var(--sidebar-row-hover))"
+                    >
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                        <PlusIcon
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-(--glimmer-accent,var(--primary))"
+                        />
+                        <span className="truncate">{uiText("New thread")}</span>
+                      </span>
+                      {commandPaletteShortcutLabel ? (
+                        <Kbd>{commandPaletteShortcutLabel}</Kbd>
+                      ) : null}
+                    </button>
                     <CommandDialogTrigger
                       render={
                         <SidebarMenuButton
+                          size="icon"
                           variant="outline"
+                          aria-label={uiText("Search projects, threads…")}
                           data-testid="command-palette-trigger"
                         />
                       }
                     >
                       <SearchIcon className="size-3.5" />
-                      <span className="flex-1 truncate text-xs">
-                        {uiText("Search projects, threads…")}
-                      </span>
-                      {commandPaletteShortcutLabel ? (
-                        <Kbd>{commandPaletteShortcutLabel}</Kbd>
-                      ) : null}
                     </CommandDialogTrigger>
-                    <SidebarMenuButton
-                      size="icon"
-                      variant="outline"
-                      aria-label={uiText("New thread")}
-                      onClick={() => openCommandPalette({ open: "new-thread-in" })}
-                    >
-                      <SquarePenIcon className="size-3.5" />
-                    </SidebarMenuButton>
                   </div>
                 </SidebarMenuItem>
               </SidebarMenu>
-              <AssistantSidebarEntry />
               <SidebarPersonalDeck />
             </>
           ) : null}

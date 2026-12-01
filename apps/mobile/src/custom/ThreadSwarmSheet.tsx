@@ -303,24 +303,24 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
   const pillBg =
     runningCount > 0
       ? isDark
-        ? "rgba(22, 44, 76, 0.88)"
-        : "rgba(22, 163, 74, 0.12)"
+        ? "rgba(50, 213, 131, 0.14)"
+        : "rgba(18, 148, 91, 0.085)"
       : isDark
-        ? "rgba(17, 32, 54, 0.85)"
-        : "rgba(13, 148, 136, 0.11)";
+        ? "#191C22"
+        : "rgba(0, 113, 227, 0.09)";
   const pillBorder =
     runningCount > 0
       ? isDark
-        ? "rgba(136, 214, 255, 0.28)"
-        : "rgba(22, 163, 74, 0.28)"
+        ? "rgba(50, 213, 131, 0.28)"
+        : "rgba(18, 148, 91, 0.22)"
       : isDark
-        ? "rgba(155, 205, 250, 0.18)"
-        : "rgba(13, 148, 136, 0.24)";
+        ? "rgba(255, 255, 255, 0.08)"
+        : "rgba(0, 113, 227, 0.22)";
   const dotColor =
-    runningCount > 0 ? (isDark ? "#C9F3FA" : "#16A34A") : isDark ? "#74C2FA" : "#0D9488";
+    runningCount > 0 ? (isDark ? "#32D583" : "#12945B") : isDark ? "#3B9EFF" : "#0071E3";
   const labelColor =
-    runningCount > 0 ? (isDark ? "#E2F3FF" : "#15803D") : isDark ? "#CFE6FA" : "#0F766E";
-  const mutedDotColor = isDark ? "#7E97B8" : "#94A3B8";
+    runningCount > 0 ? (isDark ? "#F3F5F8" : "#12945B") : isDark ? "#F3F5F8" : "#0071E3";
+  const mutedDotColor = isDark ? "#6E7685" : "#838B99";
 
   const recentMessages = activeBoard ? [...activeBoard.messages].reverse().slice(0, 15) : [];
   const activeMembersList = activeBoard

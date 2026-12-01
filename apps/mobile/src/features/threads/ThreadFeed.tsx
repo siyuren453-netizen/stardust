@@ -363,23 +363,16 @@ const FEED_PADDING_TOP = 12;
 const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
-const RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING = 14;
-const RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION =
-  RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING * 2;
 const RAINY_WINDOW_BUBBLE_PALETTE = {
   light: {
-    assistantBackground: "#FFFFFFEB",
-    assistantBorder: "rgba(14, 26, 32, 0.08)",
-    userBackground: "#E8EFF3EB",
-    userBorder: "rgba(14, 26, 32, 0.12)",
-    userFadeColor: "#E8EFF3",
+    userBackground: "#F1F3F6",
+    userBorder: "rgba(15, 23, 36, 0.06)",
+    userFadeColor: "#F1F3F6",
   },
   dark: {
-    assistantBackground: "#0F1A2CE8",
-    assistantBorder: "rgba(175, 210, 250, 0.11)",
-    userBackground: "#182A46ED",
-    userBorder: "rgba(150, 202, 252, 0.18)",
-    userFadeColor: "#182A46",
+    userBackground: "#1E222A",
+    userBorder: "rgba(255, 255, 255, 0.075)",
+    userFadeColor: "#1E222A",
   },
 } as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
@@ -2148,19 +2141,9 @@ function renderFeedEntry(
   }
 
   if (entry.type === "sent-message") {
-    const sentBubbleStyle = props.isRainyWindow
-      ? {
-          backgroundColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBackground,
-          borderColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBorder,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderRadius: 16,
-          paddingVertical: 10,
-          paddingHorizontal: RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING,
-        }
-      : undefined;
     return (
       <View className="mb-1 px-1">
-        <View className="min-w-0" style={sentBubbleStyle}>
+        <View className="min-w-0">
           <MarkdownImageAvailableWidthContext value={props.assistantMarkdownContentWidth}>
             <AssistantMarkdownContent
               markdown={entry.text}
@@ -2497,9 +2480,17 @@ function renderFeedEntry(
           ) : null}
           {hasBubble ? (
             <View
-              className="min-w-0 rounded-[20px]"
+              className={props.isRainyWindow ? "min-w-0" : "min-w-0 rounded-[20px]"}
               style={{
                 backgroundColor: userBubbleColor,
+                ...(props.isRainyWindow
+                  ? {
+                      borderTopLeftRadius: 14,
+                      borderTopRightRadius: 14,
+                      borderBottomLeftRadius: 14,
+                      borderBottomRightRadius: 4,
+                    }
+                  : null),
                 ...(props.userBubbleBorderColor !== null
                   ? {
                       borderWidth: StyleSheet.hairlineWidth,
@@ -2719,16 +2710,6 @@ function renderFeedEntry(
     }
 
     const enterAnimated = isFreshTimestamp(message.createdAt);
-    const assistantBubbleStyle = props.isRainyWindow
-      ? {
-          backgroundColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBackground,
-          borderColor: RAINY_WINDOW_BUBBLE_PALETTE[props.themeAppearance].assistantBorder,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderRadius: 16,
-          paddingVertical: 10,
-          paddingHorizontal: RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING,
-        }
-      : null;
     const assistantContent = (
       <>
         {renderedText.trim().length > 0 ? (
@@ -2765,13 +2746,7 @@ function renderFeedEntry(
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
-        {assistantBubbleStyle !== null ? (
-          <View className={cn("min-w-0", hasWideBlock && "w-full")} style={assistantBubbleStyle}>
-            {assistantContent}
-          </View>
-        ) : (
-          assistantContent
-        )}
+        {assistantContent}
         {showAssistantMeta ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -3297,10 +3272,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const contentWidth = Math.max(0, usableViewportWidth - contentHorizontalPadding * 2);
   const userBubbleMaxWidth = contentWidth * 0.85;
   const markdownContentWidth = Math.max(0, contentWidth - ASSISTANT_ROW_HORIZONTAL_PADDING * 2);
-  const assistantMarkdownContentWidth = Math.max(
-    0,
-    markdownContentWidth - (isRainyWindow ? RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION : 0),
-  );
+  const assistantMarkdownContentWidth = markdownContentWidth;
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.85), contentWidth);
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();

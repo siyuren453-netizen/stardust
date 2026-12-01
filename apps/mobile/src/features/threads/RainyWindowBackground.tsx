@@ -44,10 +44,10 @@ function RainyWindowGlowSvg(props: {
       {isDark ? (
         <Svg pointerEvents="none" width="100%" height="100%">
           <Defs>
-            <RadialGradient id={skyGradientId} cx="20%" cy="0%" rx="112%" ry="52%" fx="20%" fy="0%">
-              <Stop offset="0%" stopColor={stop0} stopOpacity={1} />
-              <Stop offset="34%" stopColor={stop1} stopOpacity={1} />
-              <Stop offset="66%" stopColor={stop2} stopOpacity={1} />
+            <RadialGradient id={skyGradientId} cx="20%" cy="0%" rx="112%" ry="46%" fx="20%" fy="0%">
+              <Stop offset="0%" stopColor={stop0} stopOpacity={0.72} />
+              <Stop offset="36%" stopColor={stop1} stopOpacity={0.56} />
+              <Stop offset="68%" stopColor={stop2} stopOpacity={0.32} />
               <Stop offset="100%" stopColor={stop3} stopOpacity={0} />
             </RadialGradient>
           </Defs>

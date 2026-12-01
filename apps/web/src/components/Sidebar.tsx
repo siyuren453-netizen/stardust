@@ -3258,14 +3258,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const focusThreadSearch = () => {
+    const input = threadSearchInputRef.current;
+    if (!chatSpaceActive && input) {
+      input.focus();
+      input.select();
+      return;
+    }
+    openCommandPalette();
+  };
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader isElectron={isElectron} onFocusSearch={focusThreadSearch} />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            <AssistantSidebarEntry />
             <WorkspaceSpaceSegmentedBar />
             {!chatSpaceActive ? (
               <>
@@ -3517,7 +3527,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   activeSearchResultIndex={activeSearchResultIndex}
                   onClearSearch={clearThreadSearch}
                 />
-                <AssistantSidebarEntry />
                 <SidebarPersonalDeck />
               </>
             ) : null}

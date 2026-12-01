@@ -27,6 +27,7 @@ import {
   quotaShownIds,
   quotaState,
   quotaWindow,
+  selectQuotaTopbarCapsuleAccounts,
   selectQuotaTopbarPrimaryAccount,
   shortQuotaAccountLabel,
   sidebarQuotaIndicatorTone,
@@ -948,6 +949,122 @@ describe("quota topbar order", () => {
       }),
     ).toBeNull();
   });
+
+  it("selects up to 3 topbar ring capsule items in Claude -> Codex -> Gemini order with tone thresholds", () => {
+    const codex = provider({
+      instanceId: ProviderInstanceId.make("codex-main"),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 8,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claude-main"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 22,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const agy = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 74,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const cursor = provider({
+      instanceId: ProviderInstanceId.make("cursor-main"),
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Cursor",
+      usageLimits: {
+        checkedAt: new Date(now).toISOString(),
+        windows: [
+          {
+            id: "monthly",
+            kind: "monthly",
+            label: "Monthly",
+            usedPercent: 88,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      },
+    });
+    const accounts = quotaAccounts(present([codex, claude, agy, cursor]));
+    const items = selectQuotaTopbarCapsuleAccounts({
+      accounts,
+      preferences: DEFAULT_QUOTA_PREFERENCES,
+      current: { environmentId: "env", instanceId: "antigravity" },
+      now,
+    });
+    expect(
+      items.map((item) => ({
+        driver: item.account.driver,
+        name: item.displayName,
+        remaining: item.remaining,
+        tone: item.tone,
+        followed: item.followed,
+      })),
+    ).toEqual([
+      { driver: "claudeAgent", name: "Claude", remaining: 78, tone: "healthy", followed: false },
+      { driver: "codex", name: "Codex", remaining: 92, tone: "healthy", followed: false },
+      { driver: "antigravity", name: "Gemini", remaining: 26, tone: "warning", followed: true },
+    ]);
+
+    // Following a 4th provider (Cursor at 12% critical) brings it into the 3-ring capsule.
+    const withCursor = selectQuotaTopbarCapsuleAccounts({
+      accounts,
+      preferences: DEFAULT_QUOTA_PREFERENCES,
+      current: { environmentId: "env", instanceId: "cursor-main" },
+      now,
+    });
+    expect(withCursor[0]).toMatchObject({
+      displayName: "Cursor",
+      remaining: 12,
+      tone: "critical",
+      followed: true,
+    });
+    expect(withCursor).toHaveLength(3);
+
+    // Explicit empty pins with no followed thread returns empty capsule list.
+    expect(
+      selectQuotaTopbarCapsuleAccounts({
+        accounts,
+        preferences: { ...DEFAULT_QUOTA_PREFERENCES, pinsEdited: true, pins: [] },
+        current: null,
+        now,
+      }),
+    ).toEqual([]);
+  });
 });
 
 describe("sidebar quota popover model", () => {
@@ -1291,8 +1408,8 @@ describe("sidebar quota popover model", () => {
       });
 
     const thresholdPresentations = present([
-      withUsed("claude-50", "claudeAgent", 50),
-      withUsed("claude-49", "claudeAgent", 51),
+      withUsed("claude-31", "claudeAgent", 69),
+      withUsed("claude-30", "claudeAgent", 70),
       withUsed("claude-16", "claudeAgent", 84),
       withUsed("claude-15", "claudeAgent", 85),
     ]);
@@ -1303,8 +1420,8 @@ describe("sidebar quota popover model", () => {
       now,
     });
     expect(thresholdRows.map((row) => [row.remainingPercent, row.health])).toEqual([
-      [50, "healthy"],
-      [49, "warning"],
+      [31, "healthy"],
+      [30, "warning"],
       [16, "warning"],
       [15, "critical"],
     ]);

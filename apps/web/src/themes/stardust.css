@@ -1,228 +1,330 @@
-/* Fable 5.2 desktop tokens & chat surface calibration for the Glimmer ("stardust") theme. */
+/* Glimmer ("stardust") B-Cobalt theme: pure gallery light, matte obsidian dark, surgical Apple Cobalt Blue accent. */
 html:root[data-theme-id="stardust"] {
-  --fable-desk: var(--glimmer-desk, #ffffff);
-  --fable-raise: var(--glimmer-raise, #f1f3f6);
-  --fable-raise2: #ffffff;
-  --fable-composer: #ffffff;
-  --fable-line: var(--glimmer-line, rgba(14, 26, 32, 0.1));
-  --fable-line2: rgba(14, 26, 32, 0.16);
-  --fable-hover: rgba(14, 26, 32, 0.045);
-  --fable-seg: rgba(14, 26, 32, 0.06);
-  --fable-seg-on: rgba(14, 26, 32, 0.12);
-  --fable-lamp: var(--glimmer-lamp, #0e90a8);
-  --fable-lamp-ring: var(--glimmer-lamp-ring, rgba(14, 144, 168, 0.2));
-  --fable-lamp-glow: var(--glimmer-lamp-glow, rgba(14, 144, 168, 0.42));
-  --fable-lamp-text: var(--glimmer-lamp-text, #0a6c80);
-  --fable-inv: var(--glimmer-inv, #0e1a20);
-  --fable-inv-ink: var(--glimmer-inv-ink, #ffffff);
-  --fable-inv-ink2: rgba(255, 255, 255, 0.7);
-  --fable-inv-tint: rgba(255, 255, 255, 0.12);
+  --glimmer-bg: #f6f7f9;
+  --glimmer-desk: #ffffff;
+  --glimmer-sub: #f9fafb;
+  --glimmer-elev: #ffffff;
+  --glimmer-raise: #f1f3f6;
+  --glimmer-raise-strong: #ffffff;
+  --glimmer-line: rgba(15, 23, 36, 0.075);
+  --glimmer-line-strong: rgba(15, 23, 36, 0.13);
+  --glimmer-hair: rgba(15, 23, 36, 0.052);
+  --glimmer-t1: #111317;
+  --glimmer-t2: #4e5562;
+  --glimmer-t3: #838b99;
+  --glimmer-t4: #aeb5c0;
+  --glimmer-pick: #ffffff;
+  --glimmer-pick-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.07), 0 1px 2px rgba(15, 23, 36, 0.045);
+  --glimmer-pick-desk: rgba(15, 23, 36, 0.055);
+  --glimmer-hover: rgba(15, 23, 36, 0.045);
+  --glimmer-seg: rgba(15, 23, 36, 0.055);
+  --glimmer-seg-on: rgba(15, 23, 36, 0.095);
+  --glimmer-sheet-shadow: 0 0 0 1px rgba(15, 23, 36, 0.06), 0 1px 2px rgba(15, 23, 36, 0.025);
+  --glimmer-accent: #0071e3;
+  --glimmer-accent-fg: #ffffff;
+  --glimmer-accent-soft: rgba(0, 113, 227, 0.09);
+  --glimmer-accent-ring: rgba(0, 113, 227, 0.22);
+  --glimmer-ok: #12945b;
+  --glimmer-ok-soft: rgba(18, 148, 91, 0.085);
+  --glimmer-warn: #d97706;
+  --glimmer-warn-soft: rgba(217, 119, 6, 0.1);
+  --glimmer-del: #d9383a;
+  --glimmer-del-soft: rgba(217, 56, 58, 0.08);
+  --glimmer-track: rgba(15, 23, 36, 0.1);
+  --glimmer-lamp: #0071e3;
+  --glimmer-lamp-ring: rgba(0, 113, 227, 0.22);
+  --glimmer-lamp-glow: rgba(0, 113, 227, 0.22);
+  --glimmer-lamp-text: #0071e3;
+  --glimmer-inv: #111317;
+  --glimmer-inv-ink: #ffffff;
+  --glimmer-inv-ink2: rgba(255, 255, 255, 0.72);
+  --glimmer-inv-tint: rgba(255, 255, 255, 0.12);
+  --glimmer-bad: #d9383a;
+
+  --fable-desk: var(--glimmer-desk);
+  --fable-raise: var(--glimmer-raise);
+  --fable-raise2: var(--glimmer-sub);
+  --fable-composer: var(--glimmer-elev);
+  --fable-line: var(--glimmer-line);
+  --fable-line2: var(--glimmer-line-strong);
+  --fable-hover: var(--glimmer-hover);
+  --fable-seg: var(--glimmer-seg);
+  --fable-seg-on: var(--glimmer-seg-on);
+  --fable-lamp: var(--glimmer-accent);
+  --fable-lamp-ring: var(--glimmer-accent-ring);
+  --fable-lamp-glow: var(--glimmer-accent-ring);
+  --fable-lamp-text: var(--glimmer-accent);
+  --fable-inv: var(--glimmer-inv);
+  --fable-inv-ink: var(--glimmer-inv-ink);
+  --fable-inv-ink2: var(--glimmer-inv-ink2);
+  --fable-inv-tint: var(--glimmer-inv-tint);
   --fable-inv-tint-hover: rgba(255, 255, 255, 0.2);
-  --fable-bad: var(--glimmer-bad, #c4321f);
+  --fable-bad: var(--glimmer-del);
   --fable-composer-shadow:
-    0 0 0 1px rgba(14, 26, 32, 0.1), 0 12px 28px -16px rgba(20, 40, 54, 0.28);
+    0 0 0 1px rgba(15, 23, 36, 0.13), 0 2px 6px -2px rgba(15, 23, 36, 0.06),
+    0 12px 30px -12px rgba(15, 23, 36, 0.12);
   --fable-composer-shadow-focused:
-    0 0 0 1px rgba(14, 26, 32, 0.16), 0 14px 30px -16px rgba(20, 40, 54, 0.34);
-  --fable-diff-add: rgba(14, 144, 168, 0.09);
-  --fable-diff-add-num: rgba(14, 144, 168, 0.14);
-  --fable-diff-del: rgba(196, 50, 31, 0.07);
-  --fable-diff-del-num: rgba(196, 50, 31, 0.12);
+    0 0 0 1px rgba(0, 113, 227, 0.34), 0 2px 6px -2px rgba(15, 23, 36, 0.06),
+    0 14px 32px -12px rgba(15, 23, 36, 0.14);
+  --fable-diff-add: var(--glimmer-ok-soft);
+  --fable-diff-add-num: rgba(18, 148, 91, 0.14);
+  --fable-diff-del: var(--glimmer-del-soft);
+  --fable-diff-del-num: rgba(217, 56, 58, 0.14);
 
-  --stardust-accent: var(--fable-lamp);
-  --stardust-accent-hover: var(--fable-lamp-text);
-  --stardust-focus: var(--fable-lamp-ring);
-  --info: var(--fable-lamp);
-  --info-foreground: var(--fable-lamp-text);
-  --error: var(--fable-bad);
-  --error-foreground: var(--fable-bad);
-  --destructive: var(--fable-bad);
-  --apple-fill: var(--fable-seg);
-  --apple-fill-hover: var(--fable-seg-on);
-  --apple-line: var(--fable-line);
-  --apple-hair: var(--fable-line);
-  --apple-glass-strong: rgba(255, 255, 255, 0.96);
-  --apple-secondary: var(--fable-raise);
-  --apple-card-shadow: 0 0 0 1px var(--fable-line), 0 12px 28px -16px rgba(20, 40, 54, 0.22);
-  --apple-float-shadow: var(--fable-composer-shadow);
-  accent-color: var(--fable-lamp);
+  --stardust-accent: var(--glimmer-accent);
+  --stardust-accent-hover: #0064cc;
+  --stardust-focus: var(--glimmer-accent-ring);
+  --success: var(--glimmer-ok);
+  --success-foreground: var(--glimmer-ok);
+  --warning: var(--glimmer-warn);
+  --warning-foreground: #b45309;
+  --info: var(--glimmer-accent);
+  --info-foreground: var(--glimmer-accent);
+  --error: var(--glimmer-del);
+  --error-foreground: var(--glimmer-del);
+  --destructive: var(--glimmer-del);
+  --diff-addition: var(--glimmer-ok);
+  --diff-addition-foreground: var(--glimmer-ok);
+  --diff-deletion: var(--glimmer-del);
+  --diff-deletion-foreground: var(--glimmer-del);
+  --ring: var(--glimmer-accent-ring);
+  --apple-fill: var(--glimmer-seg);
+  --apple-fill-hover: var(--glimmer-seg-on);
+  --apple-line: var(--glimmer-line);
+  --apple-hair: var(--glimmer-hair);
+  --apple-glass-strong: #ffffff;
+  --apple-secondary: var(--glimmer-sub);
+  --apple-slider: #ffffff;
+  --apple-card-shadow: var(--glimmer-pick-shadow);
+  --apple-float-shadow:
+    0 0 0 0.5px rgba(15, 23, 36, 0.1), 0 18px 40px -10px rgba(15, 23, 36, 0.2),
+    0 4px 12px rgba(15, 23, 36, 0.06);
+  accent-color: var(--glimmer-accent);
 }
 
 html:root[data-theme-id="stardust"].dark {
-  --fable-desk: var(--glimmer-desk, #0a0f1c);
-  --fable-raise: var(--glimmer-raise, #121a2b);
-  --fable-raise2: #172238;
-  --fable-composer: #101726;
-  --fable-line: var(--glimmer-line, rgba(148, 188, 255, 0.125));
-  --fable-line2: rgba(164, 206, 255, 0.22);
-  --fable-hover: rgba(132, 186, 255, 0.075);
-  --fable-seg: rgba(148, 188, 255, 0.08);
-  --fable-seg-on: rgba(148, 188, 255, 0.18);
-  --fable-lamp: var(--glimmer-lamp, #d8f4ff);
-  --fable-lamp-ring: var(--glimmer-lamp-ring, rgba(125, 211, 252, 0.26));
-  --fable-lamp-glow: var(--glimmer-lamp-glow, rgba(102, 198, 255, 0.56));
-  --fable-lamp-text: var(--glimmer-lamp-text, #8ec5ff);
-  --fable-inv: var(--glimmer-inv, #edf3fc);
-  --fable-inv-ink: var(--glimmer-inv-ink, #080c16);
-  --fable-inv-ink2: rgba(8, 12, 22, 0.68);
-  --fable-inv-tint: rgba(8, 12, 22, 0.08);
-  --fable-inv-tint-hover: rgba(8, 12, 22, 0.14);
-  --fable-bad: var(--glimmer-bad, #ff6f61);
+  --glimmer-bg: #0c0d10;
+  --glimmer-desk: #13151a;
+  --glimmer-sub: #101216;
+  --glimmer-elev: #191c22;
+  --glimmer-raise: #1e222a;
+  --glimmer-raise-strong: #191c22;
+  --glimmer-line: rgba(255, 255, 255, 0.075);
+  --glimmer-line-strong: rgba(255, 255, 255, 0.13);
+  --glimmer-hair: rgba(255, 255, 255, 0.052);
+  --glimmer-t1: #f3f5f8;
+  --glimmer-t2: #a0a7b4;
+  --glimmer-t3: #6e7685;
+  --glimmer-t4: #4a515e;
+  --glimmer-pick: #1d2028;
+  --glimmer-pick-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --glimmer-pick-desk: #1d2028;
+  --glimmer-hover: rgba(255, 255, 255, 0.052);
+  --glimmer-seg: rgba(255, 255, 255, 0.06);
+  --glimmer-seg-on: rgba(255, 255, 255, 0.1);
+  --glimmer-sheet-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --glimmer-accent: #3b9eff;
+  --glimmer-accent-fg: #08111f;
+  --glimmer-accent-soft: rgba(59, 158, 255, 0.14);
+  --glimmer-accent-ring: rgba(59, 158, 255, 0.28);
+  --glimmer-ok: #32d583;
+  --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
+  --glimmer-warn: #fbbf24;
+  --glimmer-warn-soft: rgba(251, 191, 36, 0.13);
+  --glimmer-del: #f97066;
+  --glimmer-del-soft: rgba(249, 112, 102, 0.12);
+  --glimmer-track: rgba(255, 255, 255, 0.12);
+  --glimmer-lamp: #3b9eff;
+  --glimmer-lamp-ring: rgba(59, 158, 255, 0.28);
+  --glimmer-lamp-glow: rgba(59, 158, 255, 0.28);
+  --glimmer-lamp-text: #3b9eff;
+  --glimmer-inv: #f3f5f8;
+  --glimmer-inv-ink: #0c0d10;
+  --glimmer-inv-ink2: rgba(12, 13, 16, 0.68);
+  --glimmer-inv-tint: rgba(12, 13, 16, 0.08);
+  --glimmer-bad: #f97066;
+
+  --fable-desk: var(--glimmer-desk);
+  --fable-raise: var(--glimmer-raise);
+  --fable-raise2: var(--glimmer-elev);
+  --fable-composer: var(--glimmer-elev);
+  --fable-line: var(--glimmer-line);
+  --fable-line2: var(--glimmer-line-strong);
+  --fable-hover: var(--glimmer-hover);
+  --fable-seg: var(--glimmer-seg);
+  --fable-seg-on: var(--glimmer-seg-on);
+  --fable-lamp: var(--glimmer-accent);
+  --fable-lamp-ring: var(--glimmer-accent-ring);
+  --fable-lamp-glow: var(--glimmer-accent-ring);
+  --fable-lamp-text: var(--glimmer-accent);
+  --fable-inv: var(--glimmer-inv);
+  --fable-inv-ink: var(--glimmer-inv-ink);
+  --fable-inv-ink2: var(--glimmer-inv-ink2);
+  --fable-inv-tint: var(--glimmer-inv-tint);
+  --fable-inv-tint-hover: rgba(12, 13, 16, 0.14);
+  --fable-bad: var(--glimmer-del);
   --fable-composer-shadow:
-    inset 0 1px 0 rgba(168, 206, 255, 0.08), 0 0 0 1px rgba(148, 188, 255, 0.14),
-    0 14px 32px -18px rgba(0, 4, 14, 0.85);
+    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.13),
+    0 14px 32px -12px rgba(0, 0, 0, 0.65);
   --fable-composer-shadow-focused:
-    inset 0 1px 0 rgba(176, 216, 255, 0.14), 0 0 0 1px rgba(142, 197, 255, 0.28),
-    0 16px 36px -18px rgba(0, 4, 14, 0.9);
-  --fable-diff-add: rgba(77, 163, 255, 0.11);
-  --fable-diff-add-num: rgba(77, 163, 255, 0.16);
-  --fable-diff-del: rgba(255, 111, 97, 0.09);
-  --fable-diff-del-num: rgba(255, 111, 97, 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(59, 158, 255, 0.34),
+    0 16px 36px -12px rgba(0, 0, 0, 0.72);
+  --fable-diff-add: var(--glimmer-ok-soft);
+  --fable-diff-add-num: rgba(50, 213, 131, 0.18);
+  --fable-diff-del: var(--glimmer-del-soft);
+  --fable-diff-del-num: rgba(249, 112, 102, 0.18);
 
-  --stardust-accent: var(--fable-lamp-text);
-  --stardust-accent-hover: #bfe2ff;
-  --stardust-focus: var(--fable-lamp-ring);
-  --apple-fill: var(--fable-seg);
-  --apple-fill-hover: var(--fable-seg-on);
-  --apple-line: var(--fable-line);
-  --apple-hair: var(--fable-line);
-  --apple-glass-strong: rgba(16, 23, 38, 0.94);
-  --apple-secondary: var(--fable-raise);
-  --apple-card-shadow:
-    inset 0 1px 0 rgba(164, 206, 255, 0.07), 0 0 0 1px var(--fable-line),
-    0 14px 32px -18px rgba(0, 4, 14, 0.82);
-  --apple-float-shadow: var(--fable-composer-shadow);
+  --stardust-accent: var(--glimmer-accent);
+  --stardust-accent-hover: #5eb0ff;
+  --stardust-focus: var(--glimmer-accent-ring);
+  --success: var(--glimmer-ok);
+  --success-foreground: var(--glimmer-ok);
+  --warning: var(--glimmer-warn);
+  --warning-foreground: var(--glimmer-warn);
+  --info: var(--glimmer-accent);
+  --info-foreground: var(--glimmer-accent);
+  --error: var(--glimmer-del);
+  --error-foreground: var(--glimmer-del);
+  --destructive: var(--glimmer-del);
+  --diff-addition: var(--glimmer-ok);
+  --diff-addition-foreground: var(--glimmer-ok);
+  --diff-deletion: var(--glimmer-del);
+  --diff-deletion-foreground: var(--glimmer-del);
+  --ring: var(--glimmer-accent-ring);
+  --apple-fill: var(--glimmer-seg);
+  --apple-fill-hover: var(--glimmer-seg-on);
+  --apple-line: var(--glimmer-line);
+  --apple-hair: var(--glimmer-hair);
+  --apple-glass-strong: #191c22;
+  --apple-secondary: var(--glimmer-elev);
+  --apple-slider: #2a2f3a;
+  --apple-card-shadow: var(--glimmer-pick-shadow);
+  --apple-float-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 44px -10px rgba(0, 0, 0, 0.78);
+  accent-color: var(--glimmer-accent);
 }
 
-/* Outrank index.css `--app-theme-*` mappings in Stardust dark without touching shared preset palettes. */
-html:root[data-theme-id="stardust"].dark:not([data-theme-token-probe]) {
-  --background: #0a0f1c;
-  --app-chrome-background: #080c16;
-  --toolbar-background: #080c16;
-  --toolbar-foreground: #edf3fc;
-  --toolbar-border: rgba(148, 188, 255, 0.14);
-  --toolbar-control: rgba(132, 186, 255, 0.08);
-  --toolbar-control-foreground: #dbe8fc;
-  --toolbar-control-hover: rgba(132, 186, 255, 0.16);
-  --surface-raised: #121a2b;
-  --foreground: #edf3fc;
-  --card: #0f1728;
-  --card-foreground: #edf3fc;
-  --popover: #121b2e;
-  --popover-foreground: #edf3fc;
-  --secondary: #152036;
-  --secondary-foreground: #e1ecfc;
-  --muted: #11192a;
-  --muted-foreground: rgba(182, 204, 236, 0.64);
-  --placeholder: rgba(164, 190, 228, 0.44);
-  --secondary-label: rgba(198, 216, 244, 0.78);
-  --icon-muted: rgba(176, 198, 232, 0.58);
-  --accent: rgba(126, 184, 255, 0.16);
-  --accent-foreground: #edf5ff;
-  --primary: #74c2fa;
-  --primary-foreground: #080c16;
-  --message-surface: #131d32;
-  --message-foreground: #edf3fc;
-  --message-action: #74c2fa;
-  --message-action-foreground: #080c16;
-  --message-action-hover: #96d3ff;
-  --border: rgba(148, 188, 255, 0.135);
-  --input: rgba(148, 188, 255, 0.18);
-  --ring: rgba(125, 211, 252, 0.34);
-  --sidebar: #080c16;
-  --sidebar-foreground: #e7effc;
-  --sidebar-muted-foreground: rgba(180, 202, 234, 0.58);
-  --sidebar-control-surface: rgba(132, 186, 255, 0.08);
-  --sidebar-row-hover: rgba(132, 186, 255, 0.075);
-  --sidebar-row-active: rgba(132, 186, 255, 0.15);
-  --sidebar-row-selected: rgba(132, 186, 255, 0.14);
-  --sidebar-border: rgba(148, 188, 255, 0.11);
-  --sidebar-stage-fade: #080c16;
-  --code-background: #0c1322;
-  --code-foreground: #e2ecfb;
-  --terminal-background: #070b14;
-  --terminal-foreground: #e6effc;
-  --info: var(--glimmer-lamp-text);
-  --info-foreground: var(--glimmer-lamp-text);
-}
+html:root[data-theme-id="stardust"] {
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
 
-html:root[data-theme-id="stardust"].dark:not([data-theme-token-probe]) [data-app-sidebar] {
-  --background: #0a0f1c;
-  --foreground: #edf3fc;
-  --card: #0f1728;
-  --card-foreground: #edf3fc;
-  --accent: rgba(126, 184, 255, 0.16);
-  --accent-foreground: #edf5ff;
-  --muted: #11192a;
-  --muted-foreground: rgba(182, 204, 236, 0.64);
-  --secondary-label: rgba(198, 216, 244, 0.78);
-  --border: rgba(148, 188, 255, 0.135);
-  --input: rgba(148, 188, 255, 0.18);
-  --sidebar: #080c16;
-  --sidebar-foreground: #e7effc;
-  --sidebar-muted-foreground: rgba(180, 202, 234, 0.58);
-  --sidebar-control-surface: rgba(132, 186, 255, 0.08);
-  --sidebar-row-hover: rgba(132, 186, 255, 0.075);
-  --sidebar-row-active: rgba(132, 186, 255, 0.15);
-  --sidebar-row-selected: rgba(132, 186, 255, 0.14);
-  --sidebar-border: rgba(148, 188, 255, 0.11);
-  --sidebar-stage-fade: #080c16;
-}
+  /* Crisp 500 weight for headings and sidebar captions so Windows Microsoft YaHei never snaps to 700 bold. */
+  [data-sidebar-cap],
+  [data-sidebar="group-label"] {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--glimmer-t3);
+  }
 
-html:root[data-theme-id="stardust"].dark {
+  [data-liquid-chat-header] [data-slot="workspace-breadcrumb-text"] {
+    font-weight: 500;
+  }
+
   [data-sidebar-row].bg-sidebar-row-active,
   [data-sidebar-row].bg-sidebar-row-selected,
-  [data-sidebar="menu-sub-button"][data-active="true"],
-  [data-sidebar="sidebar"] [aria-current="page"] {
+  [data-sidebar="menu-sub-button"][data-active="true"] {
+    position: relative;
     background: var(--glimmer-pick);
     border-radius: 8px;
     box-shadow: var(--glimmer-pick-shadow);
   }
 
+  [data-sidebar="menu-sub-button"][data-active="true"]::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 6px;
+    bottom: 6px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: var(--glimmer-accent);
+    pointer-events: none;
+  }
+
   [data-right-panel-tabbar] [role="tab"][aria-selected="true"],
   [data-right-panel-tabbar] [data-active="true"] {
     background: var(--glimmer-pick-desk);
-    box-shadow: inset 0 0 0 1px rgba(152, 202, 255, 0.22);
+    box-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
     color: var(--foreground);
   }
 
-  [data-message-role="user"] .bg-message,
-  [data-message-role="user"] [data-user-message-bubble].bg-message {
-    background: linear-gradient(180deg, #162238 0%, #11192a 100%);
-    box-shadow:
-      inset 0 1px 0 rgba(168, 206, 255, 0.12),
-      inset 0 0 0 1px rgba(148, 188, 255, 0.14);
+  [data-inbox-done-thread] .text-sidebar-foreground {
+    color: var(--sidebar-muted-foreground);
   }
 
-  .chat-markdown :not(pre) > code {
-    background: rgba(132, 186, 255, 0.11);
-    box-shadow: inset 0 0 0 1px rgba(148, 188, 255, 0.12);
-    color: #dceaff;
+  :is(
+    [data-slot="switch"],
+    [data-slot="checkbox-indicator"],
+    [data-slot="radio-indicator"]
+  )[data-checked] {
+    background-color: var(--glimmer-accent);
+    color: var(--glimmer-accent-fg);
   }
 
-  :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
-    border-color: rgba(148, 188, 255, 0.14);
+  [data-slot="radio-indicator"][data-checked]::before {
+    background: var(--glimmer-accent-fg);
   }
 
-  :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
-    background-color: #10192c;
-    border-bottom-color: rgba(148, 188, 255, 0.1);
+  /* Clean matte popovers & cards with crisp top highlight in dark mode. */
+  [data-slot="dialog-popup"],
+  [data-slot="alert-dialog-popup"],
+  [data-slot="menu-popup"],
+  [data-slot="popover-popup"],
+  [data-slot="tooltip-popup"],
+  [data-liquid-quota-popup] {
+    background: var(--glimmer-elev);
+    border: 0;
+    border-radius: 12px;
+    box-shadow: var(--apple-float-shadow);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
-  [data-slot="composer-host"]:focus-within {
-    background: var(--fable-composer);
-    --chat-composer-surface: var(--fable-composer);
-    --chat-composer-glass-surface: var(--fable-composer);
-    box-shadow: var(--fable-composer-shadow-focused);
+  [data-panel-layout-controls] {
+    gap: 2px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
   }
 
-  /* Seamless night-sky desktop titlebar, floating pill tabs, and refined layout toggles. */
+  [data-pane-layout-controls] button,
+  [data-panel-layout-controls] [data-slot="toggle"],
+  [data-workspace-titlebar-controls] [data-slot="toggle"] {
+    border-radius: 7px;
+    color: var(--glimmer-t2);
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  [data-pane-layout-controls] button:hover:not(:disabled),
+  [data-panel-layout-controls] [data-slot="toggle"]:hover:not(:disabled),
+  [data-workspace-titlebar-controls] [data-slot="toggle"]:hover:not(:disabled) {
+    background: var(--glimmer-hover);
+    color: var(--glimmer-t1);
+  }
+
+  [data-pane-layout-controls] button:is([aria-pressed="true"], [data-pressed]),
+  [data-panel-layout-controls] [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]),
+  [data-workspace-titlebar-controls]
+    [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]) {
+    background: var(--glimmer-accent-soft);
+    color: var(--glimmer-accent);
+    box-shadow: inset 0 0 0 1px var(--glimmer-accent-ring);
+  }
+
+  /* Split workbench chrome stays spotless and neutral with surgical Cobalt focus indicators. */
   [data-slot="split-workbench-host"] {
     background-color: transparent;
   }
 
   [data-slot="split-pane-tabbar"] {
     background-color: transparent;
-    border-bottom-color: rgba(148, 188, 255, 0.1);
+    border-bottom-color: var(--glimmer-line);
   }
 
   [data-slot="split-pane-tabbar"][data-top-edge="true"][data-split-active="false"] {
@@ -231,12 +333,7 @@ html:root[data-theme-id="stardust"].dark {
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-focus-bar"] {
     height: 1.5px;
-    background: linear-gradient(
-      90deg,
-      rgba(116, 194, 250, 0.15) 0%,
-      rgba(142, 206, 255, 0.78) 50%,
-      rgba(116, 194, 250, 0.15) 100%
-    );
+    background: var(--glimmer-accent);
   }
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-strip"] {
@@ -253,55 +350,50 @@ html:root[data-theme-id="stardust"].dark {
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab"] {
     height: 28px;
-    border-radius: 9px;
+    border-radius: 8px;
     border-right: 0;
     padding-inline: 10px;
     gap: 7px;
-    color: rgba(182, 204, 236, 0.66);
+    font-weight: 500;
+    color: var(--glimmer-t2);
     background: transparent;
     transition:
-      background-color 140ms ease,
-      color 140ms ease,
-      box-shadow 140ms ease;
+      background-color 120ms ease,
+      color 120ms ease,
+      box-shadow 120ms ease;
   }
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab"]:hover {
-    background: rgba(132, 186, 255, 0.085);
-    color: #edf3fc;
+    background: var(--glimmer-hover);
+    color: var(--glimmer-t1);
   }
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab"][data-tab-active="true"] {
-    background: linear-gradient(180deg, rgba(24, 39, 67, 0.9) 0%, rgba(15, 25, 44, 0.9) 100%);
-    color: #f0f6ff;
-    box-shadow:
-      inset 0 1px 0 rgba(178, 220, 255, 0.16),
-      inset 0 0 0 1px rgba(142, 194, 255, 0.2),
-      0 4px 12px -6px rgba(0, 4, 14, 0.72);
+    background: var(--glimmer-pick);
+    color: var(--glimmer-t1);
+    box-shadow: var(--glimmer-pick-shadow);
   }
 
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-indicator"] {
     display: none;
   }
 
-  [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-dot"][data-status-kind="running"] {
-    background-color: #9be3f5;
-    box-shadow: 0 0 8px rgba(120, 212, 246, 0.58);
-  }
-
+  [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-dot"][data-status-kind="running"],
   [data-slot="split-pane-tabbar"] [data-slot="split-pane-tab-dot"][data-status-kind="draft"] {
-    background-color: #74c2fa;
+    background-color: var(--glimmer-accent);
+    box-shadow: none;
   }
 
   [data-slot="split-pane-tabbar"] [data-pane-add-tab] {
     height: 26px;
     width: 26px;
-    border-radius: 8px;
-    color: rgba(182, 204, 236, 0.64);
+    border-radius: 7px;
+    color: var(--glimmer-t3);
   }
 
   [data-slot="split-pane-tabbar"] [data-pane-add-tab]:hover:not(:disabled) {
-    background: rgba(132, 186, 255, 0.11);
-    color: #edf3fc;
+    background: var(--glimmer-hover);
+    color: var(--glimmer-t1);
   }
 
   [data-slot="split-pane-tabbar-actions"] {
@@ -313,135 +405,48 @@ html:root[data-theme-id="stardust"].dark {
     gap: 3px;
   }
 
-  [data-pane-layout-controls] button,
-  [data-panel-layout-controls] [data-slot="toggle"],
-  [data-workspace-titlebar-controls] [data-slot="toggle"] {
-    border-radius: 8px;
-    color: rgba(192, 214, 244, 0.72);
-    transition:
-      background-color 140ms ease,
-      color 140ms ease,
-      box-shadow 140ms ease;
-  }
-
   [data-pane-layout-controls] button {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
 
-  [data-pane-layout-controls] button:hover:not(:disabled),
-  [data-panel-layout-controls] [data-slot="toggle"]:hover:not(:disabled),
-  [data-workspace-titlebar-controls] [data-slot="toggle"]:hover:not(:disabled) {
-    background: rgba(132, 186, 255, 0.11);
-    color: #edf5ff;
+  /* Inline code & code blocks: pure neutral light/dark graphite without any blue cast. */
+  .chat-markdown :not(pre) > code {
+    font-size: 12.5px;
+    line-height: 18px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--glimmer-raise);
+    color: var(--glimmer-t1);
   }
 
-  [data-pane-layout-controls] button:is([aria-pressed="true"], [data-pressed]),
-  [data-panel-layout-controls] [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]),
-  [data-workspace-titlebar-controls]
-    [data-slot="toggle"]:is([aria-pressed="true"], [data-pressed]) {
-    background: rgba(116, 194, 250, 0.16);
-    color: #96d3ff;
-    box-shadow: inset 0 0 0 1px rgba(148, 204, 255, 0.24);
+  :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
+    border-color: var(--glimmer-line);
+    background-color: var(--glimmer-sub);
   }
-}
 
-html.wco:root[data-theme-id="stardust"].dark
-  [data-slot="split-pane-tabbar"][data-top-edge="true"]
-  [data-slot="split-pane-tabbar-actions"] {
-  position: relative;
-  padding-right: 12px;
-}
-
-html.wco:root[data-theme-id="stardust"].dark
-  [data-slot="split-pane-tabbar"][data-top-edge="true"]
-  [data-slot="split-pane-tabbar-actions"]::after {
-  content: "";
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  width: 1px;
-  height: 14px;
-  transform: translateY(-50%);
-  background: rgba(148, 188, 255, 0.16);
-  pointer-events: none;
-}
-
-html:root[data-theme-id="stardust"] {
-  [data-inbox-done-thread] .text-sidebar-foreground {
-    color: var(--sidebar-muted-foreground);
+  :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
+    background-color: var(--glimmer-sub);
+    border-bottom-color: var(--glimmer-hair);
   }
-  :is(
-    [data-slot="switch"],
-    [data-slot="checkbox-indicator"],
-    [data-slot="radio-indicator"]
-  )[data-checked] {
-    background-color: var(--fable-inv);
-    color: var(--fable-inv-ink);
-  }
-  [data-slot="radio-indicator"][data-checked]::before {
-    background: var(--fable-inv-ink);
-  }
-}
 
-html:is([data-theme-id="harbor"], [data-theme-id="mist"], [data-theme-id="grove"]) {
-  .sidebar-stage-backdrop {
-    opacity: 0.22;
-  }
-  [data-stardust-wordmark][data-on-backdrop] {
-    color: var(--sidebar-foreground);
-  }
-}
-
-[data-stardust-particles] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Floating composer, inverted send button, and neutral footer controls. */
-html:root[data-theme-id="stardust"]
-  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
-  --composer-send-accent: var(--fable-inv);
-  --v9-ac: var(--fable-lamp-text);
-  --v9-ac-soft: var(--fable-lamp-ring);
-  --v9-ac-glow: var(--fable-lamp-glow);
-  --v9-surface: var(--fable-composer);
-  --v9-surface-2: var(--fable-raise);
-  --v9-logo-bg: var(--fable-seg);
-  --v9-glass-strong: var(--apple-glass-strong);
-  --v9-fg: var(--foreground);
-  --v9-fg-2: var(--muted-foreground);
-  --v9-fg-3: var(--icon-muted);
-  --v9-line: var(--fable-line);
-  --v9-hair: var(--fable-line);
-  --v9-fill: var(--fable-seg);
-  --v9-fill-hover: var(--fable-seg-on);
-  --v9-sel-surface: var(--fable-seg);
-  --v9-bad: var(--fable-bad);
-  --v9-bad-bg: color-mix(in srgb, var(--fable-bad) 12%, transparent);
-  --v9-shadow-float: var(--fable-composer-shadow);
-}
-
-html:root[data-theme-id="stardust"] {
+  /* Sculpted floating composer, Apple Cobalt send button, and Cobalt/Amber permission pills. */
   [data-slot="composer-shell"],
   [data-chat-composer-form] {
-    --chat-composer-glass-surface: var(--fable-composer);
+    --chat-composer-glass-surface: var(--glimmer-elev);
     --glass-opacity: 100%;
-    --chat-composer-surface: var(--fable-composer);
+    --chat-composer-surface: var(--glimmer-elev);
     --chat-composer-outline: transparent;
   }
 
   [data-slot="composer-host"] {
-    border-radius: 16px;
+    border-radius: 15px;
     border: 0;
-    background: var(--fable-composer);
+    background: var(--glimmer-elev);
+    background-clip: padding-box;
     box-shadow: var(--fable-composer-shadow);
     transform: none;
-    transition: box-shadow 160ms var(--motion-ease-standard, cubic-bezier(0.32, 0.72, 0, 1));
+    transition: box-shadow 140ms var(--motion-ease-standard, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
   [data-slot="composer-host"]::after {
@@ -449,9 +454,9 @@ html:root[data-theme-id="stardust"] {
   }
 
   [data-slot="composer-host"]:focus-within {
-    background: var(--fable-composer);
-    --chat-composer-surface: var(--fable-composer);
-    --chat-composer-glass-surface: var(--fable-composer);
+    background: var(--glimmer-elev);
+    --chat-composer-surface: var(--glimmer-elev);
+    --chat-composer-glass-surface: var(--glimmer-elev);
     box-shadow: var(--fable-composer-shadow-focused);
     transform: none;
     outline: none;
@@ -464,8 +469,8 @@ html:root[data-theme-id="stardust"] {
 
   [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
     [data-chat-composer-main-surface] {
-    border-radius: 16px;
-    background: var(--fable-composer);
+    border-radius: 15px;
+    background: var(--glimmer-elev);
     box-shadow: var(--fable-composer-shadow);
   }
 
@@ -475,41 +480,68 @@ html:root[data-theme-id="stardust"] {
   }
 
   [data-chat-composer-form] button[type="submit"] {
-    background: var(--fable-inv);
-    color: var(--fable-inv-ink);
+    background: var(--glimmer-accent);
+    color: var(--glimmer-accent-fg);
     border-radius: 50%;
     box-shadow: none;
   }
 
   [data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
     filter: none;
-    opacity: 0.9;
+    opacity: 0.92;
   }
 
   [data-chat-composer-form] button[type="submit"]:disabled {
-    background: var(--fable-seg);
-    color: var(--muted-foreground);
-    opacity: 0.65;
+    background: var(--glimmer-seg);
+    color: var(--glimmer-t3);
+    opacity: 0.7;
     box-shadow: none;
   }
 
   [data-composer-perm-mode],
-  [data-composer-perm-mode="auto"],
-  [data-composer-perm-mode="approval-required"],
   [data-composer-perm-mode="auto-accept-edits"] {
-    border-radius: 8px;
-    background: transparent;
-    color: var(--muted-foreground);
+    border-radius: 999px;
+    background: var(--glimmer-hover);
+    color: var(--glimmer-t2);
+    font-weight: 500;
     box-shadow: none;
   }
 
-  [data-composer-perm-mode="approval-required"] {
-    color: var(--foreground);
+  [data-composer-perm-mode]:hover {
+    background: var(--glimmer-seg-on);
+    color: var(--glimmer-t1);
   }
 
-  [data-composer-perm-mode]:hover {
-    background: var(--fable-hover);
-    color: var(--foreground);
+  [data-composer-perm-mode="auto"] {
+    border-radius: 999px;
+    padding-inline: 9px;
+    background: var(--glimmer-accent-soft);
+    color: var(--glimmer-accent);
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  [data-composer-perm-mode="auto"]:hover {
+    background: color-mix(in srgb, var(--glimmer-accent) 16%, transparent);
+    color: var(--glimmer-accent);
+  }
+
+  [data-composer-perm-mode="approval-required"] {
+    border-radius: 999px;
+    padding-inline: 9px;
+    background: var(--glimmer-warn-soft);
+    color: var(--glimmer-warn);
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  [data-composer-perm-mode="approval-required"]:hover {
+    background: color-mix(in srgb, var(--glimmer-warn) 18%, transparent);
+    color: var(--glimmer-warn);
+  }
+
+  [data-composer-perm-mode] svg {
+    color: currentColor;
   }
 
   /* Inverted focus blocks for pending approvals and structured questions. */
@@ -609,16 +641,16 @@ html:root[data-theme-id="stardust"] {
     padding: 0 16px;
     border: 0;
     border-radius: 14px;
-    background: var(--fable-inv-ink);
-    color: var(--fable-inv);
+    background: var(--glimmer-accent);
+    color: var(--glimmer-accent-fg);
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 500;
     box-shadow: none;
   }
 
   .trail-approval-actions button[data-decision="accept"]:hover:not(:disabled),
   [data-fable-inverted-ask="true"] [data-fable-ask-primary="true"]:hover:not(:disabled) {
-    opacity: 0.9;
+    opacity: 0.92;
   }
 
   .trail-approval-actions button:is([data-decision="decline"], [data-decision="cancel"]),
@@ -646,22 +678,22 @@ html:root[data-theme-id="stardust"] {
   }
 
   [data-task-trail-decision] .combo-options button[aria-pressed="true"] {
-    background: var(--fable-inv-ink);
-    color: var(--fable-inv);
+    background: var(--glimmer-accent);
+    color: var(--glimmer-accent-fg);
     outline: 0;
   }
 
   [data-task-trail-decision] .combo-options button[aria-pressed="true"] small {
-    color: var(--fable-inv);
-    opacity: 0.72;
+    color: var(--glimmer-accent-fg);
+    opacity: 0.8;
   }
 
-  /* User bubbles & assistant prose typography (14px / 22-23px, clean 16px bubble radius). */
+  /* Flat low-contrast user bubbles (14px 14px 4px 14px, zero shadow/gradient) & clean assistant prose. */
   [data-message-role="user"] .bg-message,
   [data-message-role="user"] [data-user-message-bubble].bg-message {
-    background: var(--fable-raise);
-    color: var(--foreground);
-    border-radius: 16px;
+    background: var(--glimmer-raise);
+    color: var(--glimmer-t1);
+    border-radius: 14px 14px 4px 14px;
     box-shadow: none;
   }
 
@@ -677,21 +709,75 @@ html:root[data-theme-id="stardust"] {
     text-wrap: pretty;
   }
 
-  .chat-markdown :not(pre) > code {
-    font-size: 12.5px;
-    line-height: 18px;
-    padding: 1px 5px;
-    border-radius: 5px;
-    background: var(--fable-raise);
-  }
-
-  /* Diff panel hairline & restrained red-deletion / soft-addition palette. */
+  /* Diff panel hairline & restrained emerald-addition / coral-deletion palette. */
   .diff-render-surface {
     --fable-diff-add-bg: var(--fable-diff-add);
     --fable-diff-add-num-bg: var(--fable-diff-add-num);
     --fable-diff-del-bg: var(--fable-diff-del);
     --fable-diff-del-num-bg: var(--fable-diff-del-num);
   }
+}
+
+html.wco:root[data-theme-id="stardust"]
+  [data-slot="split-pane-tabbar"][data-top-edge="true"]
+  [data-slot="split-pane-tabbar-actions"] {
+  position: relative;
+  padding-right: 12px;
+}
+
+html.wco:root[data-theme-id="stardust"]
+  [data-slot="split-pane-tabbar"][data-top-edge="true"]
+  [data-slot="split-pane-tabbar-actions"]::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--glimmer-line-strong);
+  pointer-events: none;
+}
+
+html:root[data-theme-id="stardust"]
+  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
+  --composer-send-accent: var(--glimmer-accent);
+  --v9-ac: var(--glimmer-accent);
+  --v9-ac-soft: var(--glimmer-accent-soft);
+  --v9-ac-glow: var(--glimmer-accent-ring);
+  --v9-surface: var(--glimmer-elev);
+  --v9-surface-2: var(--glimmer-raise);
+  --v9-logo-bg: var(--glimmer-seg);
+  --v9-glass-strong: var(--glimmer-elev);
+  --v9-fg: var(--glimmer-t1);
+  --v9-fg-2: var(--glimmer-t2);
+  --v9-fg-3: var(--glimmer-t3);
+  --v9-line: var(--glimmer-line);
+  --v9-hair: var(--glimmer-hair);
+  --v9-fill: var(--glimmer-seg);
+  --v9-fill-hover: var(--glimmer-seg-on);
+  --v9-sel-surface: var(--glimmer-seg);
+  --v9-bad: var(--glimmer-del);
+  --v9-bad-bg: var(--glimmer-del-soft);
+  --v9-shadow-float: var(--fable-composer-shadow);
+}
+
+html:is([data-theme-id="harbor"], [data-theme-id="mist"], [data-theme-id="grove"]) {
+  .sidebar-stage-backdrop {
+    opacity: 0.22;
+  }
+  [data-stardust-wordmark][data-on-backdrop] {
+    color: var(--sidebar-foreground);
+  }
+}
+
+[data-stardust-particles] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
 }
 
 /* Preserve user custom wallpaper translucency without opaque workspace covers. */
@@ -715,7 +801,7 @@ html[data-stardust-wallpaper="on"] [data-session-stats-dock]::before {
 }
 
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"] [data-slot="composer-host"] {
-  background: color-mix(in srgb, var(--fable-composer) 86%, transparent);
+  background: color-mix(in srgb, var(--glimmer-elev) 86%, transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.12);
   backdrop-filter: blur(var(--glass-blur, 14px)) saturate(1.12);
 }
@@ -723,9 +809,9 @@ html[data-stardust-wallpaper="on"][data-theme-id="stardust"] [data-slot="compose
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark [data-slot="composer-host"],
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark
   [data-slot="composer-host"]:focus-within {
-  background: color-mix(in srgb, var(--fable-composer) 78%, transparent);
-  --chat-composer-surface: color-mix(in srgb, var(--fable-composer) 78%, transparent);
-  --chat-composer-glass-surface: color-mix(in srgb, var(--fable-composer) 78%, transparent);
+  background: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
+  --chat-composer-surface: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
+  --chat-composer-glass-surface: color-mix(in srgb, var(--glimmer-elev) 78%, transparent);
 }
 
 html[data-stardust-wallpaper="on"] .diff-render-surface {
@@ -733,5 +819,5 @@ html[data-stardust-wallpaper="on"] .diff-render-surface {
 }
 
 html[data-stardust-wallpaper="on"][data-theme-id="stardust"].dark .diff-render-surface {
-  --code-background: color-mix(in srgb, #0c1322 76%, transparent);
+  --code-background: color-mix(in srgb, var(--glimmer-sub) 76%, transparent);
 }

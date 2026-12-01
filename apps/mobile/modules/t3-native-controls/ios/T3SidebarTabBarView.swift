@@ -97,18 +97,18 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   }
 
   private func configureCompose() {
-    var configuration: UIButton.Configuration
-    if #available(iOS 26.0, *) {
-      configuration = .glass()
-    } else {
-      configuration = .gray()
-    }
+    let isDark = appearance == "dark"
+    var configuration = UIButton.Configuration.filled()
     configuration.cornerStyle = .capsule
+    configuration.baseBackgroundColor =
+      isDark
+      ? UIColor(red: 59 / 255, green: 158 / 255, blue: 255 / 255, alpha: 1)
+      : UIColor(red: 0 / 255, green: 113 / 255, blue: 227 / 255, alpha: 1)
     configuration.baseForegroundColor =
-      appearance == "dark"
-      ? UIColor(red: 232 / 255, green: 243 / 255, blue: 255 / 255, alpha: 0.92)
-      : .label
-    configuration.image = tabIcon(UIImage(systemName: "square.and.pencil"))
+      isDark
+      ? UIColor(red: 8 / 255, green: 17 / 255, blue: 31 / 255, alpha: 1)
+      : .white
+    configuration.image = tabIcon(UIImage(systemName: "plus"))
     composeButton.configuration = configuration
   }
 
@@ -120,6 +120,9 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       tabBar.unselectedItemTintColor = unselectedColor
       let lightAppearance = UITabBarAppearance()
       lightAppearance.configureWithDefaultBackground()
+      if let selectionBackgroundColor {
+        lightAppearance.selectionIndicatorTintColor = selectionBackgroundColor
+      }
       tabBar.standardAppearance = lightAppearance
       tabBar.scrollEdgeAppearance = lightAppearance
       configureCompose()
@@ -127,19 +130,19 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     }
 
     let resolvedUnselected =
-      unselectedColor ?? UIColor(red: 176 / 255, green: 198 / 255, blue: 226 / 255, alpha: 0.56)
+      unselectedColor ?? UIColor(red: 160 / 255, green: 167 / 255, blue: 180 / 255, alpha: 0.72)
     let resolvedSelectionBg =
       selectionBackgroundColor
-      ?? UIColor(red: 92 / 255, green: 174 / 255, blue: 248 / 255, alpha: 0.28)
+      ?? UIColor(red: 59 / 255, green: 158 / 255, blue: 255 / 255, alpha: 0.18)
     tabBar.unselectedItemTintColor = resolvedUnselected
 
     let darkAppearance = UITabBarAppearance()
     darkAppearance.configureWithDefaultBackground()
     darkAppearance.backgroundColor = UIColor(
-      red: 10 / 255,
-      green: 20 / 255,
-      blue: 36 / 255,
-      alpha: 0.54
+      red: 24 / 255,
+      green: 26 / 255,
+      blue: 33 / 255,
+      alpha: 0.78
     )
     darkAppearance.selectionIndicatorTintColor = resolvedSelectionBg
     for itemAppearance in [

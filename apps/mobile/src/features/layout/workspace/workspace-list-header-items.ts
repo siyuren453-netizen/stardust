@@ -41,11 +41,24 @@ export function createWorkspaceListHeaderItems(input: {
     readonly title: string;
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
+  readonly onOpenFileTransfer?: () => void;
   readonly onOpenSettings?: () => void;
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
   return [
+    ...(input.onOpenFileTransfer
+      ? [
+          withNativeGlassHeaderItem({
+            type: "button",
+            axisBehavior: "horizontalOnly",
+            label: resolve(msg("文件互传")),
+            accessibilityLabel: resolve(msg("文件互传")),
+            icon: sfSymbolIcon("arrow.left.arrow.right"),
+            onPress: input.onOpenFileTransfer,
+          }),
+        ]
+      : []),
     withNativeGlassHeaderItem({
       type: "menu",
       axisBehavior: "horizontalOnly",

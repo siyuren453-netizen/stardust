@@ -255,10 +255,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       data-liquid-chat-header=""
       data-right-panel-open={rightPanelOpen}
-      className={cn(
-        "@container/quota-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "md:pr-24",
-      )}
+      className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3"
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
@@ -280,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
                     data-project-breadcrumb-trigger=""
                     aria-label={gt("New thread in {project}", { project: activeProjectName })}
                     onClick={onNewThreadInProject}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-xs font-normal text-muted-foreground/85 transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
                   />
                 }
                 label={
@@ -379,7 +376,7 @@ export const ChatHeader = memo(function ChatHeader({
               label={localizedThreadTitle}
             >
               <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText className="max-sm:font-semibold max-sm:text-foreground">
+                <WorkspaceBreadcrumbText className="text-stardust-body font-medium text-foreground">
                   {localizedThreadTitle}
                 </WorkspaceBreadcrumbText>
               </h2>
@@ -400,7 +397,9 @@ export const ChatHeader = memo(function ChatHeader({
               }
               label={localizedThreadTitle}
             >
-              <WorkspaceBreadcrumbText>{localizedThreadTitle}</WorkspaceBreadcrumbText>
+              <WorkspaceBreadcrumbText className="text-stardust-body font-medium text-foreground">
+                {localizedThreadTitle}
+              </WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (

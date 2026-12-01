@@ -9,6 +9,7 @@ import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient
 import { customApiText, type CustomApiCopyKey } from "./i18n/customApiText";
 
 export const MASKED_CUSTOM_API_KEY = "\u2022\u2022\u2022\u2022\u2022\u2022";
+export const CUSTOM_API_BALANCE_TTL_MS = 5 * 60_000;
 
 const BALANCE_PROVIDER_TYPES = new Set<CustomApiBalanceProviderType>([
   "sub2api",
@@ -329,4 +330,150 @@ export async function queryCustomApiBalance(
     return { ok: false, error: translate("Unexpected balance response from server.") };
   }
   return parsed;
+}
+
+export interface CachedCustomApiBalanceEntry {
+  readonly checking: boolean;
+  readonly result?: CustomApiBalanceResult | undefined;
+  readonly error?: string | undefined;
+  readonly updatedAt: number;
+}
+
+let balanceCacheSnapshot: ReadonlyMap<string, CachedCustomApiBalanceEntry> = new Map();
+const balanceInFlight = new Map<string, Promise<QueryCustomApiBalanceOutcome>>();
+const balanceCacheListeners = new Set<() => void>();
+
+function emitBalanceCacheChange() {
+  for (const listener of balanceCacheListeners) {
+    listener();
+  }
+}
+
+function setBalanceCacheEntry(key: string, entry: CachedCustomApiBalanceEntry) {
+  const next = new Map(balanceCacheSnapshot);
+  next.set(key, entry);
+  balanceCacheSnapshot = next;
+  emitBalanceCacheChange();
+}
+
+export function customApiBalanceCacheKey(
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+): string {
+  return `${environmentId}:${instanceId}`;
+}
+
+export function subscribeCustomApiBalanceCache(listener: () => void): () => void {
+  balanceCacheListeners.add(listener);
+  return () => {
+    balanceCacheListeners.delete(listener);
+  };
+}
+
+export function getCustomApiBalanceCacheSnapshot(): ReadonlyMap<
+  string,
+  CachedCustomApiBalanceEntry
+> {
+  return balanceCacheSnapshot;
+}
+
+export function clearCustomApiBalanceCache(): void {
+  balanceCacheSnapshot = new Map();
+  balanceInFlight.clear();
+  emitBalanceCacheChange();
+}
+
+export function fetchCachedCustomApiBalance(input: {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly force?: boolean | undefined;
+  readonly t?: QueryCustomApiBalanceInput["t"];
+}): Promise<QueryCustomApiBalanceOutcome> {
+  const key = customApiBalanceCacheKey(input.environmentId, input.instanceId);
+  const existing = balanceCacheSnapshot.get(key);
+  if (
+    !input.force &&
+    existing &&
+    !existing.checking &&
+    Date.now() - existing.updatedAt < CUSTOM_API_BALANCE_TTL_MS
+  ) {
+    if (existing.result) {
+      return Promise.resolve(existing.result);
+    }
+    if (existing.error) {
+      return Promise.resolve({ ok: false, error: existing.error });
+    }
+  }
+
+  const active = balanceInFlight.get(key);
+  if (active) {
+    return active;
+  }
+
+  setBalanceCacheEntry(key, {
+    checking: true,
+    ...(existing?.result ? { result: existing.result } : {}),
+    updatedAt: existing?.updatedAt ?? 0,
+  });
+
+  const promise = queryCustomApiBalance({
+    environmentId: input.environmentId,
+    instanceId: input.instanceId,
+    t: input.t,
+  }).then((outcome) => {
+    balanceInFlight.delete(key);
+    setBalanceCacheEntry(
+      key,
+      outcome.ok
+        ? { checking: false, result: outcome, updatedAt: Date.now() }
+        : { checking: false, error: outcome.error, updatedAt: Date.now() },
+    );
+    return outcome;
+  });
+
+  balanceInFlight.set(key, promise);
+  return promise;
+}
+
+function normalizeBalanceCurrencyKey(currency: string): string {
+  const normalized = currency.trim().toUpperCase();
+  if (normalized === "$" || normalized === "USD") return "USD";
+  if (normalized === "¥" || normalized === "CNY" || normalized === "RMB") return "CNY";
+  if (normalized === "€" || normalized === "EUR") return "EUR";
+  return normalized;
+}
+
+export function formatAutoCustomApiBalanceSummary(
+  results: readonly CustomApiBalanceResult[],
+  unlimitedLabel?: string,
+): string | null {
+  const totalsByCurrency = new Map<string, number>();
+  let hasUnlimited = false;
+
+  for (const result of results) {
+    if (result.unlimited) {
+      hasUnlimited = true;
+      continue;
+    }
+    const remaining =
+      result.remaining !== undefined
+        ? result.remaining
+        : result.used !== undefined && result.total !== undefined
+          ? Math.max(0, result.total - result.used)
+          : undefined;
+    if (remaining === undefined || !Number.isFinite(remaining)) {
+      continue;
+    }
+    const currencyKey = normalizeBalanceCurrencyKey(result.currency);
+    totalsByCurrency.set(currencyKey, (totalsByCurrency.get(currencyKey) ?? 0) + remaining);
+  }
+
+  if (totalsByCurrency.size > 0) {
+    return [...totalsByCurrency.entries()]
+      .slice(0, 2)
+      .map(([currency, amount]) => formatBalanceMoney(amount, currency))
+      .join(" · ");
+  }
+
+  return hasUnlimited ? (unlimitedLabel ?? customApiText("Unlimited")) : null;
 }

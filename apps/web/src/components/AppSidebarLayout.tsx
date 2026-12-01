@@ -1,21 +1,21 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { useUiText } from "~/i18n/useUiText";
 import LegacyThreadSidebar from "./LegacySidebar";
 import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useWorkbenchMode } from "../workbenchMode";
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useLocation, useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -36,7 +36,12 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  selectActiveRightPanel,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -46,21 +51,11 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import {
-  APP_ACTIVITY_RAIL_WIDTH,
-  AppActivityRail,
-  type GlimmerSkyState,
-} from "../custom/AppActivityRail";
-import { classifyPersonalActiveThread } from "../custom/activeThreadStatus";
-import { useWebFileTransferBadge } from "../custom/webFileTransferManager";
-import { environmentCatalog } from "../connection/catalog";
-import { environmentSummaries } from "../state/presentation";
-import { environmentThreadShells } from "../state/threads";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage, isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
@@ -86,25 +81,7 @@ import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
-
-const glimmerSkyStateAtom = Atom.make((get): GlimmerSkyState => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  const hasEnabledEnvironment = enabledEnvironmentIds(catalog).next().done !== true;
-  if (catalog.isReady && hasEnabledEnvironment) {
-    const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
-    if (connectedIds.length === 0) {
-      return "offline";
-    }
-  }
-  const threads = get(environmentThreadShells.quietThreadShellsAtom);
-  for (const thread of threads) {
-    const status = classifyPersonalActiveThread(thread);
-    if (status !== null && (status.kind === "running" || status.kind === "attention")) {
-      return "run";
-    }
-  }
-  return "idle";
-}).pipe(Atom.withLabel("web-glimmer-sky-state"));
+const NARROW_SPLIT_COLLAPSE_MAX_WIDTH = 1180;
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -350,14 +327,55 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
+function NarrowViewportRightPanelSidebarGuard({
+  viewportWidth,
+}: {
+  readonly viewportWidth: number;
+}) {
+  const params = useParams({ strict: false });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { setOpen } = useSidebar();
+  const routeThreadRef = resolveThreadRouteRef(params);
+  const panelThreadKey =
+    routeThreadRef !== null
+      ? scopedThreadKey(routeThreadRef)
+      : pathname === "/pull-requests"
+        ? scopedThreadKey(PULL_REQUESTS_PANEL_REF)
+        : pathname === "/issues"
+          ? scopedThreadKey(ISSUES_PANEL_REF)
+          : null;
+  const isRightPanelOpen = useRightPanelStore((state) =>
+    panelThreadKey !== null ? state.byThreadKey[panelThreadKey]?.isOpen === true : false,
+  );
+  const previousRef = useRef<{
+    readonly threadKey: string | null;
+    readonly isOpen: boolean;
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-collapses the left sidebar once when the split right panel opens on narrow desktop viewports so the composer never wraps awkwardly
+  useEffect(() => {
+    const previous = previousRef.current;
+    previousRef.current = { threadKey: panelThreadKey, isOpen: isRightPanelOpen };
+    if (previous === null) return;
+    if (
+      !previous.isOpen &&
+      isRightPanelOpen &&
+      viewportWidth >= 768 &&
+      viewportWidth < NARROW_SPLIT_COLLAPSE_MAX_WIDTH
+    ) {
+      setOpen(false);
+    }
+  }, [isRightPanelOpen, panelThreadKey, setOpen, viewportWidth]);
+
+  return null;
+}
+
 function SidebarControl({
   showSidebar,
   hideDesktopTrigger = false,
-  onToggleOverride,
 }: {
   readonly showSidebar: boolean;
   readonly hideDesktopTrigger?: boolean;
-  readonly onToggleOverride?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const router = useRouter();
@@ -407,28 +425,20 @@ function SidebarControl({
 
       event.preventDefault();
       event.stopPropagation();
-      if (onToggleOverride) {
-        onToggleOverride();
-      } else {
-        toggleSidebar();
-      }
+      toggleSidebar();
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
       if (action === "sidebar.toggle") {
-        if (onToggleOverride) {
-          onToggleOverride();
-        } else {
-          toggleSidebar();
-        }
+        toggleSidebar();
       }
     });
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, onToggleOverride, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -436,6 +446,10 @@ function SidebarControl({
     () => (node: HTMLDivElement | null) =>
       node === null ? undefined : registerAppShellCommands(router, node),
   );
+
+  // When expanded on desktop, SidebarChromeHeader hosts the collapse button on the right;
+  // when collapsed, this fixed top-left trigger always stays reachable on every platform.
+  const hideTriggerOnDesktop = hideDesktopTrigger || isSidebarVisible;
 
   return (
     <div
@@ -453,7 +467,7 @@ function SidebarControl({
               variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
               className={cn(
                 "pointer-events-auto",
-                hideDesktopTrigger && "md:hidden",
+                hideTriggerOnDesktop && "md:hidden",
                 isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
               )}
               aria-label={gt("Toggle main sidebar")}
@@ -496,14 +510,9 @@ export function AppSidebarLayout({
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
-  const showDesktopActivityRail = showSidebar && viewportWidth >= 768;
-  const activityRailOffset = showDesktopActivityRail ? APP_ACTIVITY_RAIL_WIDTH : 0;
   const [brandWidth, setBrandWidth] = useState(0);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
-    viewportWidth - activityRailOffset,
-    sidebarMinimumWidth,
-  );
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -519,79 +528,41 @@ export function AppSidebarLayout({
   const windowControlsInsetStyle = (
     isMacosDesktop ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET } : {}
   ) as CSSProperties;
-  const titlebarContentLeftStyle = (
-    showDesktopActivityRail
-      ? isMacosDesktop
-        ? {
-            "--workspace-titlebar-content-left":
-              "calc(var(--workspace-controls-left) + var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap) - 3rem)",
-          }
-        : { "--workspace-titlebar-content-left": "0.75rem" }
-      : {}
-  ) as CSSProperties;
+  const sidebarHeaderInsetStyle = {
+    "--sidebar-header-left-inset":
+      isMacosDesktop && !isWindowFullscreen ? MACOS_TRAFFIC_LIGHTS_LEFT_INSET : "0.75rem",
+  } as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
-    ...titlebarContentLeftStyle,
+    ...sidebarHeaderInsetStyle,
   } as CSSProperties;
 
-  const baseSkyState = useAtomValue(glimmerSkyStateAtom);
-  const transferBadge = useWebFileTransferBadge();
-  const glimmerSkyState: GlimmerSkyState =
-    baseSkyState === "offline"
-      ? "offline"
-      : baseSkyState === "run" || transferBadge.activeCount > 0
-        ? "run"
-        : "idle";
-
-  const [peekSidebarPath, setPeekSidebarPath] = useState<string | null>(null);
-  const isDedicatedRailPage = isSidebarUtilityPage(pathname) || isAppModalPage(pathname);
-  const isPeekingDedicatedSidebar =
-    showDesktopActivityRail && isDedicatedRailPage && peekSidebarPath === pathname;
-  const autoHideThreadsSidebar =
-    showDesktopActivityRail && isDedicatedRailPage && peekSidebarPath !== pathname;
   const focusSuspended = workbenchMode === "focus" && !pathname.startsWith("/settings");
-  const closeDedicatedPeek = isPeekingDedicatedSidebar ? () => setPeekSidebarPath(null) : undefined;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        suspended={focusSuspended || autoHideThreadsSidebar}
+        suspended={focusSuspended}
         onResume={() => {
           if (focusSuspended) {
             useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
-            return;
-          }
-          if (autoHideThreadsSidebar) {
-            setPeekSidebarPath(pathname);
           }
         }}
         className="h-dvh! min-h-0!"
-        data-glimmer-sky-state={glimmerSkyState}
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        <div
-          aria-hidden="true"
-          data-slot="glimmer-window-sky"
-          data-glimmer-sky-state={glimmerSkyState}
-          className="glimmer-window-sky"
-        />
         {showSidebar ? (
           <>
-            <AppActivityRail
-              reserveMacosTrafficLights={isMacosDesktop && !isWindowFullscreen}
-              skyState={glimmerSkyState}
-              onToggleOverride={closeDedicatedPeek}
-            />
+            <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
               collapsible="offcanvas"
-              className="md:translate-x-12 group-data-[collapsible=offcanvas]:md:translate-x-0"
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
@@ -602,12 +573,11 @@ export function AppSidebarLayout({
                 minWidth: sidebarMinimumWidth,
                 shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                   nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth - activityRailOffset >=
-                    THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                 storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                 onResize: setSidebarWidth,
               }}
-              style={windowControlsInsetStyle}
+              style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
               {customSidebar && workbenchMode !== "full" ? (
                 <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
@@ -620,11 +590,7 @@ export function AppSidebarLayout({
         ) : null}
         {children}
         <BackgroundThreadAnnouncer />
-        <SidebarControl
-          showSidebar={showSidebar}
-          hideDesktopTrigger={!isMacosDesktop}
-          onToggleOverride={closeDedicatedPeek}
-        />
+        <SidebarControl showSidebar={showSidebar} hideDesktopTrigger={false} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

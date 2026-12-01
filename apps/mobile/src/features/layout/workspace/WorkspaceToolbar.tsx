@@ -8,9 +8,15 @@ import {
   useNavigationState,
 } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
+import { Pressable, StyleSheet } from "react-native";
+import { SymbolView } from "../../../components/ui/AppSymbol";
+import { AppText } from "../../../components/ui/AppText";
+import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useSettingsEnvironmentMenu } from "../../settings/components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "../../settings/settings-environment-filter";
 import type { SearchBarCommands } from "react-native-screens";
@@ -44,6 +50,10 @@ export function WorkspaceToolbar(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const workspace = useWorkspaceTabs()!;
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
   const sidebarTabs = useSidebarWorkspaceTabs();
@@ -225,12 +235,73 @@ export function WorkspaceToolbar(props: {
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
-          <Toolbar.Button
-            identifier="workspace-file-transfer"
-            accessibilityLabel={gt("文件互传")}
-            icon="arrow.left.arrow.right"
-            onPress={() => navigation.navigate("FileTransfer")}
-          />
+          {activeFileTransfer !== null ? (
+            <Toolbar.Custom key="workspace-file-transfer-active">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  activeFileTransfer.percent !== null
+                    ? gt("文件互传，进行中 {percent}%", { percent: activeFileTransfer.percent })
+                    : gt("文件互传，传输中")
+                }
+                onPress={() => navigation.navigate("FileTransfer")}
+                style={({ pressed }) => ({
+                  height: 36,
+                  paddingHorizontal: 10,
+                  borderRadius: 18,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                  backgroundColor:
+                    rainyTokens?.statusAccentBg ??
+                    (themeAppearance === "dark"
+                      ? "rgba(59, 158, 255, 0.16)"
+                      : "rgba(0, 113, 227, 0.1)"),
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor:
+                    themeAppearance === "dark"
+                      ? "rgba(59, 158, 255, 0.34)"
+                      : "rgba(0, 113, 227, 0.24)",
+                  opacity: pressed ? 0.72 : 1,
+                })}
+              >
+                <SymbolView
+                  name="arrow.left.arrow.right"
+                  size={14}
+                  tintColor={
+                    rainyTokens?.accent ?? (themeAppearance === "dark" ? "#3B9EFF" : "#0071E3")
+                  }
+                  type="monochrome"
+                  weight="semibold"
+                />
+                <AppText
+                  textRole="micro"
+                  numberOfLines={1}
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    {
+                      fontSize: 12,
+                      lineHeight: 16,
+                      fontWeight: "600",
+                      color:
+                        rainyTokens?.accent ?? (themeAppearance === "dark" ? "#3B9EFF" : "#0071E3"),
+                    },
+                  ]}
+                >
+                  {activeFileTransfer.percent !== null ? `${activeFileTransfer.percent}%` : "···"}
+                </AppText>
+              </Pressable>
+            </Toolbar.Custom>
+          ) : (
+            <Toolbar.Button
+              identifier="workspace-file-transfer"
+              accessibilityLabel={gt("文件互传")}
+              icon="arrow.left.arrow.right"
+              tintColor={rainyTokens?.accent}
+              separateBackground
+              onPress={() => navigation.navigate("FileTransfer")}
+            />
+          )}
           {compose === null ||
           isDuoDevice(deviceType) ||
           (deviceType === "pad" && layout.usesSplitView) ||

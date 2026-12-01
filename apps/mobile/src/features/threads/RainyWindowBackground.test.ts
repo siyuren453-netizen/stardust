@@ -61,43 +61,47 @@ describe("RainyWindowBackground", () => {
     expect(source).not.toContain("Animated.loop");
   });
 
-  it("uses the Night-Sky Deep Blue dark and Teal light radial sky stops with zero legacy purple", () => {
+  it("uses the pure Cobalt B matte-black dark and neutral-white light radial sky stops with zero legacy blue-black or purple", () => {
     const darkTokens = getGlimmerDepthTokens("dark");
     const lightTokens = getGlimmerDepthTokens("light");
-    expect(darkTokens.bg).toBe("#080E1A");
-    expect(darkTokens.skyStops).toEqual(["#1B3B6B", "#112648", "#0B1830", "#080E1A"]);
-    expect(darkTokens.lamp).toBe("#C9F3FA");
-    expect(lightTokens.bg).toBe("#F6F7F9");
-    expect(lightTokens.skyStops).toEqual(["#9BD2E4", "#C3E4EE", "#E6F1F5", "#F6F7F9"]);
+    expect(darkTokens.bg).toBe("#0A0B0E");
+    expect(darkTokens.skyStops).toEqual(["#151822", "#11131A", "#0D0E13", "#0A0B0E"]);
+    expect(darkTokens.accent).toBe("#3B9EFF");
+    expect(darkTokens.lamp).toBe("#3B9EFF");
+    expect(darkTokens.heroGradient).toEqual(["#16325C", "#10213E"]);
+    expect(lightTokens.bg).toBe("#F5F6F8");
+    expect(lightTokens.skyStops).toEqual(["#EEF2F7", "#F2F4F8", "#F4F5F8", "#F5F6F8"]);
+    expect(lightTokens.accent).toBe("#0071E3");
+    expect(lightTokens.heroGradient).toEqual(["#0A78E8", "#245BD6"]);
 
     const darkMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "dark", intensity: 1 }),
     );
-    expect(darkMarkup).toContain("#1B3B6B");
-    expect(darkMarkup).toContain("#112648");
-    expect(darkMarkup).toContain("#0B1830");
+    expect(darkMarkup).toContain("#151822");
+    expect(darkMarkup).toContain("#11131A");
+    expect(darkMarkup).toContain("#0D0E13");
     expect(darkMarkup).not.toContain('viewBox="0 0 390 844"');
     expect(darkMarkup).not.toContain("#6366F1");
+    expect(darkMarkup).not.toContain("#080E1A");
 
     const lightMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "light", intensity: 0.3 }),
     );
-    expect(lightMarkup).toContain("#9BD2E4");
-    expect(lightMarkup).toContain("#C3E4EE");
-    expect(lightMarkup).toContain("#E6F1F5");
+    expect(lightMarkup).toContain("#EEF2F7");
+    expect(lightMarkup).toContain("#F2F4F8");
+    expect(lightMarkup).toContain("#F4F5F8");
     expect(lightMarkup).toContain('viewBox="0 0 390 844"');
   });
 
-  it("expands dark hero timer canvas bounds with balanced negative margins to prevent shadow clipping boxes", () => {
+  it("renders crisp tabular-nums hero timer styles with zero glowing text shadow", () => {
     const darkLarge = getGlimmerHeroTimerStyle("dark", "large");
     const darkCompact = getGlimmerHeroTimerStyle("dark", "compact");
     const lightLarge = getGlimmerHeroTimerStyle("light", "large");
 
-    expect(darkLarge.textShadowRadius).toBeLessThanOrEqual(8);
-    expect(darkLarge.paddingHorizontal).toBeGreaterThan(darkLarge.textShadowRadius ?? 0);
-    expect(darkLarge.marginHorizontal).toBe(-(darkLarge.paddingHorizontal as number));
-    expect(darkCompact.paddingHorizontal).toBeGreaterThan(darkCompact.textShadowRadius ?? 0);
-    expect(darkCompact.marginHorizontal).toBe(-(darkCompact.paddingHorizontal as number));
+    expect(darkLarge.fontVariant).toEqual(["tabular-nums"]);
+    expect(darkCompact.fontVariant).toEqual(["tabular-nums"]);
+    expect(darkLarge.textShadowRadius).toBeUndefined();
+    expect(darkCompact.textShadowRadius).toBeUndefined();
     expect(lightLarge.textShadowRadius).toBeUndefined();
     expect(lightLarge.paddingHorizontal).toBeUndefined();
   });

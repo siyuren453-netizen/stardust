@@ -466,17 +466,17 @@ export const PixelPetStage = memo(function PixelPetStage(props: PixelPetStagePro
     props.onEnabledChange?.(nextMode !== "off");
   };
 
-  const shadowFill = appearance === "dark" ? "rgba(0, 0, 0, 0.34)" : "rgba(15, 23, 42, 0.14)";
+  const shadowFill = appearance === "dark" ? "rgba(0, 0, 0, 0.34)" : "rgba(15, 23, 36, 0.12)";
   const bubbleBg =
-    props.themeVariables?.["--color-card"] ?? (appearance === "dark" ? "#0F1A2C" : "#FFFFFF");
+    props.themeVariables?.["--color-card"] ?? (appearance === "dark" ? "#15171D" : "#FFFFFF");
   const bubbleBorder =
     props.themeVariables?.["--color-border"] ??
-    (appearance === "dark" ? "rgba(155, 205, 250, 0.17)" : "rgba(15,23,42,0.12)");
+    (appearance === "dark" ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 36, 0.09)");
   const bubbleText =
-    props.themeVariables?.["--color-foreground"] ?? (appearance === "dark" ? "#F0F5FC" : "#181C24");
+    props.themeVariables?.["--color-foreground"] ?? (appearance === "dark" ? "#F3F5F8" : "#111317");
   const controlBg =
     props.themeVariables?.["--color-grouped-card"] ??
-    (appearance === "dark" ? "rgba(17, 32, 54, 0.85)" : "rgba(15,23,42,0.05)");
+    (appearance === "dark" ? "#191C22" : "rgba(15, 23, 36, 0.055)");
 
   const activeBubble = snapshot.bubble;
   const bubbleCenterX = activeBubble ? clampBubbleX(activeBubble.x, stageWidth) : 0;

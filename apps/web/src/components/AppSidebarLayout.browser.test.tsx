@@ -24,6 +24,7 @@ vi.mock(import("./LegacySidebar"), () => ({ default: (() => null) as never }));
 import { AppSidebarLayout } from "./AppSidebarLayout";
 import { WorkspaceTitlebarControls } from "./chat/PanelLayoutControls";
 import { SidebarInset } from "./ui/sidebar";
+import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
@@ -95,9 +96,13 @@ describe("native fullscreen layout", () => {
         wrapper.querySelector("[data-workspace-titlebar-controls]")!,
       ];
       const positions = () => topElements.map((element) => element.getBoundingClientRect().top);
+      const sheetInset =
+        document.documentElement.getAttribute("data-theme-id") === "stardust" ? 6 : 0;
       const assertLayout = (top: number) => {
-        expect(positions()).toEqual([top, top, top, top]);
-        expect(wrapper.querySelector("main")!.getBoundingClientRect().bottom).toBe(800);
+        expect(positions()).toEqual([top + sheetInset, top, top, top]);
+        expect(wrapper.querySelector("main")!.getBoundingClientRect().bottom).toBe(
+          800 - sheetInset,
+        );
         expect(topElements[1]!.getBoundingClientRect().bottom).toBe(800);
       };
 
@@ -114,8 +119,8 @@ describe("native fullscreen layout", () => {
   );
 });
 
-describe("activity rail layout", () => {
-  it("keeps the 48px rail visible while toggling the sidebar on desktop and hides it on mobile", async () => {
+describe("unified single sidebar layout", () => {
+  it("omits the 48px activity rail, aligns the sidebar flush left, and keeps the collapsed trigger reachable on Win32", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -123,39 +128,37 @@ describe("activity rail layout", () => {
       <AppSidebarLayout>
         <SidebarInset className="h-dvh">
           <header>Workspace</header>
+          <button type="button">Focus target</button>
         </SidebarInset>
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const sky = screen.container.querySelector<HTMLElement>('[data-slot="glimmer-window-sky"]')!;
-    const rail = screen.container.querySelector<HTMLElement>('[data-slot="app-activity-rail"]')!;
     const sidebarContainer = screen.container.querySelector<HTMLElement>(
       '[data-slot="sidebar-container"]',
     )!;
-    const toggle = screen.container.querySelector<HTMLButtonElement>(
-      '[data-slot="activity-rail-sidebar-toggle"]',
+    const fixedTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-control] [data-sidebar="trigger"]',
     )!;
 
-    expect(sky).not.toBeNull();
-    expect(sky.getAttribute("data-glimmer-sky-state")).toBe("idle");
-    expect(rail.getBoundingClientRect().width).toBe(48);
+    expect(screen.container.querySelector('[data-slot="app-activity-rail"]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="glimmer-window-sky"]')).toBeNull();
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(0);
+    expect(fixedTrigger).not.toBeNull();
 
-    await userEvent.click(toggle);
+    // Collapse via Mod+B; fixed desktop trigger becomes visible and re-expands the sidebar.
+    await userEvent.click(screen.getByRole("button", { name: "Focus target" }));
+    await userEvent.keyboard("{Control>}b{/Control}");
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    expect(rail.getBoundingClientRect().width).toBe(48);
     expect(sidebarContainer.getBoundingClientRect().right).toBe(0);
+    expect(fixedTrigger.getBoundingClientRect().width).toBeGreaterThan(0);
 
-    await userEvent.click(toggle);
+    await userEvent.click(fixedTrigger);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
-    expect(sidebarContainer.getBoundingClientRect().left).toBe(48);
-
-    await page.viewport(390, 800);
-    await vi.waitFor(() => expect(rail.getBoundingClientRect().width).toBe(0));
+    expect(sidebarContainer.getBoundingClientRect().left).toBe(0);
   });
 
-  it("auto-collapses the threads sidebar on dedicated rail pages and restores it on conversation routes", async () => {
+  it("keeps the unified sidebar expanded when navigating to dedicated utility pages", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
@@ -167,32 +170,47 @@ describe("activity rail layout", () => {
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const toggle = screen.container.querySelector<HTMLButtonElement>(
-      '[data-slot="activity-rail-sidebar-toggle"]',
-    )!;
-
     const router = screen.router!;
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
 
-    await act(async () => {
-      await router.navigate({ to: "/overview" as never });
+    for (const path of ["/overview", "/bots", "/transfer", "/metrics", "/usage", "/settings"]) {
+      await act(async () => {
+        await router.navigate({ to: path as never });
+      });
+      await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    }
+  });
+
+  it("auto-collapses the sidebar once when the right panel opens on narrow desktop viewports", async () => {
+    window.localStorage.removeItem("chat_thread_sidebar_open");
+    useRightPanelStore.getState().close(PULL_REQUESTS_PANEL_REF);
+    await page.viewport(1024, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SidebarInset className="h-dvh">
+          <header>Workspace</header>
+        </SidebarInset>
+      </AppSidebarLayout>,
+      { router: "/pull-requests" },
+    );
+    const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    const fixedTrigger = screen.container.querySelector<HTMLButtonElement>(
+      '[data-sidebar-control] [data-sidebar="trigger"]',
+    )!;
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+
+    await act(() => {
+      useRightPanelStore.getState().open(PULL_REQUESTS_PANEL_REF, "pull-requests");
     });
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
 
-    await userEvent.click(toggle);
+    // User can still manually reopen the sidebar while the right panel stays open.
+    await userEvent.click(fixedTrigger);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
-    await userEvent.click(toggle);
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-
-    await act(async () => {
-      await router.navigate({ to: "/bots" as never });
+    await act(() => {
+      useRightPanelStore.getState().close(PULL_REQUESTS_PANEL_REF);
     });
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-
-    await act(async () => {
-      await router.navigate({ to: "/" as never });
-    });
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
   });
 });

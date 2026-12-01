@@ -42,6 +42,7 @@ function SidebarColumnHeader(
       title: gt("Thread list options"),
       items: props.filter.items,
     },
+    onOpenFileTransfer: props.onOpenFileTransfer,
     onOpenSettings: props.onOpenSettings,
     resolve: m,
   });

@@ -5,6 +5,8 @@ import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
 import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
+import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
+import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -63,11 +65,29 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
+  const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const activeTransferBadge =
+    activeFileTransfer === null
+      ? undefined
+      : activeFileTransfer.percent !== null
+        ? `${activeFileTransfer.percent}%`
+        : "···";
+  const fileTransferLabel =
+    activeFileTransfer === null
+      ? gt("文件互传")
+      : activeFileTransfer.percent !== null
+        ? gt("文件互传，进行中 {percent}%", { percent: activeFileTransfer.percent })
+        : gt("文件互传，传输中");
+
   const actions = props.onOpenFileTransfer
     ? [
         {
           icon: "arrow.left.arrow.right" as const,
-          accessibilityLabel: gt("文件互传"),
+          accessibilityLabel: fileTransferLabel,
+          tintColor: rainyTokens?.accent,
+          badgeText: activeTransferBadge,
+          selected: activeFileTransfer !== null,
           onPress: props.onOpenFileTransfer,
         },
       ]

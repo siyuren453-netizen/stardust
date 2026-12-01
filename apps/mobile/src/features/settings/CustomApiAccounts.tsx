@@ -7,6 +7,7 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type CustomApiProtocol,
+  type EnvironmentId,
   type ProviderInstanceId,
   type ProviderInstanceMutation,
   type ServerProvider,
@@ -272,6 +273,7 @@ export function CustomApiAccountsSection({
           summaries.map((summary, index) => (
             <CustomApiInstanceRow
               key={summary.instanceId}
+              environmentId={environment.environmentId}
               summary={summary}
               connection={connection}
               divider={index > 0}
@@ -344,6 +346,7 @@ export function CustomApiAccountsSection({
 }
 
 function CustomApiInstanceRow({
+  environmentId,
   summary,
   connection,
   divider,
@@ -355,6 +358,7 @@ function CustomApiInstanceRow({
   onEdit,
   onDelete,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly summary: CustomApiInstanceSummary;
   readonly connection: CustomServerConnection | null;
   readonly divider: boolean;
@@ -473,6 +477,7 @@ function CustomApiInstanceRow({
         style={{ borderTopWidth: StyleSheet.hairlineWidth }}
       >
         <CustomApiBalancePanel
+          environmentId={environmentId}
           connection={connection}
           queryInput={{ instanceId: summary.instanceId }}
           providerLabel={summary.displayName}

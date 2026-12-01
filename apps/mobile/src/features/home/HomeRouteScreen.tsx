@@ -228,6 +228,7 @@ export function HomeRouteScreen() {
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
           onOpenSystemMetrics={handleOpenSystemMetrics}
+          onOpenUsage={() => selectTab("usage")}
           showAssistants={showAssistants}
           onToggleShowAssistants={toggleShowAssistants}
           onArchiveThread={archiveThread}

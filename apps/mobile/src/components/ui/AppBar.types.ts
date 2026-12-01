@@ -10,6 +10,8 @@ export interface AppBarAction {
   readonly loading?: boolean;
   readonly selected?: boolean;
   readonly tintColor?: ColorValue;
+  /** Compact progress or counter badge shown on toolbar buttons (e.g. active transfer %). */
+  readonly badgeText?: string;
   /** Android overflow menu: the row's second line. */
   readonly subtitle?: string;
   readonly destructive?: boolean;

@@ -22,6 +22,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   use,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -107,6 +109,7 @@ import {
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import { extractHomeGlimmerHeroThreads, HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
+import { HomeGlimmerQuotaCard } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import type {
   HomeListFilterMenuEnvironment,
@@ -153,6 +156,7 @@ interface HomeScreenProps {
   readonly onOpenEnvironments?: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenSystemMetrics?: () => void;
+  readonly onOpenUsage?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -191,6 +195,35 @@ const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 
 function HomeTopContentSpacer() {
   return <View className="h-2" />;
+}
+
+function HomeBottomFeatherFade(props: { readonly color: string; readonly height: number }) {
+  const gradientId = `${useId().replaceAll(":", "")}-home-bottom-fade`;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: props.height,
+      }}
+    >
+      <Svg pointerEvents="none" width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor={props.color} stopOpacity={0} />
+            <Stop offset="55%" stopColor={props.color} stopOpacity={0.78} />
+            <Stop offset="100%" stopColor={props.color} stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
+      </Svg>
+    </View>
+  );
 }
 
 interface HomeFilterMenuProps {
@@ -1277,21 +1310,29 @@ export function HomeScreen(props: HomeScreenProps) {
         onOpenEnvironments={props.onOpenEnvironments}
       />
       {showGlimmerHero ? (
-        <HomeGlimmerHeroSection
-          visible={props.visible}
-          appearance={themeAppearance}
-          attentionThreads={heroPartition.attentionThreads}
-          runningThreads={heroPartition.runningThreads}
-          allThreads={threads}
-          projectByKey={projectByKey}
-          resolveProviderInstance={resolveProviderInstance}
-          environmentLabelById={environmentLabelById}
-          settlementEnvironmentIds={settlementEnvironmentIds}
-          onSelectThread={selectThread}
-          onRenameThread={handleRenameThread}
-          onSettleThread={handleSettleThread}
-          onDeleteThread={handleDeleteThread}
-        />
+        <>
+          <HomeGlimmerHeroSection
+            visible={props.visible}
+            appearance={themeAppearance}
+            attentionThreads={heroPartition.attentionThreads}
+            runningThreads={heroPartition.runningThreads}
+            allThreads={threads}
+            projectByKey={projectByKey}
+            resolveProviderInstance={resolveProviderInstance}
+            environmentLabelById={environmentLabelById}
+            settlementEnvironmentIds={settlementEnvironmentIds}
+            onSelectThread={selectThread}
+            onRenameThread={handleRenameThread}
+            onSettleThread={handleSettleThread}
+            onDeleteThread={handleDeleteThread}
+          />
+          <HomeGlimmerQuotaCard
+            visible={props.visible}
+            appearance={themeAppearance}
+            selectedEnvironmentId={props.selectedEnvironmentId}
+            onOpenUsage={props.onOpenUsage}
+          />
+        </>
       ) : null}
       {!hasSearchQuery &&
       (hasRemainingRegularRows ||
@@ -1473,6 +1514,12 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {isRainyWindow && !sidebarSurface ? (
+            <HomeBottomFeatherFade
+              color={getGlimmerDepthTokens(themeAppearance).bg}
+              height={Math.max(84, (workspace?.bottomClearance ?? insets.bottom + 72) * 0.9)}
+            />
+          ) : null}
         </View>
       </ScreenContent>
     </View>

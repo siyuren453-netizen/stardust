@@ -384,7 +384,7 @@ export function ContextHandoffNotice({
   const compactLabel = isSpecialStatus
     ? accessibleLabel
     : percent !== null
-      ? `${percent}%`
+      ? uiText("Context {percent}%", { percent })
       : accessibleLabel;
   const ctxTone = isStatusAlert
     ? "bad"

@@ -109,18 +109,13 @@ export function AndroidWorkspaceNavigation(props: {
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
   const glimmerTokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
-  const darkRainyAction = themeId === "rainy-window" && themeAppearance === "dark";
-  const actionBgColor = darkRainyAction
-    ? "#172E4E"
-    : glimmerTokens
-      ? glimmerTokens.inv
-      : colors["--color-primary"];
-  const actionInkColor = darkRainyAction
-    ? "#DCEFFF"
-    : glimmerTokens
-      ? glimmerTokens.invInk
-      : colors["--color-primary-foreground"];
-  const actionBorderColor = darkRainyAction ? nativeColor("rgba(150, 206, 255, 0.24)") : 0;
+  const actionBgColor = glimmerTokens ? glimmerTokens.accent : colors["--color-primary"];
+  const actionInkColor = glimmerTokens
+    ? themeAppearance === "dark"
+      ? "#08111F"
+      : "#FFFFFF"
+    : colors["--color-primary-foreground"];
+  const actionBorderColor = 0;
   const selectedTab = selectedNavigationTab(
     order,
     workspace.state.selectedTab,

@@ -10,12 +10,15 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { AppBarAction } from "./AppBar.types";
+import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { useControlTheme } from "./useControlTheme";
@@ -136,12 +139,19 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const { search, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
+  const { themeId, themeAppearance } = useAppearancePreferences();
+  const isRainyWindow = themeId === "rainy-window";
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
   const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const trailingActions =
-    !searching && !search && props.actions?.length
-      ? props.actions.filter((action) => !action.overflowOnly).slice(0, filter ? 1 : 2)
+    !searching && props.actions?.length
+      ? props.actions.filter((action) => !action.overflowOnly).slice(0, filter || search ? 1 : 2)
       : [];
+  const trailingActionReservedWidth = trailingActions.reduce(
+    (sum, action) => sum + (action.badgeText ? 76 : ACTION_SIZE),
+    0,
+  );
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
@@ -194,7 +204,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                 <View
                   collapsable={false}
                   className="justify-center"
-                  style={{ height: ACTION_SIZE }}
+                  style={{ height: ACTION_SIZE, paddingRight: trailingActionReservedWidth }}
                 >
                   {props.titleContent ?? (
                     <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
@@ -242,7 +252,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
             <View
               className="absolute flex-row items-center"
               style={{
-                right: ACTION_END_INSET + (filter ? ACTION_SIZE : 0),
+                right: ACTION_END_INSET + (filter ? ACTION_SIZE : 0) + (search ? ACTION_SIZE : 0),
                 top: (height - ACTION_SIZE) / 2,
               }}
             >
@@ -255,6 +265,78 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
                   >
                     <AppActivityIndicator colorClassName="accent-header-foreground" />
                   </View>
+                ) : rainyTokens ? (
+                  <Pressable
+                    key={action.accessibilityLabel}
+                    accessibilityRole="button"
+                    accessibilityLabel={action.accessibilityLabel}
+                    accessibilityState={{
+                      disabled: Boolean(action.disabled),
+                      selected: action.selected,
+                    }}
+                    disabled={action.disabled}
+                    onPress={action.onPress}
+                    style={({ pressed }) => ({
+                      minWidth: ACTION_SIZE,
+                      height: ACTION_SIZE,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: action.disabled ? 0.45 : pressed ? 0.72 : 1,
+                    })}
+                  >
+                    <View
+                      style={{
+                        height: 36,
+                        minWidth: 36,
+                        paddingHorizontal: action.badgeText ? 10 : 0,
+                        borderRadius: 18,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 5,
+                        backgroundColor: action.badgeText
+                          ? rainyTokens.statusAccentBg
+                          : rainyTokens.isDark
+                            ? "rgba(255, 255, 255, 0.08)"
+                            : "rgba(255, 255, 255, 0.88)",
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: action.badgeText
+                          ? rainyTokens.isDark
+                            ? "rgba(59, 158, 255, 0.34)"
+                            : "rgba(0, 113, 227, 0.24)"
+                          : rainyTokens.line,
+                      }}
+                    >
+                      <SymbolView
+                        name={action.icon}
+                        size={17}
+                        tintColor={
+                          typeof action.tintColor === "string"
+                            ? action.tintColor
+                            : rainyTokens.accent
+                        }
+                        type="monochrome"
+                        weight="semibold"
+                      />
+                      {action.badgeText ? (
+                        <AppText
+                          textRole="micro"
+                          numberOfLines={1}
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              fontSize: 12,
+                              lineHeight: 16,
+                              fontWeight: "600",
+                              color: rainyTokens.accent,
+                            },
+                          ]}
+                        >
+                          {action.badgeText}
+                        </AppText>
+                      ) : null}
+                    </View>
+                  </Pressable>
                 ) : (
                   <AndroidHeaderIconButton
                     key={action.accessibilityLabel}

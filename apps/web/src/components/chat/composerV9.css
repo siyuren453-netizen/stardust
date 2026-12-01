@@ -8,57 +8,124 @@
 :root {
   --v9-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
   --v9-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
-  --v9-ac: var(--primary, #ff5a1f);
-  --v9-ac-soft: color-mix(in srgb, var(--primary, #ff5a1f) 10%, transparent);
-  --v9-ac-glow: color-mix(in srgb, var(--primary, #ff5a1f) 24%, transparent);
+  --v9-ac: #0071e3;
+  --v9-ac-fg: #ffffff;
+  --v9-ac-soft: rgba(0, 113, 227, 0.09);
+  --v9-ac-ring: rgba(0, 113, 227, 0.22);
+  --v9-ac-glow: rgba(0, 113, 227, 0.22);
   --v9-surface: #ffffff;
-  --v9-surface-2: #f5f5f8;
-  --v9-logo-bg: #f2f2f5;
-  --v9-glass-strong: rgba(255, 255, 255, 0.95);
-  --v9-fg: #1d1d1f;
-  --v9-fg-2: #6e6e73;
-  --v9-fg-3: #9a9aa1;
-  --v9-line: rgba(0, 0, 0, 0.085);
-  --v9-hair: rgba(0, 0, 0, 0.055);
-  --v9-fill: rgba(118, 118, 128, 0.095);
-  --v9-fill-hover: rgba(118, 118, 128, 0.155);
-  --v9-sel-surface: rgba(0, 0, 0, 0.048);
-  --v9-ok: #1d8a3f;
-  --v9-ok-bg: rgba(52, 199, 89, 0.13);
-  --v9-warn: #c25400;
-  --v9-warn-bg: rgba(255, 149, 0, 0.14);
-  --v9-bad: #d70015;
-  --v9-bad-bg: rgba(255, 59, 48, 0.12);
-  --v9-blue: #007aff;
-  --v9-blue-bg: rgba(0, 122, 255, 0.12);
+  --v9-surface-2: #f9fafb;
+  --v9-logo-bg: #f1f3f6;
+  --v9-glass-strong: rgba(255, 255, 255, 0.96);
+  --v9-fg: #111317;
+  --v9-fg-2: #4e5562;
+  --v9-fg-3: #838b99;
+  --v9-line: rgba(15, 23, 36, 0.075);
+  --v9-line-strong: rgba(15, 23, 36, 0.13);
+  --v9-hair: rgba(15, 23, 36, 0.052);
+  --v9-fill: rgba(15, 23, 36, 0.045);
+  --v9-fill-hover: rgba(15, 23, 36, 0.085);
+  --v9-track: rgba(15, 23, 36, 0.1);
+  --v9-sel-surface: rgba(15, 23, 36, 0.05);
+  --v9-ok: #12945b;
+  --v9-ok-bg: rgba(18, 148, 91, 0.085);
+  --v9-warn: #d97706;
+  --v9-warn-bg: rgba(217, 119, 6, 0.1);
+  --v9-bad: #d9383a;
+  --v9-bad-bg: rgba(217, 56, 58, 0.08);
+  --v9-blue: #0071e3;
+  --v9-blue-bg: rgba(0, 113, 227, 0.09);
+  --v9-comp-shadow: 0 2px 6px -2px rgba(15, 23, 36, 0.06), 0 12px 30px -12px rgba(15, 23, 36, 0.12);
   --v9-shadow-float:
-    0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 16px 40px -8px rgba(0, 0, 0, 0.16),
-    0 4px 12px rgba(0, 0, 0, 0.05);
+    0 0 0 0.5px rgba(15, 23, 36, 0.1), 0 18px 40px -10px rgba(15, 23, 36, 0.2),
+    0 4px 12px rgba(15, 23, 36, 0.06);
 }
 
 html.dark,
 .dark {
-  --v9-surface: #18181b;
-  --v9-surface-2: #222226;
-  --v9-logo-bg: #2c2c30;
-  --v9-glass-strong: rgba(30, 30, 34, 0.96);
-  --v9-fg: #f5f5f7;
-  --v9-fg-2: #a1a1a6;
-  --v9-fg-3: #76767d;
-  --v9-line: rgba(255, 255, 255, 0.11);
-  --v9-hair: rgba(255, 255, 255, 0.07);
-  --v9-fill: rgba(255, 255, 255, 0.085);
-  --v9-fill-hover: rgba(255, 255, 255, 0.145);
-  --v9-sel-surface: rgba(255, 255, 255, 0.08);
-  --v9-ok: #30d158;
-  --v9-ok-bg: rgba(48, 209, 88, 0.16);
-  --v9-warn: #ff9f0a;
-  --v9-warn-bg: rgba(255, 159, 10, 0.18);
-  --v9-bad: #ff453a;
-  --v9-bad-bg: rgba(255, 69, 58, 0.16);
-  --v9-blue: #0a84ff;
-  --v9-blue-bg: rgba(10, 132, 255, 0.18);
-  --v9-shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 20px 50px rgba(0, 0, 0, 0.65);
+  --v9-ac: #3b9eff;
+  --v9-ac-fg: #08111f;
+  --v9-ac-soft: rgba(59, 158, 255, 0.14);
+  --v9-ac-ring: rgba(59, 158, 255, 0.28);
+  --v9-ac-glow: rgba(59, 158, 255, 0.28);
+  --v9-surface: #191c22;
+  --v9-surface-2: #15171d;
+  --v9-logo-bg: #1e222a;
+  --v9-glass-strong: rgba(25, 28, 34, 0.96);
+  --v9-fg: #f3f5f8;
+  --v9-fg-2: #a0a7b4;
+  --v9-fg-3: #6e7685;
+  --v9-line: rgba(255, 255, 255, 0.075);
+  --v9-line-strong: rgba(255, 255, 255, 0.13);
+  --v9-hair: rgba(255, 255, 255, 0.052);
+  --v9-fill: rgba(255, 255, 255, 0.052);
+  --v9-fill-hover: rgba(255, 255, 255, 0.1);
+  --v9-track: rgba(255, 255, 255, 0.12);
+  --v9-sel-surface: rgba(255, 255, 255, 0.07);
+  --v9-ok: #32d583;
+  --v9-ok-bg: rgba(50, 213, 131, 0.12);
+  --v9-warn: #fbbf24;
+  --v9-warn-bg: rgba(251, 191, 36, 0.13);
+  --v9-bad: #f97066;
+  --v9-bad-bg: rgba(249, 112, 102, 0.12);
+  --v9-blue: #3b9eff;
+  --v9-blue-bg: rgba(59, 158, 255, 0.14);
+  --v9-comp-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --v9-shadow-float:
+    0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 44px -10px rgba(0, 0, 0, 0.78);
+}
+
+html:root[data-theme-id="stardust"]
+  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
+  --v9-ac: #0071e3;
+  --v9-ac-fg: #ffffff;
+  --v9-ac-soft: rgba(0, 113, 227, 0.09);
+  --v9-ac-ring: rgba(0, 113, 227, 0.22);
+  --v9-ac-glow: rgba(0, 113, 227, 0.22);
+  --v9-surface: #ffffff;
+  --v9-surface-2: #f9fafb;
+  --v9-fg: #111317;
+  --v9-fg-2: #4e5562;
+  --v9-fg-3: #838b99;
+  --v9-line: rgba(15, 23, 36, 0.075);
+  --v9-line-strong: rgba(15, 23, 36, 0.13);
+  --v9-hair: rgba(15, 23, 36, 0.052);
+  --v9-fill: rgba(15, 23, 36, 0.045);
+  --v9-fill-hover: rgba(15, 23, 36, 0.085);
+  --v9-track: rgba(15, 23, 36, 0.1);
+  --v9-warn: #d97706;
+  --v9-warn-bg: rgba(217, 119, 6, 0.1);
+  --v9-bad: #d9383a;
+  --v9-bad-bg: rgba(217, 56, 58, 0.08);
+  --v9-blue: #0071e3;
+  --v9-blue-bg: rgba(0, 113, 227, 0.09);
+}
+
+html:root[data-theme-id="stardust"].dark
+  :is([data-chat-composer-stack], [data-slot="composer-shell"], [data-session-stats-popup]) {
+  --v9-ac: #3b9eff;
+  --v9-ac-fg: #08111f;
+  --v9-ac-soft: rgba(59, 158, 255, 0.14);
+  --v9-ac-ring: rgba(59, 158, 255, 0.28);
+  --v9-ac-glow: rgba(59, 158, 255, 0.28);
+  --v9-surface: #191c22;
+  --v9-surface-2: #15171d;
+  --v9-fg: #f3f5f8;
+  --v9-fg-2: #a0a7b4;
+  --v9-fg-3: #6e7685;
+  --v9-line: rgba(255, 255, 255, 0.075);
+  --v9-line-strong: rgba(255, 255, 255, 0.13);
+  --v9-hair: rgba(255, 255, 255, 0.052);
+  --v9-fill: rgba(255, 255, 255, 0.052);
+  --v9-fill-hover: rgba(255, 255, 255, 0.1);
+  --v9-track: rgba(255, 255, 255, 0.12);
+  --v9-warn: #fbbf24;
+  --v9-warn-bg: rgba(251, 191, 36, 0.13);
+  --v9-bad: #f97066;
+  --v9-bad-bg: rgba(249, 112, 102, 0.12);
+  --v9-blue: #3b9eff;
+  --v9-blue-bg: rgba(59, 158, 255, 0.14);
 }
 
 /* ==================== 1. Model Picker Popover (V9 .model-picker-pop) ==================== */
@@ -618,13 +685,35 @@ html:root [data-slot="composer-host"] {
 }
 
 html:root[data-theme-id="apple"] [data-slot="composer-host"] {
-  border-radius: 20px;
-  box-shadow: var(--v9-shadow-float);
-  border: 0.5px solid var(--v9-line);
+  border-radius: 15px;
+  background: var(--v9-surface);
+  background-clip: padding-box;
+  box-shadow: var(--v9-comp-shadow);
+  border: 1px solid var(--v9-line-strong);
 }
 
 html:root[data-theme-id="stardust"] [data-slot="composer-host"] {
-  border-radius: 16px;
+  border-radius: 15px;
+  border: 1px solid var(--v9-line-strong);
+  background: var(--v9-surface);
+  background-clip: padding-box;
+  box-shadow: var(--v9-comp-shadow);
+}
+
+html:root[data-theme-id="stardust"] [data-slot="composer-host"]:focus-within {
+  border-color: var(--v9-ac-ring);
+  background: var(--v9-surface);
+  box-shadow: var(--v9-comp-shadow);
+}
+
+html:root[data-theme-id="stardust"]
+  [data-slot="composer-host"]:has([data-composer-banner-surface="attached"])
+  [data-chat-composer-main-surface] {
+  border-radius: 15px;
+  border: 1px solid var(--v9-line-strong);
+  background: var(--v9-surface);
+  background-clip: padding-box;
+  box-shadow: var(--v9-comp-shadow);
 }
 
 html:root [data-chat-composer-footer="true"] {
@@ -695,24 +784,24 @@ html:root [data-chat-provider-model-picker="true"][data-v9-unified-model-btn="tr
   display: inline-block;
 }
 
-/* Thin-Line Permission Footer Pill (V9 .perm-footer-pill) */
+/* Thin-Line Permission Footer Pill (Cobalt B tint) */
 html:root [data-composer-perm-mode],
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] {
   display: inline-flex;
   align-items: center;
   gap: 4.5px;
-  height: 28px;
+  height: 26px;
   padding: 0 9px;
   border-radius: 999px;
   font-size: 11.5px;
-  font-weight: 580;
+  font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
   border: 0;
   transition:
     background 160ms ease,
     transform 160ms var(--v9-spring),
-    border-color 160ms ease;
+    box-shadow 160ms ease;
 }
 
 html:root [data-composer-perm-mode]:active,
@@ -722,61 +811,59 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer
 
 html:root [data-composer-perm-mode] svg,
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] svg {
-  width: 13.5px;
-  height: 13.5px;
+  width: 13px;
+  height: 13px;
   color: currentColor;
 }
 
 html:root [data-composer-perm-mode="auto"],
-html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"],
-html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto"] {
-  background: var(--v9-blue-bg);
-  color: var(--v9-blue);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-blue) 28%, transparent);
-}
-
-html:root [data-composer-perm-mode="auto"]:hover,
-html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"]:hover,
-html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto"]:hover {
-  background: color-mix(in srgb, var(--v9-blue) 18%, transparent);
-}
-
-html:root [data-composer-perm-mode="approval-required"],
-html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"],
-html:root[data-theme-id="apple"].dark [data-composer-perm-mode="approval-required"] {
-  background: var(--v9-warn-bg);
-  color: var(--v9-warn);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-warn) 32%, transparent);
-}
-
-html:root [data-composer-perm-mode="approval-required"]:hover,
-html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"]:hover,
-html:root[data-theme-id="apple"].dark [data-composer-perm-mode="approval-required"]:hover {
-  background: color-mix(in srgb, var(--v9-warn) 22%, transparent);
-}
-
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="auto"],
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="auto"],
 html:root [data-composer-perm-mode="auto-accept-edits"],
-html:root[data-theme-id="apple"] [data-composer-perm-mode="auto-accept-edits"],
-html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto-accept-edits"] {
-  background: var(--v9-blue-bg);
-  color: var(--v9-blue);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-blue) 28%, transparent);
-}
-
-html:root[data-theme-id="stardust"] [data-composer-perm-mode] {
-  border-radius: 8px;
-  background: transparent;
-  color: var(--v9-fg-2);
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="auto-accept-edits"],
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="auto-accept-edits"] {
+  border-radius: 999px;
+  background: var(--v9-ac-soft);
+  color: var(--v9-ac);
   box-shadow: none;
 }
 
-html:root[data-theme-id="stardust"] [data-composer-perm-mode="approval-required"] {
-  color: var(--v9-fg);
+html:root [data-composer-perm-mode="auto"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="auto"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="auto"]:hover,
+html:root [data-composer-perm-mode="auto-accept-edits"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="auto-accept-edits"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="auto-accept-edits"]:hover {
+  background: color-mix(in srgb, var(--v9-ac) 16%, transparent);
+  color: var(--v9-ac);
+  box-shadow: inset 0 0 0 0.5px var(--v9-ac-ring);
 }
 
-html:root[data-theme-id="stardust"] [data-composer-perm-mode]:hover {
-  background: var(--v9-fill);
-  color: var(--v9-fg);
+html:root [data-composer-perm-mode="approval-required"],
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="approval-required"],
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="approval-required"] {
+  border-radius: 999px;
+  background: var(--v9-warn-bg);
+  color: var(--v9-warn);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--v9-warn) 28%, transparent);
+}
+
+html:root [data-composer-perm-mode="approval-required"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-composer-perm-mode="approval-required"]:hover,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-composer-perm-mode="approval-required"]:hover {
+  background: color-mix(in srgb, var(--v9-warn) 18%, transparent);
+  color: var(--v9-warn);
 }
 
 /* Composer SF-style icon buttons (Mic / Attach / Send) */
@@ -898,52 +985,46 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
   height: 11px;
 }
 
-/* Send button & Context pill calibration (Apple keeps accent; Glimmer/stardust uses inverted high-contrast circle). */
-html:root[data-theme-id="apple"] [data-chat-composer-form] button[type="submit"] {
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--composer-send-accent, var(--v9-ac));
-  color: #ffffff;
-  box-shadow: 0 2px 10px
-    color-mix(in srgb, var(--composer-send-accent, var(--v9-ac)) 24%, transparent);
-  transition:
-    transform 180ms var(--v9-spring),
-    filter 160ms ease;
-}
-
-html:root[data-theme-id="apple"]
+/* Solid Apple Cobalt circular send button (light #0071E3 / #FFFFFF, dark #3B9EFF / #08111F). */
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   [data-chat-composer-form]
-  button[type="submit"]:hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"] {
+  button[type="submit"],
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-chat-composer-form]
+  button[type="submit"] {
   width: 30px;
   height: 30px;
   min-width: 30px;
   padding: 0;
   border-radius: 50%;
-  background: var(--fable-inv, light-dark(#0e1a20, #f3f5f7));
-  color: var(--fable-inv-ink, light-dark(#ffffff, #0b0d10));
+  background: var(--v9-ac);
+  color: var(--v9-ac-fg);
   box-shadow: none;
   transition:
-    transform 120ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 150ms var(--v9-spring),
+    filter 140ms ease,
     opacity 120ms ease;
 }
 
-html:root[data-theme-id="stardust"]
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-chat-composer-form]
+  button[type="submit"]:hover:not(:disabled),
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
   [data-chat-composer-form]
   button[type="submit"]:hover:not(:disabled) {
-  opacity: 0.9;
+  filter: brightness(1.06);
+  opacity: 1;
 }
 
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"]:disabled {
-  background: var(--fable-seg, light-dark(rgba(14, 26, 32, 0.06), rgba(255, 255, 255, 0.06)));
-  color: var(--v9-fg-2);
-  opacity: 0.65;
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+  [data-chat-composer-form]
+  button[type="submit"]:disabled,
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
+  [data-chat-composer-form]
+  button[type="submit"]:disabled {
+  background: var(--v9-fill);
+  color: var(--v9-fg-3);
+  opacity: 0.7;
   box-shadow: none;
 }
 
@@ -1018,7 +1099,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   flex-shrink: 0;
   background: conic-gradient(
     var(--v9-ctx-ring-color, var(--v9-ac)) var(--apple-context-progress, 0%),
-    var(--v9-fill-hover) 0
+    var(--v9-track) 0
   );
   -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.6px);
   mask: radial-gradient(circle, transparent 4px, #000 4.6px);
@@ -1456,6 +1537,13 @@ html:root [data-slot="popover-popup"][data-session-stats-popup] > [data-slot="po
 }
 html.dark [data-v10-home-chips] [data-draft-workspace-notice] button,
 .dark [data-v10-home-chips] [data-draft-workspace-notice] button {
-  background: var(--v9-surface, #18181b);
+  background: var(--v9-surface, #191c22);
   box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.11);
+}
+
+/* Cobalt B asymmetric user message bubble corner (14px 14px 4px 14px). */
+html:root[data-theme-id="stardust"]
+  [data-message-role="user"]
+  [data-user-message-bubble].bg-message {
+  border-radius: 14px 14px 4px 14px;
 }

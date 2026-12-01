@@ -48,11 +48,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark {
   --apple-slider: #636366;
   --apple-card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 6px 18px rgba(0, 0, 0, 0.35);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
-  body {
-    font-family: var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-  }
+html:root[data-theme-id="apple"] {
   [data-slot="sidebar-container"][data-app-sidebar] {
     padding: 7px;
     border-inline-end: 0;
@@ -114,6 +110,22 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-liquid-chat-header] [data-slot="workspace-breadcrumb-text"] {
     font-weight: 600;
   }
+  /* #E34717 behind white text is 4.05:1; this fill is 5:1 and the ring and outlines keep #E34717. */
+  .trail-approval-actions button[data-decision="accept"] {
+    background: #d1410f;
+    border-color: #d1410f;
+  }
+  [data-message-role="user"] .bg-message {
+    background: var(--card);
+    border-radius: 14px 14px 4px 14px;
+    box-shadow: var(--apple-card-shadow);
+  }
+}
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
   [data-thread-details-card] {
     border: 0;
     border-radius: 16px;
@@ -130,20 +142,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     border-radius: 16px;
     box-shadow: var(--apple-card-shadow);
   }
-  /* #E34717 behind white text is 4.05:1; this fill is 5:1 and the ring and outlines keep #E34717. */
-  .trail-approval-actions button[data-decision="accept"] {
-    background: #d1410f;
-    border-color: #d1410f;
-  }
   .combo-decision {
     background: var(--card);
     border: 0;
     border-radius: 14px;
-    box-shadow: var(--apple-card-shadow);
-  }
-  [data-message-role="user"] .bg-message {
-    background: var(--card);
-    border-radius: 14px 14px 4px 14px;
     box-shadow: var(--apple-card-shadow);
   }
   [data-slot="composer-shell"],
@@ -221,20 +223,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-inspector-tabs] [data-slot="toggle"][data-pressed] {
     background: transparent;
     box-shadow: none;
-    font-weight: 600;
-  }
-  [data-panel-layout-controls] {
-    background: var(--card);
-    border: 0;
-    border-radius: 999px;
-    box-shadow: var(--apple-card-shadow);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  [data-panel-layout-controls] [aria-pressed="true"] {
-    background: var(--apple-fill);
-    border-radius: 999px;
-    box-shadow: none;
+    font-weight: 500;
   }
   [data-slot="dialog-popup"],
   [data-slot="alert-dialog-popup"],
@@ -244,11 +233,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-liquid-quota-popup] {
     background: var(--popover);
     border: 0;
-    border-radius: 10px;
-    box-shadow: var(--apple-card-shadow);
+    border-radius: 12px;
+    box-shadow: var(--apple-float-shadow);
   }
-  /* V9 Plan A: macOS Spotlight neutral focus — ZERO ugly orange boxes. */
-  --ring: color-mix(in srgb, var(--foreground) 22%, transparent) !important;
   :is(input, textarea, [role="textbox"]) {
     caret-color: var(--primary);
     outline: none;
@@ -372,8 +359,21 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   }
 }
 
-/* The editable surface delegates its focus indication to the rounded card. */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
+html:root[data-theme-id="apple"] {
+  --ring: color-mix(in srgb, var(--foreground) 22%, transparent) !important;
+  [data-panel-layout-controls] {
+    background: var(--card);
+    border: 0;
+    border-radius: 999px;
+    box-shadow: var(--apple-card-shadow);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  [data-panel-layout-controls] [aria-pressed="true"] {
+    background: var(--apple-fill);
+    border-radius: 999px;
+    box-shadow: none;
+  }
   [data-slot="composer-host"] {
     transition:
       box-shadow 0.25s cubic-bezier(0.3, 0.7, 0.2, 1),
@@ -386,6 +386,20 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
       0 14px 34px rgba(0, 0, 0, 0.12);
     transform: translateY(-1px);
   }
+  @variant dark {
+    [data-slot="composer-host"]:focus-within {
+      box-shadow:
+        0 0 0 0.5px rgba(255, 255, 255, 0.22),
+        0 14px 34px rgba(0, 0, 0, 0.55);
+      --chat-composer-surface: #303034;
+      --chat-composer-glass-surface: #303034;
+      background: #303034;
+    }
+  }
+}
+
+/* The editable surface delegates its focus indication to the rounded card. */
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-chat-composer-form] [contenteditable="true"] {
     caret-color: var(--primary);
   }
@@ -408,16 +422,6 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-artifact-id][data-selected="true"] {
     background: color-mix(in srgb, var(--primary) 14%, transparent);
   }
-  @variant dark {
-    [data-slot="composer-host"]:focus-within {
-      box-shadow:
-        0 0 0 0.5px rgba(255, 255, 255, 0.22),
-        0 14px 34px rgba(0, 0, 0, 0.55);
-      --chat-composer-surface: #303034;
-      --chat-composer-glass-surface: #303034;
-      background: #303034;
-    }
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-slot="composer-host"] {
@@ -434,7 +438,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-inspecto
   }
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
+html:root[data-theme-id="apple"] {
   --apple-capsule-shadow:
     0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.05),
     0 8px 20px -8px rgba(0, 0, 0, 0.12);
@@ -492,9 +496,11 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
       width 380ms cubic-bezier(0.32, 0.72, 0, 1),
       opacity 160ms;
   }
+}
+
+html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-workspace-titlebar-controls] {
     gap: 8px;
-    /* The topbar is 52px on macOS but follows the 40px native caption on Windows. */
     min-height: var(--workspace-topbar-height);
   }
   [data-liquid-workspace-header],
@@ -504,82 +510,69 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   [data-liquid-quota-popup] {
     width: 348px;
     max-width: calc(100vw - 28px);
-    border-radius: 18px;
-    background: var(--apple-glass-strong);
-    backdrop-filter: blur(28px) saturate(1.8);
-    -webkit-backdrop-filter: blur(28px) saturate(1.8);
+    border-radius: 14px;
+    background: var(--popover);
     border: 0.5px solid var(--apple-line);
     box-shadow: var(--apple-float-shadow);
     transform-origin: top right;
     scale: none;
     opacity: 1;
     transform: scale(1) translateY(0);
-    /*
-     * V11 smoothness: animate only compositor properties. The old blur() filter transition on top of
-     * a 28px backdrop blur re-rasterized the glass every frame and dropped frames on open/close.
-     * V9 timings (360ms spring in, 210ms exit) are unchanged.
-     */
     transition:
-      transform 360ms var(--apple-spring),
-      opacity 220ms ease;
-  }
-  [data-liquid-quota-popup]:is([data-closed], [hidden]) {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+      transform 240ms var(--apple-spring),
+      opacity 180ms ease;
   }
   [data-liquid-quota-popup]::before {
     display: none;
   }
   [data-liquid-quota-popup] > [data-slot="popover-viewport"] {
-    padding: 16px;
+    padding: 14px;
   }
   [data-liquid-quota-popup][data-starting-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.86) translateY(-8px);
+    transform: scale(0.94) translateY(-6px);
   }
   [data-liquid-quota-popup][data-ending-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.86) translateY(-8px);
+    transform: scale(0.94) translateY(-6px);
     transition:
-      transform 210ms var(--apple-ease-exit),
-      opacity 170ms ease;
+      transform 180ms var(--apple-ease-exit),
+      opacity 140ms ease;
   }
 }
-html:not(:is([data-theme-id="apple"], [data-theme-id="stardust"])) [data-layout-thumb] {
+html:not([data-theme-id="apple"]) [data-layout-thumb] {
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-layout-thumb],
+  html:root[data-theme-id="apple"] [data-layout-thumb],
   html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-liquid-quota-popup] {
     transition: none;
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-panel-layout-controls],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-quota-topbar] {
+  html:root[data-theme-id="apple"] [data-panel-layout-controls],
+  html:root[data-theme-id="apple"] [data-quota-topbar] {
     background: rgba(255, 255, 255, 0.96);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-    [data-panel-layout-controls],
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark [data-quota-topbar] {
+  html:root[data-theme-id="apple"].dark [data-panel-layout-controls],
+  html:root[data-theme-id="apple"].dark [data-quota-topbar] {
     background: rgba(28, 28, 30, 0.96);
   }
 }
 
 /* The floating 100px control capsule sits 7px beyond the chat header edge. */
 @media (min-width: 768px) {
-  html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-    [data-liquid-chat-header][data-right-panel-open="false"] {
+  html:root[data-theme-id="apple"] [data-liquid-chat-header][data-right-panel-open="false"] {
     padding-right: calc(100px + 8px - 7px);
   }
 }
 
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
+html:root[data-theme-id="apple"]
   [data-quota-topbar]
   [data-quota-id]:not([data-quota-driver="claudeAgent"]):not([data-low]):not([data-stale])
   [class*="quota-chip-value"] {
@@ -645,41 +638,36 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
     opacity 120ms ease;
 }
 
-/* Redesigned V8 thin-line permission pills in composer footer (Auto / Supervised). */
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode="auto"] {
+/* Redesigned V8 thin-line permission pills in composer footer (Apple legacy theme). */
+html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"] {
   border-radius: 999px;
   padding-inline: 9px;
   background: color-mix(in srgb, #007aff 12%, transparent);
   color: #0066d6;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #007aff 28%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="auto"]:hover {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="auto"]:hover {
   background: color-mix(in srgb, #007aff 18%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"] {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"] {
   border-radius: 999px;
   padding-inline: 9px;
   background: color-mix(in srgb, #ff9500 13%, transparent);
   color: #b86200;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #ff9500 32%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
-  [data-composer-perm-mode="approval-required"]:hover {
+html:root[data-theme-id="apple"] [data-composer-perm-mode="approval-required"]:hover {
   background: color-mix(in srgb, #ff9500 20%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) [data-composer-perm-mode] svg {
+html:root[data-theme-id="apple"] [data-composer-perm-mode] svg {
   color: currentColor;
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="auto"] {
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="auto"] {
   background: color-mix(in srgb, #0a84ff 18%, transparent);
   color: #64b5ff;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #0a84ff 34%, transparent);
 }
-html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]).dark
-  [data-composer-perm-mode="approval-required"] {
+html:root[data-theme-id="apple"].dark [data-composer-perm-mode="approval-required"] {
   background: color-mix(in srgb, #ff9f0a 16%, transparent);
   color: #ffb340;
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, #ff9f0a 34%, transparent);

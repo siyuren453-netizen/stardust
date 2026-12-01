@@ -15,6 +15,8 @@ import {
   EllipsisIcon,
   LayoutGridIcon,
   MessagesSquareIcon,
+  PanelLeftCloseIcon,
+  SearchIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -24,6 +26,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEnvironmentIdentificationMode, useLegacySidebarEnabled } from "../../hooks/useSettings";
 
 import { useAtomValue } from "@effect/atom-react";
+import { openCommandPalette } from "../../commandPaletteBus";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -59,6 +62,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { HistorySyncButton } from "./HistorySyncButton";
+import { SidebarHostStatusRow } from "./SidebarHostStatusRow";
 import {
   SidebarProviderUpdatePillView,
   useSidebarProviderUpdatePill,
@@ -94,12 +98,21 @@ import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPrefe
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  onFocusSearch,
 }: {
   isElectron: boolean;
+  onFocusSearch?: () => void;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
+  const customT = useCustomText();
+  const navigate = useNavigate();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const { isMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const isSettings = pathname === "/settings" || pathname.startsWith("/settings/");
+  const isUsage = pathname === "/usage";
   const backdropVariant = resolveSidebarStageBackdropVariant(
     stageLabel,
     environmentIdentificationMode,
@@ -108,10 +121,28 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
       : null;
+  const toggleShortcut = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+    context: { usagePageOpen: isUsage },
+  });
+  const toggleLabel = toggleShortcut
+    ? gt("Toggle main sidebar ({shortcut})", { shortcut: toggleShortcut })
+    : gt("Toggle main sidebar");
+  const actionButtonVariant = backdropVariant !== null ? "media-navigation" : "ghost-muted";
+  const handleSearchClick = () => {
+    if (onFocusSearch) {
+      onFocusSearch();
+      return;
+    }
+    openCommandPalette();
+  };
+  const handleSettingsClick = () => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to: "/settings" });
+  };
   return (
     <div
       className={cn(
-        "@container/sidebar-head relative flex w-full h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        "@container/sidebar-head relative flex h-[var(--workspace-topbar-height)] w-full shrink-0 flex-row items-center gap-1.5 pr-2 md:pl-(--sidebar-header-left-inset)",
         isElectron && "drag-region",
       )}
     >
@@ -123,12 +154,12 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           aria-label={gt("Toggle main sidebar")}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5 md:top-[calc(-1*var(--liquid-sidebar-inset,0px))]">
-        <div className="flex shrink-0 items-center gap-1">
+      <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden py-0.5 md:top-[calc(-1*var(--liquid-sidebar-inset,0px))]">
+        <div className="flex min-w-0 shrink-0 items-center gap-0.5">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             // Back/forward stay out of sight until the pointer is in the sidebar (or a key focuses
-            // them), so the titlebar row reads as traffic lights, toggle and brand only.
+            // them), so the titlebar row stays visually calm at rest.
             <div className="hidden items-center opacity-0 transition-opacity duration-150 focus-within:opacity-100 md:flex [[data-app-sidebar]:hover_&]:opacity-100">
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
@@ -136,12 +167,88 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           ) : null}
         </div>
         {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
+          <div className="ml-1 flex h-7 shrink-0 items-center">
             <Badge data-environment-identification="pill" size="sm" variant="secondary">
               {pillLabel}
             </Badge>
           </div>
         ) : null}
+        <div className="ml-auto hidden shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag] @[11rem]/sidebar-head:flex">
+          <SharedTooltipTrigger
+            side="bottom"
+            label={gt("Search threads")}
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={actionButtonVariant}
+                aria-label={gt("Search threads")}
+                data-sidebar-header-action="search"
+                onClick={handleSearchClick}
+              />
+            }
+          >
+            <SearchIcon />
+          </SharedTooltipTrigger>
+          <QuickPromptsPopover
+            side="bottom"
+            align="end"
+            trigger={
+              <SharedTooltipTrigger
+                side="bottom"
+                label={customT("Quick prompts")}
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant={actionButtonVariant}
+                    aria-label={customT("Quick prompts")}
+                    data-sidebar-header-action="quick-prompts"
+                  />
+                }
+              >
+                <BookmarkIcon />
+              </SharedTooltipTrigger>
+            }
+          />
+          <SharedTooltipTrigger
+            side="bottom"
+            label={gt("Settings")}
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant={actionButtonVariant}
+                aria-label={gt("Settings")}
+                aria-current={isSettings ? "page" : undefined}
+                data-pressed={isSettings ? "" : undefined}
+                data-sidebar-header-action="settings"
+                onClick={handleSettingsClick}
+              />
+            }
+          >
+            <SettingsIcon />
+          </SharedTooltipTrigger>
+          <span className="hidden md:inline-flex">
+            <SharedTooltipTrigger
+              side="bottom"
+              label={toggleLabel}
+              render={
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={actionButtonVariant}
+                  aria-label={toggleLabel}
+                  data-sidebar="trigger"
+                  data-slot="sidebar-header-collapse"
+                  onClick={toggleSidebar}
+                />
+              }
+            >
+              <PanelLeftCloseIcon />
+            </SharedTooltipTrigger>
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -161,12 +268,12 @@ export function SidebarBrandWidthProbe({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
+      className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-2 pl-(--sidebar-header-left-inset)"
       ref={observeWidth}
     >
-      <div className="ml-[calc(var(--workspace-titlebar-content-left)-var(--liquid-sidebar-inset,0px)+1px)] flex gap-1">
+      <div className="flex items-center gap-2">
         <SidebarBrandMark onBackdrop={false} alwaysShowLabel />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        <div className={isElectron ? "w-[108px]" : "w-[104px]"} />
       </div>
     </div>
   );
@@ -199,8 +306,8 @@ function HistoryNavigationButton({
           )}
           disabled={!enabled}
           onClick={() => navigateHistory(direction)}
-          size="icon-sm"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
+          size="icon-xs"
+          variant={onBackdrop ? "media-navigation" : "ghost-muted"}
         />
       }
       label={
@@ -223,7 +330,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt("Stardust home")}
       className={cn(
-        "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-lg outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:ml-[calc(var(--workspace-titlebar-content-left)-var(--liquid-sidebar-inset,0px)+1px)]",
+        "relative z-10 flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-lg outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       onClick={() => {
@@ -236,8 +343,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 /**
- * Quiet wordmark: clean brand text when the sidebar has room (the 48px rail already carries the
- * star lamp), falling back to the static star mark only when narrowed below 9rem.
+ * Quiet Cobalt brand anchor: pixel star + medium-weight wordmark when wide,
+ * collapsing to the static star mark only when narrowed below 9rem.
  */
 function SidebarBrandMark({
   onBackdrop,
@@ -251,11 +358,12 @@ function SidebarBrandMark({
     <span
       data-stardust-wordmark
       data-on-backdrop={onBackdrop || undefined}
-      className="inline-flex items-center gap-1.5 text-sm leading-5 font-semibold tracking-wide"
+      className="inline-flex items-center gap-1.5 text-sm leading-5 font-medium tracking-wide"
     >
-      {!alwaysShowLabel ? (
-        <StardustMark className="size-4.5 shrink-0 @[9rem]/sidebar-head:hidden" />
-      ) : null}
+      <StardustMark
+        tone="neutral"
+        className={cn("size-4 shrink-0", onBackdrop ? "text-white" : "text-(--glimmer-accent)")}
+      />
       <span
         data-stardust-label=""
         className={cn(
@@ -333,10 +441,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const hasCompactWarningNotice =
     hasArchWarning || providerUpdatePill.displayedView?.tone === "warning";
   const compactNoticeDotClassName = hasCompactErrorNotice
-    ? "bg-(--glimmer-bad)"
+    ? "bg-(--glimmer-del)"
     : hasCompactWarningNotice
-      ? "bg-(--glimmer-inv)"
-      : "bg-(--glimmer-lamp)";
+      ? "bg-(--glimmer-warn)"
+      : "bg-(--glimmer-accent)";
   const moreButtonLabel = showCompactNoticeDot
     ? customT("More actions (updates available)")
     : uiText("More actions");
@@ -397,12 +505,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         </SidebarMenuItem>
       ) : (
         <>
-          <SidebarUtilityItem
-            className="md:hidden"
-            icon={<SettingsIcon />}
-            label={gt("Settings")}
-            onClick={handleSettingsClick}
-          />
           {!compactSidebar && !legacySidebarEnabled && pullRequestsSupported ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
@@ -419,38 +521,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
           ) : null}
           {!compactSidebar ? (
             <SidebarUtilityItem
-              className="md:hidden"
               icon={<LayoutGridIcon />}
               label={overviewT("Panoramic board")}
               onClick={handleOverviewClick}
             />
           ) : null}
-          <SidebarUtilityItem
-            className="md:hidden"
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
-          <SidebarMenuItem className="shrink-0 md:hidden">
-            <QuickPromptsPopover
-              side="top"
-              align="start"
-              trigger={
-                <SidebarMenuButton
-                  aria-label={customT("Quick prompts")}
-                  title={customT("Quick prompts")}
-                  size="icon"
-                >
-                  <BookmarkIcon />
-                </SidebarMenuButton>
-              }
+          {!compactSidebar ? (
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon />}
+              label={gt("Usage")}
+              onClick={handleUsageClick}
             />
-          </SidebarMenuItem>
+          ) : null}
           {!compactSidebar ? archiveSlot : null}
         </>
       )}
       <SidebarThreadUndoNotice />
-      <SidebarMenuItem className="shrink-0 md:ml-auto">
+      <SidebarMenuItem className="ml-auto shrink-0">
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger
             render={
@@ -494,6 +581,30 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 className="w-full justify-start"
                 onClick={() => {
                   setMoreOpen(false);
+                  handleOverviewClick();
+                }}
+              >
+                <LayoutGridIcon />
+                <span>{overviewT("Panoramic board")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleUsageClick();
+                }}
+              >
+                <ChartNoAxesColumnIcon />
+                <span>{gt("Usage")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
                   handleOrchestratorClick();
                 }}
               >
@@ -512,20 +623,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <MessagesSquareIcon />
                 <span>{orchT("Group chat rooms")}</span>
               </Button>
-              {compactSidebar ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    handleOverviewClick();
-                  }}
-                >
-                  <LayoutGridIcon />
-                  <span>{overviewT("Panoramic board")}</span>
-                </Button>
-              ) : null}
               {legacySidebarEnabled ? (
                 <Button
                   size="sm"
@@ -578,6 +675,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               >
                 <ArchiveIcon />
                 <span>{customT("Archived threads")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleSettingsClick();
+                }}
+              >
+                <SettingsIcon />
+                <span>{gt("Settings")}</span>
               </Button>
               <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
                 <span>{customT("History sync")}</span>
@@ -693,6 +802,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         </>
       ) : null}
       <SidebarQuotaSummaryCard active={isOnUsagePage} onOpenUsage={handleOpenUsage} />
+      <SidebarHostStatusRow />
       <SidebarUtilityMenu
         archiveSlot={archiveSlot}
         stickyProjectsSlot={stickyProjectsSlot}

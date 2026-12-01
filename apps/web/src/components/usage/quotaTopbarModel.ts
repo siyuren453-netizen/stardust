@@ -34,6 +34,8 @@ import { quotaReadingStale } from "./usageQuotaPresentation";
 
 export const QUOTA_PREFERENCES_KEY = "t3code:quota-topbar:v1";
 export const SIDEBAR_QUOTA_COLLAPSED_KEY = "stardust:sidebar-quota-collapsed";
+/** Remaining percentage at or below which quota turns amber warning (used >= 70%). */
+export const SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT = 30;
 /** Remaining percentage at or below which quota turns coral-red alert (used >= 85%). */
 export const SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT = 15;
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
@@ -424,6 +426,117 @@ export function selectQuotaTopbarPrimaryAccount(input: {
   return evaluated.find((entry) => !entry.blocked) ?? evaluated[0]!;
 }
 
+export type QuotaVisualTone = "healthy" | "warning" | "critical" | "stale" | "unknown";
+
+export interface QuotaTopbarCapsuleItem {
+  readonly account: QuotaAccount;
+  readonly displayName: string;
+  readonly followed: boolean;
+  readonly window: ServerProviderUsageWindow | null;
+  readonly remaining: number | null;
+  readonly state: "current" | "stale" | "reset" | "unknown";
+  readonly blocked: ReturnType<typeof quotaBlockReason>;
+  readonly poolAuthIssue: CodexAccountAuthIssueKey | undefined;
+  readonly tone: QuotaVisualTone;
+}
+
+const CAPSULE_DRIVER_ORDER = ["claudeAgent", "codex", "antigravity", "cursor", "grok"] as const;
+
+function capsuleDriverRank(driver: string): number {
+  const index = CAPSULE_DRIVER_ORDER.indexOf(driver as (typeof CAPSULE_DRIVER_ORDER)[number]);
+  return index < 0 ? CAPSULE_DRIVER_ORDER.length : index;
+}
+
+export function resolveQuotaVisualTone(input: {
+  readonly remaining: number | null;
+  readonly state?: "current" | "stale" | "reset" | "unknown" | undefined;
+  readonly blocked?: boolean | undefined;
+  readonly hasError?: boolean | undefined;
+}): QuotaVisualTone {
+  if (input.blocked || input.hasError) return "critical";
+  if (input.remaining === null || !Number.isFinite(input.remaining)) return "unknown";
+  if (input.state !== undefined && input.state !== "current") return "stale";
+  if (input.remaining <= SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT) return "critical";
+  if (input.remaining <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) return "warning";
+  return "healthy";
+}
+
+/**
+ * Selects up to 3 active providers for the topbar ring capsule.
+ * Automatic mode orders Claude -> Codex -> Gemini (keeping a followed non-default provider visible);
+ * explicit pin customization respects the user's pins and order.
+ */
+export function selectQuotaTopbarCapsuleAccounts(input: {
+  readonly accounts: readonly QuotaAccount[];
+  readonly preferences: QuotaPreferences;
+  readonly current: { readonly environmentId: string; readonly instanceId: string } | null;
+  readonly codexPool?: CodexQuotaPool | null | undefined;
+  readonly now: number;
+  readonly limit?: number | undefined;
+}): readonly QuotaTopbarCapsuleItem[] {
+  const limit = input.limit ?? 3;
+  const shown = quotaShownIds(input.preferences, input.accounts, input.current);
+  if (input.preferences.pinsEdited === true && shown.ids.length === 0) {
+    return [];
+  }
+
+  const resolved = shown.ids
+    .flatMap((id) => input.accounts.find((account) => account.id === id) ?? [])
+    .filter(hasQuotaDetails);
+
+  let ordered: QuotaAccount[];
+  if (input.preferences.pinsEdited === true) {
+    ordered =
+      input.preferences.sortByRemaining === false
+        ? resolved
+        : sortQuotaAccounts(resolved, input.preferences, input.now, shown.followedId);
+  } else {
+    ordered = resolved
+      .map((account, index) => ({ account, index }))
+      .toSorted(
+        (a, b) =>
+          Number(Boolean(quotaBlockReason(a.account.limits))) -
+            Number(Boolean(quotaBlockReason(b.account.limits))) ||
+          capsuleDriverRank(a.account.driver) - capsuleDriverRank(b.account.driver) ||
+          a.index - b.index,
+      )
+      .map(({ account }) => account);
+    if (
+      shown.followedId !== null &&
+      !ordered.slice(0, limit).some((account) => account.id === shown.followedId)
+    ) {
+      const followed = ordered.find((account) => account.id === shown.followedId);
+      if (followed) {
+        ordered = [followed, ...ordered.filter((account) => account.id !== shown.followedId)];
+      }
+    }
+  }
+
+  return ordered.slice(0, limit).map((account) => {
+    const window = quotaWindow(account, input.preferences);
+    const status = quotaState(account, window, input.now);
+    const blocked = quotaBlockReason(account.limits);
+    const poolAuthIssue =
+      account.id === CODEX_QUOTA_POOL_ID ? codexPoolAuthSummary(input.codexPool) : undefined;
+    return {
+      account,
+      displayName: shortQuotaAccountLabel(account),
+      followed: account.id === shown.followedId,
+      window,
+      remaining: status.remaining,
+      state: status.state,
+      blocked,
+      poolAuthIssue,
+      tone: resolveQuotaVisualTone({
+        remaining: status.remaining,
+        state: status.state,
+        blocked: Boolean(blocked),
+        hasError: Boolean(poolAuthIssue),
+      }),
+    };
+  });
+}
+
 /**
  * Matching pins and the open thread's account when it can be followed.
  * The extra chip is never saved, so it leaves with the thread.
@@ -791,7 +904,7 @@ function classifySidebarQuotaHealth(
   if (hasError) return "error";
   if (remaining === null || !Number.isFinite(remaining)) return "unknown";
   if (remaining <= SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT) return "critical";
-  if (remaining < 50) return "warning";
+  if (remaining <= SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT) return "warning";
   return "healthy";
 }
 

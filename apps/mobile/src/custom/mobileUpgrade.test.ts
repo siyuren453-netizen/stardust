@@ -210,11 +210,11 @@ describe("mobile context liquid pill logic", () => {
     expect(resolveMobileContextLevel(80)).toBe("danger");
     expect(resolveMobileContextLevel(96)).toBe("danger");
 
-    expect(getMobileContextPalette("normal", "light").accent).toBe("#0D9488");
+    expect(getMobileContextPalette("normal", "light").accent).toBe("#0071E3");
     expect(getMobileContextPalette("warning", "light").accent).toBe("#D97706");
-    expect(getMobileContextPalette("danger", "light").accent).toBe("#E11D48");
-    expect(getMobileContextPalette("normal", "dark").accent).toBe("#74C2FA");
-    expect(getMobileContextPalette("danger", "dark").accent).toBe("#FB7185");
+    expect(getMobileContextPalette("danger", "light").accent).toBe("#D9383A");
+    expect(getMobileContextPalette("normal", "dark").accent).toBe("#3B9EFF");
+    expect(getMobileContextPalette("danger", "dark").accent).toBe("#F97066");
 
     const empty = computeMobileContextLiquidState(null);
     expect(empty.hasData).toBe(false);
@@ -388,18 +388,16 @@ describe("mobile Swarm board client & selector", () => {
 describe("mobile rainy-window bubbles, localization & one-tap photo attachment guards", () => {
   const mobileSrcRoot = NodePath.resolve(import.meta.dirname, "..");
 
-  it("keeps rainy-window assistant/user bubble colors and 28px width deduction in ThreadFeed", () => {
+  it("keeps Cobalt B user bubbles (14/14/14/4) and clean frameless assistant prose in ThreadFeed", () => {
     const feedSource = NodeFS.readFileSync(
       NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
       "utf8",
     );
-    expect(feedSource).toContain('assistantBackground: "#FFFFFFEB"');
-    expect(feedSource).toContain('assistantBorder: "rgba(14, 26, 32, 0.08)"');
-    expect(feedSource).toContain('assistantBackground: "#0F1A2CE8"');
-    expect(feedSource).toContain('assistantBorder: "rgba(175, 210, 250, 0.11)"');
-    expect(feedSource).toContain('userBackground: "#182A46ED"');
-    expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_HORIZONTAL_PADDING = 14");
-    expect(feedSource).toContain("RAINY_WINDOW_ASSISTANT_BUBBLE_WIDTH_DEDUCTION");
+    expect(feedSource).toContain('userBackground: "#F1F3F6"');
+    expect(feedSource).toContain('userBackground: "#1E222A"');
+    expect(feedSource).toContain("borderBottomRightRadius: 4");
+    expect(feedSource).not.toContain("assistantBackground:");
+    expect(feedSource).not.toContain("#0F1A2C");
     expect(feedSource).toContain(
       "MarkdownImageAvailableWidthContext value={props.assistantMarkdownContentWidth}",
     );

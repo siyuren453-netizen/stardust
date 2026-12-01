@@ -96,8 +96,8 @@ describe("getThreadListV2RowAppearance", () => {
         variant: "card",
       }).style,
     ).toMatchObject({
-      backgroundColor: "#162844",
-      borderColor: "rgba(160, 210, 255, 0.2)",
+      backgroundColor: "#1D2028",
+      borderColor: "rgba(255, 255, 255, 0.075)",
     });
 
     const lightSidebar = getThreadListV2RowAppearance(lightRainyTheme, true, false, {

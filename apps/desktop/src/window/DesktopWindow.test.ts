@@ -1370,7 +1370,7 @@ describe("DesktopWindow", () => {
     },
     {
       shouldUseDarkColors: true,
-      expectedBackground: "#080C16",
+      expectedBackground: "#0C0D10",
       expectedOverlay: { color: "#00000000", height: 40, symbolColor: "#C8D8EC" },
     },
   ])(

@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile third-party API balance panel intentionally renders concise Chinese copy */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -21,6 +22,7 @@ import {
   quotaRemainingTone,
   type QuotaRemainingTone,
 } from "./codexQuotaPool";
+import { getCachedCustomApiBalance, recordCustomApiBalanceResult } from "./customApiBalanceStore";
 import {
   formatCustomApiBalanceAmount,
   queryCustomApiBalance,
@@ -254,13 +256,14 @@ function BalanceWindowBarRow(props: {
 }
 
 export interface CustomApiBalancePanelProps {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly connection: CustomServerConnection | null;
   readonly queryInput: QueryCustomApiBalanceInput;
   readonly providerLabel?: string | undefined;
   readonly disabled?: boolean | undefined;
   /** Optional left-side header content (e.g. provider title row on Usage screen). */
   readonly header?: ReactNode;
-  /** Enables flat rainy-window Teal Glimmer styling when rendered inside rainy-window screens. */
+  /** Enables flat rainy-window Cobalt styling when rendered inside rainy-window screens. */
   readonly flatRainySurface?: boolean | undefined;
 }
 
@@ -272,9 +275,12 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
       ? getGlimmerDepthTokens(themeAppearance)
       : null;
 
+  const cachedEntry = getCachedCustomApiBalance(props.environmentId, props.queryInput.instanceId);
   const [loading, setLoading] = useState(false);
-  const [balance, setBalance] = useState<CustomApiBalanceData | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [balance, setBalance] = useState<CustomApiBalanceData | null>(
+    () => cachedEntry?.data ?? null,
+  );
+  const [error, setError] = useState<string | null>(() => cachedEntry?.error ?? null);
   const controllerRef = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight balance query HTTP request when the panel unmounts
@@ -311,6 +317,9 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
     }
 
     setLoading(false);
+    if (props.environmentId && props.queryInput.instanceId) {
+      recordCustomApiBalanceResult(props.environmentId, props.queryInput.instanceId, result);
+    }
     if (!result.ok) {
       setError(result.error);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);

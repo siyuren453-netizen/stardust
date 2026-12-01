@@ -118,13 +118,13 @@ export function AppActivityRail({
     : assistantT("Assistant messages");
   const assistantDotClass =
     hubStatus.badgeKind === "error"
-      ? "size-1.5 rounded-full bg-(--glimmer-bad)"
+      ? "size-1.5 rounded-full bg-(--glimmer-del)"
       : hubStatus.badgeKind === "waiting"
-        ? "size-1.5 rounded-full bg-(--glimmer-inv)"
+        ? "size-1.5 rounded-full bg-(--glimmer-warn)"
         : hubStatus.badgeKind === "working"
           ? "glimmer-lamp-sm"
           : hubStatus.badgeKind === "unread"
-            ? "size-1.5 rounded-full bg-(--glimmer-t1)"
+            ? "size-1.5 rounded-full bg-(--glimmer-accent)"
             : null;
 
   const conversationLabel = overviewT("Col conversation");
@@ -319,7 +319,7 @@ export function AppActivityRail({
                   <span
                     aria-hidden="true"
                     data-rail-transfer-badge="active"
-                    className="glimmer-num pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--glimmer-inv) px-1 text-4xs font-semibold leading-none text-(--glimmer-inv-ink)"
+                    className="glimmer-num pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-(--glimmer-accent) px-1 text-4xs font-medium leading-none text-(--glimmer-accent-fg)"
                   >
                     {transferCountLabel}
                   </span>
@@ -327,10 +327,10 @@ export function AppActivityRail({
                     <span
                       aria-hidden="true"
                       data-rail-transfer-progress={String(transferProgressPercent)}
-                      className="pointer-events-none absolute inset-x-2 bottom-1 h-0.5 overflow-hidden rounded-full bg-(--glimmer-line-strong)"
+                      className="pointer-events-none absolute inset-x-2 bottom-1 h-0.5 overflow-hidden rounded-full bg-(--glimmer-track)"
                     >
                       <span
-                        className="block h-full rounded-full bg-(--glimmer-lamp) transition-[width] duration-150"
+                        className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
                         style={{ width: `${transferProgressPercent}%` }}
                       />
                     </span>
@@ -340,7 +340,7 @@ export function AppActivityRail({
                 <span
                   aria-hidden="true"
                   data-rail-transfer-badge="error"
-                  className="pointer-events-none absolute top-[5px] right-[5px] size-1.5 rounded-full bg-(--glimmer-bad)"
+                  className="pointer-events-none absolute top-[5px] right-[5px] size-1.5 rounded-full bg-(--glimmer-del)"
                 />
               ) : null}
             </Link>

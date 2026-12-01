@@ -16,8 +16,8 @@ function isRainyWindowNavigationColors(
   const screen = colors["--color-screen"].toLowerCase();
   const primary = colors["--color-primary"].toLowerCase();
   return (
-    (screen === "#080e1a" && primary === "#74c2fa") ||
-    (screen === "#f6f7f9" && primary === "#0a6c80")
+    (screen === "#0a0b0e" && primary === "#3b9eff") ||
+    (screen === "#f5f6f8" && primary === "#0071e3")
   );
 }
 
@@ -48,23 +48,23 @@ function rainyWindowWorkspaceNavigationColors(colors: MobileThemeVariables, floa
         )
       : tokens.bg;
     const indicatorColor = floating
-      ? themeColorWithContrast("#274975", containerColor, 1.5)
-      : themeColorWithContrast("#1F3B63", containerColor, 1.5);
+      ? themeColorWithContrast("#1A355B", containerColor, 1.5)
+      : themeColorWithContrast("#162B4A", containerColor, 1.5);
     return {
       containerColor,
       indicatorColor,
-      selectedColor: themeColorWithContrast(tokens.lamp, [indicatorColor, containerColor]),
-      unselectedColor: themeColorWithContrast("#8CA2C0", containerColor),
+      selectedColor: themeColorWithContrast(tokens.accent, [indicatorColor, containerColor]),
+      unselectedColor: themeColorWithContrast(tokens.t2, containerColor),
     };
   }
 
   const containerColor = floating ? tokens.sheet : tokens.bg;
-  const indicatorColor = floating ? "#A9D5E1" : "#A5D2DF";
+  const indicatorColor = themeColorWithContrast("#CFE3FA", containerColor, 1.5);
   return {
     containerColor,
     indicatorColor,
-    selectedColor: themeColorWithContrast(tokens.lampText, [indicatorColor, containerColor]),
-    unselectedColor: themeColorWithContrast("#48565E", containerColor),
+    selectedColor: themeColorWithContrast(tokens.accent, [indicatorColor, containerColor]),
+    unselectedColor: themeColorWithContrast(tokens.t2, containerColor),
   };
 }
 

@@ -4,11 +4,12 @@ import type { MobileThemeAppearance } from "./mobileTheme";
 
 export interface GlimmerDepthTokens {
   readonly isDark: boolean;
-  // Core Fable 5.2 Teal Glimmer palette
+  // Core Glimmer B-edition Apple Cobalt palette
   readonly bg: string;
   readonly raise: string;
   readonly sheet: string;
   readonly sheet2: string;
+  readonly bubble: string;
   readonly seg: string;
   readonly segOn: string;
   readonly line: string;
@@ -18,6 +19,9 @@ export interface GlimmerDepthTokens {
   readonly t4: string;
   readonly numColor: string;
   readonly numGlowColor: string | null;
+  readonly accent: string;
+  readonly ok: string;
+  readonly warn: string;
   readonly lamp: string;
   readonly lampRing: string;
   readonly lampGlow: string;
@@ -26,6 +30,7 @@ export interface GlimmerDepthTokens {
   readonly invInk: string;
   readonly invInk2: string;
   readonly bad: string;
+  readonly heroGradient: readonly [string, string];
   readonly skyStops: readonly [string, string, string, string];
   readonly avatarPalette: {
     readonly violet: string;
@@ -36,7 +41,7 @@ export interface GlimmerDepthTokens {
     readonly teal: string;
     readonly sky: string;
   };
-  // Legacy-compatible aliases mapped strictly onto the new Teal Glimmer system (no purple/indigo)
+  // Legacy-compatible aliases mapped strictly onto the Cobalt B system
   readonly activeCardBg: string;
   readonly activeCardTopHighlight: string;
   readonly activeCardSubtleBorder: string;
@@ -65,28 +70,33 @@ export interface GlimmerDepthTokens {
 
 const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: true,
-  bg: "#080E1A",
-  raise: "rgba(155, 198, 250, 0.075)",
-  sheet: "#0F1A2C",
-  sheet2: "#192A45",
-  seg: "rgba(160, 202, 252, 0.085)",
-  segOn: "rgba(145, 198, 255, 0.19)",
-  line: "rgba(175, 208, 248, 0.105)",
-  t1: "#F0F5FC",
-  t2: "rgba(222, 236, 252, 0.74)",
-  t3: "rgba(196, 218, 245, 0.54)",
-  t4: "rgba(180, 206, 240, 0.26)",
-  numColor: "#F2F8FF",
-  numGlowColor: "rgba(136, 214, 255, 0.24)",
-  lamp: "#C9F3FA",
-  lampRing: "rgba(150, 225, 240, 0.22)",
-  lampGlow: "rgba(120, 212, 246, 0.58)",
-  lampText: "#9BE3F5",
-  inv: "#EAF3FC",
-  invInk: "#080E1A",
-  invInk2: "rgba(8, 14, 26, 0.64)",
-  bad: "#FF6F61",
-  skyStops: ["#1B3B6B", "#112648", "#0B1830", "#080E1A"],
+  bg: "#0A0B0E",
+  raise: "#15171D",
+  sheet: "#15171D",
+  sheet2: "#191C22",
+  bubble: "#1E222A",
+  seg: "rgba(255, 255, 255, 0.06)",
+  segOn: "#1D2028",
+  line: "rgba(255, 255, 255, 0.075)",
+  t1: "#F3F5F8",
+  t2: "#A0A7B4",
+  t3: "#6E7685",
+  t4: "#4A515E",
+  numColor: "#F3F5F8",
+  numGlowColor: null,
+  accent: "#3B9EFF",
+  ok: "#32D583",
+  warn: "#FBBF24",
+  lamp: "#3B9EFF",
+  lampRing: "rgba(59, 158, 255, 0.16)",
+  lampGlow: "rgba(59, 158, 255, 0.28)",
+  lampText: "#3B9EFF",
+  inv: "#F3F5F8",
+  invInk: "#0A0B0E",
+  invInk2: "rgba(10, 11, 14, 0.64)",
+  bad: "#F97066",
+  heroGradient: ["#16325C", "#10213E"],
+  skyStops: ["#151822", "#11131A", "#0D0E13", "#0A0B0E"],
   avatarPalette: {
     violet: "#A99CF5",
     green: "#73C99A",
@@ -96,56 +106,61 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
     teal: "#62C6C0",
     sky: "#7FB6F1",
   },
-  activeCardBg: "rgba(155, 198, 250, 0.075)",
-  activeCardTopHighlight: "rgba(190, 222, 255, 0.14)",
-  activeCardSubtleBorder: "rgba(175, 210, 250, 0.09)",
-  heroCardBg: "rgba(155, 198, 250, 0.075)",
-  heroCardTopHighlight: "rgba(190, 222, 255, 0.14)",
-  groupCardBg: "rgba(155, 198, 250, 0.075)",
-  groupCardTopHighlight: "rgba(190, 222, 255, 0.12)",
-  groupCardSubtleBorder: "rgba(175, 210, 250, 0.09)",
-  insetDividerColor: "rgba(175, 208, 248, 0.105)",
+  activeCardBg: "#15171D",
+  activeCardTopHighlight: "rgba(255, 255, 255, 0.06)",
+  activeCardSubtleBorder: "rgba(255, 255, 255, 0.075)",
+  heroCardBg: "#15171D",
+  heroCardTopHighlight: "rgba(255, 255, 255, 0.06)",
+  groupCardBg: "#15171D",
+  groupCardTopHighlight: "rgba(255, 255, 255, 0.06)",
+  groupCardSubtleBorder: "rgba(255, 255, 255, 0.075)",
+  insetDividerColor: "rgba(255, 255, 255, 0.075)",
   pulseBarBg: "transparent",
   pulseBarBorder: "transparent",
-  statusLiveColor: "#9BE3F5",
-  statusLiveBg: "rgba(130, 212, 245, 0.14)",
-  statusWarnColor: "#F4C379",
-  statusWarnBg: "rgba(244, 195, 121, 0.14)",
-  statusErrorColor: "#FF7B6E",
-  statusErrorBg: "rgba(255, 111, 97, 0.15)",
-  statusAccentColor: "#8CCDF8",
-  statusAccentBg: "rgba(116, 194, 250, 0.14)",
-  iconButtonBg: "rgba(160, 202, 252, 0.085)",
-  iconButtonTopHighlight: "rgba(195, 225, 255, 0.14)",
-  sectionTitleColor: "rgba(222, 236, 252, 0.74)",
-  subtleChipBg: "rgba(160, 202, 252, 0.085)",
+  statusLiveColor: "#32D583",
+  statusLiveBg: "rgba(50, 213, 131, 0.14)",
+  statusWarnColor: "#FBBF24",
+  statusWarnBg: "rgba(251, 191, 36, 0.13)",
+  statusErrorColor: "#F97066",
+  statusErrorBg: "rgba(249, 112, 102, 0.12)",
+  statusAccentColor: "#3B9EFF",
+  statusAccentBg: "rgba(59, 158, 255, 0.14)",
+  iconButtonBg: "rgba(255, 255, 255, 0.06)",
+  iconButtonTopHighlight: "rgba(255, 255, 255, 0.08)",
+  sectionTitleColor: "#A0A7B4",
+  subtleChipBg: "rgba(255, 255, 255, 0.06)",
   cardShadow: {},
 };
 
 const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: false,
-  bg: "#F6F7F9",
-  raise: "rgba(255, 255, 255, 0.82)",
+  bg: "#F5F6F8",
+  raise: "rgba(255, 255, 255, 0.92)",
   sheet: "#FFFFFF",
-  sheet2: "#EDEFF3",
-  seg: "rgba(14, 26, 32, 0.07)",
+  sheet2: "#F1F3F6",
+  bubble: "#F1F3F6",
+  seg: "rgba(15, 23, 36, 0.055)",
   segOn: "#FFFFFF",
-  line: "rgba(14, 26, 32, 0.1)",
-  t1: "#0E1A20",
-  t2: "rgba(14, 26, 32, 0.74)",
-  t3: "rgba(14, 26, 32, 0.58)",
-  t4: "rgba(14, 26, 32, 0.22)",
-  numColor: "#0B2530",
+  line: "rgba(15, 23, 36, 0.075)",
+  t1: "#111317",
+  t2: "#4E5562",
+  t3: "#838B99",
+  t4: "#AEB5C0",
+  numColor: "#111317",
   numGlowColor: null,
-  lamp: "#0E90A8",
-  lampRing: "rgba(14, 144, 168, 0.2)",
-  lampGlow: "rgba(14, 144, 168, 0.42)",
-  lampText: "#0A6C80",
-  inv: "#0E1A20",
+  accent: "#0071E3",
+  ok: "#12945B",
+  warn: "#D97706",
+  lamp: "#0071E3",
+  lampRing: "rgba(0, 113, 227, 0.16)",
+  lampGlow: "rgba(0, 113, 227, 0.28)",
+  lampText: "#0071E3",
+  inv: "#111317",
   invInk: "#FFFFFF",
-  invInk2: "rgba(255, 255, 255, 0.68)",
-  bad: "#C4321F",
-  skyStops: ["#9BD2E4", "#C3E4EE", "#E6F1F5", "#F6F7F9"],
+  invInk2: "rgba(255, 255, 255, 0.72)",
+  bad: "#D9383A",
+  heroGradient: ["#0A78E8", "#245BD6"],
+  skyStops: ["#EEF2F7", "#F2F4F8", "#F4F5F8", "#F5F6F8"],
   avatarPalette: {
     violet: "#8676E2",
     green: "#3EAA75",
@@ -155,29 +170,29 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
     teal: "#2EA49C",
     sky: "#4B90E2",
   },
-  activeCardBg: "rgba(255, 255, 255, 0.82)",
+  activeCardBg: "#FFFFFF",
   activeCardTopHighlight: "transparent",
-  activeCardSubtleBorder: "rgba(14, 20, 32, 0.06)",
-  heroCardBg: "rgba(255, 255, 255, 0.82)",
+  activeCardSubtleBorder: "rgba(15, 23, 36, 0.075)",
+  heroCardBg: "#FFFFFF",
   heroCardTopHighlight: "transparent",
-  groupCardBg: "rgba(255, 255, 255, 0.82)",
+  groupCardBg: "#FFFFFF",
   groupCardTopHighlight: "transparent",
-  groupCardSubtleBorder: "rgba(14, 20, 32, 0.06)",
-  insetDividerColor: "rgba(14, 26, 32, 0.1)",
+  groupCardSubtleBorder: "rgba(15, 23, 36, 0.075)",
+  insetDividerColor: "rgba(15, 23, 36, 0.075)",
   pulseBarBg: "transparent",
   pulseBarBorder: "transparent",
-  statusLiveColor: "#0A6C80",
-  statusLiveBg: "rgba(14, 144, 168, 0.12)",
-  statusWarnColor: "#0E1A20",
-  statusWarnBg: "rgba(14, 26, 32, 0.08)",
-  statusErrorColor: "#C4321F",
-  statusErrorBg: "rgba(196, 50, 31, 0.1)",
-  statusAccentColor: "#0A6C80",
-  statusAccentBg: "rgba(14, 144, 168, 0.12)",
-  iconButtonBg: "rgba(14, 26, 32, 0.06)",
+  statusLiveColor: "#12945B",
+  statusLiveBg: "rgba(18, 148, 91, 0.085)",
+  statusWarnColor: "#D97706",
+  statusWarnBg: "rgba(217, 119, 6, 0.1)",
+  statusErrorColor: "#D9383A",
+  statusErrorBg: "rgba(217, 56, 58, 0.08)",
+  statusAccentColor: "#0071E3",
+  statusAccentBg: "rgba(0, 113, 227, 0.09)",
+  iconButtonBg: "rgba(15, 23, 36, 0.055)",
   iconButtonTopHighlight: "rgba(255, 255, 255, 0.9)",
-  sectionTitleColor: "rgba(14, 26, 32, 0.74)",
-  subtleChipBg: "rgba(14, 26, 32, 0.07)",
+  sectionTitleColor: "#4E5562",
+  subtleChipBg: "rgba(15, 23, 36, 0.055)",
   cardShadow: {},
 };
 
@@ -203,9 +218,9 @@ export function getGlimmerDepthCardStyle(
   }
   return {
     borderRadius,
-    backgroundColor: t.raise,
+    backgroundColor: t.sheet,
     borderWidth: 0.5,
-    borderColor: t.isDark ? t.groupCardSubtleBorder : "rgba(14, 20, 32, 0.06)",
+    borderColor: t.line,
   };
 }
 

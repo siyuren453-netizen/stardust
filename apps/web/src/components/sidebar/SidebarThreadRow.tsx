@@ -212,10 +212,10 @@ const GLIMMER_LAMP_DOT_CLASS = "glimmer-lamp";
 const GLIMMER_LAMP_DOT_SM_CLASS = "glimmer-lamp-sm";
 
 const GLIMMER_ATTENTION_DOT_CLASS =
-  "inline-block size-1.75 shrink-0 rounded-full bg-(--glimmer-inv)";
+  "inline-block size-1.5 shrink-0 rounded-full bg-(--glimmer-warn)";
 
 const GLIMMER_ATTENTION_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-inv-ink)";
 
 const GLIMMER_ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
@@ -623,7 +623,7 @@ function SidebarRowQuickActions(props: {
             data-sidebar-quick-action="open"
             onClick={props.onOpen}
             onDoubleClick={(event) => event.stopPropagation()}
-            className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink) outline-none transition-opacity duration-(--motion-hover) hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-medium whitespace-nowrap text-(--glimmer-inv-ink) outline-none transition-opacity duration-(--motion-hover) hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             {text("Handle")}
           </button>
@@ -1278,7 +1278,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
+      ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0.5 before:w-[2.5px] before:rounded-full before:bg-(--glimmer-accent) before:content-['']"
       : isSelected || props.sweepAction !== null
         ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
         : hasUnsentDraft
@@ -1345,31 +1345,29 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
         "min-w-0 flex-1 text-start text-stardust-body leading-4.5 transition-opacity motion-reduce:transition-none",
-        isUnread && !props.isActive && !isRunningStatus
-          ? "font-semibold"
-          : shouldRecede
-            ? "font-normal"
-            : "font-medium",
+        shouldRecede && !isUnread && !props.isActive ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
                 "truncate",
                 shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
+                  ? "text-(--glimmer-t3) group-hover/sidebar-row:text-(--glimmer-t1) group-focus-visible/sidebar-row:text-(--glimmer-t1)"
+                  : props.isActive || isUnread || isWoke || isNeedsAttentionStatus
+                    ? "text-(--glimmer-t1)"
+                    : "text-(--glimmer-t2) group-hover/sidebar-row:text-(--glimmer-t1)",
               )
             : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                "truncate group-focus-within/sidebar-row:text-(--glimmer-t1) group-hover/sidebar-row:text-(--glimmer-t1)",
                 shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input" || status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-foreground"
-                      : "text-secondary-label/75",
+                  ? "text-(--glimmer-t3)"
+                  : props.isActive ||
+                      isWoke ||
+                      status === "input" ||
+                      status === "request" ||
+                      isUnread
+                    ? "text-(--glimmer-t1)"
+                    : "text-(--glimmer-t2)",
               ),
       )}
       dir={textDirection(thread.title)}
@@ -1598,8 +1596,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               className={cn(
                 rowSurfaceClassName,
                 multiline
-                  ? "flex min-h-11.5 flex-col justify-center px-2 py-1.5"
-                  : "flex h-7.5 items-center gap-2 px-2",
+                  ? "flex min-h-11.5 flex-col justify-center px-2.5 py-1.5"
+                  : "flex h-7.5 items-center gap-2 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
                 inFolder && "ps-9",
               )}
@@ -1619,7 +1617,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               isUnread && !props.isActive && !isRunningStatus && !isNeedsAttentionStatus ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute start-6.5 top-1/2 size-1.25 -translate-y-1/2 rounded-full bg-sidebar-foreground"
+                  className="pointer-events-none absolute start-6.5 top-1/2 size-1.25 -translate-y-1/2 rounded-full bg-(--glimmer-accent)"
                 />
               ) : null
             ) : (
@@ -1717,7 +1715,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       {translateUi(topStatus.label)}
                     </span>
                   ) : (
-                    <span className="text-xs">
+                    <span className="glimmer-num text-xs text-(--glimmer-t4) tabular-nums">
                       <RelativeTimeLabel
                         timestamp={
                           variantAction === "unsettle"
@@ -1817,7 +1815,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           />
         }
       >
-        <div className={cn("relative z-10 min-h-11.5 px-2 py-1.5", !metaLineEmpty && "min-h-16")}>
+        <div className={cn("relative z-10 min-h-11.5 px-2.5 py-1.5", !metaLineEmpty && "min-h-16")}>
           <div className="flex h-5 min-w-0 items-center gap-1.5">
             {draftIndicator}
             {props.project ? (
@@ -1850,7 +1848,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     isWokeStatus
                       ? "pointer-events-auto"
                       : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                    "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
+                    "glimmer-num flex items-center self-center justify-self-end tabular-nums text-(--glimmer-t4)",
                     snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                   )}
                 >
@@ -2154,10 +2152,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover)",
+              "group/sidebar-row group/v2-row relative flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover)",
               props.isHighlighted || props.isRouteActive
                 ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
                 : "text-sidebar-muted-foreground/80 hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
+              props.isRouteActive &&
+                "before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0.5 before:w-[2.5px] before:rounded-full before:bg-(--glimmer-accent) before:content-['']",
               isFileDragOver && "ring-1 ring-inset ring-primary/70",
               isFileDragOver && !props.isRouteActive && "bg-(--glimmer-hover)",
             )}
@@ -2186,8 +2186,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive
-                    ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
-                    : "text-foreground",
+                    ? "text-(--glimmer-t3) group-hover/sidebar-row:text-(--glimmer-t1)"
+                    : props.isHighlighted || props.isRouteActive
+                      ? "text-(--glimmer-t1)"
+                      : "text-(--glimmer-t2) group-hover/sidebar-row:text-(--glimmer-t1)",
               )}
             >
               {thread.title}
@@ -2203,7 +2205,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+            <span className="glimmer-num min-w-8 shrink-0 text-right text-xs text-(--glimmer-t4) tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
           </span>

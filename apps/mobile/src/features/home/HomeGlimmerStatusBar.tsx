@@ -159,9 +159,12 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
     const onlineAccessibilityLabel = currentSnapshot
       ? `${gt("电脑在线")}，${formatHomeGlimmerMetricsSummary(currentSnapshot)}`
       : gt("电脑在线");
+    const metricsLine = readout
+      ? `${gt("电脑在线")} · ${METRIC_LABEL_CPU} ${readout.cpuValue} · ${readout.secondaryKind === "gpu" ? METRIC_LABEL_GPU : gt("内存")} ${readout.secondaryValue}`
+      : gt("电脑在线");
 
     return (
-      <View style={{ paddingHorizontal: 20, paddingTop: 0 }}>
+      <View style={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 2 }}>
         {activeEnvironment !== null ? (
           <Pressable
             accessibilityRole="button"
@@ -175,99 +178,30 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               props.onOpenSystemMetrics();
             }}
             style={({ pressed }) => ({
-              minHeight: 28,
+              minHeight: 24,
               alignSelf: "flex-start",
               flexDirection: "row",
               alignItems: "center",
-              flexWrap: "wrap",
-              columnGap: 12,
-              rowGap: 2,
+              gap: 6,
               opacity: pressed ? 0.6 : 1,
             })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              <GlimmerLampDot appearance={themeAppearance} size="sm" />
-              <RNText
-                style={{
-                  fontSize: 15,
-                  lineHeight: 20,
-                  fontWeight: "400",
+            <GlimmerLampDot appearance={themeAppearance} size="sm" tone="ok" />
+            <RNText
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                {
+                  fontSize: 13,
+                  lineHeight: 18,
+                  fontWeight: "500",
                   color: tokens.t2,
-                  includeFontPadding: false,
-                }}
-                numberOfLines={1}
-              >
-                {gt("电脑在线")}
-              </RNText>
-            </View>
-            {readout !== null ? (
-              <>
-                <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
-                  <RNText
-                    style={{
-                      fontSize: 12,
-                      lineHeight: 20,
-                      fontWeight: "500",
-                      letterSpacing: 0.3,
-                      color: tokens.t3,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    {METRIC_LABEL_CPU}
-                  </RNText>
-                  <RNText
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      {
-                        fontSize: 15,
-                        lineHeight: 20,
-                        fontWeight: "600",
-                        color: tokens.t1,
-                      },
-                    ]}
-                  >
-                    {readout.cpuValue}
-                  </RNText>
-                </View>
-                <View style={{ flexDirection: "row", alignItems: "baseline", gap: 5 }}>
-                  <RNText
-                    style={{
-                      fontSize: 12,
-                      lineHeight: 20,
-                      fontWeight: "500",
-                      letterSpacing: 0.3,
-                      color: tokens.t3,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    {readout.secondaryKind === "gpu" ? METRIC_LABEL_GPU : gt("内存")}
-                  </RNText>
-                  <RNText
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      {
-                        fontSize: 15,
-                        lineHeight: 20,
-                        fontWeight: "600",
-                        color: tokens.t1,
-                      },
-                    ]}
-                  >
-                    {readout.secondaryValue}
-                  </RNText>
-                </View>
-              </>
-            ) : null}
-            {props.onOpenSystemMetrics ? (
-              <SymbolView
-                name="chevron.right"
-                size={12}
-                tintColor={tokens.t3}
-                type="monochrome"
-                weight="semibold"
-                style={{ marginLeft: -4 }}
-              />
-            ) : null}
+                  flexShrink: 1,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {metricsLine}
+            </RNText>
           </Pressable>
         ) : (
           <Pressable
@@ -282,7 +216,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               props.onOpenEnvironments();
             }}
             style={({ pressed }) => ({
-              minHeight: 28,
+              minHeight: 24,
               alignSelf: "flex-start",
               flexDirection: "row",
               alignItems: "center",
@@ -290,11 +224,19 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
               opacity: pressed ? 0.6 : 1,
             })}
           >
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: tokens.t4,
+              }}
+            />
             <RNText
               style={{
-                fontSize: 15,
-                lineHeight: 20,
-                fontWeight: "400",
+                fontSize: 13,
+                lineHeight: 18,
+                fontWeight: "500",
                 color: tokens.t3,
                 includeFontPadding: false,
               }}
@@ -305,7 +247,7 @@ export const HomeGlimmerStatusBar = memo(function HomeGlimmerStatusBar(
             {props.onOpenEnvironments ? (
               <SymbolView
                 name="chevron.right"
-                size={11}
+                size={10}
                 tintColor={tokens.t4}
                 type="monochrome"
                 weight="semibold"

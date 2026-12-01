@@ -291,7 +291,7 @@ it("keeps context management reachable after dismissing ordinary reminders", asy
 });
 
 describe("V9 compact context ring capsule", () => {
-  it("renders ring + percentage without prefix or chevron on wide screens and keeps accessible name", async () => {
+  it("renders hollow ring + localized context label on wide screens and keeps accessible name", async () => {
     using _setup = setup();
     const projection = {
       ...fixture(),
@@ -308,7 +308,7 @@ describe("V9 compact context ring capsule", () => {
     );
     const trigger = screen.container.querySelector<HTMLButtonElement>("[data-context-handoff]");
     expect(trigger).not.toBeNull();
-    expect(trigger!.textContent).toBe("18%");
+    expect(trigger!.textContent).toBe("上下文 18%");
     expect(trigger!.getAttribute("aria-label")).toBe("上下文占用 18%");
     expect(trigger!.querySelector("[data-v9-ctx-ring]")).not.toBeNull();
     expect(trigger!.querySelector("svg")).toBeNull();
@@ -347,12 +347,12 @@ describe("V9 compact context ring capsule", () => {
   });
 
   it.each([
-    ["light", 27, "rgb(110, 110, 115)", "rgba(118, 118, 128, 0.094)", "rgb(227, 71, 23)"],
-    ["light", 85, "rgb(194, 84, 0)", "rgba(255, 149, 0, 0.14)", "rgb(194, 84, 0)"],
-    ["dark", 27, "rgb(161, 161, 166)", "rgba(255, 255, 255, 0.086)", "rgb(255, 103, 52)"],
-    ["dark", 85, "rgb(255, 159, 10)", "rgba(255, 159, 10, 0.18)", "rgb(255, 159, 10)"],
+    ["light", 27, "rgb(78, 85, 98)", "rgba(15, 23, 36, 0.043)", "rgb(0, 113, 227)"],
+    ["light", 85, "rgb(217, 119, 6)", "rgba(217, 119, 6, 0.1)", "rgb(217, 119, 6)"],
+    ["dark", 27, "rgb(160, 167, 180)", "rgba(255, 255, 255, 0.05)", "rgb(59, 158, 255)"],
+    ["dark", 85, "rgb(251, 191, 36)", "rgba(251, 191, 36, 0.13)", "rgb(251, 191, 36)"],
   ] as const)(
-    "keeps one C115 context ring in Stardust %s at %i%%",
+    "keeps one Cobalt B context ring in Stardust %s at %i%%",
     async (mode, usage, text, background, ringColor) => {
       using _setup = setup();
       const root = document.documentElement;
@@ -387,7 +387,7 @@ describe("V9 compact context ring capsule", () => {
       );
       const trigger = screen.container.querySelector<HTMLButtonElement>("[data-context-handoff]")!;
       const ring = trigger.querySelector("[data-v9-ctx-ring]")!;
-      expect(trigger.textContent).toBe(`${usage}%`);
+      expect(trigger.textContent).toBe(`上下文 ${usage}%`);
       expect(getComputedStyle(trigger, "::before").content).toBe("none");
       expect(getComputedStyle(trigger, "::before").display).toBe("none");
       expect(trigger.querySelectorAll("[data-v9-ctx-ring]")).toHaveLength(1);
@@ -413,7 +413,7 @@ describe("V9 compact context ring capsule", () => {
     await using screen = await render(probe(projection, true, true));
     const trigger = screen.container.querySelector<HTMLButtonElement>("[data-context-handoff]");
     expect(trigger).not.toBeNull();
-    expect(trigger!.textContent).toBe("86%");
+    expect(trigger!.textContent).toBe("上下文 86%");
     expect(trigger!.getAttribute("data-v9-ctx-tone")).toBe("warn");
     expect(trigger!.getAttribute("data-context-handoff")).toBe("strong");
   });

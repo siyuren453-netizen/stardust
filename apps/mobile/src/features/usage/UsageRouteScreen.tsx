@@ -675,6 +675,7 @@ function UsageCustomApiBalanceRow(props: {
       }
     >
       <CustomApiBalancePanel
+        environmentId={entry.environmentId}
         connection={connection}
         queryInput={{ instanceId: entry.provider.instanceId }}
         providerLabel={entry.displayName}

@@ -164,7 +164,11 @@ export function WorkspaceNativeTabs(props: {
     !panes.primarySidebarVisible;
   const { colors, colorScheme, themeId } = useControlTheme();
   const tabBarTintColor =
-    colorScheme === "dark" && themeId === "rainy-window" ? "#8AD2FF" : colors["--color-primary"];
+    themeId === "rainy-window"
+      ? colorScheme === "dark"
+        ? "#3B9EFF"
+        : "#0071E3"
+      : colors["--color-primary"];
   const selectedTab = workspace.state.selectedTab;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
