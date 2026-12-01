@@ -23,7 +23,6 @@ import {
 } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentRef } from "react";
@@ -319,21 +318,6 @@ function formatMessageTime(iso: string): string {
   return `${parsed.getMonth() + 1}月${parsed.getDate()}日 ${hours}:${minutes}`;
 }
 
-function formatRunDurationText(
-  startedAt: DateTime.Utc | null | undefined,
-  completedAt: DateTime.Utc | null | undefined,
-): string | null {
-  if (!startedAt || !completedAt) return null;
-  const startMs = DateTime.toEpochMillis(startedAt);
-  const endMs = DateTime.toEpochMillis(completedAt);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
-  const totalSec = Math.max(1, Math.round((endMs - startMs) / 1000));
-  if (totalSec < 60) return `处理了 ${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  return `处理了 ${mins}m${String(secs).padStart(2, "0")}s`;
-}
-
 export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
 
 export interface AssistantScrollMetrics {
@@ -398,30 +382,8 @@ function resolveLiveFeedPhaseLabel(
     if (entry.type === "message" && entry.message.role === "assistant" && entry.message.streaming) {
       return "正在输出回复…";
     }
-    if (entry.type === "thinking") {
-      return entry.providerStartingLabel ? "正在启动…" : "正在思考…";
-    }
-    if (entry.type === "activity-group") {
-      for (let subIndex = entry.activities.length - 1; subIndex >= 0; subIndex -= 1) {
-        const activity = entry.activities[subIndex];
-        if (!activity || activity.live !== true) continue;
-        if (activity.projectedItem.item.type === "reasoning") {
-          return "正在思考…";
-        }
-        if (activity.toolLike) {
-          return "正在执行工具…";
-        }
-      }
-    }
-    if (entry.type === "work-toggle" && entry.live) {
-      if (
-        entry.hiddenCount === 0 &&
-        typeof entry.thought === "string" &&
-        entry.thought.trim().length > 0
-      ) {
-        return "正在思考…";
-      }
-      return "正在执行工具…";
+    if (entry.type === "thinking" && entry.providerStartingLabel) {
+      return "正在启动…";
     }
   }
   return null;
@@ -488,7 +450,7 @@ export function resolveAssistantRuntimeStatus(
   }
 
   if (phase === "running") {
-    return { label: "正在思考…", tone: "active", spinning: true };
+    return { label: "正在处理…", tone: "active", spinning: true };
   }
   if (boardStatus?.status === "running") {
     return { label: `${boardStatus.label}…`, tone: "active", spinning: true };
@@ -496,13 +458,69 @@ export function resolveAssistantRuntimeStatus(
   return { label: "正在处理…", tone: "active", spinning: true };
 }
 
-type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
+export type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
 
-function isVisibleChatBubbleEntry(entry: ThreadFeedEntry): entry is MobileChatBubbleEntry {
+function isWorkOrThinkingFeedEntry(entry: ThreadFeedEntry): boolean {
   return (
-    (entry.type === "message" && entry.message.text.trim().length > 0) ||
-    (entry.type === "sent-message" && entry.text.trim().length > 0)
+    entry.type === "thinking" ||
+    entry.type === "activity-group" ||
+    entry.type === "work-toggle" ||
+    entry.type === "run-fold"
   );
+}
+
+/**
+ * Keeps assistant chats focused on final replies by hiding thinking traces, tool logs, and
+ * intermediate pre-tool narration bubbles within the same run/turn segment.
+ */
+export function selectAssistantChatBubbles(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+): MobileChatBubbleEntry[] {
+  const result: MobileChatBubbleEntry[] = [];
+  for (let index = 0; index < feed.length; index += 1) {
+    const entry = feed[index];
+    if (!entry) continue;
+    if (entry.type === "sent-message") {
+      if (entry.text.trim().length > 0) result.push(entry);
+      continue;
+    }
+    if (entry.type !== "message" || entry.message.text.trim().length === 0) {
+      continue;
+    }
+    if (entry.message.role === "user") {
+      result.push(entry);
+      continue;
+    }
+    const currentRunId = entry.message.runId;
+    let supersededInSameResponse = false;
+    for (let nextIndex = index + 1; nextIndex < feed.length; nextIndex += 1) {
+      const next = feed[nextIndex];
+      if (!next) continue;
+      if (next.type === "message" && next.message.role === "user") {
+        break;
+      }
+      if (next.type === "sent-message") {
+        continue;
+      }
+      const nextRunId = next.type === "message" ? next.message.runId : next.runId;
+      if (currentRunId !== null && nextRunId !== null && nextRunId !== currentRunId) {
+        break;
+      }
+      if (
+        (next.type === "message" &&
+          next.message.role === "assistant" &&
+          next.message.text.trim().length > 0) ||
+        isWorkOrThinkingFeedEntry(next)
+      ) {
+        supersededInSameResponse = true;
+        break;
+      }
+    }
+    if (!supersededInSameResponse) {
+      result.push(entry);
+    }
+  }
+  return result;
 }
 
 export type AssistantFollowUpMode = "steer" | "queue";
@@ -599,14 +617,6 @@ function MobileAssistantConversationView(props: {
       })
     : [];
 
-  const durationByRunId = new Map<string, string>();
-  if (projection) {
-    for (const run of projection.runs) {
-      const label = formatRunDurationText(run.startedAt ?? run.requestedAt, run.completedAt);
-      if (label) durationByRunId.set(String(run.id), label);
-    }
-  }
-
   const activeRun =
     projection?.runs.find(
       (run) =>
@@ -651,7 +661,7 @@ function MobileAssistantConversationView(props: {
     runtimeStatus?.tone === "warning" || runtimeStatus?.tone === "waiting"
       ? "text-warning-foreground"
       : "text-foreground-muted";
-  const chatBubbles = feed.filter(isVisibleChatBubbleEntry);
+  const chatBubbles = selectAssistantChatBubbles(feed);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame on unmount
   useEffect(() => {
@@ -1007,8 +1017,6 @@ function MobileAssistantConversationView(props: {
                 );
               }
               const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
-              const runId = entry.type === "sent-message" ? entry.runId : entry.message.runId;
-              const durationText = runId ? (durationByRunId.get(String(runId)) ?? null) : null;
               const timeLabel = formatMessageTime(entry.createdAt);
               return (
                 <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
@@ -1042,18 +1050,6 @@ function MobileAssistantConversationView(props: {
                       )}
                       style={props.cardStyle}
                     >
-                      {durationText ? (
-                        <View className="mb-1.5 flex-row items-center gap-1">
-                          <SymbolView
-                            name="checkmark"
-                            size={11}
-                            tintColorClassName="accent-icon-muted"
-                          />
-                          <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                            {durationText}
-                          </AppText>
-                        </View>
-                      ) : null}
                       <SelectableMarkdownText
                         markdown={bodyText}
                         textStyle={markdownStyles.nativeTextStyle}

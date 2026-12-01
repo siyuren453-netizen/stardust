@@ -1,4 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -303,5 +305,23 @@ describe("assistant hub", () => {
     expect(roots.map((ref) => ref.threadId)).toContain(butlerConv.id);
     expect(roots.map((ref) => ref.threadId)).toContain(dev.id);
     expect(roots.map((ref) => ref.threadId)).toContain(writer.id);
+  });
+
+  it("hides thinking, reasoning, and work-log rows in desktop/web assistant chats while leaving regular sessions untouched", () => {
+    const chatViewSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "../components/ChatView.tsx"),
+      "utf8",
+    );
+    const timelineSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "../components/chat/MessagesTimeline.tsx"),
+      "utf8",
+    );
+    expect(chatViewSource).toContain(
+      "assistantConversationMode={assistantConversation !== undefined}",
+    );
+    expect(timelineSource).toContain("assistantConversationMode = false");
+    expect(timelineSource).toContain('assistantConversationMode\n    ? "zen"');
+    expect(timelineSource).toContain('rawRows.filter((row) => row.kind !== "thinking")');
+    expect(timelineSource).toContain("!assistantConversationMode && isWorking");
   });
 });

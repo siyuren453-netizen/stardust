@@ -168,6 +168,7 @@ import {
   resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
   resolveButlerRunningStartedAtMs,
+  selectAssistantChatBubbles,
 } from "./AssistantHubWorkspaceView";
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
@@ -371,7 +372,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
         feed: liveToolFeed,
       }),
-    ).toEqual({ label: "正在执行工具…", tone: "active", spinning: true });
+    ).toEqual({ label: "正在处理…", tone: "active", spinning: true });
 
     const streamingFeed: ReadonlyArray<ThreadFeedEntry> = [
       {
@@ -406,7 +407,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         connectionPhase: "connected",
         feed: [],
       }),
-    ).toEqual({ label: "正在思考…", tone: "active", spinning: true });
+    ).toEqual({ label: "正在处理…", tone: "active", spinning: true });
 
     expect(
       resolveAssistantRuntimeStatus({
@@ -764,5 +765,145 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(combined).not.toContain("rgba(18, 21, 40");
     expect(combined).not.toContain("rgba(170, 184, 232");
     expect(combined).not.toContain("#7692FF");
+  });
+
+  it("hides thinking traces, run durations, and intermediate pre-tool narration in assistant chat while keeping final replies", () => {
+    const run1 = RunId.make("run-1");
+    const run2 = RunId.make("run-2");
+    const feed: ReadonlyArray<ThreadFeedEntry> = [
+      {
+        type: "message",
+        id: "u1",
+        createdAt: "2026-12-01T04:20:09.000Z",
+        message: {
+          id: MessageId.make("u1"),
+          role: "user",
+          text: "同步最新发版记录",
+          attachments: [],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:20:09.000Z",
+          updatedAt: "2026-12-01T04:20:09.000Z",
+        },
+      },
+      {
+        type: "thinking",
+        id: "t1",
+        createdAt: "2026-12-01T04:20:20.000Z",
+        runId: run1,
+      },
+      {
+        type: "message",
+        id: "a1-mid",
+        createdAt: "2026-12-01T04:20:32.000Z",
+        message: {
+          id: MessageId.make("a1-mid"),
+          role: "assistant",
+          text: "我快速核实一遍线上状态，确认无误后汇报给你。",
+          attachments: [],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:20:32.000Z",
+          updatedAt: "2026-12-01T04:20:32.000Z",
+        },
+      },
+      {
+        type: "work-toggle",
+        id: "wt1",
+        createdAt: "2026-12-01T04:20:45.000Z",
+        runId: run1,
+        groupId: "g1",
+        hiddenCount: 2,
+        expanded: false,
+        summary: "Ran command",
+        summaryKind: "command",
+        hasFailure: false,
+        live: false,
+        shimmer: false,
+      },
+      {
+        type: "message",
+        id: "a1-final",
+        createdAt: "2026-12-01T04:21:11.000Z",
+        message: {
+          id: MessageId.make("a1-final"),
+          role: "assistant",
+          text: "微光 v2.5.0 已核实全部绿灯。",
+          attachments: [],
+          runId: run1,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:21:11.000Z",
+          updatedAt: "2026-12-01T04:21:11.000Z",
+        },
+      },
+      {
+        type: "message",
+        id: "u2",
+        createdAt: "2026-12-01T04:22:00.000Z",
+        message: {
+          id: MessageId.make("u2"),
+          role: "user",
+          text: "继续看下公网状态",
+          attachments: [],
+          runId: run2,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:22:00.000Z",
+          updatedAt: "2026-12-01T04:22:00.000Z",
+        },
+      },
+      {
+        type: "message",
+        id: "a2-mid",
+        createdAt: "2026-12-01T04:22:05.000Z",
+        message: {
+          id: MessageId.make("a2-mid"),
+          role: "assistant",
+          text: "好的，我现在去查一下。",
+          attachments: [],
+          runId: run2,
+          streaming: false,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          createdAt: "2026-12-01T04:22:05.000Z",
+          updatedAt: "2026-12-01T04:22:05.000Z",
+        },
+      },
+      {
+        type: "work-toggle",
+        id: "wt2",
+        createdAt: "2026-12-01T04:22:08.000Z",
+        runId: run2,
+        groupId: "g2",
+        hiddenCount: 1,
+        expanded: false,
+        summary: "Running command",
+        summaryKind: "command",
+        hasFailure: false,
+        live: true,
+        shimmer: true,
+      },
+    ];
+
+    expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual([
+      "u1",
+      "a1-final",
+      "u2",
+    ]);
+
+    const workspaceSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
+      "utf8",
+    );
+    expect(workspaceSource).not.toContain("正在思考");
+    expect(workspaceSource).not.toContain("正在执行工具");
+    expect(workspaceSource).not.toContain("处理了 ");
   });
 });

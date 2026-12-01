@@ -4420,6 +4420,7 @@ export default function ChatView(props: ChatViewProps) {
                       ? serverProjection.thread.title
                       : undefined)
                   }
+                  assistantConversationMode={assistantConversation !== undefined}
                   latestRun={activeActivityRun}
                   usageLimitRunId={usageLimitRunId}
                   announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
