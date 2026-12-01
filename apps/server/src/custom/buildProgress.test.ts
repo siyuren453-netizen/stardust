@@ -18,6 +18,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { browserApiCorsAllowedMethods } from "../httpCors.ts";
 import * as BuildProgressRoute from "./buildProgressRoute.ts";
 import * as BuildProgressService from "./buildProgressService.ts";
 
@@ -260,6 +261,7 @@ describe("buildProgressService & buildProgressRoute", () => {
           };
           assert.isTrue(delBody.removed);
           assert.equal(delBody.jobs.length, 0);
+          assert.include(browserApiCorsAllowedMethods, "DELETE");
         } finally {
           yield* Effect.promise(() => full.dispose());
         }

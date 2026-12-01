@@ -56,7 +56,7 @@ function Send-BuildProgress {
     param([int]$Percent, [string]$Stage, [string]$Status = "running")
     $script:BuildProgressPercent = $Percent
     try {
-        $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+        $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -eq $Node) { return }
         $ReportArgs = @(
             (Join-Path $PSScriptRoot "report-build-progress.mjs"),
