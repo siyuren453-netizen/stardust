@@ -939,4 +939,15 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain('StackActions.push("AssistantChat"');
     expect(workspaceSource).not.toContain("setActiveChat(");
   });
+
+  it("dismisses the soft keyboard when tapping the assistant message area on iOS and Android", () => {
+    const workspaceSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "./AssistantHubWorkspaceView.tsx"),
+      "utf8",
+    );
+    expect(workspaceSource).toContain(
+      'keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}',
+    );
+    expect(workspaceSource).toContain("Keyboard.dismiss();");
+  });
 });

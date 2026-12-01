@@ -1040,7 +1040,7 @@ export function MobileAssistantConversationView(props: {
         <ScrollView
           ref={scrollRef}
           className="flex-1"
-          keyboardDismissMode="interactive"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
@@ -1050,135 +1050,153 @@ export function MobileAssistantConversationView(props: {
           onMomentumScrollEnd={handleMomentumScrollEnd}
           onContentSizeChange={handleContentSizeChange}
           contentContainerStyle={{
-            gap: 16,
+            flexGrow: 1,
             paddingHorizontal: 16,
             paddingTop: !showCustomIosBar && Platform.OS === "ios" ? props.topOverlap + 12 : 16,
             paddingBottom: 16,
           }}
         >
-          {projection === null ? (
-            <View className="items-center justify-center py-12">
-              <AppActivityIndicator colorClassName="accent-primary" />
-            </View>
-          ) : chatBubbles.length === 0 ? (
-            <View className="items-center gap-3 px-4 py-12">
-              <AssistantAvatarSvg
-                preset={props.chat.preset}
-                seed={props.chat.assistantThreadId}
-                appearance={props.themeAppearance}
-                size={56}
-                hideStatusDot
-              />
-              <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
-                {props.chat.name}
-              </AppText>
-              {props.chat.role.length > 0 ? (
-                <AppText textRole="caption" className="text-center leading-5 text-foreground-muted">
-                  {props.chat.role}
+          <Pressable
+            accessible={false}
+            onPress={() => {
+              Keyboard.dismiss();
+            }}
+            style={{ flexGrow: 1, gap: 16 }}
+          >
+            {projection === null ? (
+              <View className="items-center justify-center py-12">
+                <AppActivityIndicator colorClassName="accent-primary" />
+              </View>
+            ) : chatBubbles.length === 0 ? (
+              <View className="items-center gap-3 px-4 py-12">
+                <AssistantAvatarSvg
+                  preset={props.chat.preset}
+                  seed={props.chat.assistantThreadId}
+                  appearance={props.themeAppearance}
+                  size={56}
+                  hideStatusDot
+                />
+                <AppText textRole="body" className="font-t3-semibold text-base text-foreground">
+                  {props.chat.name}
                 </AppText>
-              ) : null}
-            </View>
-          ) : (
-            chatBubbles.map((entry) => {
-              if (entry.type === "message" && entry.message.role === "user") {
-                const userMarkdown = formatAssistantUserMessageMarkdown(entry.message.text);
+                {props.chat.role.length > 0 ? (
+                  <AppText
+                    textRole="caption"
+                    className="text-center leading-5 text-foreground-muted"
+                  >
+                    {props.chat.role}
+                  </AppText>
+                ) : null}
+              </View>
+            ) : (
+              chatBubbles.map((entry) => {
+                if (entry.type === "message" && entry.message.role === "user") {
+                  const userMarkdown = formatAssistantUserMessageMarkdown(entry.message.text);
+                  return (
+                    <View key={entry.id} className="max-w-[85%] self-end">
+                      <View
+                        className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
+                        style={
+                          props.isRainyWindow
+                            ? {
+                                borderWidth: 1,
+                                borderColor: depthTokens.line,
+                              }
+                            : undefined
+                        }
+                      >
+                        <SelectableMarkdownText
+                          markdown={userMarkdown}
+                          textStyle={markdownStyles.userBubbleNativeTextStyle}
+                          preserveSoftBreaks
+                        />
+                      </View>
+                    </View>
+                  );
+                }
+                const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
+                const timeLabel = formatMessageTime(entry.createdAt);
                 return (
-                  <View key={entry.id} className="max-w-[85%] self-end">
-                    <View
-                      className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
-                      style={
-                        props.isRainyWindow
-                          ? {
-                              borderWidth: 1,
-                              borderColor: depthTokens.line,
-                            }
-                          : undefined
-                      }
-                    >
-                      <SelectableMarkdownText
-                        markdown={userMarkdown}
-                        textStyle={markdownStyles.userBubbleNativeTextStyle}
-                        preserveSoftBreaks
+                  <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
+                    <View className="pt-0.5">
+                      <AssistantAvatarSvg
+                        preset={props.chat.preset}
+                        seed={props.chat.assistantThreadId}
+                        appearance={props.themeAppearance}
+                        size={28}
+                        hideStatusDot
                       />
+                    </View>
+                    <View className="min-w-0 flex-1 gap-1">
+                      <View className="flex-row items-center gap-1.5 px-0.5">
+                        <AppText
+                          textRole="micro"
+                          className="font-t3-medium text-foreground-secondary"
+                        >
+                          {props.chat.name}
+                        </AppText>
+                        {timeLabel ? (
+                          <AppText
+                            textRole="micro"
+                            className="tabular-nums text-foreground-tertiary"
+                          >
+                            {timeLabel}
+                          </AppText>
+                        ) : null}
+                      </View>
+                      <View
+                        className={cn(
+                          "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
+                          !props.cardStyle && "border-border-subtle/75 bg-card",
+                        )}
+                        style={props.cardStyle}
+                      >
+                        <SelectableMarkdownText
+                          markdown={bodyText}
+                          textStyle={markdownStyles.nativeTextStyle}
+                          preserveSoftBreaks
+                        />
+                      </View>
                     </View>
                   </View>
                 );
-              }
-              const bodyText = entry.type === "sent-message" ? entry.text : entry.message.text;
-              const timeLabel = formatMessageTime(entry.createdAt);
-              return (
-                <View key={entry.id} className="flex-row items-start gap-2.5 pr-4">
-                  <View className="pt-0.5">
-                    <AssistantAvatarSvg
-                      preset={props.chat.preset}
-                      seed={props.chat.assistantThreadId}
-                      appearance={props.themeAppearance}
-                      size={28}
-                      hideStatusDot
-                    />
-                  </View>
-                  <View className="min-w-0 flex-1 gap-1">
-                    <View className="flex-row items-center gap-1.5 px-0.5">
-                      <AppText
-                        textRole="micro"
-                        className="font-t3-medium text-foreground-secondary"
-                      >
-                        {props.chat.name}
-                      </AppText>
-                      {timeLabel ? (
-                        <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-                          {timeLabel}
-                        </AppText>
-                      ) : null}
-                    </View>
-                    <View
-                      className={cn(
-                        "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
-                        !props.cardStyle && "border-border-subtle/75 bg-card",
-                      )}
-                      style={props.cardStyle}
-                    >
-                      <SelectableMarkdownText
-                        markdown={bodyText}
-                        textStyle={markdownStyles.nativeTextStyle}
-                        preserveSoftBreaks
-                      />
-                    </View>
-                  </View>
-                </View>
-              );
-            })
-          )}
+              })
+            )}
 
-          {hasPendingApproval ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={props.onOpenFullThread}
-              className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
-            >
-              <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
-                有待确认操作，点此前往完整会话处理
-              </AppText>
-              <SymbolView name="arrow.up.right" size={14} tintColorClassName="accent-foreground" />
-            </Pressable>
-          ) : null}
-
-          {runtimeStatus ? (
-            <View className="flex-row items-center gap-2 pl-10">
-              {runtimeStatus.spinning ? (
-                <AppActivityIndicator colorClassName={runtimeStatusIndicatorColor} />
-              ) : (
+            {hasPendingApproval ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={props.onOpenFullThread}
+                className="flex-row items-center justify-between rounded-2xl border border-warning/40 bg-warning/12 px-3.5 py-2.5 active:opacity-75"
+              >
+                <AppText textRole="caption" className="font-t3-medium text-warning-foreground">
+                  有待确认操作，点此前往完整会话处理
+                </AppText>
                 <SymbolView
-                  name="exclamationmark.triangle"
-                  size={13}
-                  tintColorClassName={runtimeStatusIndicatorColor}
+                  name="arrow.up.right"
+                  size={14}
+                  tintColorClassName="accent-foreground"
                 />
-              )}
-              <AppText textRole="caption" className={runtimeStatusTextClassName}>
-                {runtimeStatus.label}
-              </AppText>
-            </View>
-          ) : null}
+              </Pressable>
+            ) : null}
+
+            {runtimeStatus ? (
+              <View className="flex-row items-center gap-2 pl-10">
+                {runtimeStatus.spinning ? (
+                  <AppActivityIndicator colorClassName={runtimeStatusIndicatorColor} />
+                ) : (
+                  <SymbolView
+                    name="exclamationmark.triangle"
+                    size={13}
+                    tintColorClassName={runtimeStatusIndicatorColor}
+                  />
+                )}
+                <AppText textRole="caption" className={runtimeStatusTextClassName}>
+                  {runtimeStatus.label}
+                </AppText>
+              </View>
+            ) : null}
+          </Pressable>
         </ScrollView>
 
         <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>

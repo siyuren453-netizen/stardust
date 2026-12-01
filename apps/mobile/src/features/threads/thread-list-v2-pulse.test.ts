@@ -94,7 +94,7 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(heroCode).not.toContain("<Svg");
     expect(heroCode).toContain("backgroundColor: tokens.heroGradient[0]");
     expect(heroCode).toContain("experimental_backgroundImage:");
-    expect(heroCode).toContain("props.runningThreads.slice(1)");
+    expect(heroCode).toContain("props.runningThreads.map");
     expect(heroCode).not.toContain("props.runningThreads.slice(1, 3)");
     expect(heroCode).toContain("props.attentionThreads.slice(1)");
   });
