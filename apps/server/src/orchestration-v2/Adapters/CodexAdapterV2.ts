@@ -2203,16 +2203,39 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     ),
   );
 
-  const planType = yield* readCodexHomePlanType(
-    homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath,
-  );
-  const launch = codexHomeLaunchOptions(
-    yield* Path.Path,
-    homeLayout,
-    config.launchArgs,
-    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
-    planType,
-  );
+  const path = yield* Path.Path;
+  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const baseLaunch = codexHomeLaunchOptions(path, homeLayout, config.launchArgs, mergedEnvironment);
+  const customApi = usesCodexCustomApi(config);
+  const resolveLaunchArgs = customApi
+    ? undefined
+    : Effect.gen(function* () {
+        const planType = yield* readCodexHomePlanType(
+          homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath,
+        );
+        return codexHomeLaunchOptions(
+          path,
+          homeLayout,
+          config.launchArgs,
+          mergedEnvironment,
+          planType,
+        ).launchArgs;
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+  const initialPlanType = customApi
+    ? undefined
+    : yield* readCodexHomePlanType(homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath);
+  const launch = customApi
+    ? baseLaunch
+    : codexHomeLaunchOptions(
+        path,
+        homeLayout,
+        config.launchArgs,
+        mergedEnvironment,
+        initialPlanType,
+      );
   const settings = {
     ...config,
     enabled,
@@ -2225,6 +2248,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
     instanceId,
     settings,
     environment: launch.environment,
+    ...(resolveLaunchArgs ? { resolveLaunchArgs } : {}),
     clientFactory,
     digest,
     fileSystem,
@@ -2240,6 +2264,8 @@ export interface CodexAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: CodexSettings;
   readonly environment: NodeJS.ProcessEnv;
+  /** Re-evaluated on each session open so external account switches pick up plan defaults. */
+  readonly resolveLaunchArgs?: Effect.Effect<string>;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
   /** Triggered when a live turn fails with an explicit auth/token invalidation error. */
@@ -2308,7 +2334,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
         const managedSharing = resolvedRuntime !== undefined;
-        const settings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const dynamicLaunchArgs =
+          resolvedRuntime !== undefined || adapterOptions.resolveLaunchArgs === undefined
+            ? undefined
+            : yield* adapterOptions.resolveLaunchArgs;
+        const settings =
+          resolvedRuntime?.config ??
+          (dynamicLaunchArgs === undefined
+            ? adapterOptions.settings
+            : { ...adapterOptions.settings, launchArgs: dynamicLaunchArgs });
         const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
         const home = path.resolve(settings.homePath || environment.CODEX_HOME || defaultHome);
         const writerDirectory = yield* fileSystem

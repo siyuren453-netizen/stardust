@@ -37,6 +37,7 @@ import {
   ProviderThreadId,
   RunId,
   SourceControlRepositoryError,
+  UsageLimitSourceId,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -50,6 +51,7 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
@@ -1092,7 +1094,10 @@ it.effect.each([
           getProviders: Effect.succeed([]),
           streamChanges: Stream.never,
         }),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.succeed([]),
+          streamChanges: Stream.make([]),
+        }),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () =>
             Deferred.succeed(remoteDiscoveryStarted, undefined).pipe(
@@ -1454,6 +1459,18 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     };
     let scansCwd = true;
     let registryProviders: ReadonlyArray<ServerProvider> = [provider];
+    const httpQuotaSources = [
+      {
+        id: UsageLimitSourceId.make("http-quota"),
+        kind: "http",
+        label: "HTTP quota",
+        checkedAt: provider.checkedAt,
+        accounts: [],
+        quotaAccounts: [
+          { id: "account", label: "Account", providerInstanceId: instanceId, windows: [] },
+        ],
+      },
+    ] satisfies UsageLimitSourceSnapshots;
     const providerChanges = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
     const pulled = yield* Queue.unbounded<void>();
     const responses = yield* Queue.unbounded<unknown>();
@@ -1489,8 +1506,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           ),
       }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({
-        current: Effect.succeed([]),
-        streamChanges: Stream.make([]),
+        current: Effect.succeed(httpQuotaSources),
+        streamChanges: Stream.make(httpQuotaSources),
         refresh: Effect.void,
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
@@ -1563,6 +1580,8 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const snapshot = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
     if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
     assert.isUndefined(snapshot.config.providers[0]?.workspaceSnapshots);
+    assert.isTrue(snapshot.config.providers[0]?.usageLimits?.coveredByHttpPool);
+    assert.deepEqual(snapshot.config.providers[0]?.auth, provider.auth);
     // The cwd snapshot the client fetches carries the catalog, so only command names are sent.
     assert.deepEqual(snapshot.config.providers[0]?.slashCommands, [{ name: "machine-command" }]);
     assert.deepEqual(snapshot.config.providers[0]?.skills, [
@@ -1615,6 +1634,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     const refreshed = (yield* Queue.take(responses)) as {
       readonly providers: ReadonlyArray<ServerProvider>;
     };
+    assert.isTrue(refreshed.providers[0]?.usageLimits?.coveredByHttpPool);
     assert.deepEqual(
       refreshed.providers.map((entry) => [entry.workspaceSnapshots, entry.slashCommands]),
       [[[snapshotFor("/b", "2026-10-25T00:00:00.000Z")], []]],

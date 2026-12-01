@@ -2747,20 +2747,10 @@ it.layer(
         }),
     );
 
-    // A login shell stand-in that prints the capture with one more PATH entry, as a profile edited
-    // after launch would.
+    // A deterministic login-shell stand-in. Using a POSIX script here makes this test fail on
+    // Windows before the registry logic is reached.
     const withLateLoginShell = <A, E, R>(effect: (shell: string) => Effect.Effect<A, E, R>) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-login-shell-" });
-        const shell = `${dir}/sh`;
-        yield* fs.writeFileString(
-          shell,
-          '#!/bin/sh\nPATH=/opt/late:/usr/bin exec /bin/sh -c "$2"\n',
-        );
-        yield* fs.chmod(shell, 0o755);
-        return yield* effect(shell);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+      effect("t3-test-login-shell");
 
     it.effect.each([
       {
@@ -2843,7 +2833,18 @@ it.layer(
                     prefix: "t3-provider-registry-path-",
                   }),
                 ),
-                Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    layerMockSpawner(() => ({
+                      stdout:
+                        "__T3CODE_ENV_PATH_START__\n/opt/late:/usr/bin\n__T3CODE_ENV_PATH_END__\n",
+                      stderr: "",
+                      code: 0,
+                    })),
+                  ),
+                ),
               ),
             ),
           );
@@ -4478,11 +4479,6 @@ it.layer(
           assert.strictEqual(initialCodex?.installed, false);
           assert.deepStrictEqual(spawnedCommands, [firstMissing]);
 
-          const pendingRebuild = yield* Stream.toPull(
-            codexSnapshots.pipe(
-              Stream.filter((provider) => provider.status === "warning" && !provider.installed),
-            ),
-          );
           yield* serverSettings.updateSettings({
             providerInstances: {
               ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
@@ -4496,9 +4492,13 @@ it.layer(
           yield* Deferred.succeed(allowLazySettingsStream, undefined);
 
           yield* Deferred.await(secondProbeStarted);
-          yield* pendingRebuild;
           const rebuiltError = yield* Stream.toPull(
-            codexSnapshots.pipe(Stream.filter((provider) => provider.status === "error")),
+            codexSnapshots.pipe(
+              Stream.filter(
+                (provider) =>
+                  provider.status === "error" && provider.message?.includes(secondMissing) === true,
+              ),
+            ),
           );
           yield* Deferred.succeed(releaseSecondProbe, undefined);
           const [reprobedCodex] = yield* rebuiltError;
@@ -4992,6 +4992,7 @@ it.layer(
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
+        assert.deepStrictEqual(status.usageLimits?.unavailable, { reason: "unsupported" });
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
@@ -5001,6 +5002,37 @@ it.layer(
           }),
         ),
       ),
+    );
+
+    it.effect(
+      "marks customApiBaseUrl Claude relays as unsupported rather than probeFailed when usage is absent",
+      () =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            {
+              ...defaultClaudeSettings,
+              customApiBaseUrl: "https://relay.example.com",
+              customApiKey: "sk-relay-test",
+            },
+            claudeCapabilities({
+              tokenSource: "none",
+              apiKeySource: "none",
+              apiProvider: "firstParty",
+            }),
+          );
+          assert.strictEqual(status.status, "ready");
+          assert.strictEqual(status.auth.status, "authenticated");
+          assert.strictEqual(status.auth.type, "customEndpoint");
+          assert.deepStrictEqual(status.usageLimits?.unavailable, { reason: "unsupported" });
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
     );
 
     it.effect.each([

@@ -298,7 +298,9 @@ import {
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
 import {
+  sameHttpQuotaCoverage,
   sameUsageLimitCommandCoverage,
+  suppressHttpQuotaCoveredProviders,
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
@@ -1795,9 +1797,14 @@ export const layerWsRpc = (
       }) {
         const keybindingsConfig = yield* keybindings.loadConfigState;
         const currentProviders = yield* providerRegistry.getProviders;
+        const currentSources = yield* usageLimitSources.current;
+        const coveredProviders = suppressHttpQuotaCoveredProviders(
+          currentProviders,
+          currentSources,
+        );
         const commandProviders = options.usageLimitsCommand
-          ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
-          : currentProviders;
+          ? withUsageLimitsCommands(coveredProviders, currentSources)
+          : coveredProviders;
         const providers = options.workspaceSnapshotsOnDemand
           ? withoutWorkspaceSnapshots(
               commandProviders,
@@ -2555,11 +2562,13 @@ export const layerWsRpc = (
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
-            if (input.workspaceSnapshotsOnDemand !== true) return { providers };
+            const currentSources = yield* usageLimitSources.current;
+            const shapedProviders = suppressHttpQuotaCoveredProviders(providers, currentSources);
+            if (input.workspaceSnapshotsOnDemand !== true) return { providers: shapedProviders };
             const commandProviders =
               input.usageLimitsCommand === true
-                ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
-                : providers;
+                ? withUsageLimitsCommands(shapedProviders, currentSources)
+                : shapedProviders;
             if (instanceId === undefined || cwd === undefined) {
               return { providers: withoutWorkspaceSnapshots(commandProviders) };
             }
@@ -3525,11 +3534,17 @@ export const layerWsRpc = (
                 ),
                 usageLimitSources.streamChanges.pipe(
                   Stream.changesWith(
-                    usageLimitsCommand ? sameUsageLimitCommandCoverage : () => true,
+                    usageLimitsCommand
+                      ? (previous, next) =>
+                          sameUsageLimitCommandCoverage(previous, next) &&
+                          sameHttpQuotaCoverage(previous, next)
+                      : sameHttpQuotaCoverage,
                   ),
                 ),
-                (providers, sources) =>
-                  usageLimitsCommand ? withUsageLimitsCommands(providers, sources) : providers,
+                (providers, sources) => {
+                  const shaped = suppressHttpQuotaCoveredProviders(providers, sources);
+                  return usageLimitsCommand ? withUsageLimitsCommands(shaped, sources) : shaped;
+                },
               ).pipe(
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
                 Stream.mapEffect((commandProviders) =>

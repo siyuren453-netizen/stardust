@@ -56,6 +56,7 @@ export type ProviderUsageAccessStatus = typeof ProviderUsageAccessStatus.Type;
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
+  coveredByHttpPool: Schema.optionalKey(Schema.Boolean),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   access: Schema.optional(

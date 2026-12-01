@@ -925,6 +925,51 @@ export function hasProviderUsageLimits(
   );
 }
 
+function httpQuotaCoveredInstanceIds(sources: UsageLimitSourceSnapshots): ReadonlySet<string> {
+  return new Set(
+    sources.flatMap((source) =>
+      source.kind === "http" && source.error === undefined
+        ? (source.quotaAccounts ?? []).flatMap((account) =>
+            account.providerInstanceId ? [String(account.providerInstanceId)] : [],
+          )
+        : [],
+    ),
+  );
+}
+
+export function sameHttpQuotaCoverage(
+  previous: UsageLimitSourceSnapshots,
+  next: UsageLimitSourceSnapshots,
+): boolean {
+  const before = httpQuotaCoveredInstanceIds(previous);
+  const after = httpQuotaCoveredInstanceIds(next);
+  return before.size === after.size && [...before].every((id) => after.has(id));
+}
+
+/**
+ * When an active HTTP quota pool explicitly covers a provider instance via `providerInstanceId`,
+ * suppress that instance's redundant single-account quota card so clients display only the pool.
+ */
+export function suppressHttpQuotaCoveredProviders(
+  providers: readonly ServerProvider[],
+  sources: UsageLimitSourceSnapshots,
+): ServerProvider[] {
+  const covered = httpQuotaCoveredInstanceIds(sources);
+  if (covered.size === 0) return [...providers];
+  return providers.map((provider) => {
+    if (!covered.has(String(provider.instanceId))) return provider;
+    return {
+      ...provider,
+      usageLimits: {
+        checkedAt: provider.usageLimits?.checkedAt ?? provider.checkedAt,
+        windows: [],
+        coveredByHttpPool: true,
+        unavailable: { reason: "unsupported" as const },
+      },
+    };
+  });
+}
+
 export function sameUsageLimitCommandCoverage(
   previous: UsageLimitSourceSnapshots,
   next: UsageLimitSourceSnapshots,

@@ -45,6 +45,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -74,7 +75,8 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ServerConfig from "../../config.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
@@ -85,6 +87,7 @@ import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
 const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
 const decodeReplayTranscriptJson = Schema.decodeUnknownEffect(replayTranscriptJson);
+const decodeCodexSettings = Schema.decodeEffect(CodexSettings);
 const encodeStringJson = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
@@ -403,6 +406,89 @@ describe("CodexAdapterV2 runtime policy", () => {
         "serviceTier",
       );
     }),
+  );
+
+  it.effect("re-reads Codex auth.json plan type dynamically on each openSession", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "codex-dynamic-plan-" });
+      const makeAuth = (plan: string) => {
+        const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString(
+          "base64url",
+        );
+        const payload = Buffer.from(
+          JSON.stringify({ "https://api.openai.com/auth": { chatgpt_plan_type: plan } }),
+        ).toString("base64url");
+        return JSON.stringify({ tokens: { id_token: `${header}.${payload}.sig` } });
+      };
+      yield* fs.writeFileString(path.join(codexHome, "auth.json"), makeAuth("team"));
+
+      const observedLaunchArgs: Array<string> = [];
+      const baseCodexSettings = yield* decodeCodexSettings({
+        homePath: codexHome,
+      });
+      const adapter = yield* CodexAdapterV2.createCodexAdapterV2({
+        instanceId: ProviderInstanceId.make("codex"),
+        displayName: "Codex",
+        environment: [],
+        enabled: true,
+        config: baseCodexSettings,
+      }).pipe(
+        Effect.provideService(CodexAdapterV2.CodexAppServerClientFactory, {
+          open: (openInput) =>
+            Effect.sync(() => {
+              observedLaunchArgs.push(openInput.settings.launchArgs);
+            }).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterOpenSessionError({
+                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    providerSessionId: openInput.providerSessionId,
+                    cause: new Error("probe-stop"),
+                  }),
+                ),
+              ),
+            ),
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            PortScanner.layerTest,
+            McpProviderSessions.layer,
+            ProviderContinuationRequests.layer,
+            ServerConfig.layerTest(codexHome, { prefix: "t3-codex-plan-" }),
+          ).pipe(Layer.provideMerge(NodeServices.layer)),
+        ),
+      );
+
+      const openOnce = (id: string) =>
+        adapter
+          .openSession({
+            threadId: ThreadId.make(`thread-${id}`),
+            providerSessionId: ProviderSessionId.make(`sess-${id}`),
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: codexHome,
+            },
+          })
+          .pipe(Effect.scoped, Effect.exit);
+
+      yield* openOnce("team-1");
+      yield* fs.writeFileString(path.join(codexHome, "auth.json"), makeAuth("plus"));
+      yield* openOnce("plus-2");
+      yield* fs.writeFileString(path.join(codexHome, "auth.json"), makeAuth("team"));
+      yield* openOnce("team-3");
+
+      assert.deepStrictEqual(observedLaunchArgs, [
+        "-c service_tier=priority",
+        "-c service_tier=default",
+        "-c service_tier=priority",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("sends MCP app model context as untrusted Codex context", () =>

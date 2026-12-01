@@ -397,12 +397,13 @@ export const isCustomApiEndpointProvider = (
   (typeof snapshot.auth.endpoint === "string" && snapshot.auth.endpoint.trim().length > 0);
 
 export const isCodexQuotaPoolEligibleProvider = (
-  snapshot: Pick<ServerProvider, "driver" | "auth" | "enabled">,
+  snapshot: Pick<ServerProvider, "driver" | "auth" | "enabled" | "usageLimits">,
 ): boolean =>
   snapshot.driver === "codex" &&
   snapshot.enabled &&
   !isCustomApiEndpointProvider(snapshot) &&
-  snapshot.auth.type !== "apiKey";
+  snapshot.auth.type !== "apiKey" &&
+  snapshot.usageLimits?.coveredByHttpPool !== true;
 
 /** Legacy producers omit this field and support text generation. */
 export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boolean =>

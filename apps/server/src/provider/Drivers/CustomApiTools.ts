@@ -649,7 +649,6 @@ function executeListFiles(
 
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
-    // @effect-diagnostics-next-line globalTimers:off -- Yield cooperatively between file scan chunks inside async Node fs traversal.
     setImmediate(resolve);
   });
 }

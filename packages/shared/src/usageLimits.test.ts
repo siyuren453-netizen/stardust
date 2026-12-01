@@ -5,7 +5,10 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type UsageLimitSourceAccount,
+  type UsageLimitSourceSnapshots,
   UsageLimitSourceId,
+  isCodexQuotaPoolEligibleProvider,
+  isCustomApiEndpointProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -14,7 +17,9 @@ import {
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
+  sameHttpQuotaCoverage,
   sameUsageLimitCommandCoverage,
+  suppressHttpQuotaCoveredProviders,
   withUsageLimitsCommands,
   collectLimitAccounts,
   collectExternalUsageLinks,
@@ -2037,5 +2042,65 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("suppressHttpQuotaCoveredProviders", () => {
+  it("suppresses the redundant single-account Codex card when an active HTTP quota pool covers it", () => {
+    const checkedAt = "2026-09-03T12:00:00.000Z";
+    const codex = provider({
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      auth: { status: "authenticated", type: "chatgpt" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 73 }],
+      },
+    });
+    const claude = provider({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated", type: "oauth" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "primary", kind: "weekly", label: "Weekly", usedPercent: 92 }],
+      },
+    });
+    const activeHttpPool: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("magpie-quotas"),
+        kind: "http",
+        label: "Magpie Codex 总池",
+        checkedAt,
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "codex/a",
+            label: "a (Team·Fast)",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            windows: [{ id: "primary", kind: "session", label: "5 hours", usedPercent: 8 }],
+          },
+        ],
+      },
+    ];
+    const failedHttpPool: UsageLimitSourceSnapshots = [
+      { ...activeHttpPool[0]!, quotaAccounts: undefined, error: "offline" },
+    ];
+
+    const shaped = suppressHttpQuotaCoveredProviders([codex, claude], activeHttpPool);
+    const shapedCodex = shaped[0]!;
+    expect(isCodexQuotaPoolEligibleProvider(shapedCodex)).toBe(false);
+    expect(isCustomApiEndpointProvider(shapedCodex)).toBe(false);
+    expect(shapedCodex.auth).toEqual(codex.auth);
+    expect(shapedCodex.usageLimits?.windows).toEqual([]);
+    expect(shapedCodex.usageLimits?.unavailable).toEqual({ reason: "unsupported" });
+    // Uncovered providers remain untouched.
+    expect(shaped[1]).toEqual(claude);
+
+    // When the HTTP source errors, the single-account Codex card automatically falls back to visible.
+    const fallback = suppressHttpQuotaCoveredProviders([codex, claude], failedHttpPool);
+    expect(isCodexQuotaPoolEligibleProvider(fallback[0]!)).toBe(true);
+    expect(fallback[0]!.usageLimits?.windows).toHaveLength(1);
+    expect(sameHttpQuotaCoverage(activeHttpPool, failedHttpPool)).toBe(false);
   });
 });
