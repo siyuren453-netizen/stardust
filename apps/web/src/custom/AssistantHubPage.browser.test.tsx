@@ -1,9 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId, type OrchestrationV2ThreadFamily } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadFamily,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -19,10 +26,17 @@ const mockFamilyAtoms = vi.hoisted(
 const mountSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("../components/ThreadRouteView", () => ({
+  ThreadRouteView: ({
+    assistantConversation,
+  }: {
+    assistantConversation: { header: React.ReactNode };
+  }) => assistantConversation.header,
   useOpenThreadFamily: (ref: unknown) => {
     mountSpy(ref);
   },
 }));
+
+vi.mock("./ThreadSwarmBoardDrawer", () => ({ ThreadSwarmBoardDrawer: () => null }));
 
 vi.mock("../state/threads", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/threads")>();
@@ -44,6 +58,8 @@ vi.mock("../state/threads", async (importOriginal) => {
 });
 
 import { TaskFamilyState } from "./AssistantHubPage";
+import { AssistantConversation } from "./AssistantConversation";
+import { createAssistantPreset } from "./assistantHub.logic";
 
 function getFamilyAtom(environmentId: EnvironmentId, threadId: ThreadId) {
   const key = `${environmentId}:${threadId}`;
@@ -54,6 +70,75 @@ function getFamilyAtom(environmentId: EnvironmentId, threadId: ThreadId) {
   }
   return atom;
 }
+
+it("loads older assistant conversations when opening history and keeps a selected conversation available", async () => {
+  mockFamilyAtoms.clear();
+  mountSpy.mockClear();
+  const environmentId = EnvironmentId.make("env-local");
+  const id = ThreadId.make("writer");
+  const assistant = {
+    environmentId,
+    id,
+    title: "Writer",
+    createdAt: "2026-11-28T10:00:00.000Z",
+    modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "demo" },
+    assistantProfile: createAssistantPreset("writing", "en").profile,
+  } as unknown as EnvironmentThreadShell;
+  const older = {
+    ...assistant,
+    id: ThreadId.make("older"),
+    title: "Older conversation",
+    createdAt: "2026-11-27T10:00:00.000Z",
+  };
+  const registry = AtomRegistry.make();
+  const onSelect = vi.fn();
+  const show = (history: ReadonlyArray<EnvironmentThreadShell>, selectedId?: string) => (
+    <RegistryContext.Provider value={registry}>
+      <AssistantConversation
+        assistant={assistant}
+        history={history}
+        selectedId={selectedId}
+        isDefault={false}
+        supported
+        canOperate
+        onSelect={onSelect}
+      />
+    </RegistryContext.Provider>
+  );
+
+  await using screen = await render(show([assistant]));
+  expect(mountSpy).not.toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
+  expect(mockFamilyAtoms.size).toBe(0);
+
+  await screen.getByRole("button", { name: "Assistant options" }).click();
+  await expect.element(page.getByText("Loading conversations…")).toBeVisible();
+  expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
+
+  await act(async () =>
+    registry.set(getFamilyAtom(environmentId, id), AsyncResult.success(EMPTY_FAMILY)),
+  );
+  const middle = Array.from({ length: 24 }, (_, index) => ({
+    ...assistant,
+    id: ThreadId.make(`middle-${index}`),
+    title: `Conversation ${index}`,
+  }));
+  await screen.rerender(show([assistant, ...middle, older]));
+  await expect
+    .element(page.getByRole("button", { name: /Older conversation/ }))
+    .not.toBeInTheDocument();
+  const list = page
+    .getByText("First conversation", { exact: true })
+    .element()
+    .closest(".overflow-y-auto")!;
+  list.scrollTop = list.scrollHeight;
+  await page.getByRole("button", { name: /Older conversation/ }).click();
+  expect(onSelect).toHaveBeenCalledWith(older.id);
+  await expect.element(page.getByText("Conversation history")).not.toBeInTheDocument();
+
+  mountSpy.mockClear();
+  await screen.rerender(show([assistant, older], older.id));
+  expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
+});
 
 describe("AssistantHubPage TaskFamilyState", () => {
   it("reactively aggregates per-root family status across transitions without leaking root-set atoms", async () => {

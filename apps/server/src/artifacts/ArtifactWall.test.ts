@@ -36,7 +36,7 @@ const fixture = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   yield* sql`CREATE TABLE projection_projects(project_id TEXT,workspace_root TEXT,deleted_at TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT,project_id TEXT,archived_at TEXT,deleted_at TEXT,payload_json TEXT,created_at TEXT)`;
-  yield* sql`CREATE TABLE orchestration_v2_projection_messages(thread_id TEXT,role TEXT,created_at TEXT,payload_json TEXT)`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_messages(thread_id TEXT,role TEXT,created_at TEXT,payload_json TEXT,updated_at TEXT DEFAULT '2026-10-06T01:00:00Z')`;
   yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT,type TEXT,updated_at TEXT,payload_json TEXT)`;
   const cwd = NodePath.join(config.baseDir, "outputs");
   yield* Effect.promise(() => NodeFSP.mkdir(cwd, { recursive: true }));
@@ -52,7 +52,7 @@ const fixture = Effect.gen(function* () {
   const put = (thread: string, name: string, text: string) =>
     Effect.gen(function* () {
       yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(cwd, name), "fictional file"));
-      yield* sql`INSERT INTO orchestration_v2_projection_messages VALUES (${thread},'assistant','2026-10-06T01:00:00Z',${JSON.stringify({ role: "assistant", text })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (thread_id,role,created_at,payload_json) VALUES (${thread},'assistant','2026-10-06T01:00:00Z',${JSON.stringify({ role: "assistant", text })})`;
     });
   yield* put(
     "one",
@@ -73,6 +73,48 @@ const fixture = Effect.gen(function* () {
   return { cwd, sql };
 });
 describe("ArtifactWall service", () => {
+  it.effect("discovers new siblings and removes missing ones on the next listing", () =>
+    Effect.gen(function* () {
+      const { cwd, sql } = yield* fixture;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const names = Array.from({ length: 12 }, (_, i) => `part-${i}.pdf`);
+      yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json=${JSON.stringify({
+        role: "assistant",
+        text: names.join(" "),
+      })} WHERE thread_id='one'`;
+      expect(yield* wall.list("one", "thread")).toHaveLength(0);
+      const path = NodePath.join(cwd, names[11]!);
+      yield* Effect.promise(() => NodeFSP.writeFile(path, "new"));
+      expect((yield* wall.list("one", "thread")).map((entry) => entry.name)).toEqual([names[11]]);
+      yield* Effect.promise(() => NodeFSP.unlink(path));
+      expect(yield* wall.list("one", "thread")).toHaveLength(0);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("refreshes references when an earlier streaming row changes in place", () =>
+    Effect.gen(function* () {
+      const { cwd, sql } = yield* fixture;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(cwd, "installer.apk"), "fiction"),
+      );
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (thread_id,role,created_at,payload_json,updated_at) VALUES
+        ('one','assistant','2026-10-06',${JSON.stringify({ role: "assistant", text: "Later" })},'2026-10-06T12:00:00Z')`;
+      expect((yield* wall.list("one", "thread")).map((entry) => entry.name)).toEqual(["one.pdf"]);
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json=${JSON.stringify({ role: "assistant", text: "./installer.apk" })},
+            updated_at='2026-10-06T02:00:00Z'
+        WHERE rowid=(SELECT min(rowid) FROM orchestration_v2_projection_messages WHERE thread_id='one')`;
+      expect((yield* wall.list("one", "thread")).map((entry) => entry.name)).toEqual([
+        "installer.apk",
+      ]);
+      expect((yield* wall.list("other", "project")).map((entry) => entry.name)).toEqual([
+        "other.pdf",
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "binds real command evidence to a file revision and expires it after an in-place edit",
     () =>
@@ -185,7 +227,7 @@ describe("ArtifactWall service", () => {
           await NodeFSP.utimes(NodePath.join(cwd, "changed.pdf"), old, old);
           await NodeFSP.utimes(NodePath.join(cwd, "new.pdf"), fresh, fresh);
         });
-        yield* sql`INSERT INTO orchestration_v2_projection_messages VALUES ('one','user','2026-10-06T12:00:00Z',${JSON.stringify({ role: "user", text: "./one.pdf ./new.pdf", attachments: [attachment] })})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages (thread_id,role,created_at,payload_json) VALUES ('one','user','2026-10-06T12:00:00Z',${JSON.stringify({ role: "user", text: "./one.pdf ./new.pdf", attachments: [attachment] })})`;
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES ('one','file_change','2026-10-06T12:00:00Z',${JSON.stringify({ type: "file_change", fileName: "changed.pdf" })})`;
         const wall = yield* ArtifactWall.ArtifactWall;
         const results = yield* wall.list("one", "thread");
@@ -197,7 +239,7 @@ describe("ArtifactWall service", () => {
         expect(results.find((a) => a.name === "old-attachment.pdf")?.source).toBe("attachment");
         expect(results.find((a) => a.name === "new.pdf")?.source).toBe("path_reference");
         // Same old file can be eligible in a different, older thread in project scope.
-        yield* sql`INSERT INTO orchestration_v2_projection_messages VALUES ('two','assistant','2026-10-06T12:00:00Z',${JSON.stringify({ role: "assistant", text: "./one.pdf" })})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages (thread_id,role,created_at,payload_json) VALUES ('two','assistant','2026-10-06T12:00:00Z',${JSON.stringify({ role: "assistant", text: "./one.pdf" })})`;
         expect(
           (yield* wall.list("one", "project")).some(
             (a) => a.name === "one.pdf" && a.threadId === "two",
@@ -237,7 +279,7 @@ describe("ArtifactWall service", () => {
         return bytes;
       };
       yield* Effect.promise(() => NodeFSP.writeFile(path, png(32)));
-      yield* sql`INSERT INTO orchestration_v2_projection_messages VALUES ('one','assistant','2026-10-06',${JSON.stringify({ role: "assistant", text: "./image.png" })})`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages (thread_id,role,created_at,payload_json) VALUES ('one','assistant','2026-10-06',${JSON.stringify({ role: "assistant", text: "./image.png" })})`;
       let opens = 0;
       const tracer = Tracer.make({
         span(options) {
@@ -247,10 +289,10 @@ describe("ArtifactWall service", () => {
       });
       const wall = yield* ArtifactWall.ArtifactWall;
       const list = wall.list("one", "thread").pipe(Effect.withTracer(tracer));
-      const first = (yield* list).find((a) => a.path === path)!;
+      const first = (yield* list).find((a) => a.name === "image.png")!;
       expect(first).toMatchObject({ width: 32, height: 64 });
       expect(opens).toBe(1);
-      expect((yield* list).find((a) => a.path === path)).toEqual(first);
+      expect((yield* list).find((a) => a.name === "image.png")).toEqual(first);
       expect(opens).toBe(1);
       // Same byte length, changed metadata: invalidate the header and capability.
       const stat = yield* Effect.promise(() => NodeFSP.stat(path));
@@ -258,13 +300,13 @@ describe("ArtifactWall service", () => {
         await NodeFSP.writeFile(path, png(96));
         await NodeFSP.utimes(path, stat.atime, stat.mtimeMs / 1000 + 1);
       });
-      const changed = (yield* list).find((a) => a.path === path)!;
+      const changed = (yield* list).find((a) => a.name === "image.png")!;
       expect(changed).toMatchObject({ width: 96, height: 64 });
       expect(changed.revision).not.toBe(first.revision);
       expect(changed.id).not.toBe(first.id);
       expect(opens).toBe(2);
       yield* Effect.promise(() => NodeFSP.unlink(path));
-      expect((yield* list).some((a) => a.path === path)).toBe(false);
+      expect((yield* list).some((a) => a.name === "image.png")).toBe(false);
       expect(yield* Effect.scoped(wall.open(changed.id))).toBeNull();
     }).pipe(Effect.provide(layer)),
   );

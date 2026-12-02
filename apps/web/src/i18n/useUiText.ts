@@ -3,7 +3,7 @@ import { chineseDuration } from "./conversationLabel";
 import { useGT, useLocale } from "gt-react";
 import { zhCN } from "./catalog";
 import { uiText } from "./index";
-import { customMessageSource } from "./customMessageSource";
+import { CUSTOM_MESSAGE_CONTEXT, customMessageSource } from "./customMessageSource";
 
 /** Custom terms use GT's reactive locale and shipped catalog, with no remote translation. */
 export function useUiText() {
@@ -24,10 +24,10 @@ export function useUiText() {
             : String(values[name])
           : match[0];
     }
-    // The source is application copy; user strings are only interpolation variables.
-    return gt(customMessageSource(source), {
+    // oxlint-disable-next-line eslint/no-useless-call -- GT scans direct calls, while i18n-check validates these runtime templates against the custom catalog.
+    return gt.call(undefined, customMessageSource(source), {
       ...variables,
-      $context: "stardust-custom",
+      $context: CUSTOM_MESSAGE_CONTEXT,
       $locale: locale,
     });
   };

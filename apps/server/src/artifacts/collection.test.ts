@@ -143,7 +143,7 @@ describe("artifact collection", () => {
     ).toEqual(["/fiction/out.webp"]);
     expect(resolveArtifactReference("https://example.test/a.png", "/fiction")).toBeNull();
     expect(resolveArtifactReference("relative.png", "")).toBeNull();
-    expect(resolveArtifactReference("a.exe", "/fiction")).toBeNull();
+    expect(resolveArtifactReference("a.js", "/fiction")).toBeNull();
     expect(resolveArtifactReference("/fiction/a%20b.png", "/fiction")).toBe("/fiction/a b.png");
   });
   it("recognises bare paths next to full-width Chinese punctuation", () => {
@@ -173,12 +173,31 @@ describe("artifact collection", () => {
     expect(excludedArtifactPath("/fiction/outputs/a.png")).toBe(false);
     expect(excludedArtifactPath("/fiction/secret/a.png", ["/fiction/secret"])).toBe(true);
     expect(excludedArtifactPath("/fiction/secret-other/a.png", ["/fiction/secret"])).toBe(false);
+    expect(excludedArtifactPath(String.raw`D:\root\node_modules\out.exe`)).toBe(true);
+    expect(excludedArtifactPath(String.raw`D:\Root\secret\out.apk`, ["d:/root/secret"])).toBe(true);
   });
-  it("includes document deliverables without collecting source code or executables", () => {
+  it("includes documents and installers without collecting source code", () => {
     expect(
       referencedPaths("[说明](./交付说明.md) `./合同.docx` ./数据.xlsx ./结果.csv ./备注.txt"),
     ).toEqual(["./交付说明.md", "./合同.docx", "./数据.xlsx", "./结果.csv", "./备注.txt"]);
-    expect(referencedPaths("`./main.ts` `./settings.json` `./run.exe`")).toEqual([]);
+    expect(
+      referencedPaths(
+        String.raw`[skip](https://example.test)[Android](<C:\releases\new build.apk>)[iOS](D:/releases/new.ipa) E:\build\setup.exe`,
+      ),
+    ).toEqual([
+      String.raw`C:\releases\new build.apk`,
+      "D:/releases/new.ipa",
+      String.raw`E:\build\setup.exe`,
+    ]);
+    expect(resolveArtifactReference("D:/releases/new.ipa", "C:/workspace")).toBe(
+      String.raw`D:\releases\new.ipa`,
+    );
+    expect(resolveArtifactReference(String.raw`..\setup.exe`, "C:/workspace/sub")).toBe(
+      String.raw`C:\workspace\setup.exe`,
+    );
+    expect(resolveArtifactReference("https://example.test/setup.exe", "C:/workspace")).toBeNull();
+    expect(resolveArtifactReference("D:setup.exe", "C:/workspace")).toBeNull();
+    expect(referencedPaths("`./main.ts` `./settings.json`")).toEqual([]);
   });
   it("collects mp4, mov, m4v and webm references as video artifacts", () => {
     expect(referencedPaths("`./a.mp4` ./b.mov [c](./c.m4v) ./d.webm ./e.avi")).toEqual([
@@ -370,7 +389,7 @@ describe("thread-local relative artifact resolution", () => {
         ...Array.from({ length: 80 }, (_, n) =>
           record({ type: "command_execution", input: `cd '${home}/folder${n}/deep' && run` }),
         ),
-        record({ role: "assistant", text: "missing.mp4 unsupported.exe missing.mp4" }),
+        record({ role: "assistant", text: "missing.mp4 unsupported.js missing.mp4" }),
       ],
       dir,
       {
@@ -436,7 +455,7 @@ describe("path reference creation-time gate", () => {
   });
   it("extractThreadArtifactHints retains only lightweight path references without raw payloads", async () => {
     const hugeBody = "x".repeat(50_000);
-    const expectedPath = NodePath.resolve("/fiction/sub", "report.pdf");
+    const expectedPath = NodePath.posix.resolve("/fiction/sub", "report.pdf");
     const hints = extractThreadArtifactHints(
       [
         row({

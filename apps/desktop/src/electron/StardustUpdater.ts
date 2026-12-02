@@ -92,7 +92,8 @@ interface StardustInstaller {
   ) => Promise<(payloadPath: string, versionDir: string) => Promise<string>>;
   /** May settle once the installer process is confirmed running; the app quits only after that. */
   readonly start: (update: PreparedUpdate, relaunch: boolean) => void | Promise<void>;
-  readonly onRegularQuit?: () => void;
+  readonly installBeforeQuit?: boolean;
+  readonly onRegularQuit?: () => Promise<void>;
 }
 
 export function describe(cause: unknown): string {
@@ -427,7 +428,7 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
   let latest: StardustRelease | null = null;
   let prepared: PreparedUpdate | null = null;
   let autoInstallOnAppQuit = false;
-  let installerStarted = false;
+  let installerLaunch: Promise<void> | undefined;
 
   const updateInfo = (release: StardustRelease) => ({
     version: release.version,
@@ -561,31 +562,27 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
       inFlightDownload = undefined;
     }));
 
-  const startInstaller = async (relaunch: boolean): Promise<void> => {
-    const update = prepared;
-    if (installerStarted) return;
-    if (!update || !NodeFS.existsSync(update.payloadPath)) {
-      throw new StardustUpdateError("no-download");
-    }
-    // Claimed before the launch settles so a quit in the meantime does not start a second one.
-    installerStarted = true;
-    try {
+  const startInstaller = (relaunch: boolean) =>
+    (installerLaunch ??= (async () => {
+      const update = prepared;
+      if (!update || !NodeFS.existsSync(update.payloadPath)) {
+        throw new StardustUpdateError("no-download");
+      }
       await installer.start(update, relaunch);
-    } catch (error) {
-      installerStarted = false;
+    })().catch((error) => {
+      installerLaunch = undefined;
       throw error;
-    }
-  };
+    }));
 
   const removeWillQuit = deps.onWillQuit(() => {
-    if (installerStarted) return;
+    if (installerLaunch) return;
     try {
-      if (autoInstallOnAppQuit && prepared) {
+      if (!installer.installBeforeQuit && autoInstallOnAppQuit && prepared) {
         // Nothing to report at quit; the download stays and the next session offers it again.
         startInstaller(false).catch(() => {});
         return;
       }
-      if (!prepared) installer.onRegularQuit?.();
+      if (!prepared) void installer.onRegularQuit?.().catch(() => {});
     } catch {
       // Nothing to report at quit; the download stays and the next session offers it again.
     }
@@ -618,6 +615,22 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
       try: downloadOnce,
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel: CHANNEL, cause }),
     }),
+    ...(installer.installBeforeQuit
+      ? {
+          prepareInstallOnQuit: Effect.tryPromise({
+            try: async () => {
+              if (autoInstallOnAppQuit && prepared) await startInstaller(false);
+            },
+            catch: (cause) =>
+              new ElectronUpdaterQuitAndInstallError({
+                channel: CHANNEL,
+                isSilent: true,
+                isForceRunAfter: false,
+                cause,
+              }),
+          }),
+        }
+      : {}),
     quitAndInstall: Effect.fn("StardustUpdater.quitAndInstall")(function ({
       isSilent,
       isForceRunAfter,

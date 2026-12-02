@@ -328,6 +328,7 @@ describe("fileTransferClient pure logic", () => {
         path: "C:\\Users\\HP\\Downloads",
         q: "ipa",
         sort: "mtime",
+        cursor: "next-page",
         httpBaseUrl: "https://desktop.example.test",
       });
       const parsedList = new URL(listUrl);
@@ -335,6 +336,7 @@ describe("fileTransferClient pure logic", () => {
       expect(parsedList.searchParams.get("path")).toBe("C:\\Users\\HP\\Downloads");
       expect(parsedList.searchParams.get("q")).toBe("ipa");
       expect(parsedList.searchParams.get("sort")).toBe("mtime");
+      expect(parsedList.searchParams.get("cursor")).toBe("next-page");
 
       const downloadUrl = buildHostFsDownloadUrl("C:\\Users\\HP\\Downloads\\微光.ipa", {
         inline: true,

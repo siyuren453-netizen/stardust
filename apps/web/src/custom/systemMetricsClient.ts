@@ -579,12 +579,15 @@ function readServerError(payload: Record<string, unknown> | null, status: number
 export async function fetchSystemMetrics(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly forceRefresh?: boolean | undefined;
+  readonly summary?: boolean | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<SystemMetricsFetchResult> {
   try {
     const pathname = options?.forceRefresh
       ? `${SYSTEM_METRICS_API_BASE}?refresh=1`
-      : SYSTEM_METRICS_API_BASE;
+      : options?.summary
+        ? `${SYSTEM_METRICS_API_BASE}?summary=1`
+        : SYSTEM_METRICS_API_BASE;
     const response = await fetchWebCustomApi(pathname, {
       method: "GET",
       environmentId: options?.environmentId,

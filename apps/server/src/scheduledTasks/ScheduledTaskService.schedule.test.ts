@@ -244,7 +244,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               { runs: [...current.runs, run], messages: [...current.messages, message] },
             ];
           }),
-        getThreadRecords: (_id, fields) =>
+        getThreadRecords: (_id, fields, filter) =>
           Effect.gen(function* () {
             if (
               fields.some((field) => field === "messages") &&
@@ -254,7 +254,15 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
               yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed',
                 last_run_error = 'Provider failed' WHERE task_id = 'scheduled-task:busy-thread'`;
             }
-            return (yield* Ref.get(thread)) as never;
+            const records = yield* Ref.get(thread);
+            const statuses = filter?.runStatuses;
+            return {
+              ...records,
+              runs:
+                statuses === undefined
+                  ? records.runs
+                  : records.runs.filter((run) => statuses.includes(run.status)),
+            } as never;
           }).pipe(Effect.orDie),
         getThreadShell: () =>
           Effect.succeed({

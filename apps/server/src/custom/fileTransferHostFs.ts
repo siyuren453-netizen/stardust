@@ -47,6 +47,7 @@ const STAT_BATCH_CONCURRENCY = 32;
 export const DEFAULT_HOST_FS_LIST_LIMIT = 500;
 const MAX_HOST_FS_LIST_LIMIT = 2_000;
 const DEFAULT_HOST_FS_STAT_CAP = 2_000;
+const MAX_HOST_FS_MTIME_SNAPSHOTS = 16;
 const WINDOWS_DRIVE_CACHE_TTL_MS = 20_000;
 const WINDOWS_DRIVE_PROBE_TIMEOUT_MS = 800;
 const WINDOWS_DRIVE_LETTERS: readonly string[] = Array.from({ length: 26 }, (_, index) =>
@@ -118,6 +119,7 @@ export interface HostFsListResult {
   readonly offset: number;
   readonly hasMore: boolean;
   readonly nextCursor: string | null;
+  readonly effectiveSort: HostFsSort;
 }
 
 export interface HostFsUploadResult {
@@ -992,17 +994,32 @@ async function statDirentsBatch(
   return { entries, skippedCount, ignoredCount };
 }
 
-export async function listHostFsDirectory(input: {
-  readonly rawPath: string | null | undefined;
-  readonly query?: string | null | undefined;
-  readonly sort?: string | null | undefined;
-  readonly limit?: number | undefined;
-  readonly offset?: number | undefined;
-  readonly cursor?: string | null | undefined;
-  readonly maxStatEntries?: number | undefined;
-  readonly statImpl?: ((targetPath: string) => Promise<NodeFS.Stats>) | undefined;
-  readonly platform: NodeJS.Platform;
-}): Promise<
+interface HostFsMtimeSnapshot {
+  readonly directoryRevision: string;
+  readonly entries: HostFsEntry[];
+  readonly skippedCount: number;
+}
+
+export function makeHostFsDirectoryLister() {
+  const mtimeSnapshots = new Map<string, HostFsMtimeSnapshot>();
+  return (input: Parameters<typeof listHostFsDirectory>[0]) =>
+    listHostFsDirectory(input, mtimeSnapshots);
+}
+
+export async function listHostFsDirectory(
+  input: {
+    readonly rawPath: string | null | undefined;
+    readonly query?: string | null | undefined;
+    readonly sort?: string | null | undefined;
+    readonly limit?: number | undefined;
+    readonly offset?: number | undefined;
+    readonly cursor?: string | null | undefined;
+    readonly maxStatEntries?: number | undefined;
+    readonly statImpl?: ((targetPath: string) => Promise<NodeFS.Stats>) | undefined;
+    readonly platform: NodeJS.Platform;
+  },
+  mtimeSnapshots?: Map<string, HostFsMtimeSnapshot>,
+): Promise<
   | { readonly ok: true; readonly data: HostFsListResult }
   | { readonly ok: false; readonly error: HostFsError }
 > {
@@ -1029,19 +1046,7 @@ export async function listHostFsDirectory(input: {
     };
   }
 
-  let dirents: NodeFS.Dirent[];
-  try {
-    dirents = await NodeFSP.readdir(resolvedPath, { withFileTypes: true });
-  } catch (error) {
-    return { ok: false, error: mapFsError(error, "无法读取该文件夹内容。") };
-  }
-
   const normalizedQuery = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
-  const matchingDirents =
-    normalizedQuery.length > 0
-      ? dirents.filter((dirent) => dirent.name.toLowerCase().includes(normalizedQuery))
-      : dirents;
-
   const sort: HostFsSort = input.sort === "name" ? "name" : "mtime";
   const resolvedLimit =
     typeof input.limit === "number" && Number.isFinite(input.limit)
@@ -1077,8 +1082,31 @@ export async function listHostFsDirectory(input: {
         }),
       };
     }
+  }
+
+  const directoryRevision = `${dirStat.dev}:${dirStat.ino}:${dirStat.mtimeMs}:${dirStat.ctimeMs}`;
+  const snapshotKey = JSON.stringify([platform, resolvedPath, normalizedQuery, statCap]);
+  const previousSnapshot = mtimeSnapshots?.get(snapshotKey);
+  // A new first page refreshes child mtimes, which can change without touching the directory.
+  const snapshot =
+    sort === "mtime" &&
+    (parsedCursor?.mode === "mtime" || (parsedCursor === null && resolvedOffset > 0)) &&
+    previousSnapshot?.directoryRevision === directoryRevision
+      ? previousSnapshot
+      : undefined;
+  let matchingDirents: NodeFS.Dirent[] = [];
+  if (snapshot === undefined) {
+    if (sort === "mtime") mtimeSnapshots?.delete(snapshotKey);
+    try {
+      const dirents = await NodeFSP.readdir(resolvedPath, { withFileTypes: true });
+      matchingDirents = normalizedQuery
+        ? dirents.filter((dirent) => dirent.name.toLowerCase().includes(normalizedQuery))
+        : dirents;
+    } catch (error) {
+      return { ok: false, error: mapFsError(error, "无法读取该文件夹内容。") };
+    }
     if (
-      (parsedCursor.mode === "mtime" || parsedCursor.mode === "name") &&
+      (parsedCursor?.mode === "mtime" || parsedCursor?.mode === "name") &&
       matchingDirents.length > statCap
     ) {
       return {
@@ -1089,14 +1117,7 @@ export async function listHostFsDirectory(input: {
       };
     }
   }
-
-  let hasOtherDirents = false;
-  for (const dirent of matchingDirents) {
-    if (!dirent.isDirectory() && !dirent.isFile()) {
-      hasOtherDirents = true;
-      break;
-    }
-  }
+  const hasOtherDirents = matchingDirents.some((entry) => !entry.isDirectory() && !entry.isFile());
 
   const { parentPath, breadcrumbs } = buildHostFsBreadcrumbs(resolvedPath, platform);
 
@@ -1181,12 +1202,28 @@ export async function listHostFsDirectory(input: {
         offset: parsedCursor !== null ? startIndex : resolvedOffset,
         hasMore,
         nextCursor,
+        effectiveSort: "name",
       },
     };
   }
 
-  const statted = await statDirentsBatch(matchingDirents, resolvedPath, pathMod, statImpl);
-  const sortedEntries = sortHostFsEntries(statted.entries, sort);
+  let sorted = snapshot;
+  if (sorted === undefined) {
+    const statted = await statDirentsBatch(matchingDirents, resolvedPath, pathMod, statImpl);
+    sorted = {
+      directoryRevision,
+      entries: sortHostFsEntries(statted.entries, sort),
+      skippedCount: statted.skippedCount,
+    };
+    if (sort === "mtime" && mtimeSnapshots !== undefined) {
+      if (mtimeSnapshots.size >= MAX_HOST_FS_MTIME_SNAPSHOTS) {
+        const oldest = mtimeSnapshots.keys().next().value;
+        if (oldest !== undefined) mtimeSnapshots.delete(oldest);
+      }
+      mtimeSnapshots.set(snapshotKey, sorted);
+    }
+  }
+  const sortedEntries = sorted.entries;
   const startIndex =
     parsedCursor === null
       ? Math.min(resolvedOffset, sortedEntries.length)
@@ -1234,12 +1271,13 @@ export async function listHostFsDirectory(input: {
       breadcrumbs,
       entries: pagedEntries,
       totalCount,
-      skippedCount: statted.skippedCount,
+      skippedCount: sorted.skippedCount,
       truncated: hasMore,
       limit: resolvedLimit,
       offset: parsedCursor !== null ? startIndex : resolvedOffset,
       hasMore,
       nextCursor,
+      effectiveSort: sort,
     },
   };
 }
@@ -3075,6 +3113,7 @@ function hostFsErrorToResponse(error: HostFsError, isHead = false) {
 
 export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
   const maxUploadBytes = options.maxUploadBytes ?? HOST_FS_MAX_UPLOAD_BYTES;
+  const listDirectory = makeHostFsDirectoryLister();
 
   const rootsRoute = HttpRouter.add(
     "GET",
@@ -3113,7 +3152,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
       const cursor = searchParams.get("cursor");
 
       const result = yield* Effect.promise(() =>
-        listHostFsDirectory({
+        listDirectory({
           rawPath,
           query,
           sort,

@@ -41,6 +41,7 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+const VCS_STATUS_IDLE_POLL_INTERVAL = Duration.minutes(1);
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const VCS_STATUS_CACHE_CAPACITY = 256;
@@ -536,12 +537,18 @@ export const make = Effect.gen(function* () {
     return { local: yield* getOrLoadLocalStatus(cwd), remote: null };
   });
 
-  const withFileSystem = Effect.provideService(FileSystem.FileSystem, fs);
+  const resolveStatusCwd = Effect.fn("VcsStatusBroadcaster.resolveStatusCwd")(function* (
+    rawCwd: string,
+  ) {
+    const cwd = yield* normalizeCwd(rawCwd).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+    const root = yield* workflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
+    return root ?? cwd;
+  });
 
   const getStatus: VcsStatusBroadcaster["Service"]["getStatus"] = Effect.fn(
     "VcsStatusBroadcaster.getStatus",
   )(function* (input) {
-    const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+    const cwd = yield* resolveStatusCwd(input.cwd);
     yield* acquireBranchChangesDemand(cwd);
     yield* getOrLoadLocalStatus(cwd);
     const cached = yield* getCachedStatus(cwd);
@@ -590,7 +597,7 @@ export const make = Effect.gen(function* () {
   const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshLocalStatus",
   )(function* (rawCwd) {
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    const cwd = yield* resolveStatusCwd(rawCwd);
     upstreamReads.delete(cwd);
     const local = yield* refreshLocalStatusCore(cwd);
     const cached = yield* getCachedStatus(cwd);
@@ -798,7 +805,7 @@ export const make = Effect.gen(function* () {
   const refreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshStatus",
   )(function* (rawCwd, options) {
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    const cwd = yield* resolveStatusCwd(rawCwd);
     yield* acquireBranchChangesDemand(cwd);
     // Lets the client keep its cached branch list when refs and worktree paths match its last refresh.
     const withRefsDigest = (status: VcsStatusResult, refs: string | null) =>
@@ -833,7 +840,7 @@ export const make = Effect.gen(function* () {
   const refreshAfterCheckout: VcsStatusBroadcaster["Service"]["refreshAfterCheckout"] = Effect.fn(
     "VcsStatusBroadcaster.refreshAfterCheckout",
   )(function* (rawCwd) {
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    const cwd = yield* resolveStatusCwd(rawCwd);
     const localDone = yield* Deferred.make<void>();
     // Owned by the broadcaster so a client disconnecting mid-switch still leaves status correct.
     yield* refreshLocalStatusCore(cwd).pipe(
@@ -847,7 +854,7 @@ export const make = Effect.gen(function* () {
 
   const refreshPullRequestStatus: VcsStatusBroadcaster["Service"]["refreshPullRequestStatus"] =
     Effect.fn("VcsStatusBroadcaster.refreshPullRequestStatus")(function* (rawCwd) {
-      const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+      const cwd = yield* resolveStatusCwd(rawCwd);
       return yield* withRemoteWriteLock(
         cwd,
         Effect.gen(function* () {
@@ -880,9 +887,10 @@ export const make = Effect.gen(function* () {
       const activeInterval = Duration.isZero(configuredInterval)
         ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
         : configuredInterval;
+      const idleInterval = Duration.max(VCS_STATUS_IDLE_POLL_INTERVAL, activeInterval);
       const needsInitialRefresh = yield* Ref.get(needsInitialRefreshRef);
       if (Duration.isZero(configuredInterval) && !needsInitialRefresh) {
-        return activeInterval;
+        return idleInterval;
       }
 
       const demandCwds = yield* Ref.get(demandCwdsRef);
@@ -898,7 +906,7 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         )).some(Boolean);
       if (!shouldRun) {
-        return activeInterval;
+        return idleInterval;
       }
 
       const exit = yield* refreshRemoteStatus(cwd, {
@@ -934,9 +942,7 @@ export const make = Effect.gen(function* () {
     if (!refreshImmediately) {
       const configuredInterval = yield* automaticFetchInterval;
       yield* Effect.sleep(
-        Duration.isZero(configuredInterval)
-          ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
-          : configuredInterval,
+        Duration.isZero(configuredInterval) ? VCS_STATUS_IDLE_POLL_INTERVAL : configuredInterval,
       );
     }
 
@@ -1258,7 +1264,7 @@ export const make = Effect.gen(function* () {
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+        const cwd = yield* resolveStatusCwd(input.cwd);
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             const previous = detailedSubscribers.get(cwd) ?? 0;
@@ -1307,7 +1313,7 @@ export const make = Effect.gen(function* () {
   const refreshBranchStatus: VcsStatusBroadcaster["Service"]["refreshBranchStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshBranchStatus",
   )(function* (input) {
-    const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+    const cwd = yield* resolveStatusCwd(input.cwd);
     if (!detailedSubscribers.has(cwd)) {
       const { refName, isRepo } = yield* refreshBranchStatusCore(cwd);
       return { refName, isRepo };
@@ -1329,7 +1335,7 @@ export const make = Effect.gen(function* () {
   const streamBranchStatus: VcsStatusBroadcaster["Service"]["streamBranchStatus"] = (input) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
+        const cwd = yield* resolveStatusCwd(input.cwd);
         const subscription = yield* PubSub.subscribe(branchChangesPubSub);
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         const branch = yield* refreshBranchStatusCore(cwd);

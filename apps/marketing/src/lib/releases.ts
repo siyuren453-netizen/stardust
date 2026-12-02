@@ -5,7 +5,9 @@ export const NIGHTLY_RELEASES_URL = `${RELEASES_URL}?q=nightly&expanded=true`;
 
 const LATEST_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 // GitHub's latest endpoint excludes prereleases; the newest nightly comes from the ordered release list.
-const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
+const PAGE_SIZE = 100;
+const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=${PAGE_SIZE}`;
+const CACHE_TTL_MS = 5 * 60_000;
 
 export type ReleaseChannel = "stable" | "nightly";
 
@@ -36,23 +38,42 @@ async function fetchStable(): Promise<Release> {
 }
 
 async function fetchNightly(): Promise<Release> {
-  const list = await fetchJson<Release[]>(LIST_API_URL);
-  const nightly = Array.isArray(list)
-    ? list.find((release) => release.tag_name?.includes("-nightly."))
-    : undefined;
-  if (!nightly) throw new Error("No nightly release in the latest page");
-  return nightly;
+  for (let page = 1; ; page++) {
+    const releases = await fetchJson<Release[]>(`${LIST_API_URL}&page=${page}`);
+    const nightly = releases.find((release) => release.tag_name?.includes("-nightly."));
+    if (nightly) return nightly;
+    if (releases.length < PAGE_SIZE) throw new Error("No nightly release found");
+  }
 }
 
 export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
   const key = cacheKey(channel);
-  const cached = sessionStorage.getItem(key);
-  if (cached) return JSON.parse(cached);
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      const cached = JSON.parse(raw);
+      const age = Date.now() - cached.fetchedAt;
+      if (
+        age >= 0 &&
+        age < CACHE_TTL_MS &&
+        typeof cached.release?.tag_name === "string" &&
+        Array.isArray(cached.release.assets)
+      ) {
+        return cached.release;
+      }
+    }
+  } catch {
+    // Storage may be disabled or contain an incomplete entry.
+  }
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
 
   if (data?.assets) {
-    sessionStorage.setItem(key, JSON.stringify(data));
+    try {
+      sessionStorage.setItem(key, JSON.stringify({ fetchedAt: Date.now(), release: data }));
+    } catch {
+      // The current release is usable even when the browser cannot cache it.
+    }
   }
 
   return data;

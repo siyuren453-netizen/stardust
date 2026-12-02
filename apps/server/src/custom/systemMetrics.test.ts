@@ -485,6 +485,39 @@ describe("SystemMetricsService strict on-demand lifecycle", () => {
       }),
   );
 
+  it.effect("serves a Windows sidebar snapshot without starting process sampling", () =>
+    Effect.gen(function* () {
+      const probeOsMetrics = vi.fn(async () => null);
+      const probeGpuMetrics = vi.fn(async (): Promise<GpuProbeResult> => ({
+        status: "missing",
+        gpu: null,
+      }));
+      const service = yield* makeSystemMetricsService({
+        readHostBasicInfo: makeFakeHostReader(),
+        probeOsMetrics,
+        probeGpuMetrics,
+      });
+      const { handler, dispose } = buildTestHandler(service, "read");
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://localhost/api/custom/system-metrics?summary=1")),
+      );
+      const payload = (yield* Effect.promise(() => response.json())) as SystemMetricsPayload;
+      expect(payload.snapshot.platform).toBe("win32");
+      expect(payload.snapshot.memory.usagePercent).toBe(62.5);
+      expect(payload.history).toEqual([]);
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(probeOsMetrics).not.toHaveBeenCalled();
+      expect(probeGpuMetrics).not.toHaveBeenCalled();
+      expect(yield* service.getRuntimeState).toMatchObject({
+        samplingActive: false,
+        pollLeaseActive: false,
+        sampleCount: 0,
+      });
+    }),
+  );
+
   it.effect("auto-expires the 12s poll lease and caps history at 30 points", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(FIXED_START_MS);

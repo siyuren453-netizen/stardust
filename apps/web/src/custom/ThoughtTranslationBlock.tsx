@@ -1,10 +1,13 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { FileCode2Icon, LanguagesIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { useRightPanelStore } from "../rightPanelStore";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { usePreparedConnection } from "../state/session";
 import { useVialTranslateText, vialTranslateText } from "./i18n/vialTranslateText";
 import {
   buildThoughtTranslationCacheKey,
@@ -102,20 +105,51 @@ export function ThoughtTranslationBlock({
 }) {
   const { t } = useVialTranslateText();
   const config = useThoughtTranslatorConfig();
-  const [retryCounter, setRetryCounter] = useState(0);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId = threadRef?.environmentId ?? primaryEnvironmentId;
+  const connection = usePreparedConnection(environmentId);
+  const connected = Option.isSome(connection);
+  const [manual, setManual] = useState<{
+    readonly scopeKey: string;
+    readonly text: string;
+    readonly isStreaming: boolean;
+  } | null>(null);
   const [peekOriginal, setPeekOriginal] = useState(false);
   const [settled, setSettled] = useState<SettledTranslation | null>(null);
 
   const trimmedText = text.trim();
   const activeMode = config.mode !== "off" && trimmedText.length > 0;
-  const cacheKey = activeMode
-    ? buildThoughtTranslationCacheKey({ config, text: trimmedText, kind: "thought" })
-    : "";
-  const requestKey = `${cacheKey}#${retryCounter}`;
+  const scopeKey = buildThoughtTranslationCacheKey({
+    config,
+    text: "",
+    kind: "thought",
+    environmentId,
+  });
+  const manualRequest =
+    manual?.scopeKey === scopeKey &&
+    manual.isStreaming === isStreaming &&
+    (isStreaming || manual.text === trimmedText)
+      ? manual
+      : null;
+  const requestText = manualRequest?.text ?? trimmedText;
+  const cacheKey = buildThoughtTranslationCacheKey({
+    config,
+    text: requestText,
+    kind: "thought",
+    environmentId,
+  });
+  const requestKey = isStreaming ? `snapshot:${cacheKey}` : cacheKey;
   const cachedText =
-    activeMode && retryCounter === 0 ? getCachedThoughtTranslation(cacheKey) : null;
-  const shouldFetch = activeMode && (!isStreaming || retryCounter > 0);
+    activeMode && !isStreaming && manualRequest === null
+      ? getCachedThoughtTranslation(cacheKey)
+      : null;
+  const shouldFetch = activeMode && connected && (!isStreaming || manualRequest !== null);
   const matchingSettled = settled?.requestKey === requestKey ? settled : null;
+
+  const handleRetry = () => {
+    setSettled(null);
+    setManual({ scopeKey, text: trimmedText, isStreaming });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to an async translation request for the active expanded thought block
   useEffect(() => {
@@ -127,12 +161,12 @@ export function ThoughtTranslationBlock({
     let active = true;
 
     void requestThoughtTranslation({
-      text: trimmedText,
+      text: requestText,
       kind: "thought",
       isStreaming,
-      forceRetry: retryCounter > 0,
+      forceRetry: manualRequest !== null,
       config,
-      environmentId: threadRef?.environmentId ?? null,
+      environmentId,
       signal: controller.signal,
     })
       .then((result) => {
@@ -160,16 +194,16 @@ export function ThoughtTranslationBlock({
   }, [
     cachedText,
     config,
+    environmentId,
     isStreaming,
+    manualRequest,
     matchingSettled,
     requestKey,
-    retryCounter,
+    requestText,
     shouldFetch,
-    threadRef?.environmentId,
-    trimmedText,
   ]);
 
-  if (!activeMode) {
+  if (!activeMode || !connected) {
     return <>{originalNode}</>;
   }
 
@@ -177,7 +211,7 @@ export function ThoughtTranslationBlock({
   const resolvedError = matchingSettled?.ok === false ? matchingSettled.error : null;
   const isLoading = shouldFetch && resolvedText === null && resolvedError === null;
 
-  const originalPaths = extractUniqueSourcePaths(trimmedText);
+  const originalPaths = extractUniqueSourcePaths(requestText);
   const translatedPaths =
     resolvedText !== null
       ? new Set(extractUniqueSourcePaths(resolvedText).map((item) => item.raw))
@@ -223,7 +257,7 @@ export function ThoughtTranslationBlock({
               variant="ghost-muted"
               aria-label={t("Retranslate block")}
               disabled={isLoading}
-              onClick={() => setRetryCounter((count) => count + 1)}
+              onClick={handleRetry}
             >
               <RotateCcwIcon aria-hidden="true" />
             </Button>
@@ -233,11 +267,7 @@ export function ThoughtTranslationBlock({
         {isStreaming && !shouldFetch ? (
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{t("Waiting for thought to finish...")}</span>
-            <Button
-              size="micro"
-              variant="outline"
-              onClick={() => setRetryCounter((count) => count + 1)}
-            >
+            <Button size="micro" variant="outline" onClick={handleRetry}>
               {t("Translate now")}
             </Button>
           </div>
@@ -248,11 +278,7 @@ export function ThoughtTranslationBlock({
             <span className="text-destructive">
               {t("Translation failed")}: {resolvedError}
             </span>
-            <Button
-              size="micro"
-              variant="outline"
-              onClick={() => setRetryCounter((count) => count + 1)}
-            >
+            <Button size="micro" variant="outline" onClick={handleRetry}>
               {t("Retry translation")}
             </Button>
           </div>
@@ -301,6 +327,9 @@ export function ThoughtTitlePreview({
   readonly fallbackNode: ReactNode;
 }) {
   const config = useThoughtTranslatorConfig();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const hostEnvironmentId = environmentId ?? primaryEnvironmentId;
+  const connected = Option.isSome(usePreparedConnection(hostEnvironmentId));
   const [resolved, setResolved] = useState<{
     readonly cacheKey: string;
     readonly text: string;
@@ -313,14 +342,19 @@ export function ThoughtTitlePreview({
     isStreaming,
   });
   const cacheKey = enabled
-    ? buildThoughtTranslationCacheKey({ config, text: titleText, kind: "title" })
+    ? buildThoughtTranslationCacheKey({
+        config,
+        text: titleText,
+        kind: "title",
+        environmentId: hostEnvironmentId,
+      })
     : "";
   const cachedTitle = enabled ? getCachedThoughtTranslation(cacheKey) : null;
   const translated = cachedTitle ?? (resolved?.cacheKey === cacheKey ? resolved.text : null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches Chinese summary title asynchronously when title translation is enabled
   useEffect(() => {
-    if (!enabled || translated !== null) return;
+    if (!enabled || !connected || translated !== null) return;
 
     const controller = new AbortController();
     let active = true;
@@ -329,7 +363,7 @@ export function ThoughtTitlePreview({
       kind: "title",
       isStreaming,
       config,
-      environmentId,
+      environmentId: hostEnvironmentId,
       signal: controller.signal,
     })
       .then((result) => {
@@ -343,7 +377,7 @@ export function ThoughtTitlePreview({
       active = false;
       controller.abort();
     };
-  }, [cacheKey, config, enabled, environmentId, isStreaming, titleText, translated]);
+  }, [cacheKey, config, connected, enabled, hostEnvironmentId, isStreaming, titleText, translated]);
 
   if (!enabled || !translated) {
     return <>{fallbackNode}</>;

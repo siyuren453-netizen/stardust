@@ -30,7 +30,7 @@ export interface StardustMacUpdaterDeps extends StardustUpdaterDeps {
   readonly homeDirectory: string;
   readonly pid: number;
   readonly execFile: (file: string, args: ReadonlyArray<string>) => Promise<string>;
-  readonly spawnDetached: (file: string, args: ReadonlyArray<string>) => void;
+  readonly spawnDetached: (file: string, args: ReadonlyArray<string>) => Promise<void>;
 }
 
 export interface StardustUpdatePaths {
@@ -191,7 +191,8 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
           execFile: deps.execFile,
         });
     },
-    start: (update, relaunch) => {
+    installBeforeQuit: true,
+    start: async (update, relaunch) => {
       assertReplaceableAppLocation(deps.currentAppPath);
       const script = buildStardustInstallScript({
         pid: deps.pid,
@@ -208,12 +209,12 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
       try {
         NodeFS.mkdirSync(NodePath.dirname(paths.logPath), { recursive: true });
         NodeFS.writeFileSync(scriptPath, script, { mode: 0o700 });
-        deps.spawnDetached("/bin/zsh", [scriptPath]);
+        await deps.spawnDetached("/bin/zsh", [scriptPath]);
       } catch (cause) {
         throw new StardustUpdateError("install-failed", describe(cause));
       }
     },
-    onRegularQuit: () => {
+    onRegularQuit: async () => {
       if (runningVersion !== "1.2.4") return;
       const rename = buildStardustLegacyRenameScript({
         pid: deps.pid,
@@ -223,7 +224,7 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
       if (!rename) return;
       assertReplaceableAppLocation(deps.currentAppPath);
       NodeFS.mkdirSync(NodePath.dirname(paths.logPath), { recursive: true });
-      deps.spawnDetached("/bin/zsh", ["-c", rename]);
+      return deps.spawnDetached("/bin/zsh", ["-c", rename]);
     },
   });
 }

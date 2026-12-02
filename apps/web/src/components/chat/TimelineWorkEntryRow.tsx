@@ -323,6 +323,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const translatorConfig = useThoughtTranslatorConfig();
   const { workEntry, workspaceRoot, displayLabel } = props;
   const ctx = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
@@ -500,12 +501,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon);
   const isReasoning = workEntry.itemType === "reasoning";
+  const isStreamingThought =
+    isWorking && workEntry.runId === latestRunId && workEntry.toolLifecycleStatus === "inProgress";
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
   const rawPreviewText =
     isReasoning && expanded
-      ? workEntry.toolLifecycleStatus === "inProgress"
+      ? isStreamingThought
         ? uiText("Thinking")
         : uiText("Thought")
       : questionHeading ||
@@ -587,7 +590,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // A notice's details repeat its row, so it expands only to show text the row cuts off.
   const canExpandProjectedItem =
     isQuotaSwitchNotice ||
-    (noticeMessage === null || noticeCutOff) &&
+    ((noticeMessage === null || noticeCutOff) &&
       (plainOutput !== undefined
         ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
         : workEntry.projectedItem === undefined
@@ -598,7 +601,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 viewedImage ||
                 workEntry.questionAnswer ||
                 turnItemHasDetail(workEntry.projectedItem.item),
-              ));
+              )));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center transition-colors duration-150",
     isQuotaSwitchNotice
@@ -703,7 +706,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 translatorConfig.mode !== "off" && translatorConfig.translateTitles ? (
                   <ThoughtTitlePreview
                     sourceText={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                    isStreaming={workEntry.toolLifecycleStatus === "inProgress"}
+                    isStreaming={isStreamingThought}
                     environmentId={ctx.activeThreadEnvironmentId}
                     fallbackNode={
                       <ChatMarkdown
@@ -712,7 +715,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                         cwd={ctx.markdownCwd}
                         parseRawHtml={false}
                         extensions={
-                          workEntry.toolLifecycleStatus === "inProgress"
+                          isStreamingThought
                             ? thoughtPreviewMarkdown(gt("Thinking"))
                             : thoughtPreviewMarkdown(gt("Thought"))
                         }
@@ -726,7 +729,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     cwd={ctx.markdownCwd}
                     parseRawHtml={false}
                     extensions={
-                      workEntry.toolLifecycleStatus === "inProgress"
+                      isStreamingThought
                         ? thoughtPreviewMarkdown(gt("Thinking"))
                         : thoughtPreviewMarkdown(gt("Thought"))
                     }
@@ -806,7 +809,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
           {canExpandProjectedItem && !isQuotaSwitchNotice ? (
-            <span className="flex size-4 shrink-0 items-center justify-center self-center" aria-hidden>
+            <span
+              className="flex size-4 shrink-0 items-center justify-center self-center"
+              aria-hidden
+            >
               <ChevronRightIcon
                 className={cn(
                   "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-180 motion-reduce:transition-none",
@@ -834,7 +840,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       {expanded && isQuotaSwitchNotice && notice?.type === "system_notice" ? (
         <WorkLogDetails kind="panel">
           <div className="assistant-hub-enter ms-7 mt-0.5 space-y-1.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground motion-reduce:animate-none">
-            <div className="font-medium text-foreground/85">{hintText("Account switch details")}</div>
+            <div className="font-medium text-foreground/85">
+              {hintText("Account switch details")}
+            </div>
             {parsedFallbackSwitch ? (
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-2xs">
                 <dt className="text-muted-foreground/80">{hintText("Previous account")}</dt>
@@ -842,7 +850,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   {parsedFallbackSwitch.from}
                 </dd>
                 <dt className="text-muted-foreground/80">{hintText("Current account")}</dt>
-                <dd className="min-w-0 break-words text-foreground/80">{parsedFallbackSwitch.to}</dd>
+                <dd className="min-w-0 break-words text-foreground/80">
+                  {parsedFallbackSwitch.to}
+                </dd>
                 <dt className="text-muted-foreground/80">{hintText("Switch reason")}</dt>
                 <dd className="min-w-0 break-words">
                   {hintText(

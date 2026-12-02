@@ -161,6 +161,97 @@ describe("File transfer security helpers", () => {
 });
 
 describe("FileTransferService streaming, limits, expiry, clear & notifications", () => {
+  it.effect("keeps an unreadable or corrupt index and its files intact", () =>
+    Effect.gen(function* () {
+      for (const contents of [null, "{", '{"version":4,"items":[null]}']) {
+        const stateDir = yield* Effect.promise(makeTempStateDir);
+        const base = NodePath.join(stateDir, "file-transfer");
+        const index = NodePath.join(base, "index.json");
+        const part = NodePath.join(base, "files", "unfinished.part");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(part), { recursive: true });
+          await NodeFSP.writeFile(part, "keep");
+          if (contents === null) await NodeFSP.mkdir(index);
+          else await NodeFSP.writeFile(index, contents);
+        });
+        const service = yield* makeFileTransferServiceForDir(stateDir, {
+          enableBackgroundCleanup: false,
+        });
+        const api = yield* Effect.acquireRelease(
+          Effect.sync(() => buildTestHandler(service, "read")),
+          (api) => Effect.promise(() => api.dispose()),
+        );
+        const response = yield* Effect.promise(() =>
+          api.handler(new Request("http://127.0.0.1/api/custom/file-transfer/items")),
+        );
+        expect(response.status).toBe(503);
+        expect(yield* Effect.promise(() => response.json())).toMatchObject({
+          ok: false,
+          errorCode: "storage_error",
+          message: expect.stringContaining("原文件已保留"),
+        });
+        expect(yield* Effect.flip(service.createTextItem({ text: "new" }))).toBeInstanceOf(
+          FileTransferStorageError,
+        );
+        expect(yield* Effect.flip(service.clearItems("all"))).toBeInstanceOf(
+          FileTransferStorageError,
+        );
+        expect(yield* Effect.promise(() => NodeFSP.readFile(part, "utf8"))).toBe("keep");
+        if (contents === null) {
+          expect((yield* Effect.promise(() => NodeFSP.stat(index))).isDirectory()).toBe(true);
+        } else {
+          expect(yield* Effect.promise(() => NodeFSP.readFile(index, "utf8"))).toBe(contents);
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps failed deletes visible across a restart and allows retry", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(makeTempStateDir);
+      const options = { enableBackgroundCleanup: false, retentionMs: 1_000 };
+      const service = yield* makeFileTransferServiceForDir(stateDir, options);
+      const { item } = yield* service.uploadFileStream({
+        name: "file.bin",
+        stream: Stream.make(new Uint8Array([1])),
+      });
+      const { filePath } = yield* service.resolveDownloadFile(item.id);
+      yield* Effect.promise(async () => {
+        await NodeFSP.unlink(filePath);
+        await NodeFSP.mkdir(filePath);
+      });
+      const api = yield* Effect.acquireRelease(
+        Effect.sync(() => buildTestHandler(service, "operate")),
+        (api) => Effect.promise(() => api.dispose()),
+      );
+      const response = yield* Effect.promise(() =>
+        api.handler(
+          new Request(`http://127.0.0.1/api/custom/file-transfer/items/${item.id}/delete`, {
+            method: "POST",
+          }),
+        ),
+      );
+      expect(response.status).toBe(500);
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({
+        ok: false,
+        errorCode: "storage_error",
+        message: expect.stringContaining("再重试"),
+      });
+      const restarted = yield* makeFileTransferServiceForDir(stateDir, options);
+      expect((yield* restarted.listItems).items.map((entry) => entry.id)).toEqual([item.id]);
+      yield* restarted.createTextItem({ text: "clear this one" });
+      expect(yield* Effect.flip(restarted.clearItems("all"))).toBeInstanceOf(
+        FileTransferStorageError,
+      );
+      yield* TestClock.adjust(Duration.seconds(2));
+      expect(yield* Effect.flip(restarted.clearItems("expired"))).toBeInstanceOf(
+        FileTransferStorageError,
+      );
+      expect((yield* restarted.listItems).items.map((entry) => entry.id)).toEqual([item.id]);
+      yield* Effect.promise(() => NodeFSP.rmdir(filePath));
+      expect((yield* restarted.deleteItem(item.id)).deleted).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
   it.effect(
     "streams uploads to disk, enforces max size and stream errors without leaving .part files",
     () =>

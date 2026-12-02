@@ -74,11 +74,14 @@ function normalizeThreadDeepLink(value: string): string | null {
 }
 
 export function threadDeepLinkOnScreen(pathname: string): string | null {
-  const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
+  const path = pathname.split(/[?#]/, 1)[0] ?? "";
+  const match =
+    /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(path) ??
+    /^\/assistants\/chat\/([^/]+)\/[^/]+\/([^/]+)\/?$/.exec(path);
   if (!match?.[1] || !match[2]) {
     return null;
   }
-  return `/threads/${match[1]}/${match[2]}`;
+  return normalizeThreadDeepLink(`/threads/${match[1]}/${match[2]}`);
 }
 
 export function extractAgentNotificationDeepLink(response: unknown): string | null {

@@ -195,6 +195,9 @@ it.effect(
       const dispatched = yield* Ref.make(0);
       const lastDispatched = yield* Deferred.make<void>();
       const releaseLast = yield* Deferred.make<void>();
+      yield* sql`CREATE TRIGGER fail_one_legacy_recovery BEFORE UPDATE ON scheduled_tasks
+        WHEN OLD.task_id = 'stuck-valid' AND NEW.last_run_status = 'failed'
+        BEGIN SELECT RAISE(FAIL, 'injected legacy recovery failure'); END`;
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Layer.build(
@@ -226,6 +229,10 @@ it.effect(
               ),
             ),
           );
+          const startup = yield* sql<{ task_id: string }>`
+            SELECT task_id FROM scheduled_tasks WHERE last_run_status = 'running'`;
+          assert.deepEqual(startup, [{ task_id: "stuck-valid" }]);
+          yield* sql`DROP TRIGGER fail_one_legacy_recovery`;
           // The poll delays before its first pass; advance the frozen clock once.
           yield* TestClock.adjust("6 seconds");
           yield* Deferred.await(lastDispatched);

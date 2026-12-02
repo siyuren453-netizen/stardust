@@ -79,6 +79,7 @@ const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
 const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
   Layer.succeed(DesktopUpdates.DesktopUpdates, {
     getState: Effect.die("unexpected getState"),
+    prepareInstallOnQuit: Effect.succeed(true),
     isActionActive: Effect.succeed(false),
     isInstallActive: Effect.succeed(false),
     subscribe: Effect.die("unexpected subscribe"),

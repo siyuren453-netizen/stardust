@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
-import { fetchWebCustomApi } from "./customHttpClient";
+import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 import { vialTranslateText } from "./i18n/vialTranslateText";
 import {
   canAutoSyncPersonalState,
@@ -617,10 +617,18 @@ export function buildThoughtTranslationCacheKey(input: {
   readonly config: ThoughtTranslatorConfig;
   readonly text: string;
   readonly kind: ThoughtTranslationKind;
+  readonly environmentId: EnvironmentId | null;
 }): string {
-  const providerIdentity =
-    input.config.mode === "llm" ? `${input.config.baseUrl}|${input.config.model}` : "machine";
-  return `${input.config.mode}|${input.config.targetLang}|${providerIdentity}|${input.kind}|${hashText(input.text)}`;
+  const { environmentId, config, kind, text } = input;
+  const provider = config.mode === "llm" ? [config.baseUrl, config.model] : null;
+  return JSON.stringify([
+    environmentId,
+    config.mode,
+    config.targetLang,
+    provider,
+    kind,
+    hashText(text),
+  ]);
 }
 
 export function getCachedThoughtTranslation(cacheKey: string): string | null {
@@ -733,7 +741,17 @@ export async function requestThoughtTranslation(input: {
     return { ok: false, skipped: true, error: vialTranslateText("Nothing to translate.") };
   }
 
-  const cacheKey = buildThoughtTranslationCacheKey({ config, text, kind });
+  const target = resolveWebCustomApiTarget(input.environmentId);
+  if (!target.isPrimaryTarget && target.connection === null) {
+    return { ok: false, error: vialTranslateText("Network error.") };
+  }
+  const translationKey = buildThoughtTranslationCacheKey({
+    config,
+    text,
+    kind,
+    environmentId: target.environmentId,
+  });
+  const cacheKey = input.isStreaming ? `snapshot:${translationKey}` : translationKey;
 
   if (input.forceRetry) {
     translationCache.delete(cacheKey);
@@ -762,7 +780,7 @@ export async function requestThoughtTranslation(input: {
     try {
       const response = await fetchWebCustomApi("/api/custom/translate", {
         method: "POST",
-        environmentId: input.environmentId,
+        target,
         fetchImpl,
         headers: {
           "Content-Type": "application/json",
@@ -774,6 +792,8 @@ export async function requestThoughtTranslation(input: {
           text,
           targetLang: config.targetLang,
           kind,
+          ...(input.forceRetry ? { forceRetry: true } : {}),
+          ...(input.isStreaming ? { isStreaming: true } : {}),
           ...(config.mode === "llm"
             ? {
                 baseUrl: config.baseUrl,
@@ -799,7 +819,9 @@ export async function requestThoughtTranslation(input: {
         return { ok: false, error: vialTranslateText("Empty translation returned.") };
       }
 
-      storeCachedThoughtTranslation(cacheKey, translatedText);
+      if (!input.isStreaming && inFlightTranslations.get(cacheKey) === entry) {
+        storeCachedThoughtTranslation(cacheKey, translatedText);
+      }
       return { ok: true, translatedText, fromCache: false };
     } catch (error) {
       const message = error instanceof Error ? error.message : vialTranslateText("Network error.");
@@ -813,9 +835,7 @@ export async function requestThoughtTranslation(input: {
 
   entry.promise = requestPromise;
 
-  if (!input.forceRetry) {
-    inFlightTranslations.set(cacheKey, entry);
-  }
+  inFlightTranslations.set(cacheKey, entry);
   return waitForInFlightTranslation(cacheKey, entry, input.signal);
 }
 

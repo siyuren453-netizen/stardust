@@ -311,7 +311,9 @@ export function MasterOrchestratorPage() {
     })),
   };
 
-  const bindableThreads = rankBindableThreads(threads, projectTitleByKey, threadQuery).slice(0, 60);
+  const bindableThreads = pickerOpen
+    ? rankBindableThreads(threads, projectTitleByKey, threadQuery).slice(0, 60)
+    : [];
 
   const openThreadPrimary = (environmentId: EnvironmentId, threadId: ThreadId) => {
     void navigate({
@@ -734,60 +736,65 @@ export function MasterOrchestratorPage() {
                           placeholder={t("Search thread placeholder")}
                           aria-label={t("Search thread placeholder")}
                         />
-                        {bindableThreads.length === 0 ? (
-                          <p className="py-4 text-center text-xs text-muted-foreground">
-                            {t("No master thread bound")}
-                          </p>
-                        ) : (
-                          <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto pr-0.5">
-                            {bindableThreads.map((thread) => {
-                              const status = classifyPersonalActiveThread(thread);
-                              const projectTitle =
-                                projectTitleByKey.get(
-                                  `${thread.environmentId}:${thread.projectId}`,
-                                ) ?? t("No project");
-                              const isCurrent =
-                                pinnedBinding?.environmentId === thread.environmentId &&
-                                pinnedBinding?.threadId === thread.id;
-                              return (
-                                <li key={`${thread.environmentId}:${thread.id}`}>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleBindThread(thread)}
-                                    className={cn(
-                                      "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                                      isCurrent
-                                        ? "bg-accent text-accent-foreground"
-                                        : "text-foreground hover:bg-accent/70",
-                                    )}
-                                  >
-                                    <span
-                                      aria-hidden
+                        {pickerOpen &&
+                          (bindableThreads.length === 0 ? (
+                            <p className="py-4 text-center text-xs text-muted-foreground">
+                              {t(
+                                threadQuery.trim()
+                                  ? "No matching threads"
+                                  : "No threads available to bind",
+                              )}
+                            </p>
+                          ) : (
+                            <ul className="flex max-h-64 flex-col gap-0.5 overflow-y-auto pr-0.5">
+                              {bindableThreads.map((thread) => {
+                                const status = classifyPersonalActiveThread(thread);
+                                const projectTitle =
+                                  projectTitleByKey.get(
+                                    `${thread.environmentId}:${thread.projectId}`,
+                                  ) ?? t("No project");
+                                const isCurrent =
+                                  pinnedBinding?.environmentId === thread.environmentId &&
+                                  pinnedBinding?.threadId === thread.id;
+                                return (
+                                  <li key={`${thread.environmentId}:${thread.id}`}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleBindThread(thread)}
                                       className={cn(
-                                        "mt-1.5 size-1.5 shrink-0 rounded-full",
-                                        statusDotClassName(status?.kind ?? "idle"),
+                                        "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                        isCurrent
+                                          ? "bg-accent text-accent-foreground"
+                                          : "text-foreground hover:bg-accent/70",
                                       )}
-                                    />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-xs font-medium">
-                                        {thread.title.trim() || t("Untitled thread")}
-                                      </span>
-                                      <span className="block truncate text-2xs text-muted-foreground">
-                                        {projectTitle}
-                                      </span>
-                                    </span>
-                                    {isCurrent ? (
-                                      <CheckIcon
+                                    >
+                                      <span
                                         aria-hidden
-                                        className="mt-0.5 size-3.5 shrink-0 text-primary"
+                                        className={cn(
+                                          "mt-1.5 size-1.5 shrink-0 rounded-full",
+                                          statusDotClassName(status?.kind ?? "idle"),
+                                        )}
                                       />
-                                    ) : null}
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-xs font-medium">
+                                          {thread.title.trim() || t("Untitled thread")}
+                                        </span>
+                                        <span className="block truncate text-2xs text-muted-foreground">
+                                          {projectTitle}
+                                        </span>
+                                      </span>
+                                      {isCurrent ? (
+                                        <CheckIcon
+                                          aria-hidden
+                                          className="mt-0.5 size-3.5 shrink-0 text-primary"
+                                        />
+                                      ) : null}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          ))}
                       </div>
                     </PopoverPopup>
                   </Popover>

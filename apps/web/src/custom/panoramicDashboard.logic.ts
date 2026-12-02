@@ -82,6 +82,7 @@ export interface PanoramicHoverChain {
 }
 
 export interface PanoramicExternalSubagentStatus {
+  readonly environmentId: string;
   readonly childThreadId: string;
   readonly parentThreadId?: string | null | undefined;
   readonly status: string;
@@ -91,6 +92,7 @@ export interface PanoramicExternalSubagentStatus {
 }
 
 export interface PanoramicSwarmMemberStatus {
+  readonly environmentId: string;
   readonly swarmId: string;
   readonly swarmTitle?: string | undefined;
   readonly boardStatus?: "active" | "completed" | undefined;
@@ -673,8 +675,9 @@ function indexExternalSubagents(
 ): ReadonlyMap<string, PanoramicExternalSubagentStatus> {
   const map = new Map<string, PanoramicExternalSubagentStatus>();
   for (const item of items ?? []) {
-    if (!item.childThreadId || map.has(item.childThreadId)) continue;
-    map.set(item.childThreadId, item);
+    if (!item.childThreadId) continue;
+    const key = JSON.stringify([item.environmentId, item.childThreadId]);
+    if (!map.has(key)) map.set(key, item);
   }
   return map;
 }
@@ -684,8 +687,9 @@ function indexSwarmMembers(
 ): ReadonlyMap<string, PanoramicSwarmMemberStatus> {
   const map = new Map<string, PanoramicSwarmMemberStatus>();
   for (const member of items ?? []) {
-    const key = normalizeSubagentHandle(member.name);
-    if (!key) continue;
+    const name = normalizeSubagentHandle(member.name);
+    if (!name) continue;
+    const key = JSON.stringify([member.environmentId, name]);
     const existing = map.get(key);
     if (!existing) {
       map.set(key, member);
@@ -711,10 +715,13 @@ function resolveEnrichedChildStatus(input: {
   readonly modelLabel: string | null;
   readonly updatedAtMs: number;
 } {
-  const external = input.externalByChildId.get(String(input.thread.id));
+  const { environmentId, id, title } = input.thread;
+  const external = input.externalByChildId.get(JSON.stringify([environmentId, id]));
   const swarmMatch =
-    input.swarmByName.get(normalizeSubagentHandle(input.thread.title) ?? "") ??
-    input.swarmByName.get(normalizeSubagentHandle(external?.title) ?? "");
+    input.swarmByName.get(JSON.stringify([environmentId, normalizeSubagentHandle(title)])) ??
+    input.swarmByName.get(
+      JSON.stringify([environmentId, normalizeSubagentHandle(external?.title)]),
+    );
   const modelLabel =
     shortModelName(swarmMatch?.model) ?? shortModelName(input.thread.modelSelection?.model);
   const externalUpdatedMs = parseTimestampMs(external?.updatedAt);

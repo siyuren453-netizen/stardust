@@ -234,6 +234,7 @@ export class DesktopUpdates extends Context.Service<
     ) => Effect.Effect<DesktopUpdateCheckResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
+    readonly prepareInstallOnQuit: Effect.Effect<boolean>;
     readonly installWithOptions: (options?: {
       readonly expectedVersion?: string | undefined;
       readonly force?: boolean | undefined;
@@ -1676,6 +1677,23 @@ export const make = Effect.gen(function* () {
         ...(warning === undefined ? {} : { warning }),
       })),
     ),
+    prepareInstallOnQuit: electronUpdater.prepareInstallOnQuit
+      ? electronUpdater.prepareInstallOnQuit.pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              const message = stardustUpdateUserMessage(error.cause) ?? error.message;
+              yield* updateState((state) =>
+                reduceDesktopUpdateStateOnInstallFailure(state, message),
+              );
+              yield* logUpdaterError(error.message, {
+                cause: describeUpdateErrorCause(error.cause),
+              });
+              return false;
+            }),
+          ),
+        )
+      : Effect.succeed(true),
     installWithOptions: Effect.fn("DesktopUpdates.installWithOptions")(function (options) {
       return installWithExpectedVersion(
         options?.expectedVersion,

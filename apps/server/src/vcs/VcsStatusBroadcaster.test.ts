@@ -87,6 +87,7 @@ function layerTestFor(state: {
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
+  repositoryRoot?: (cwd: string) => string | null;
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
   beforeCurrentBranch?: Effect.Effect<void>;
@@ -138,7 +139,14 @@ function layerTestFor(state: {
               Effect.as(includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges),
             );
           }),
-        repositoryRoot: () => Effect.sync(() => (state.currentLocalStatus.isRepo ? "/repo" : null)),
+        repositoryRoot: (cwd) =>
+          Effect.sync(() =>
+            state.repositoryRoot
+              ? state.repositoryRoot(cwd)
+              : state.currentLocalStatus.isRepo
+                ? cwd
+                : null,
+          ),
         currentBranch: () =>
           state.branchRead
             ? state.branchRead()
@@ -997,6 +1005,7 @@ describe("VcsStatusBroadcaster", () => {
         ),
         Layer.provide(
           Layer.mock(GitWorkflowService.GitWorkflowService)({
+            repositoryRoot: () => Effect.succeed(null),
             localStatus: () => Effect.succeed(localStatus),
             currentBranch: () => Effect.succeed(localStatus.refName),
             readStatusRefreshRefs: () => Effect.succeed("refs"),
@@ -1096,6 +1105,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           localStatus: () => Effect.succeed(baseLocalStatus),
           currentBranch: () => Effect.succeed(baseLocalStatus.refName),
           readStatusRefreshRefs: () => Effect.succeed("refs"),
@@ -1145,6 +1155,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           localStatus: () => Effect.succeed(baseLocalStatus),
           currentBranch: () => Effect.succeed(baseLocalStatus.refName),
           readStatusRefreshRefs: () => Effect.succeed("refs"),
@@ -1197,6 +1208,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           localStatus: () =>
             Effect.sync(() => {
               state.localStatusCalls += 1;
@@ -1283,6 +1295,7 @@ describe("VcsStatusBroadcaster", () => {
         Layer.provide(layerBackgroundPolicy(() => true)),
         Layer.provide(
           Layer.mock(GitWorkflowService.GitWorkflowService)({
+            repositoryRoot: () => Effect.succeed(null),
             localStatus: (input) =>
               Effect.sync(() => {
                 seenCwds.push(input.cwd);
@@ -1373,6 +1386,54 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(yield* Deferred.await(remotePublished), remoteStatusWithPr);
       assert.equal((yield* broadcaster.getStatus({ cwd: "/repo" })).pr?.number, 2978);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  });
+
+  it.effect("shares remote polling across folders in one checkout and slows down when idle", () => {
+    let policyChecks = 0;
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      repositoryRoot: () => "/repo",
+      get backgroundWorkEnabled() {
+        policyChecks += 1;
+        return false;
+      },
+    };
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const updates = [];
+      for (const cwd of ["/repo", "/repo/subdir"]) {
+        const subscribed = yield* Deferred.make<VcsStatusRemoteResult | null>();
+        const updated = yield* Deferred.make<VcsStatusRemoteResult | null>();
+        updates.push(updated);
+        yield* broadcaster.streamStatus({ cwd }).pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "snapshot") return Deferred.succeed(subscribed, event.remote);
+            if (event._tag === "remoteUpdated") return Deferred.succeed(updated, event.remote);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        assert.deepStrictEqual(yield* Deferred.await(subscribed), baseRemoteStatus);
+      }
+      yield* TestClock.adjust("30 seconds");
+      assert.equal(policyChecks, 2);
+      yield* TestClock.adjust("30 seconds");
+      assert.equal(policyChecks, 2);
+      assert.equal(state.remoteStatusCalls, 1);
+
+      state.currentRemoteStatus = remoteStatusWithPr;
+      assert.equal((yield* broadcaster.refreshStatus("/repo/subdir")).pr?.number, 2978);
+      assert.equal(state.remoteStatusCalls, 2);
+      for (const updated of updates) {
+        assert.deepStrictEqual(yield* Deferred.await(updated), remoteStatusWithPr);
+      }
+    }).pipe(Effect.provide(layerTestFor(state)));
   });
 
   it.effect("a remote poll refreshes Changes totals when divergence counts stay the same", () => {
@@ -1607,6 +1668,7 @@ describe("VcsStatusBroadcaster", () => {
         Layer.provide(layerBackgroundPolicy(() => true)),
         Layer.provide(
           Layer.mock(GitWorkflowService.GitWorkflowService)({
+            repositoryRoot: () => Effect.succeed(null),
             localStatus: readLocalStatus,
             invalidateStatus: () =>
               Effect.sync(() => {
@@ -2557,6 +2619,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
           localStatus: () =>
             Effect.sync(() => {
               state.localStatusCalls += 1;

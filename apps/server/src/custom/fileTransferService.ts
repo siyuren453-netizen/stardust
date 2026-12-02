@@ -271,6 +271,10 @@ export class FileTransferStorageError extends Schema.TaggedError<FileTransferSto
   },
 ) {
   override get message(): string {
+    if (this.operation === "index.load")
+      return "无法读取文件互传记录，原文件已保留。请检查存储后重启微光。";
+    if (this.operation === "delete.file")
+      return "有文件无法删除。请检查文件是否被占用或是否有删除权限，再重试。";
     return `文件互传存储操作失败（${this.operation}）。`;
   }
 }
@@ -657,16 +661,11 @@ async function writeJsonAtomically(filePath: string, payload: unknown): Promise<
   await NodeFSP.mkdir(directory, { recursive: true });
   const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  await NodeFSP.writeFile(tempPath, serialized, "utf8");
   try {
+    await NodeFSP.writeFile(tempPath, serialized, { encoding: "utf8", flag: "wx" });
     await NodeFSP.rename(tempPath, filePath);
   } catch (error) {
     await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-    // Windows rejects rename-over-target when another handle briefly holds index.json.
-    if (isWindowsRenamePermissionError(error)) {
-      await NodeFSP.writeFile(filePath, serialized, "utf8");
-      return;
-    }
     throw error;
   }
 }
@@ -698,182 +697,130 @@ async function loadStoredIndex(
   readonly items: StoredFileTransferItem[];
   readonly migrated: boolean;
 }> {
+  let raw: string;
   try {
-    const raw = await NodeFSP.readFile(indexPath, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    raw = await NodeFSP.readFile(indexPath, "utf8");
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+    // A dangling link still occupies the index path and must be preserved.
+    try {
+      await NodeFSP.lstat(indexPath);
+    } catch (statError) {
+      if (!isMissingFile(statError)) throw statError;
       return { version: 0, items: [], migrated: false };
     }
-    const root = parsed as Record<string, unknown>;
-    const version =
-      typeof root.version === "number" && Number.isFinite(root.version) && root.version >= 0
-        ? Math.trunc(root.version)
-        : 0;
-    const rawItems = Array.isArray(root.items) ? root.items : [];
-    const seenIds = new Set<string>();
-    const items: StoredFileTransferItem[] = [];
-    let migrated = false;
+    throw error;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Invalid file transfer index.");
+  }
+  const { version, items: rawItems } = parsed as Record<string, unknown>;
+  if (
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    !Array.isArray(rawItems)
+  ) {
+    throw new Error("Invalid file transfer index version or items.");
+  }
+  const seenIds = new Set<string>();
+  const items: StoredFileTransferItem[] = [];
 
-    for (const candidate of rawItems) {
-      if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
-        continue;
+  for (const candidate of rawItems) {
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+      throw new Error("Invalid item in file transfer index.");
+    }
+    const record = candidate as Record<string, unknown>;
+    const id = typeof record.id === "string" ? record.id : "";
+    if (!isValidFileTransferId(id) || seenIds.has(id)) {
+      throw new Error("Invalid item in file transfer index.");
+    }
+    const kind = record.kind === "file" || record.kind === "text" ? record.kind : null;
+    if (kind === null) {
+      throw new Error("Invalid item in file transfer index.");
+    }
+    const createdAt = typeof record.createdAt === "string" ? record.createdAt : "";
+    const createdAtMs = Date.parse(createdAt);
+    if (!Number.isFinite(createdAtMs)) {
+      throw new Error("Invalid item in file transfer index.");
+    }
+    const expiresAtRaw = typeof record.expiresAt === "string" ? record.expiresAt : "";
+    const parsedExpiresAtMs = Date.parse(expiresAtRaw);
+    const expiresAtMs = Number.isFinite(parsedExpiresAtMs)
+      ? parsedExpiresAtMs
+      : createdAtMs + retentionMs;
+    const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs));
+    const { sourceClient, sourceLabel } = normalizeSourceClient(
+      typeof record.sourceClient === "string" ? record.sourceClient : undefined,
+    );
+
+    if (kind === "file") {
+      const storedFileName = typeof record.storedFileName === "string" ? record.storedFileName : "";
+      if (resolveContainedFilePath(filesDirResolved, storedFileName) === null) {
+        throw new Error("Invalid file name in file transfer index.");
       }
-      const record = candidate as Record<string, unknown>;
-      const id = typeof record.id === "string" ? record.id : "";
-      if (!isValidFileTransferId(id) || seenIds.has(id)) {
-        continue;
-      }
-      const kind = record.kind === "file" || record.kind === "text" ? record.kind : null;
-      if (kind === null) {
-        continue;
-      }
-      const createdAt = typeof record.createdAt === "string" ? record.createdAt : "";
-      const createdAtMs = Date.parse(createdAt);
-      if (!Number.isFinite(createdAtMs)) {
-        continue;
-      }
-      const expiresAtRaw = typeof record.expiresAt === "string" ? record.expiresAt : "";
-      const parsedExpiresAtMs = Date.parse(expiresAtRaw);
-      const expiresAtMs = Number.isFinite(parsedExpiresAtMs)
-        ? parsedExpiresAtMs
-        : createdAtMs + retentionMs;
-      const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(expiresAtMs));
-      const { sourceClient, sourceLabel } = normalizeSourceClient(
-        typeof record.sourceClient === "string" ? record.sourceClient : undefined,
+      const name = sanitizeFileTransferFileName(
+        typeof record.name === "string" ? record.name : undefined,
       );
-
-      if (kind === "file") {
-        const storedFileName =
-          typeof record.storedFileName === "string" ? record.storedFileName : "";
-        if (resolveContainedFilePath(filesDirResolved, storedFileName) === null) {
-          continue;
+      const { mimeType, isImage } = resolveFileMimeAndPreviewability(
+        name,
+        typeof record.mimeType === "string" ? record.mimeType : undefined,
+      );
+      const sizeBytes =
+        typeof record.sizeBytes === "number" &&
+        Number.isFinite(record.sizeBytes) &&
+        record.sizeBytes >= 0
+          ? Math.trunc(record.sizeBytes)
+          : 0;
+      seenIds.add(id);
+      items.push({
+        id,
+        kind: "file",
+        name,
+        storedFileName,
+        mimeType,
+        sizeBytes,
+        isImage,
+        sourceClient,
+        sourceLabel,
+        createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
+        expiresAt,
+        createdAtMs,
+        expiresAtMs,
+      });
+    } else {
+      const storedTextFileName =
+        typeof record.storedTextFileName === "string" ? record.storedTextFileName : "";
+      if (storedTextFileName.length > 0) {
+        if (resolveContainedFilePath(filesDirResolved, storedTextFileName) === null) {
+          throw new Error("Invalid text file name in file transfer index.");
         }
-        const name = sanitizeFileTransferFileName(
-          typeof record.name === "string" ? record.name : undefined,
-        );
-        const { mimeType, isImage } = resolveFileMimeAndPreviewability(
-          name,
-          typeof record.mimeType === "string" ? record.mimeType : undefined,
-        );
-        const sizeBytes =
-          typeof record.sizeBytes === "number" &&
-          Number.isFinite(record.sizeBytes) &&
-          record.sizeBytes >= 0
-            ? Math.trunc(record.sizeBytes)
-            : 0;
-        seenIds.add(id);
-        items.push({
-          id,
-          kind: "file",
-          name,
-          storedFileName,
-          mimeType,
-          sizeBytes,
-          isImage,
-          sourceClient,
-          sourceLabel,
-          createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
-          expiresAt,
-          createdAtMs,
-          expiresAtMs,
-        });
-      } else {
-        const storedTextFileName =
-          typeof record.storedTextFileName === "string" ? record.storedTextFileName : "";
-        if (storedTextFileName.length > 0) {
-          if (resolveContainedFilePath(filesDirResolved, storedTextFileName) === null) {
-            continue;
-          }
-          const textPreview = typeof record.textPreview === "string" ? record.textPreview : "";
-          const rawSize =
-            typeof record.textSizeBytes === "number" &&
-            Number.isFinite(record.textSizeBytes) &&
-            record.textSizeBytes >= 0
-              ? Math.trunc(record.textSizeBytes)
-              : typeof record.sizeBytes === "number" &&
-                  Number.isFinite(record.sizeBytes) &&
-                  record.sizeBytes >= 0
-                ? Math.trunc(record.sizeBytes)
-                : Buffer.byteLength(textPreview, "utf8");
-          const name =
-            typeof record.name === "string" && record.name.trim().length > 0
-              ? buildTextItemName(textPreview, record.name)
-              : buildTextItemName(textPreview, undefined);
-          seenIds.add(id);
-          items.push({
-            id,
-            kind: "text",
-            name,
-            storedTextFileName,
-            mimeType: "text/plain; charset=utf-8",
-            sizeBytes: rawSize,
-            textPreview,
-            textSizeBytes: rawSize,
-            hasFullText: true,
-            isImage: false,
-            sourceClient,
-            sourceLabel,
-            createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
-            expiresAt,
-            createdAtMs,
-            expiresAtMs,
-          });
-          continue;
-        }
-
-        const textContent = typeof record.textContent === "string" ? record.textContent : "";
-        if (textContent.trim().length === 0) {
-          continue;
-        }
+        const textPreview = typeof record.textPreview === "string" ? record.textPreview : "";
+        const rawSize =
+          typeof record.textSizeBytes === "number" &&
+          Number.isFinite(record.textSizeBytes) &&
+          record.textSizeBytes >= 0
+            ? Math.trunc(record.textSizeBytes)
+            : typeof record.sizeBytes === "number" &&
+                Number.isFinite(record.sizeBytes) &&
+                record.sizeBytes >= 0
+              ? Math.trunc(record.sizeBytes)
+              : Buffer.byteLength(textPreview, "utf8");
         const name =
           typeof record.name === "string" && record.name.trim().length > 0
-            ? buildTextItemName(textContent, record.name)
-            : buildTextItemName(textContent, undefined);
-        const sizeBytes = Buffer.byteLength(textContent, "utf8");
-        const textPreview = buildTextPreview(textContent);
+            ? buildTextItemName(textPreview, record.name)
+            : buildTextItemName(textPreview, undefined);
         seenIds.add(id);
-
-        if (sizeBytes > inlineTextMaxBytes) {
-          const splitName = `${id}.txt`;
-          const splitPath = resolveContainedFilePath(filesDirResolved, splitName);
-          if (splitPath !== null) {
-            try {
-              await writeTextFileAtomically(splitPath, textContent);
-              migrated = true;
-              items.push({
-                id,
-                kind: "text",
-                name,
-                storedTextFileName: splitName,
-                mimeType: "text/plain; charset=utf-8",
-                sizeBytes,
-                textPreview,
-                textSizeBytes: sizeBytes,
-                hasFullText: true,
-                isImage: false,
-                sourceClient,
-                sourceLabel,
-                createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
-                expiresAt,
-                createdAtMs,
-                expiresAtMs,
-              });
-              continue;
-            } catch {
-              // Keep inline when disk migration is unavailable.
-            }
-          }
-        }
-
         items.push({
           id,
           kind: "text",
           name,
+          storedTextFileName,
           mimeType: "text/plain; charset=utf-8",
-          sizeBytes,
-          textContent,
+          sizeBytes: rawSize,
           textPreview,
-          textSizeBytes: sizeBytes,
+          textSizeBytes: rawSize,
           hasFullText: true,
           isImage: false,
           sourceClient,
@@ -883,14 +830,67 @@ async function loadStoredIndex(
           createdAtMs,
           expiresAtMs,
         });
+        continue;
       }
-    }
 
-    items.sort((left, right) => right.createdAtMs - left.createdAtMs);
-    return { version, items, migrated };
-  } catch {
-    return { version: 0, items: [], migrated: false };
+      const textContent = typeof record.textContent === "string" ? record.textContent : "";
+      if (textContent.trim().length === 0) {
+        throw new Error("Missing text in file transfer index.");
+      }
+      const name =
+        typeof record.name === "string" && record.name.trim().length > 0
+          ? buildTextItemName(textContent, record.name)
+          : buildTextItemName(textContent, undefined);
+      const sizeBytes = Buffer.byteLength(textContent, "utf8");
+      const textPreview = buildTextPreview(textContent);
+      seenIds.add(id);
+
+      items.push({
+        id,
+        kind: "text",
+        name,
+        mimeType: "text/plain; charset=utf-8",
+        sizeBytes,
+        textContent,
+        textPreview,
+        textSizeBytes: sizeBytes,
+        hasFullText: true,
+        isImage: false,
+        sourceClient,
+        sourceLabel,
+        createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAtMs)),
+        expiresAt,
+        createdAtMs,
+        expiresAtMs,
+      });
+    }
   }
+
+  let migrated = false;
+  for (const [index, item] of items.entries()) {
+    if (
+      item.kind !== "text" ||
+      item.textContent === undefined ||
+      item.sizeBytes <= inlineTextMaxBytes
+    )
+      continue;
+    const splitName = `${item.id}.txt`;
+    const splitPath = resolveContainedFilePath(filesDirResolved, splitName);
+    if (splitPath === null) continue;
+    try {
+      await writeTextFileAtomically(splitPath, item.textContent);
+      items[index] = { ...item, textContent: undefined, storedTextFileName: splitName };
+      migrated = true;
+    } catch {
+      // Keep inline when disk migration is unavailable.
+    }
+  }
+  items.sort((left, right) => right.createdAtMs - left.createdAtMs);
+  return { version, items, migrated };
+}
+
+function isMissingFile(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }
 
 function writeChunkWithBackpressure(
@@ -1077,9 +1077,9 @@ export class FileTransferService extends Context.Service<
   {
     readonly maxFileBytes: number;
     readonly maxTextBytes: number;
-    readonly getVersion: Effect.Effect<number>;
+    readonly getVersion: Effect.Effect<number, FileTransferStorageError>;
     readonly getVersionSync: () => number;
-    readonly listItems: Effect.Effect<FileTransferListResult>;
+    readonly listItems: Effect.Effect<FileTransferListResult, FileTransferStorageError>;
     readonly uploadFileStream: <E>(input: {
       readonly name?: string | undefined;
       readonly mimeType?: string | undefined;
@@ -1117,7 +1117,7 @@ export class FileTransferService extends Context.Service<
       id: string,
     ) => Effect.Effect<
       FileTransferDownloadFile,
-      FileTransferValidationError | FileTransferNotFoundError
+      FileTransferValidationError | FileTransferNotFoundError | FileTransferStorageError
     >;
     readonly deleteItem: (
       id: string,
@@ -1132,13 +1132,16 @@ export class FileTransferService extends Context.Service<
       id: string,
     ) => Effect.Effect<
       FileTransferRevealResult,
-      FileTransferValidationError | FileTransferNotFoundError | FileTransferRevealError
+      | FileTransferValidationError
+      | FileTransferNotFoundError
+      | FileTransferRevealError
+      | FileTransferStorageError
     >;
     readonly subscribe: (listener: (event: FileTransferChangeEvent) => void) => () => void;
     readonly waitForChange: (
       sinceVersion: number,
       timeoutMs?: number,
-    ) => Effect.Effect<FileTransferWaitResult>;
+    ) => Effect.Effect<FileTransferWaitResult, FileTransferStorageError>;
   }
 >()("t3/custom/fileTransferService") {}
 
@@ -1177,11 +1180,18 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const filesDirResolved = NodePath.resolve(baseDir, "files");
   const indexPath = NodePath.join(baseDir, "index.json");
 
-  const loaded = yield* Effect.promise(() =>
-    loadStoredIndex(indexPath, filesDirResolved, retentionMs, inlineTextMaxBytes),
+  const loaded = yield* Effect.tryPromise({
+    try: () => loadStoredIndex(indexPath, filesDirResolved, retentionMs, inlineTextMaxBytes),
+    catch: (cause) => new FileTransferStorageError({ operation: "index.load", cause }),
+  }).pipe(
+    Effect.tapError((error) => Effect.logError(error.message, { cause: error.cause })),
+    Effect.result,
   );
-  let currentVersion = loaded.version;
-  let currentItems: StoredFileTransferItem[] = loaded.items;
+  const requireIndex: Effect.Effect<void, FileTransferStorageError> =
+    loaded._tag === "Failure" ? Effect.fail(loaded.failure) : Effect.void;
+  let currentVersion = loaded._tag === "Success" ? loaded.success.version : 0;
+  let currentItems: StoredFileTransferItem[] =
+    loaded._tag === "Success" ? loaded.success.items : [];
 
   const stateLock = yield* Semaphore.make(1);
   const activePartFiles = new Set<string>();
@@ -1236,48 +1246,36 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     };
   };
 
-  const removeStoredFileBestEffort = async (storedFileName: string | undefined): Promise<void> => {
-    if (!storedFileName) return;
-    const resolved = resolveContainedFilePath(filesDirResolved, storedFileName);
-    if (resolved === null) return;
-    await NodeFSP.rm(resolved, { force: true }).catch(() => undefined);
+  const removeItemBackingFile = async (item: StoredFileTransferItem): Promise<void> => {
+    const name = item.kind === "file" ? item.storedFileName : item.storedTextFileName;
+    if (!name) return;
+    const resolved = resolveContainedFilePath(filesDirResolved, name);
+    if (resolved === null) throw new Error("Invalid backing file path.");
+    await NodeFSP.rm(resolved, { force: true });
   };
 
-  const removeItemBackingFileBestEffort = async (item: StoredFileTransferItem): Promise<void> => {
-    if (item.kind === "file") {
-      await removeStoredFileBestEffort(item.storedFileName);
-      return;
-    }
-    await removeStoredFileBestEffort(item.storedTextFileName);
-  };
-
-  const sweepOrphanPartFiles = async (): Promise<number> => {
-    let entries: NodeFS.Dirent[];
-    try {
-      entries = await NodeFSP.readdir(filesDirResolved, { withFileTypes: true });
-    } catch {
-      return 0;
-    }
-    const filesDirPrefix = filesDirResolved.endsWith(NodePath.sep)
-      ? filesDirResolved
-      : `${filesDirResolved}${NodePath.sep}`;
-    let removed = 0;
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(".part")) {
-        continue;
-      }
-      if (activePartFiles.has(entry.name)) {
-        continue;
-      }
-      const candidate = NodePath.resolve(filesDirResolved, entry.name);
-      if (!candidate.startsWith(filesDirPrefix)) {
-        continue;
-      }
-      await NodeFSP.rm(candidate, { force: true }).catch(() => undefined);
-      removed += 1;
-    }
-    return removed;
-  };
+  const sweepOrphanPartFiles = Effect.fn("FileTransferService.sweepOrphanParts")(() =>
+    Effect.tryPromise({
+      try: async () => {
+        let entries: NodeFS.Dirent[];
+        try {
+          entries = await NodeFSP.readdir(filesDirResolved, { withFileTypes: true });
+        } catch (error) {
+          if (isMissingFile(error)) return 0;
+          throw error;
+        }
+        let removed = 0;
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.endsWith(".part") || activePartFiles.has(entry.name))
+            continue;
+          await NodeFSP.rm(NodePath.join(filesDirResolved, entry.name), { force: true });
+          removed += 1;
+        }
+        return removed;
+      },
+      catch: (cause) => new FileTransferStorageError({ operation: "delete.file", cause }),
+    }),
+  );
 
   const persistCurrentIndex = Effect.fn("FileTransferService.persistIndex")(function* (
     operation: string,
@@ -1289,48 +1287,63 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     });
   });
 
+  const removeItemsUnlocked = Effect.fn("FileTransferService.removeItems")(function* (
+    items: readonly StoredFileTransferItem[],
+    reason: "delete" | "clear" | "expire",
+  ) {
+    const removed = new Set<string>();
+    let failure: FileTransferStorageError | undefined;
+    for (const item of items) {
+      const result = yield* Effect.tryPromise({
+        try: () => removeItemBackingFile(item),
+        catch: (cause) => new FileTransferStorageError({ operation: "delete.file", cause }),
+      }).pipe(Effect.result);
+      if (result._tag === "Success") removed.add(item.id);
+      else failure ??= result.failure;
+    }
+    if (removed.size > 0) {
+      const previousItems = currentItems;
+      const previousVersion = currentVersion;
+      currentItems = currentItems.filter((entry) => !removed.has(entry.id));
+      currentVersion += 1;
+      yield* persistCurrentIndex(`${reason}.persist`).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            currentItems = previousItems;
+            currentVersion = previousVersion;
+          }),
+        ),
+      );
+      revokeDropboxTickets(removed);
+      broadcastChange({
+        version: currentVersion,
+        reason,
+        ...(reason === "delete" ? { itemId: items[0]?.id } : {}),
+      });
+    }
+    if (failure !== undefined) return yield* failure;
+    return removed.size;
+  }, Effect.uninterruptible);
+
   const pruneExpiredItemsUnlocked = Effect.fn("FileTransferService.pruneExpired")(function* (
     sweepParts: boolean,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
     pruneExpiredDownloadTickets(nowMs);
-    const kept: StoredFileTransferItem[] = [];
-    const expired: StoredFileTransferItem[] = [];
-    for (const item of currentItems) {
-      if (item.expiresAtMs <= nowMs) {
-        expired.push(item);
-      } else {
-        kept.push(item);
-      }
-    }
-
-    if (expired.length > 0) {
-      currentItems = kept;
-      currentVersion += 1;
-      revokeDropboxTickets(new Set(expired.map((item) => item.id)));
-      yield* Effect.promise(async () => {
-        for (const item of expired) {
-          await removeItemBackingFileBestEffort(item);
-        }
-      });
-      yield* persistCurrentIndex("expire.persist").pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to persist file-transfer index after expiration cleanup.", {
-            cause,
-          }),
-        ),
-      );
-      broadcastChange({ version: currentVersion, reason: "expire" });
-    }
-
-    const removedOrphanParts = sweepParts ? yield* Effect.promise(() => sweepOrphanPartFiles()) : 0;
-    return { removedCount: expired.length, removedOrphanParts };
+    const removedCount = yield* removeItemsUnlocked(
+      currentItems.filter((item) => item.expiresAtMs <= nowMs),
+      "expire",
+    );
+    const removedOrphanParts = sweepParts ? yield* sweepOrphanPartFiles() : 0;
+    return { removedCount, removedOrphanParts };
   });
 
   const runCleanup = (sweepParts: boolean) =>
-    stateLock.withPermits(1)(pruneExpiredItemsUnlocked(sweepParts));
+    stateLock
+      .withPermits(1)(pruneExpiredItemsUnlocked(sweepParts))
+      .pipe(Effect.catch((error) => Effect.logWarning(error.message, { cause: error.cause })));
 
-  if (loaded.migrated) {
+  if (loaded._tag === "Success" && loaded.success.migrated) {
     yield* persistCurrentIndex("migrate.persist").pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to persist migrated file-transfer index.", { cause }),
@@ -1339,9 +1352,9 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   }
 
   // Sweep expired items and leftover .part files immediately on startup.
-  yield* runCleanup(true);
+  if (loaded._tag === "Success") yield* runCleanup(true);
 
-  if (options.enableBackgroundCleanup !== false) {
+  if (loaded._tag === "Success" && options.enableBackgroundCleanup !== false) {
     yield* Effect.sleep(cleanupInterval).pipe(
       Effect.andThen(
         runCleanup(true).pipe(
@@ -1355,12 +1368,13 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     );
   }
 
-  const getVersion: FileTransferService["Service"]["getVersion"] = Effect.sync(
-    () => currentVersion,
+  const getVersion: FileTransferService["Service"]["getVersion"] = requireIndex.pipe(
+    Effect.map(() => currentVersion),
   );
   const getVersionSync: FileTransferService["Service"]["getVersionSync"] = () => currentVersion;
 
   const listItems: FileTransferService["Service"]["listItems"] = Effect.gen(function* () {
+    yield* requireIndex;
     yield* runCleanup(false);
     const sorted = currentItems
       .toSorted((left, right) => right.createdAtMs - left.createdAtMs)
@@ -1382,6 +1396,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
     readonly expectedBytes?: number | undefined;
     readonly stream: Stream.Stream<Uint8Array, E>;
   }) {
+    yield* requireIndex;
     if (
       typeof input.expectedBytes === "number" &&
       Number.isFinite(input.expectedBytes) &&
@@ -1533,6 +1548,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const createTextItem: FileTransferService["Service"]["createTextItem"] = Effect.fn(
     "FileTransferService.createTextItem",
   )(function* (input) {
+    yield* requireIndex;
     if (typeof input.text !== "string" || input.text.trim().length === 0) {
       return yield* new FileTransferValidationError({
         message: "请输入要发送的文本内容。",
@@ -1624,6 +1640,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const getTextContent: FileTransferService["Service"]["getTextContent"] = Effect.fn(
     "FileTransferService.getTextContent",
   )(function* (id) {
+    yield* requireIndex;
     if (!isValidFileTransferId(id)) {
       return yield* new FileTransferValidationError({
         message: "条目 ID 格式无效。",
@@ -1642,7 +1659,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
       yield* runCleanup(false);
       return yield* new FileTransferNotFoundError({
         id,
-        message: "该文件互传条目已过期并被清理。",
+        message: "该文件互传条目已过期。",
       });
     }
     if (found.kind !== "text") {
@@ -1756,6 +1773,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
 
   const resolveValidatedFileRecord = Effect.fn("FileTransferService.resolveValidatedFileRecord")(
     function* (id: string, requireFileKindAsValidationError: boolean) {
+      yield* requireIndex;
       if (!isValidFileTransferId(id)) {
         return yield* new FileTransferValidationError({
           message: "条目 ID 格式无效。",
@@ -1774,7 +1792,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
         yield* runCleanup(false);
         return yield* new FileTransferNotFoundError({
           id,
-          message: "该文件互传条目已过期并被清理。",
+          message: "该文件互传条目已过期。",
         });
       }
       if (found.kind !== "file" || !found.storedFileName) {
@@ -1822,6 +1840,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const deleteItem: FileTransferService["Service"]["deleteItem"] = Effect.fn(
     "FileTransferService.deleteItem",
   )(function* (id) {
+    yield* requireIndex;
     if (!isValidFileTransferId(id)) {
       return yield* new FileTransferValidationError({
         message: "条目 ID 格式无效。",
@@ -1837,25 +1856,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
             message: "未找到对应的文件互传条目。",
           });
         }
-        const target = currentItems[index]!;
-        const previousItems = currentItems;
-        const previousVersion = currentVersion;
-        currentItems = currentItems.filter((entry) => entry.id !== id);
-        currentVersion += 1;
-
-        yield* persistCurrentIndex("delete.persist").pipe(
-          Effect.tapError(() =>
-            Effect.sync(() => {
-              currentItems = previousItems;
-              currentVersion = previousVersion;
-            }),
-          ),
-        );
-
-        revokeDropboxTickets(new Set([id]));
-        yield* Effect.promise(() => removeItemBackingFileBestEffort(target));
-
-        broadcastChange({ version: currentVersion, reason: "delete", itemId: id });
+        yield* removeItemsUnlocked([currentItems[index]!], "delete");
         return {
           id,
           deleted: true as const,
@@ -1868,6 +1869,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const clearItems: FileTransferService["Service"]["clearItems"] = Effect.fn(
     "FileTransferService.clearItems",
   )(function* (scope) {
+    yield* requireIndex;
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
         if (scope === "expired") {
@@ -1880,33 +1882,8 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
           };
         }
 
-        const removed = currentItems;
-        const removedCount = removed.length;
-        if (removedCount > 0) {
-          const previousItems = currentItems;
-          const previousVersion = currentVersion;
-          currentItems = [];
-          currentVersion += 1;
-
-          yield* persistCurrentIndex("clear.persist").pipe(
-            Effect.tapError(() =>
-              Effect.sync(() => {
-                currentItems = previousItems;
-                currentVersion = previousVersion;
-              }),
-            ),
-          );
-
-          revokeDropboxTickets();
-          yield* Effect.promise(async () => {
-            for (const item of removed) {
-              await removeItemBackingFileBestEffort(item);
-            }
-          });
-          broadcastChange({ version: currentVersion, reason: "clear" });
-        }
-
-        const removedOrphanParts = yield* Effect.promise(() => sweepOrphanPartFiles());
+        const removedCount = yield* removeItemsUnlocked(currentItems, "clear");
+        const removedOrphanParts = yield* sweepOrphanPartFiles();
         return {
           scope,
           removedCount,
@@ -1935,6 +1912,7 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
   const waitForChange: FileTransferService["Service"]["waitForChange"] = Effect.fn(
     "FileTransferService.waitForChange",
   )(function* (sinceVersion, timeoutMs) {
+    yield* requireIndex;
     const safeSince =
       typeof sinceVersion === "number" && Number.isFinite(sinceVersion)
         ? Math.max(0, Math.trunc(sinceVersion))

@@ -5284,57 +5284,90 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("validates options against the model a target names by alias", () =>
-    Effect.gen(function* () {
-      const dependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          hasReceipt: () => Effect.succeed(false),
-          assertProviderInstanceEnabled: () => Effect.void,
-          getThreadRecords: (threadId) =>
-            Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
-          dispatch: () => Effect.die("an invalid target must not dispatch"),
-        }),
-        ServerSettings.layerTest(),
-        providerRegistryLayer([
-          {
-            ...providerSnapshot({
-              instanceId: codexInstanceId,
-              driver: ProviderDriverKind.make("codex"),
-            }),
-            models: [
-              {
-                slug: "gpt-5.4",
-                name: "gpt-5.4",
-                aliases: ["gpt"],
-                isCustom: false,
-                capabilities: {
-                  optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+  it.effect(
+    "validates options against the target model, including unadvertised thinking levels",
+    () =>
+      Effect.gen(function* () {
+        const antigravityId = ProviderInstanceId.make("antigravity");
+        const neon = "gemini-pro-orchestrator-neon";
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parentProjection([]) : childProjection),
+            dispatch: () => Effect.die("an invalid target must not dispatch"),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            {
+              ...providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+              }),
+              models: [
+                {
+                  slug: "gpt-5.4",
+                  name: "gpt-5.4",
+                  aliases: ["gpt"],
+                  isCustom: false,
+                  capabilities: {
+                    optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+                  },
                 },
-              },
-            ],
-          },
-        ]),
-        adapterRegistryLayer([codexInstanceId]),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
-      const error = yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service
-          .delegateTask(scope, {
-            task: "Review the change.",
-            target: yield* decodeTarget({ model: "GPT", options: { bogus: "x" } }),
-            mode: "async",
-          })
-          .pipe(Effect.flip);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
-      assert.equal(error.code, "invalid_request");
-      assert.include(error.message, "Unknown option bogus");
-    }),
+              ],
+            },
+            {
+              ...providerSnapshot({
+                instanceId: antigravityId,
+                driver: ProviderDriverKind.make("antigravity"),
+              }),
+              models: [
+                { slug: neon, name: "Orchestrator Neon", isCustom: false, capabilities: null },
+              ],
+            },
+          ]),
+          adapterRegistryLayer([codexInstanceId, antigravityId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const aliasError = yield* service
+            .delegateTask(scope, {
+              task: "Review the change.",
+              target: yield* decodeTarget({ model: "GPT", options: { bogus: "x" } }),
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+          assert.equal(aliasError.code, "invalid_request");
+          assert.include(aliasError.message, "Unknown option bogus");
+
+          const capabilities = yield* service.capabilities(scope);
+          const advertised = capabilities.providers
+            .find((provider) => provider.providerInstanceId === antigravityId)
+            ?.models.find((model) => model.id === neon);
+          assert.exists(advertised);
+          assert.isUndefined(advertised?.options);
+          const extraError = yield* service
+            .delegateTask(scope, {
+              task: "Review the change.",
+              target: yield* decodeTarget({
+                providerInstanceId: antigravityId,
+                model: neon,
+                options: { thought_level: "xhigh" },
+              }),
+              mode: "async",
+            })
+            .pipe(Effect.flip);
+          assert.equal(extraError.code, "invalid_request");
+          assert.include(extraError.message, "Unknown option thought_level");
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
   );
 
   it.effect(

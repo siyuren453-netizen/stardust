@@ -51,6 +51,7 @@ import {
   runFileUploadWithExpoFs,
   sanitizeFileTransferLocalName,
   sendMobileFileTransferText,
+  startMobileHostFsRead,
   uploadMobileFileTransferItem,
   uploadMobileHostFsFile,
   waitForMobileFileTransferChange,
@@ -75,6 +76,28 @@ function makeJsonResponse(body: unknown, status = 200): Response {
     headers: { "content-type": "application/json" },
   });
 }
+
+it("ignores a late initial directory after navigating to a different root", async () => {
+  const connection = { httpBaseUrl: "https://host.test", bearerToken: "test-token" };
+  const current: { current: AbortController | null } = { current: null };
+  const lateResponse = Promise.withResolvers<Response>();
+  const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(lateResponse.promise);
+  fetchImpl.mockResolvedValueOnce(makeJsonResponse({ ok: true, path: "/new", entries: [] }));
+  let visiblePath: string | null = null;
+  const read = async (path: string) => {
+    const signal = startMobileHostFsRead(current);
+    const result = await listMobileHostFsDirectory({ connection, path, signal, fetchImpl });
+    if (!signal.aborted && result.ok) visiblePath = result.path;
+  };
+
+  const initial = read("/initial");
+  await read("/new");
+  expect(visiblePath).toBe("/new");
+
+  lateResponse.resolve(makeJsonResponse({ ok: true, path: "/initial", entries: [] }));
+  await initial;
+  expect(visiblePath).toBe("/new");
+});
 
 function createTestDpopSigner(fixedEpochSeconds: number): {
   readonly createDpopProof: CustomDpopProofGenerator;
@@ -639,6 +662,7 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
       }
 
       if (url.includes("/host-fs/list?")) {
+        expect(new URL(url).searchParams.get("cursor")).toBe("current-page");
         return makeJsonResponse({
           ok: true,
           path: "C:\\Users\\HP\\Downloads",
@@ -659,6 +683,8 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
           ],
           totalCount: 1,
           skippedCount: 0,
+          effectiveSort: "name",
+          nextCursor: "next-page",
         });
       }
 
@@ -677,11 +703,14 @@ describe("fileTransfer API calls & DPoP 401 refresh", () => {
       connection,
       path: "C:\\Users\\HP\\Downloads",
       sort: "mtime",
+      cursor: "current-page",
       fetchImpl,
     });
     expect(listRes.ok).toBe(true);
     if (listRes.ok) {
       expect(listRes.entries[0]?.name).toBe("T3Code.ipa");
+      expect(listRes.effectiveSort).toBe("name");
+      expect(listRes.nextCursor).toBe("next-page");
       expect(listRes.parentPath).toBe("C:\\Users\\HP");
     }
 

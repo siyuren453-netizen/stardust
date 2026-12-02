@@ -79,6 +79,7 @@ import {
   needsFileTransferFullText,
   resolveMobileSourceClient,
   sendMobileFileTransferText,
+  startMobileHostFsRead,
   waitForMobileFileTransferChange,
   type FileTransferItem,
   type FileTransferSourceClient,
@@ -155,6 +156,8 @@ interface HostFsState {
   readonly parentPath: string | null;
   readonly breadcrumbs: ReadonlyArray<HostFsBreadcrumb>;
   readonly entries: ReadonlyArray<HostFsEntry>;
+  readonly nextCursor?: string | undefined;
+  readonly effectiveSort?: HostFsSort | undefined;
   readonly totalCount: number;
   readonly skippedCount: number;
   readonly hasMore: boolean;
@@ -2186,15 +2189,14 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       return;
     }
 
-    let cancelled = false;
-    const controller = new AbortController();
+    const signal = startMobileHostFsRead(hostListControllerRef);
 
     const loadInitialHostFs = async () => {
       const rootsRes = await fetchMobileHostFsRoots({
         connection,
-        signal: controller.signal,
+        signal,
       });
-      if (cancelled || controller.signal.aborted) return;
+      if (signal.aborted) return;
 
       if (!rootsRes.ok) {
         setHostState({
@@ -2248,9 +2250,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         sort: hostSortRef.current,
         limit: FILE_TRANSFER_LIST_PAGE_SIZE,
         offset: 0,
-        signal: controller.signal,
+        signal,
       });
-      if (cancelled || controller.signal.aborted) return;
+      if (signal.aborted) return;
       setNowMs(Date.now());
       if (listRes.ok) {
         hostPathRef.current = listRes.path;
@@ -2263,6 +2265,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 breadcrumbs: listRes.breadcrumbs,
                 entries: listRes.entries,
                 totalCount: listRes.totalCount,
+                nextCursor: listRes.nextCursor,
+                effectiveSort: listRes.effectiveSort,
                 skippedCount: listRes.skippedCount,
                 hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
                 loadingMore: false,
@@ -2288,8 +2292,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void loadInitialHostFs();
 
     return () => {
-      cancelled = true;
-      controller.abort();
       hostListControllerRef.current?.abort();
       hostListControllerRef.current = null;
       hostLoadMoreControllerRef.current?.abort();
@@ -2308,10 +2310,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       setHostSearchQuery(trimmed);
       setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
 
-      hostListControllerRef.current?.abort();
       hostLoadMoreControllerRef.current?.abort();
-      const controller = new AbortController();
-      hostListControllerRef.current = controller;
+      const signal = startMobileHostFsRead(hostListControllerRef);
 
       setHostState((prev) =>
         prev && prev.connectionKey === connectionKey
@@ -2326,9 +2326,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         sort: hostSortRef.current,
         limit: FILE_TRANSFER_LIST_PAGE_SIZE,
         offset: 0,
-        signal: controller.signal,
+        signal,
       }).then((listRes) => {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         setNowMs(Date.now());
         if (listRes.ok) {
           hostPathRef.current = listRes.path;
@@ -2341,6 +2341,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                   breadcrumbs: listRes.breadcrumbs,
                   entries: listRes.entries,
                   totalCount: listRes.totalCount,
+                  nextCursor: listRes.nextCursor,
+                  effectiveSort: listRes.effectiveSort,
                   skippedCount: listRes.skippedCount,
                   hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
                   loadingMore: false,
@@ -2572,10 +2574,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       ) {
         const activeConnection = connectionRef.current;
         const targetDir = event.refreshHostDir;
-        hostListControllerRef.current?.abort();
         hostLoadMoreControllerRef.current?.abort();
-        const controller = new AbortController();
-        hostListControllerRef.current = controller;
+        const signal = startMobileHostFsRead(hostListControllerRef);
         setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
         setHostState((prev) =>
           prev && prev.connectionKey === activeConnectionKey
@@ -2595,9 +2595,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           sort: hostSortRef.current,
           limit: FILE_TRANSFER_LIST_PAGE_SIZE,
           offset: 0,
-          signal: controller.signal,
+          signal,
         }).then((listRes) => {
-          if (!mountedRef.current || controller.signal.aborted) return;
+          if (!mountedRef.current || signal.aborted) return;
           setNowMs(Date.now());
           if (listRes.ok) {
             hostPathRef.current = listRes.path;
@@ -2610,6 +2610,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                     breadcrumbs: listRes.breadcrumbs,
                     entries: listRes.entries,
                     totalCount: listRes.totalCount,
+                    nextCursor: listRes.nextCursor,
+                    effectiveSort: listRes.effectiveSort,
                     skippedCount: listRes.skippedCount,
                     hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
                     loadingMore: false,
@@ -2686,10 +2688,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     sort: HostFsSort,
   ): Promise<void> => {
     if (!connection || !connectionKey || !targetPath) return;
-    hostListControllerRef.current?.abort();
     hostLoadMoreControllerRef.current?.abort();
-    const controller = new AbortController();
-    hostListControllerRef.current = controller;
+    const signal = startMobileHostFsRead(hostListControllerRef);
     setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
 
     setHostState((prev) =>
@@ -2711,9 +2711,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       sort,
       limit: FILE_TRANSFER_LIST_PAGE_SIZE,
       offset: 0,
-      signal: controller.signal,
+      signal,
     });
-    if (controller.signal.aborted) return;
+    if (signal.aborted) return;
 
     setNowMs(Date.now());
     if (listRes.ok) {
@@ -2727,6 +2727,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               breadcrumbs: listRes.breadcrumbs,
               entries: listRes.entries,
               totalCount: listRes.totalCount,
+              nextCursor: listRes.nextCursor,
+              effectiveSort: listRes.effectiveSort,
               skippedCount: listRes.skippedCount,
               hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
               loadingMore: false,
@@ -2745,7 +2747,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   };
 
   const loadMoreHostFsEntries = () => {
-    if (!currentHost || currentHost.listLoading || currentHost.loadingMore) return;
+    if (!currentHost || currentHost.listLoading || currentHost.loadingMore || currentHost.listError)
+      return;
     if (hostVisibleLimit < currentHost.entries.length) {
       setHostVisibleLimit((prev) => prev + FILE_TRANSFER_LIST_PAGE_SIZE);
       return;
@@ -2772,6 +2775,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       sort: hostSortRef.current,
       limit: FILE_TRANSFER_LIST_PAGE_SIZE,
       offset: nextOffset,
+      cursor: currentHost.nextCursor,
       signal: controller.signal,
     }).then((listRes) => {
       if (!mountedRef.current || controller.signal.aborted) return;
@@ -2784,12 +2788,15 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           }
           const mergedEntries = mergeHostFsEntries(prev.entries, listRes.entries);
           const nextHasMore =
-            listRes.entries.length > 0 &&
-            (listRes.hasMore ?? mergedEntries.length < listRes.totalCount);
+            listRes.nextCursor !== undefined ||
+            (listRes.entries.length > 0 &&
+              (listRes.hasMore ?? mergedEntries.length < listRes.totalCount));
           return {
             ...prev,
             entries: mergedEntries,
             totalCount: listRes.totalCount,
+            nextCursor: listRes.nextCursor,
+            effectiveSort: listRes.effectiveSort,
             skippedCount: listRes.skippedCount,
             hasMore: nextHasMore,
             loadingMore: false,
@@ -2798,7 +2805,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       } else {
         setHostState((prev) =>
           prev && prev.connectionKey === connectionKey && prev.currentPath === targetPath
-            ? { ...prev, loadingMore: false }
+            ? { ...prev, loadingMore: false, listError: listRes.error }
             : prev,
         );
       }
@@ -2829,8 +2836,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const reloadHostRootsAndDirectory = async () => {
     if (!connection || !connectionKey) return;
     const targetConnectionKey = connectionKey;
-    const rootsRes = await fetchMobileHostFsRoots({ connection });
-    if (!mountedRef.current || connectionKeyRef.current !== targetConnectionKey) return;
+    const signal = startMobileHostFsRead(hostListControllerRef);
+    const rootsRes = await fetchMobileHostFsRoots({ connection, signal });
+    if (signal.aborted || !mountedRef.current || connectionKeyRef.current !== targetConnectionKey) {
+      return;
+    }
     if (!rootsRes.ok) {
       setHostState({
         connectionKey: targetConnectionKey,
@@ -4523,6 +4533,12 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 icon="exclamationmark.triangle"
               />
             </View>
+          ) : null}
+
+          {hostSort === "mtime" && currentHost?.effectiveSort === "name" && !hostListLoading ? (
+            <AppText textRole="caption" className="px-4 text-foreground-muted">
+              目录项目过多，当前按名称排序。
+            </AppText>
           ) : null}
 
           {hostCurrentPath && !currentHost?.listError ? (

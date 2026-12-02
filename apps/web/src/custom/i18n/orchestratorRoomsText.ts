@@ -100,6 +100,8 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "Bound status": "已绑定",
   "Unbound status": "未绑定",
   "No master thread bound": "暂未绑定总控主线程",
+  "No matching threads": "没有找到匹配的线程",
+  "No threads available to bind": "没有可绑定的线程",
   "No master thread hint": "从下方下拉列表挑选一条现有线程，或选定项目后一键新建专属的总控主线程。",
   "Select existing thread": "选择现有线程",
   "Search thread placeholder": "搜索线程标题或项目...",

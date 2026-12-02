@@ -58,6 +58,7 @@ type ThinkingConfig = NonNullable<ReturnType<typeof antigravityThinkingConfig>>;
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
+  if (config === undefined) return null;
   const descriptor = config
     ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
     : undefined;
@@ -75,9 +76,8 @@ function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: ThinkingConfig | null,
 ): ThinkingConfig | null | undefined {
-  if (existing === undefined) return undefined;
   if (next === null) return null;
-  if (existing === null) return undefined;
+  if (existing === undefined || existing === null) return undefined;
   return selectOptionValues(next).includes(existing.currentValue)
     ? { ...next, currentValue: existing.currentValue }
     : next;
@@ -143,7 +143,7 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model; an unobserved model reports none so the registry keeps its cached ones.
+        // Null leaves the cached options alone until this model has reported its own.
         capabilities: thinkingCapabilities(observed),
       },
     ];
@@ -340,11 +340,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
-      const {
-        message: _previousMessage,
-        usageLimits: previousUsageLimits,
-        ...draft
-      } = state.draft;
+      const { message: _previousMessage, usageLimits: previousUsageLimits, ...draft } = state.draft;
       const authenticated = draft.auth.status === "authenticated";
       const message =
         errorMessage ??

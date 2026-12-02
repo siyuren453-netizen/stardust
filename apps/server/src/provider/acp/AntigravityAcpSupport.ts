@@ -266,6 +266,8 @@ function legacyAntigravityFamily(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   model: string,
 ) {
+  // Orchestrator planning variants have distinct IDs. They are not legacy thinking suffixes.
+  if (/^gemini-pro-orchestrator(?:-|$)/.test(model)) return undefined;
   return antigravityModelOptions(configOptions)
     .map((option) => option.value)
     .filter((family) => model.startsWith(`${family}-`))

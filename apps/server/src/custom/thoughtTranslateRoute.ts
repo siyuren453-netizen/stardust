@@ -43,6 +43,8 @@ export interface ThoughtTranslateRequestBody {
   readonly text: string;
   readonly targetLang?: string | undefined;
   readonly kind?: ThoughtTranslateKind | undefined;
+  readonly forceRetry?: boolean | undefined;
+  readonly isStreaming?: boolean | undefined;
   readonly providerInstanceId?: string | undefined;
   readonly instanceId?: string | undefined;
   readonly baseUrl?: string | undefined;
@@ -971,6 +973,10 @@ class TranslationLruCache {
     return entry.translatedText;
   }
 
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+
   set(key: string, translatedText: string, nowMs: number): void {
     if (this.maxEntries <= 0) return;
     if (this.entries.has(key)) {
@@ -1011,8 +1017,8 @@ function buildTranslationKey(input: {
 }
 
 async function awaitInFlightTranslation(
-  inFlight: Map<string, InFlightTranslationEntry>,
-  key: string,
+  inFlight: Map<string | symbol, InFlightTranslationEntry>,
+  key: string | symbol,
   entry: InFlightTranslationEntry,
   callerSignal?: AbortSignal,
 ): Promise<GatedTranslationResult> {
@@ -1390,17 +1396,18 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
   const now = options.now ?? Date.now;
   const gate = new ConcurrencyGate(maxConcurrency, maxQueue);
   const cache = new TranslationLruCache(cacheMaxEntries, cacheTtlMs);
-  const inFlight = new Map<string, InFlightTranslationEntry>();
+  const inFlight = new Map<string | symbol, InFlightTranslationEntry>();
 
   const runDeduplicatedTranslate = (
-    cacheKey: string,
+    cacheKey: string | symbol,
+    forceRetry: boolean,
     execute: (sharedSignal: AbortSignal) => Promise<UpstreamCallResult>,
     callerSignal?: AbortSignal,
   ): Promise<GatedTranslationResult> => {
     if (callerSignal?.aborted) {
       return Promise.resolve({ ok: false, reason: "aborted" });
     }
-    let entry = inFlight.get(cacheKey);
+    let entry = forceRetry ? undefined : inFlight.get(cacheKey);
     if (entry === undefined) {
       const controller = new AbortController();
       const created: InFlightTranslationEntry = {
@@ -1409,7 +1416,12 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
         promise: gate
           .run(() => execute(controller.signal), controller.signal)
           .then((result) => {
-            if (result.ok && result.value.ok) {
+            if (
+              typeof cacheKey === "string" &&
+              inFlight.get(cacheKey) === created &&
+              result.ok &&
+              result.value.ok
+            ) {
               cache.set(cacheKey, result.value.translatedText, now());
             }
             return result;
@@ -1475,6 +1487,8 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
 
       const targetLang = readTargetLang(body.targetLang);
       const kind = readKind(body.kind);
+      const forceRetry = body.forceRetry === true;
+      const isStreaming = body.isStreaming === true;
       const providerInstanceId =
         readOptionalTrimmedString(body.providerInstanceId) ??
         readOptionalTrimmedString(body.instanceId);
@@ -1522,7 +1536,10 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
         text,
       });
 
-      const cachedText = cache.get(cacheKey, now());
+      if (forceRetry && !isStreaming) {
+        cache.delete(cacheKey);
+      }
+      const cachedText = isStreaming ? undefined : cache.get(cacheKey, now());
       if (cachedText !== undefined) {
         return jsonNoStore({
           ok: true,
@@ -1536,7 +1553,8 @@ export function makeThoughtTranslateRoutes(options: ThoughtTranslateRouteOptions
       const startedAt = yield* Clock.currentTimeMillis;
       const gated = yield* Effect.promise((signal) =>
         runDeduplicatedTranslate(
-          cacheKey,
+          isStreaming ? Symbol() : cacheKey,
+          forceRetry,
           (sharedSignal) =>
             mode === "machine"
               ? runMachineTranslate({

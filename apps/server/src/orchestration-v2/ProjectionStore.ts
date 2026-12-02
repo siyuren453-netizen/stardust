@@ -378,6 +378,9 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
+  "runForMessageId",
+  "runUserMessageId",
+  "runRestartContinuationOf",
   "runStatuses",
   "latestRunLimit",
   "turnItemRunId",
@@ -402,6 +405,10 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  /** Only the run and user turn item currently holding this message, including after a steer. */
+  readonly runForMessageId?: MessageId;
+  readonly runUserMessageId?: MessageId;
+  readonly runRestartContinuationOf?: RunId;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
   /** Keeps the thread's highest-ordinal run even when `runStatuses` excludes it. */
@@ -3894,12 +3901,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               `;
     });
 
+    const owningRun = (threadId: ThreadId, messageId: MessageId) => sql`(
+      SELECT run_id FROM orchestration_v2_projection_messages
+      WHERE message_id = ${messageId} AND thread_id = ${threadId}
+    )`;
+
     const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => sql`
       ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
         ${filter?.turnItemRequestIds === undefined ? sql`` : sql`AND json_extract(payload_json, '$.requestId') IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRequestIds)}))`}
         ${filter?.turnItemTypes === undefined ? sql`` : sql`AND type IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemTypes)}))`}
         ${filter?.turnItemStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemStatuses)}))`}
         ${filter?.turnItemRunId === undefined ? sql`` : sql`AND run_id = ${filter.turnItemRunId}`}
+        ${
+          filter?.runForMessageId === undefined
+            ? sql``
+            : sql`AND run_id = ${owningRun(threadId, filter.runForMessageId)}
+          AND type = 'user_message' AND json_extract(payload_json, '$.messageId') = ${filter.runForMessageId}`
+        }
         ${filter?.turnItemNodeIds === undefined ? sql`` : sql`AND node_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemNodeIds)}))`}
         ${filter?.turnItemRunIds === undefined ? sql`` : sql`AND (run_id IN (SELECT value FROM json_each(${encodeIdList(filter.turnItemRunIds.filter((id): id is RunId => id !== null))})) OR (${filter.turnItemRunIds.includes(null) ? 1 : 0} = 1 AND run_id IS NULL))`}
     `;
@@ -4271,10 +4289,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             FROM orchestration_v2_projection_runs
             WHERE ${threadColumn(
               filter?.latestRunLimit === undefined && filter?.includeLatestExecutedRun !== true
-                ? filter?.runIds
+                ? (filter?.runIds ?? (filter?.runForMessageId === undefined ? undefined : []))
                 : [],
             )} = ${threadId}
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
+              ${filter?.runForMessageId === undefined ? sql`` : sql`AND run_id = ${owningRun(threadId, filter.runForMessageId)}`}
+              ${filter?.runUserMessageId === undefined ? sql`` : sql`AND json_extract(payload_json, '$.userMessageId') = ${filter.runUserMessageId}`}
+              ${filter?.runRestartContinuationOf === undefined ? sql`` : sql`AND json_extract(payload_json, '$.restartContinuationOfRunId') = ${filter.runRestartContinuationOf}`}
               ${
                 filter?.latestRunLimit !== undefined
                   ? sql`AND run_id IN (

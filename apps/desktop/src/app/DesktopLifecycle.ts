@@ -52,11 +52,9 @@ export class DesktopLifecycle extends Context.Service<
     readonly relaunch: (
       reason: string,
     ) => Effect.Effect<void, never, DesktopLifecycleRuntimeServices>;
-    readonly register: Effect.Effect<
-      void,
-      never,
-      Scope.Scope | DesktopLifecycleRegistrationServices
-    >;
+    readonly register: (
+      prepareUpdateOnQuit?: Effect.Effect<boolean>,
+    ) => Effect.Effect<void, never, Scope.Scope | DesktopLifecycleRegistrationServices>;
   }
 >()("@t3tools/desktop/app/DesktopLifecycle") {}
 const { logInfo: logLifecycleInfo, logError: logLifecycleError } =
@@ -132,6 +130,7 @@ function handleBeforeQuit(
     effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
   ) => Promise<A>,
   quit: QuitState,
+  prepareUpdateOnQuit: Effect.Effect<boolean>,
 ): void {
   if (quit.phase === "allowed") {
     void runEffect(
@@ -160,6 +159,11 @@ function handleBeforeQuit(
         yield* Ref.set(state.quitting, false);
         sharedWindowsTrayKeepAlive.clearQuitRequested();
         yield* logLifecycleInfo("quit cancelled because drafts are not saved");
+        return false;
+      }
+      if (!(yield* prepareUpdateOnQuit)) {
+        yield* Ref.set(state.quitting, false);
+        sharedWindowsTrayKeepAlive.clearQuitRequested();
         return false;
       }
       yield* logLifecycleInfo("before-quit received");
@@ -256,7 +260,9 @@ export const make = DesktopLifecycle.of({
       Effect.asVoid,
     );
   }),
-  register: Effect.gen(function* () {
+  register: Effect.fn("desktop.lifecycle.register")(function* (
+    prepareUpdateOnQuit = Effect.succeed(true),
+  ) {
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const electronApp = yield* ElectronApp.ElectronApp;
@@ -294,7 +300,7 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
-      handleBeforeQuit(event, runEffect, quit);
+      handleBeforeQuit(event, runEffect, quit, prepareUpdateOnQuit);
     });
     yield* electronApp.on("activate", () => {
       void runEffect(
@@ -368,6 +374,6 @@ export const make = DesktopLifecycle.of({
         process.once("exit", () => stopZygotesBeforeExit(process.pid));
       });
     }
-  }).pipe(Effect.withSpan("desktop.lifecycle.register")),
+  }),
 });
 export const layer = Layer.succeed(DesktopLifecycle, make);

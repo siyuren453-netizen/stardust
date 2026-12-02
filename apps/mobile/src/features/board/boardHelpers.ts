@@ -836,7 +836,9 @@ export function createTaskBoardRefreshController(
     dispose: () => {
       disposed = true;
       requestSeq += 1;
+      if (activeCleanup === null) return;
       cleanupActive();
+      deps.onRefreshingChange(false);
     },
   };
 }
@@ -893,9 +895,9 @@ export interface MultiHostSwarmControllerDeps {
 export interface MultiHostSwarmController {
   readonly load: (input: {
     readonly targets: readonly BoardSwarmHostTarget[];
-    readonly mode: "initial" | "poll" | "manual" | "paused";
+    readonly mode: "initial" | "resume" | "poll" | "manual" | "paused";
   }) => void;
-  readonly dispose: () => void;
+  readonly pause: () => void;
 }
 
 interface SwarmHostRequest {
@@ -906,6 +908,7 @@ interface SwarmHostRequest {
 interface SwarmHostState {
   readonly connectionKey: string;
   boards: readonly BoardSwarmSummary[];
+  refreshedAt: number | null;
   failed: boolean;
   request: SwarmHostRequest | null;
 }
@@ -914,7 +917,6 @@ export function createMultiHostSwarmController(
   deps: MultiHostSwarmControllerDeps,
 ): MultiHostSwarmController {
   const hosts = new Map<string, SwarmHostState>();
-  let disposed = false;
 
   function publish() {
     const snapshots = new Map<string, BoardSwarmHostSnapshot>();
@@ -933,6 +935,15 @@ export function createMultiHostSwarmController(
     const request = host.request;
     host.request = null;
     request?.controller.abort();
+  }
+
+  function pauseRequests(): boolean {
+    let manualWasRefreshing = false;
+    for (const host of hosts.values()) {
+      manualWasRefreshing ||= host.request?.manual === true;
+      cancelRequest(host);
+    }
+    return manualWasRefreshing;
   }
 
   async function refreshHost(
@@ -955,13 +966,15 @@ export function createMultiHostSwarmController(
     if (host.request !== request) return;
     host.request = null;
     host.failed = !result.ok;
-    if (result.ok) host.boards = result.boards;
+    if (result.ok) {
+      host.boards = result.boards;
+      host.refreshedAt = Date.now();
+    }
     publish();
   }
 
   return {
     load: ({ targets, mode }) => {
-      if (disposed) return;
       const nextKeys = new Map(
         targets.map((target) => [target.environmentId, target.connectionKey]),
       );
@@ -971,20 +984,21 @@ export function createMultiHostSwarmController(
           cancelRequest(host);
           hosts.delete(id);
           changed = true;
-        } else if (mode === "paused" && host.request !== null) {
-          changed ||= host.request.manual;
-          cancelRequest(host);
         }
       }
 
-      if (mode !== "paused") {
+      if (mode === "paused") {
+        changed = pauseRequests() || changed;
+      } else {
         const manual = mode === "manual";
+        const now = Date.now();
         for (const target of targets) {
           let host = hosts.get(target.environmentId);
           if (!host) {
             host = {
               connectionKey: target.connectionKey,
               boards: [],
+              refreshedAt: null,
               failed: false,
               request: null,
             };
@@ -997,6 +1011,14 @@ export function createMultiHostSwarmController(
             }
             continue;
           }
+          if (
+            (mode === "initial" || mode === "resume") &&
+            !host.failed &&
+            host.refreshedAt !== null &&
+            now - host.refreshedAt < SWARM_POLL_INTERVAL_MS
+          ) {
+            continue;
+          }
           const request = { controller: new AbortController(), manual };
           host.request = request;
           changed ||= manual;
@@ -1005,10 +1027,8 @@ export function createMultiHostSwarmController(
       }
       if (changed) publish();
     },
-    dispose: () => {
-      disposed = true;
-      for (const host of hosts.values()) cancelRequest(host);
-      hosts.clear();
+    pause: () => {
+      if (pauseRequests()) publish();
     },
   };
 }

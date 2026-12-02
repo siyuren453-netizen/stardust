@@ -203,6 +203,14 @@ const internalErrorResponse = () =>
     500,
   );
 
+const storageErrorResponse = (error: FileTransferService.FileTransferStorageError) =>
+  Effect.succeed(
+    jsonNoStore(
+      { ok: false, errorCode: "storage_error", error: error.message, message: error.message },
+      error.operation === "index.load" ? 503 : 500,
+    ),
+  );
+
 async function verifyReadableHostFsFileForTicket(resolvedPath: string): Promise<
   | { readonly ok: true }
   | {
@@ -314,6 +322,7 @@ const handleDeleteItem = Effect.fnUntraced(
           404,
         ),
       ),
+    FileTransferStorageError: storageErrorResponse,
   }),
   Effect.orElseSucceed(internalErrorResponse),
 );
@@ -447,6 +456,10 @@ const handleDownloadItem = Effect.fnUntraced(function* () {
                 404,
               ),
         ),
+      FileTransferStorageError: (error) =>
+        isHead
+          ? Effect.succeed(emptyNoStore(error.operation === "index.load" ? 503 : 500))
+          : storageErrorResponse(error),
     }),
     Effect.orElseSucceed(() => (isHead ? emptyNoStore(500) : internalErrorResponse())),
   );
@@ -471,6 +484,7 @@ export function makeFileTransferRoutes() {
       Effect.catchTags({
         EnvironmentAuthInvalidError: unauthorizedResponse,
         EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -530,6 +544,7 @@ export function makeFileTransferRoutes() {
               413,
             ),
           ),
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -648,6 +663,7 @@ export function makeFileTransferRoutes() {
               413,
             ),
           ),
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -697,6 +713,7 @@ export function makeFileTransferRoutes() {
               404,
             ),
           ),
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -841,6 +858,7 @@ export function makeFileTransferRoutes() {
               404,
             ),
           ),
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -935,6 +953,7 @@ export function makeFileTransferRoutes() {
       Effect.catchTags({
         EnvironmentAuthInvalidError: unauthorizedResponse,
         EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -993,6 +1012,7 @@ export function makeFileTransferRoutes() {
               500,
             ),
           ),
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -1004,6 +1024,7 @@ export function makeFileTransferRoutes() {
     Effect.gen(function* () {
       yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
       const fileTransfer = yield* FileTransferService.FileTransferService;
+      yield* fileTransfer.getVersion;
       const eventsStream = Stream.callback<string>(
         (queue) =>
           Effect.acquireRelease(
@@ -1040,6 +1061,7 @@ export function makeFileTransferRoutes() {
       Effect.catchTags({
         EnvironmentAuthInvalidError: unauthorizedResponse,
         EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),
@@ -1071,6 +1093,7 @@ export function makeFileTransferRoutes() {
       Effect.catchTags({
         EnvironmentAuthInvalidError: unauthorizedResponse,
         EnvironmentScopeRequiredError: forbiddenResponse,
+        FileTransferStorageError: storageErrorResponse,
       }),
       Effect.orElseSucceed(internalErrorResponse),
     ),

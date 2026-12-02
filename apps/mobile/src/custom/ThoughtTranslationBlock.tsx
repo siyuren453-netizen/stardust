@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translation block renders concise Chinese status and action copy */
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { useGT } from "gt-react-native";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
@@ -95,9 +96,11 @@ export interface ThoughtTranslationBlockProps {
 }
 
 export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
+  const gt = useGT();
   const globalConfig = useThoughtTranslatorConfig();
   const { themeId, themeAppearance } = useAppearancePreferences();
-  const preparedOption = usePreparedConnection(props.environmentId ?? null);
+  const environmentId = props.environmentId ?? null;
+  const preparedOption = usePreparedConnection(environmentId);
 
   const isRainyWindow = themeId === "rainy-window";
   const rainySurface = resolveRainyWindowSurface(isRainyWindow, themeAppearance);
@@ -124,29 +127,51 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
     [globalConfig, props.enabled, props.mode, props.targetLang, props.view],
   );
 
-  const [retryCounter, setRetryCounter] = useState(0);
+  const [manual, setManual] = useState<{
+    readonly scopeKey: string;
+    readonly text: string;
+    readonly isStreaming: boolean;
+  } | null>(null);
   const [peekOriginal, setPeekOriginal] = useState(false);
   const [settled, setSettled] = useState<SettledState | null>(null);
 
   const trimmedText = props.text.trim();
   const isStreaming = props.isStreaming === true;
+  const keyInput = {
+    config: effectiveConfig,
+    kind: "thought" as const,
+    endpointPath: props.endpointPath,
+    environmentId,
+  };
+  const scopeKey = resolvedConnection
+    ? buildThoughtTranslationCacheKey({ ...keyInput, connection: resolvedConnection, text: "" })
+    : "";
+  const manualRequest =
+    manual?.scopeKey === scopeKey &&
+    manual.isStreaming === isStreaming &&
+    (isStreaming || manual.text === trimmedText)
+      ? manual
+      : null;
+  const requestText = manualRequest?.text ?? trimmedText;
   const alreadyChinese =
-    retryCounter === 0 && isAlreadyTargetChinese(trimmedText, effectiveConfig.targetLang);
+    manualRequest === null && isAlreadyTargetChinese(trimmedText, effectiveConfig.targetLang);
   const activeMode = effectiveConfig.mode !== "off" && trimmedText.length > 0 && !alreadyChinese;
 
-  const cacheKey = activeMode
-    ? buildThoughtTranslationCacheKey({
-        config: effectiveConfig,
-        text: trimmedText,
-        kind: "thought",
-        endpointPath: props.endpointPath,
-      })
-    : "";
-  const requestKey = `${cacheKey}#${retryCounter}`;
+  const cacheKey =
+    activeMode && resolvedConnection
+      ? buildThoughtTranslationCacheKey({
+          ...keyInput,
+          connection: resolvedConnection,
+          text: requestText,
+        })
+      : "";
+  const requestKey = isStreaming ? `snapshot:${cacheKey}` : cacheKey;
   const cachedText =
-    activeMode && retryCounter === 0 ? getCachedThoughtTranslation(cacheKey) : null;
+    activeMode && !isStreaming && manualRequest === null
+      ? getCachedThoughtTranslation(cacheKey)
+      : null;
   const shouldFetch =
-    activeMode && resolvedConnection !== null && (!isStreaming || retryCounter > 0);
+    activeMode && resolvedConnection !== null && (!isStreaming || manualRequest !== null);
   const matchingSettled = settled?.requestKey === requestKey ? settled : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests translated thought text from the server endpoint with abort cleanup on unmount or input change
@@ -159,12 +184,13 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
     let mounted = true;
 
     void requestThoughtTranslation({
-      text: trimmedText,
+      text: requestText,
       kind: "thought",
       isStreaming,
-      forceRetry: retryCounter > 0,
+      forceRetry: manualRequest !== null,
       config: effectiveConfig,
       connection: resolvedConnection,
+      environmentId,
       endpointPath: props.endpointPath,
       signal: controller.signal,
       fetchImpl: props.fetchImpl,
@@ -184,20 +210,21 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
   }, [
     cachedText,
     effectiveConfig,
+    environmentId,
     isStreaming,
+    manualRequest,
     matchingSettled,
     props.endpointPath,
     props.fetchImpl,
     requestKey,
+    requestText,
     resolvedConnection,
-    retryCounter,
     shouldFetch,
-    trimmedText,
   ]);
 
   const handleRetry = () => {
     setSettled(null);
-    setRetryCounter((count) => count + 1);
+    setManual({ scopeKey, text: trimmedText, isStreaming });
   };
 
   const fallbackOriginal = props.originalNode ?? (
@@ -289,6 +316,17 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
               正在翻译思考过程…
             </AppText>
           </View>
+        ) : isStreaming ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleRetry}
+            hitSlop={8}
+            className="self-start rounded-md px-2 py-1 active:opacity-70"
+          >
+            <AppText textRole="micro" className="font-t3-medium text-primary-text">
+              {gt("Translate now")}
+            </AppText>
+          </Pressable>
         ) : null}
       </View>
     );
@@ -296,7 +334,7 @@ export function ThoughtTranslationBlock(props: ThoughtTranslationBlockProps) {
 
   const showOriginal = effectiveConfig.view === "bilingual" || peekOriginal;
   const sourcePaths = props.onPressSourcePath
-    ? extractUniqueSourcePaths(`${trimmedText}\n${resolvedText}`)
+    ? extractUniqueSourcePaths(`${requestText}\n${resolvedText}`)
     : [];
 
   const translationCardClassName = rainySurface

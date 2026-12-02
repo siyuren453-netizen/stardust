@@ -44,6 +44,9 @@ const EXTENSIONS = new Set([
   "xlsx",
   "csv",
   "txt",
+  "apk",
+  "ipa",
+  "exe",
 ]);
 const VIDEO_MIME_TYPES: Readonly<Record<string, string>> = {
   mp4: "video/mp4",
@@ -63,16 +66,35 @@ export function artifactKind(extension: string): WallArtifact["kind"] {
         ? "page"
         : "document";
 }
+const WINDOWS_DRIVE_PATH = /^[a-z]:[/\\]/i;
+const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+function artifactPathModule(...paths: string[]) {
+  if (paths.some((path) => WINDOWS_DRIVE_PATH.test(path) || path.startsWith("\\\\")))
+    return NodePath.win32;
+  return paths.some((path) => path.startsWith("/")) ? NodePath.posix : NodePath;
+}
+
 export function excludedArtifactPath(path: string, extraRoots: readonly string[] = []): boolean {
+  const windows = WINDOWS_DRIVE_PATH.test(path) || path.startsWith("\\\\");
+  const slashPath = windows ? path.replaceAll("\\", "/") : path;
+  const comparisonPath = windows ? slashPath.toLowerCase() : slashPath;
   return (
-    /(?:^|\/)(?:node_modules|\.git|\.cache|caches?|browser-artifacts)(?:\/|$)/i.test(path) ||
-    path === "/tmp" ||
-    path.startsWith("/tmp/") ||
-    path === "/private/tmp" ||
-    path.startsWith("/private/tmp/") ||
-    extraRoots.some((root) => path === root || path.startsWith(root.replace(/\/$/, "") + "/"))
+    /(?:^|\/)(?:node_modules|\.git|\.cache|caches?|browser-artifacts)(?:\/|$)/i.test(slashPath) ||
+    slashPath === "/tmp" ||
+    slashPath.startsWith("/tmp/") ||
+    slashPath === "/private/tmp" ||
+    slashPath.startsWith("/private/tmp/") ||
+    extraRoots.some((root) => {
+      const comparisonRoot = windows ? root.replaceAll("\\", "/").toLowerCase() : root;
+      return (
+        comparisonPath === comparisonRoot ||
+        comparisonPath.startsWith(comparisonRoot.replace(/\/$/, "") + "/")
+      );
+    })
   );
 }
+
 export function resolveArtifactReference(value: string, cwd: string): string | null {
   let decoded = value.trim();
   try {
@@ -80,10 +102,12 @@ export function resolveArtifactReference(value: string, cwd: string): string | n
   } catch {
     /* Plain filenames can contain percent. */
   }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.includes("\0")) return null;
-  if (!NodePath.isAbsolute(decoded) && !NodePath.isAbsolute(cwd)) return null;
-  const path = NodePath.resolve(cwd, decoded);
-  const extension = NodePath.extname(path).slice(1).toLowerCase();
+  if ((URI_SCHEME.test(decoded) && !WINDOWS_DRIVE_PATH.test(decoded)) || decoded.includes("\0"))
+    return null;
+  const pathMod = artifactPathModule(decoded, cwd);
+  if (!pathMod.isAbsolute(decoded) && !pathMod.isAbsolute(cwd)) return null;
+  const path = pathMod.resolve(cwd, decoded);
+  const extension = pathMod.extname(path).slice(1).toLowerCase();
   return EXTENSIONS.has(extension) ? path : null;
 }
 /** Quoted/Markdown paths retain spaces; bare paths are intentionally conservative and stop at full-width punctuation. */
@@ -103,9 +127,9 @@ export function referencedPaths(value: unknown): string[] {
         }
       }
       const pattern =
-        /\]\(<?([^\n]*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt))(?::\d+)?>?\)|[`"']([^\n`"']*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt))[`"']|(?:^|[\s=(：，。；！？、（）【】《》「」『』“”‘’])((?:\/|\.\.?\/)?[^\s<>`"'()[\]{}:,;：，。；！？、（）【】《》「」『』“”‘’]+\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt))(?=$|[\s)\],;:.：，。；！？、（）【】《》「」『』“”‘’])/gim;
+        /\]\((?:<([^<>\n]*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?::\d+)?>|([^()<>\n]*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?::\d+)?)\)|[`"']([^\n`"']*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))[`"']|(?:^|[\s=(：，。；！？、（）【】《》「」『』“”‘’])((?:[a-z]:[/\\])?[^\s<>`"'()[\]{}:,;：，。；！？、（）【】《》「」『』“”‘’]+\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?=$|[\s)\],;:.：，。；！？、（）【】《》「」『』“”‘’])/gim;
       for (const match of item.matchAll(pattern)) {
-        const path = (match[1] ?? match[2] ?? match[3])?.replace(/^<|>$/g, "");
+        const path = (match[1] ?? match[2] ?? match[3] ?? match[4])?.replace(/^<|>$/g, "");
         if (path) paths.push(path);
       }
     } else if (Array.isArray(item)) item.forEach((entry) => visit(entry, depth + 1));
@@ -141,7 +165,7 @@ export function collectArtifactCandidates(
         reference: value,
         cwd: row.cwd,
         path,
-        name: name ?? NodePath.basename(path),
+        name: name ?? artifactPathModule(path).basename(path),
         source,
         createdAt: row.createdAt,
       });
@@ -225,8 +249,9 @@ export function commandDirectories(input: unknown, cwd: string, homeDir: string)
         if (/[$`]/.test(operand)) continue;
         operand = operand.replace(/^(["'])(.*)\1$/, "$2").replace(/\\([\s\\"'])/g, "$1");
         if (operand === "~" || operand.startsWith("~/")) operand = homeDir + operand.slice(1);
-        if (!NodePath.isAbsolute(operand) && !NodePath.isAbsolute(current)) continue;
-        current = NodePath.resolve(current, operand);
+        const pathMod = artifactPathModule(operand, current);
+        if (!pathMod.isAbsolute(operand) && !pathMod.isAbsolute(current)) continue;
+        current = pathMod.resolve(current, operand);
         directories.push(current);
       }
     } else if (Array.isArray(value)) value.forEach((v) => visit(v, depth + 1));
@@ -240,12 +265,21 @@ export function commandDirectories(input: unknown, cwd: string, homeDir: string)
 }
 /** Stay inside home, stopping at its immediate child. Never add home itself as a search root. */
 export function artifactParentRoots(directory: string, homeDir: string): string[] {
-  const home = NodePath.resolve(homeDir);
-  let current = NodePath.resolve(directory);
+  const pathMod = artifactPathModule(directory, homeDir);
+  const home = pathMod.resolve(homeDir);
+  let current = pathMod.resolve(directory);
   const roots: string[] = [];
-  while (current.startsWith(home + NodePath.sep) && roots.length < 50) {
+  while (roots.length < 50) {
+    const relative = pathMod.relative(home, current);
+    if (
+      !relative ||
+      relative === ".." ||
+      relative.startsWith(".." + pathMod.sep) ||
+      pathMod.isAbsolute(relative)
+    )
+      break;
     roots.push(current);
-    current = NodePath.dirname(current);
+    current = pathMod.dirname(current);
   }
   return roots;
 }
@@ -255,17 +289,29 @@ export function extractThreadArtifactHints(
   attachmentsDir: string,
   homeDir: string,
 ): ExtractedThreadArtifactHints {
-  const candidates = collectArtifactCandidates(records, attachmentsDir);
+  const candidates = new Map<string, ReferenceCandidate>();
+  for (const candidate of collectArtifactCandidates(records, attachmentsDir)) {
+    const key = JSON.stringify([
+      candidate.threadId,
+      candidate.cwd,
+      candidate.reference,
+      candidate.source,
+      candidate.name,
+    ]);
+    const previous = candidates.get(key);
+    if (!previous || candidate.createdAt < previous.createdAt) candidates.set(key, candidate);
+  }
   const cwdsByThread = new Map<string, Set<string>>();
   const dirs: Array<{ readonly threadId: string; readonly directory: string }> = [];
   for (const row of records) {
-    if (NodePath.isAbsolute(row.cwd)) {
+    const pathMod = artifactPathModule(row.cwd);
+    if (pathMod.isAbsolute(row.cwd)) {
       let set = cwdsByThread.get(row.threadId);
       if (!set) {
         set = new Set();
         cwdsByThread.set(row.threadId, set);
       }
-      if (set.size < 50) set.add(NodePath.resolve(row.cwd));
+      if (set.size < 50) set.add(pathMod.resolve(row.cwd));
     }
     if (row.payload.type === "command_execution" || row.payload.type === "dynamic_tool") {
       for (const directory of commandDirectories(row.payload.input, row.cwd, homeDir)) {
@@ -278,7 +324,7 @@ export function extractThreadArtifactHints(
     for (const cwd of set) cwds.push({ threadId, cwd });
   }
   return {
-    candidates,
+    candidates: [...candidates.values()],
     cwds,
     commandDirectories: dirs,
   };
@@ -338,36 +384,61 @@ export async function resolveArtifactCandidatesFromHints(
     }
     return decoded.startsWith("~/") ? options.homeDir + decoded.slice(1) : decoded;
   };
-  for (const candidate of raw) {
+  const references = raw.map((candidate) => {
     const reference = expanded(candidate.reference);
-    const path =
+    const pathMod = artifactPathModule(reference, candidate.cwd);
+    const absolute = pathMod.isAbsolute(reference);
+    const direct =
       candidate.source === "attachment"
         ? candidate.path
         : resolveArtifactReference(reference, candidate.cwd);
-    if (NodePath.isAbsolute(reference) && path && (await exists(path)))
-      addRoots(candidate.threadId, NodePath.dirname(path));
+    return { candidate, reference, pathMod, absolute, direct };
+  });
+  const batchSize = 8;
+  for (let offset = 0; offset < references.length; offset += batchSize) {
+    const roots = await Promise.all(
+      references
+        .slice(offset, offset + batchSize)
+        .map(async ({ candidate, pathMod, absolute, direct }) =>
+          absolute && direct && (await exists(direct))
+            ? { threadId: candidate.threadId, path: pathMod.dirname(direct) }
+            : null,
+        ),
+    );
+    for (const root of roots) if (root) addRoots(root.threadId, root.path);
   }
   const resolved: ArtifactCandidate[] = [];
-  for (const { reference: value, cwd, ...candidate } of raw) {
-    const reference = expanded(value);
-    const bases = NodePath.isAbsolute(reference)
-      ? [cwd]
-      : [...rootsFor(candidate.threadId)].slice(0, 50);
-    const matches = new Set<string>();
-    for (const base of bases) {
-      // Structured attachments retain their existing extension policy.
-      const path =
-        candidate.source === "attachment" && NodePath.isAbsolute(reference)
-          ? candidate.path
-          : resolveArtifactReference(reference, base);
-      if (path && (await exists(path))) {
-        matches.add(path);
-        // An explicit absolute path or a path relative to the actual workspace
-        // is authoritative. Inferred roots must not pick between namesakes.
-        if (NodePath.isAbsolute(reference) || base === cwd) break;
-      }
-    }
-    if (matches.size === 1) resolved.push({ ...candidate, path: [...matches][0]! });
+  for (let offset = 0; offset < references.length; offset += batchSize) {
+    const entries = await Promise.all(
+      references
+        .slice(offset, offset + batchSize)
+        .map(
+          async ({
+            candidate: { reference: _reference, cwd, ...candidate },
+            reference,
+            pathMod,
+            absolute,
+            direct,
+          }) => {
+            const roots = rootsFor(candidate.threadId);
+            const ownRoot = pathMod.isAbsolute(cwd) ? pathMod.resolve(cwd) : cwd;
+            if (direct && (absolute || roots.has(ownRoot)) && (await exists(direct)))
+              return { ...candidate, path: direct };
+            if (absolute) return null;
+            let match: string | undefined;
+            for (const base of roots) {
+              if (base === ownRoot) continue;
+              const path = resolveArtifactReference(reference, base);
+              if (path && path !== match && (await exists(path))) {
+                if (match !== undefined) return null;
+                match = path;
+              }
+            }
+            return match === undefined ? null : { ...candidate, path: match };
+          },
+        ),
+    );
+    for (const entry of entries) if (entry) resolved.push(entry);
   }
   return resolved;
 }

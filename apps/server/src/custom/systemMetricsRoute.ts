@@ -79,8 +79,9 @@ export function makeSystemMetricsRoutes() {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const searchParams = extractSearchParams(request);
       const forceRefresh = searchParams.get("refresh") === "1";
+      const summary = !forceRefresh && searchParams.get("summary") === "1";
       const systemMetrics = yield* SystemMetricsService.SystemMetricsService;
-      const result = yield* systemMetrics.getMetrics({ forceRefresh });
+      const result = yield* systemMetrics.getMetrics({ forceRefresh, summary });
       return jsonNoStore({
         ok: true,
         snapshot: result.snapshot,

@@ -1,11 +1,10 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's File.Info has no ctime, which the cache fingerprint needs.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's filesystem lacks directory entry types and the ctime used by the fingerprint.
 import * as NodeFSP from "node:fs/promises";
 import { pipe } from "effect/Function";
 
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -533,10 +532,12 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
   };
   const visited = new Set<string>();
-  const readFile = Effect.fn("readAntigravityUsage.readFile")(function* (path: string) {
-    const canonical = yield* fileSystem.realPath(path);
-    if (visited.has(canonical)) return null;
-    visited.add(canonical);
+  const readFile = Effect.fn("readAntigravityUsage.readFile")(function* (
+    path: string,
+    hasWal: boolean,
+  ) {
+    if (visited.has(path)) return null;
+    visited.add(path);
     const fingerprintOf = (file: string) =>
       Effect.tryPromise({
         try: () => NodeFSP.stat(file),
@@ -544,13 +545,18 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       }).pipe(
         Effect.map((stat) => ({ stat, part: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` })),
       );
-    const { stat, part } = yield* fingerprintOf(path);
-    const wal = yield* fingerprintOf(`${path}-wal`).pipe(Effect.option);
+    const [{ stat, part }, wal] = yield* Effect.all(
+      [
+        fingerprintOf(path),
+        hasWal ? fingerprintOf(`${path}-wal`).pipe(Effect.option) : Effect.succeedNone,
+      ],
+      { concurrency: "unbounded" },
+    );
     const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
-    const cached = cache?.get(canonical);
+    const cached = cache?.get(path);
     if (cached?.fingerprint === fingerprint) {
       if (cache !== undefined) {
-        setBoundedAntigravityUsageCacheEntry(cache, canonical, cached);
+        setBoundedAntigravityUsageCacheEntry(cache, path, cached);
       }
       return cached.data;
     }
@@ -563,38 +569,36 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       Effect.provide(NodeSqliteClient.layer({ filename: path, readonly: true })),
     );
     if (cache !== undefined) {
-      setBoundedAntigravityUsageCacheEntry(cache, canonical, { fingerprint, data });
+      setBoundedAntigravityUsageCacheEntry(cache, path, { fingerprint, data });
     }
     return data;
   });
   const walk = Effect.fn("antigravityUsageReader.walk")(function* (
     directory: string,
+    canonicalDirectory: string,
     root: string,
   ): Effect.fn.Return<void> {
-    const names = yield* fileSystem.readDirectory(directory).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) => {
-          if (cause.reason._tag !== "NotFound") errors.push(directory);
-          return Effect.succeed(null);
-        },
+    const entries = yield* Effect.tryPromise({
+      try: () => NodeFSP.readdir(canonicalDirectory, { withFileTypes: true }),
+      catch: (cause) => new AntigravityDatabaseDecodeError({ path: directory, cause }),
+    }).pipe(
+      Effect.catch((error) => {
+        if ((error.cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+          errors.push(directory);
+        }
+        return Effect.succeed(null);
       }),
     );
-    if (names === null) return;
-    names.sort((a, b) => a.localeCompare(b));
-    for (const name of names) {
-      const path = pathService.join(directory, name);
-      // Like a directory listing's entry types: symlinks are neither files nor directories.
-      const isLink = Exit.isSuccess(yield* Effect.exit(fileSystem.readLink(path)));
-      const type = isLink
-        ? "SymbolicLink"
-        : yield* fileSystem.stat(path).pipe(
-            Effect.map((info) => info.type),
-            Effect.orElseSucceed(() => null),
-          );
-      if (type === "Directory") {
-        yield* walk(path, root);
-      } else if ((type === "File" || type === null) && name.endsWith(".db")) {
-        const data = yield* readFile(path).pipe(
+    if (entries === null) return;
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    const names = new Set(entries.map((entry) => entry.name));
+    for (const entry of entries) {
+      const path = pathService.join(directory, entry.name);
+      const canonicalPath = pathService.join(canonicalDirectory, entry.name);
+      if (entry.isDirectory()) {
+        yield* walk(path, canonicalPath, root);
+      } else if (entry.isFile() && entry.name.endsWith(".db")) {
+        const data = yield* readFile(canonicalPath, names.has(`${entry.name}-wal`)).pipe(
           Effect.catch(() => {
             errors.push(path);
             return Effect.succeed(null);
@@ -610,7 +614,10 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       }
     }
   });
-  for (const root of roots) yield* walk(root, root);
+  for (const root of roots) {
+    const canonical = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    yield* walk(root, canonical, root);
+  }
   if (cache !== undefined) {
     for (const key of cache.keys()) if (!visited.has(key)) cache.delete(key);
   }

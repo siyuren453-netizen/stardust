@@ -97,8 +97,17 @@ export function PersonalBackupCard() {
 
   const handleExport = () => {
     setImportError(null);
-    const exported = exportPersonalConfigBackup();
-    triggerJsonFileDownload(buildBackupFilename(), exported.json);
+    let exported;
+    try {
+      exported = exportPersonalConfigBackup();
+      if (!triggerJsonFileDownload(buildBackupFilename(), exported.json)) {
+        setExportNotice(t("Could not download the backup"));
+        return;
+      }
+    } catch {
+      setExportNotice(t("Could not export settings"));
+      return;
+    }
     setExportNotice(
       exported.strippedCount > 0
         ? t("Exported {count} configs ({stripped} sensitive fields stripped)", {
@@ -136,8 +145,14 @@ export function PersonalBackupCard() {
 
   const handleConfirmImport = () => {
     if (!pendingPreview) return;
-    const applied = applyConfigBackupImport(pendingPreview);
-    setLastUndoSnapshot(applied.undoSnapshot);
+    let applied;
+    try {
+      applied = applyConfigBackupImport(pendingPreview);
+    } catch {
+      setImportError(t("Could not save all settings. Check your storage and retry."));
+      return;
+    }
+    setLastUndoSnapshot(applied.appliedCount ? applied.undoSnapshot : null);
     setPendingPreview(null);
     setImportError(null);
     setRestoreNotice(t("Restored {count} personal configs", { count: applied.appliedCount }));
@@ -145,9 +160,20 @@ export function PersonalBackupCard() {
 
   const handleUndoRestore = () => {
     if (!lastUndoSnapshot) return;
-    undoConfigBackupImport(lastUndoSnapshot);
+    let restored;
+    try {
+      restored = undoConfigBackupImport(lastUndoSnapshot);
+    } catch {
+      setImportError(t("Could not save all settings. Check your storage and retry."));
+      return;
+    }
+    setImportError(null);
     setLastUndoSnapshot(null);
-    setRestoreNotice(t("Restore undone"));
+    setRestoreNotice(
+      restored === lastUndoSnapshot.length
+        ? t("Restore undone")
+        : t("Undo finished. Later edits were kept."),
+    );
   };
 
   return (

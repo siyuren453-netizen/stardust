@@ -203,6 +203,30 @@ describe("watchAntigravityPromptOutcome", () => {
       assert.deepInclude(
         (yield* turn([
           [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            errorPayload(
+              'HTTP response {"error":{"code":503,"message":"Model routing failed.","status":"UNAVAILABLE"}}',
+            ),
+          ],
+        ]))?.failure,
+        { message: "Model routing failed.", code: "UNAVAILABLE", retryable: true },
+      );
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [
+            ERROR_MESSAGE,
+            Buffer.from(
+              "agent executor error: Model access requires a Google AI plan.\n(1) attached stack trace",
+            ),
+          ],
+        ]))?.failure,
+        { message: "Model access requires a Google AI plan." },
+      );
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
           [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
         ]))?.failure,
         {

@@ -25455,6 +25455,55 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect.each([
+    ["error", "failed", "Workflow failed. All 2 members failed."],
+    ["done", "completed", "Workflow partially succeeded. 1 completed, 1 failed."],
+  ] as const)(
+    "uses member outcomes when Claude reports a completed workflow with a second member %s",
+    ([secondState, status, summary]) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWorkflowHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-workflow-aggregate"),
+            text: "Run the alpha workflow.",
+            attachments: [],
+          }),
+        );
+        yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001901" });
+        const progress = workflowSnapshot({
+          uuid: "00000000-0000-4000-8000-000000001902",
+          state: "error",
+          secondState,
+        });
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            ...progress,
+            ...workflowNotification({
+              uuid: "00000000-0000-4000-8000-000000001902",
+              status: "completed",
+            }),
+          }),
+        );
+        const coordinator = workflowCoordinatorEvents(harness.events).at(-1)?.subagent;
+        assert.equal(coordinator?.status, status);
+        assert.equal(coordinator?.result, summary);
+        assert.equal(workflowMemberEvents(harness.events, 1).at(-1)?.subagent.status, "failed");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("projects each workflow member as its own subagent thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeWorkflowHarness;

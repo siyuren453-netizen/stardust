@@ -199,7 +199,7 @@ describe("configBackup validation, preview, apply, and undo", () => {
     expect(preview.ignoredUnknownKeys).toEqual(["rogue.unknown.key"]);
 
     const applied = applyConfigBackupImport(preview, storage);
-    expect(applied.appliedCount).toBe(3);
+    expect(applied.appliedCount).toBe(2);
     expect(JSON.parse(storage.getItem(PET_PREFERENCES_STORAGE_KEY) ?? "{}")).toEqual({
       mode: "quiet",
       enabledPets: ["cat"],
@@ -214,5 +214,36 @@ describe("configBackup validation, preview, apply, and undo", () => {
     expect(storage.getItem(PERSONAL_PREFERENCES_STORAGE_KEY)).toBe(initialPersonal);
     expect(storage.getItem(PET_PREFERENCES_STORAGE_KEY)).toBe(initialPet);
     expect(storage.getItem(THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps later edits to imported and unrelated keys and rolls back a failed batch", () => {
+    const storage = makeMemoryStorage();
+    const partial = previewConfigBackupImport(
+      JSON.stringify({
+        schema: CONFIG_BACKUP_SCHEMA,
+        version: CONFIG_BACKUP_VERSION,
+        entries: {
+          [PERSONAL_PREFERENCES_STORAGE_KEY]: { compact: true },
+          [PET_PREFERENCES_STORAGE_KEY]: { mode: "quiet" },
+        },
+      }),
+      storage,
+    );
+    if (!partial.ok) throw new Error(partial.message);
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => {
+      if (key === PET_PREFERENCES_STORAGE_KEY) throw new Error("quota exceeded");
+      setItem(key, value);
+    };
+    expect(() => applyConfigBackupImport(partial.preview, storage)).toThrow("quota exceeded");
+    expect(storage.getItem(PERSONAL_PREFERENCES_STORAGE_KEY)).toBeNull();
+    storage.setItem = setItem;
+    const { undoSnapshot } = applyConfigBackupImport(partial.preview, storage);
+    storage.setItem(PERSONAL_PREFERENCES_STORAGE_KEY, "later");
+    storage.setItem(WORKSPACE_SPACES_STORAGE_KEY, "unrelated");
+    expect(undoConfigBackupImport(undoSnapshot, storage)).toBe(1);
+    expect(storage.getItem(PERSONAL_PREFERENCES_STORAGE_KEY)).toBe("later");
+    expect(storage.getItem(WORKSPACE_SPACES_STORAGE_KEY)).toBe("unrelated");
+    expect(storage.getItem(PET_PREFERENCES_STORAGE_KEY)).toBeNull();
   });
 });

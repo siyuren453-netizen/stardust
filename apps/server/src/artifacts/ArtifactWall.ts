@@ -1,6 +1,7 @@
 import * as Config from "effect/Config";
 // @effect-diagnostics nodeBuiltinImport:off - bounded header reads and canonical inode identities.
 import * as NodeCrypto from "node:crypto";
+import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -99,7 +100,12 @@ const make = Effect.gen(function* () {
   // Cache only lightweight extracted path references per thread, never raw message/tool payloads.
   const threadHintsCache = new Map<
     string,
-    { readonly fingerprint: string; readonly hints: ExtractedThreadArtifactHints }
+    {
+      readonly cwd: string;
+      readonly messages: string | null;
+      readonly items: string | null;
+      readonly hints: ExtractedThreadArtifactHints;
+    }
   >();
   const extraRoots = (yield* Config.String("T3CODE_ARTIFACT_EXCLUDE_DIRS").pipe(
     Config.withDefault(""),
@@ -123,26 +129,28 @@ const make = Effect.gen(function* () {
                SELECT project_id FROM orchestration_v2_projection_threads WHERE thread_id=${threadId} AND deleted_at IS NULL)))`;
         const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
         const hintsList: ExtractedThreadArtifactHints[] = [];
-        // Read only the requested real project; skip re-parsing threads whose message/turn-item counts and rowids did not change.
         for (const thread of threads) {
-          const [msgSummary, itemSummary] = yield* Effect.all([
-            sql<{ cnt: number; max_row: number | null }>`
-              SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_messages
-              WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')`,
-            sql<{ cnt: number; max_row: number | null }>`
-              SELECT COUNT(*) AS cnt, MAX(rowid) AS max_row FROM orchestration_v2_projection_turn_items
-              WHERE thread_id=${thread.thread_id}
-              AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')`,
-          ]);
-          const msgCount = Number(msgSummary[0]?.cnt ?? 0);
-          const itemCount = Number(itemSummary[0]?.cnt ?? 0);
-          if (msgCount === 0 && itemCount === 0) {
+          // Streaming updates keep the same rowid, including when an older row changes.
+          const [summary] = yield* sql<{ messages: string | null; items: string | null }>`
+            SELECT
+              (SELECT group_concat(rowid || ':' || updated_at || ':' || octet_length(payload_json), ',' ORDER BY rowid)
+                FROM orchestration_v2_projection_messages
+                WHERE thread_id=${thread.thread_id} AND role IN ('assistant','user')) AS messages,
+              (SELECT group_concat(rowid || ':' || updated_at || ':' || octet_length(payload_json), ',' ORDER BY rowid)
+                FROM orchestration_v2_projection_turn_items
+                WHERE thread_id=${thread.thread_id}
+                AND type IN ('file_change','command_execution','dynamic_tool','assistant_message','user_message')) AS items`;
+          if (!summary || (summary.messages === null && summary.items === null)) {
             threadHintsCache.delete(thread.thread_id);
             continue;
           }
-          const fingerprint = `${thread.cwd ?? ""}|${msgCount}:${msgSummary[0]?.max_row ?? 0}|${itemCount}:${itemSummary[0]?.max_row ?? 0}`;
+          const cwd = thread.cwd ?? "";
           const cached = threadHintsCache.get(thread.thread_id);
-          if (cached !== undefined && cached.fingerprint === fingerprint) {
+          if (
+            cached?.cwd === cwd &&
+            cached.messages === summary.messages &&
+            cached.items === summary.items
+          ) {
             threadHintsCache.delete(thread.thread_id);
             threadHintsCache.set(thread.thread_id, cached);
             hintsList.push(cached.hints);
@@ -165,7 +173,7 @@ const make = Effect.gen(function* () {
             )
               threadRecords.push({
                 threadId: thread.thread_id,
-                cwd: thread.cwd ?? "",
+                cwd,
                 createdAt: row.created_at,
                 payload: payload.value as Record<string, unknown>,
               });
@@ -177,61 +185,103 @@ const make = Effect.gen(function* () {
             if (oldestKey === undefined) break;
             threadHintsCache.delete(oldestKey);
           }
-          threadHintsCache.set(thread.thread_id, { fingerprint, hints });
+          threadHintsCache.set(thread.thread_id, { cwd, ...summary, hints });
           hintsList.push(hints);
         }
         return { threads, hintsList };
-      }),
+      }).pipe(Effect.withSpan("ArtifactWall.readThreadHints")),
     );
+    const inspected = new Map<string, { canonical: string; stat: NodeFS.BigIntStats }>();
+    const statsByCanonicalPath = new Map<string, Promise<NodeFS.BigIntStats>>();
+    const directoryChecks = new Map<string, Promise<boolean>>();
+    const directoryProbes = new Map<string, number>();
+    const directoryNames = new Map<string, Promise<Set<string> | null>>();
+    const namesFor = async (directory: string): Promise<Set<string> | null> => {
+      try {
+        const names = new Set<string>();
+        const entries = await NodeFSP.opendir(directory);
+        for await (const entry of entries) {
+          if (names.size >= 4096) return null;
+          names.add(entry.name.normalize("NFC").toUpperCase());
+        }
+        return names;
+      } catch {
+        return null;
+      }
+    };
+    const directoryMayExist = (directory: string): Promise<boolean> => {
+      const cached = directoryChecks.get(directory);
+      if (cached) return cached;
+      const parent = NodePath.dirname(directory);
+      if (directory === parent) return Promise.resolve(true);
+      const request = directoryMayExist(parent).then(async (parentExists) => {
+        if (!parentExists) return false;
+        try {
+          return (await NodeFSP.stat(directory)).isDirectory();
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          return code !== "ENOENT" && code !== "ENOTDIR";
+        }
+      });
+      directoryChecks.set(directory, request);
+      return request;
+    };
     const candidates = yield* Effect.tryPromise({
       try: () =>
         resolveArtifactCandidatesFromHints(hintsList, {
           homeDir,
           isFile: async (path) => {
-            if (excludedArtifactPath(path, extraRoots)) return false;
+            if (!NodePath.isAbsolute(path) || excludedArtifactPath(path, extraRoots)) return false;
+            const directory = NodePath.dirname(path);
+            if (!(await directoryMayExist(directory))) return false;
+            const probes = directoryProbes.get(directory) ?? 0;
+            directoryProbes.set(directory, probes + 1);
+            if (probes >= 4) {
+              const name = NodePath.basename(path);
+              // Windows short names and alternate data streams need a direct lookup.
+              if (!/[~:]/.test(name)) {
+                let pending = directoryNames.get(directory);
+                if (!pending) {
+                  pending = namesFor(directory);
+                  directoryNames.set(directory, pending);
+                }
+                const names = await pending;
+                if (names && !names.has(name.normalize("NFC").toUpperCase())) return false;
+              }
+            }
             try {
               const canonical = await NodeFSP.realpath(path);
               if (excludedArtifactPath(canonical, extraRoots)) return false;
-              const stat = await NodeFSP.stat(canonical);
-              return stat.isFile() && stat.ino !== 0;
+              let statRequest = statsByCanonicalPath.get(canonical);
+              if (statRequest === undefined) {
+                statRequest = NodeFSP.stat(canonical, { bigint: true });
+                statsByCanonicalPath.set(canonical, statRequest);
+              }
+              const stat = await statRequest;
+              if (!stat.isFile() || stat.ino === 0n) return false;
+              inspected.set(path, { canonical, stat });
+              return true;
             } catch {
               return false;
             }
           },
         }),
       catch: (cause) => new ArtifactWallError({ cause }),
-    });
+    }).pipe(Effect.withSpan("ArtifactWall.resolvePaths"));
     const threadCreatedAt = new Map(threads.map((thread) => [thread.thread_id, thread.created_at]));
-    const files = yield* Effect.forEach(
-      candidates,
-      (candidate) =>
-        Effect.tryPromise({
-          try: async () => {
-            if (excludedArtifactPath(candidate.path, extraRoots)) return null;
-            try {
-              const canonical = await NodeFSP.realpath(candidate.path);
-              if (excludedArtifactPath(canonical, extraRoots)) return null;
-              const stat = await NodeFSP.stat(canonical, { bigint: true });
-              if (
-                !stat.isFile() ||
-                stat.ino === 0n ||
-                !artifactReferenceIsFresh(
-                  candidate.source,
-                  Number(stat.mtimeMs),
-                  threadCreatedAt.get(candidate.threadId) ?? "",
-                )
-              )
-                return null;
-              return { candidate: { ...candidate, path: canonical }, stat };
-            } catch {
-              return null;
-            }
-          },
-          catch: (cause) => new ArtifactWallError({ cause }),
-        }),
-      { concurrency: 8 },
-    );
-    const existing = files.filter((f) => f !== null);
+    const existing = candidates.flatMap((candidate) => {
+      const file = inspected.get(candidate.path);
+      if (
+        file === undefined ||
+        !artifactReferenceIsFresh(
+          candidate.source,
+          Number(file.stat.mtimeMs),
+          threadCreatedAt.get(candidate.threadId) ?? "",
+        )
+      )
+        return [];
+      return [{ candidate: { ...candidate, path: file.canonical }, stat: file.stat }];
+    });
     const stats = new Map(existing.map((f) => [f.candidate.path, f.stat]));
     const unique = dedupeCandidates(existing.map((f) => f.candidate));
     const now = yield* Clock.currentTimeMillis;
@@ -312,7 +362,7 @@ const make = Effect.gen(function* () {
           catch: (cause) => new ArtifactWallError({ cause }),
         }),
       { concurrency: 8 },
-    );
+    ).pipe(Effect.withSpan("ArtifactWall.describeFiles"));
   });
   const open = Effect.fn("ArtifactWall.open")(function* (id: string) {
     const entry = allowed.get(id);

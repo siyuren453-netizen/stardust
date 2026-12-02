@@ -295,8 +295,8 @@ describe("ThreadSwarmBoardDrawer DPoP auth via fetchWebCustomApi & 401 storm pro
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(snapshots.at(-1)?.authBlocked).toBe(true);
-    expect(snapshots.at(-1)?.error).toContain("鉴权已失效");
-    expect(snapshots.at(-1)?.error).toContain("已暂停自动刷新");
+    expect(snapshots.at(-1)?.error).toContain("HTTP 401");
+    expect(snapshots.at(-1)?.error).toContain("自动刷新已暂停");
 
     // Additional subscribers or opening the drawer while auth-blocked must NOT restart a 401 loop.
     const secondHandle = subscribeSharedSwarmBoards(
@@ -368,7 +368,7 @@ describe("ThreadSwarmBoardDrawer DPoP auth via fetchWebCustomApi & 401 storm pro
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(snapshotsA.at(-1)?.authBlocked).toBe(true);
     expect(snapshotsB.at(-1)?.authBlocked).toBe(true);
-    expect(snapshotsA.at(-1)?.error).toContain("HTTP 403");
+    expect(snapshotsA.at(-1)?.error).toContain("\u6ca1\u6709\u6743\u9650\u67e5\u770b");
 
     // Stays quiet across 60s while auth is blocked.
     await vi.advanceTimersByTimeAsync(60_000);

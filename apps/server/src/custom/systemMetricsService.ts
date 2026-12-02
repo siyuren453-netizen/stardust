@@ -1791,6 +1791,7 @@ export class SystemMetricsService extends Context.Service<
   {
     readonly getMetrics: (options?: {
       readonly forceRefresh?: boolean | undefined;
+      readonly summary?: boolean | undefined;
     }) => Effect.Effect<SystemMetricsPayload>;
     readonly subscribe: (
       listener: (payload: SystemMetricsPayload) => void,
@@ -2306,6 +2307,58 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
     "SystemMetricsService.getMetrics",
   )(function* (getOptions) {
     const nowMs = yield* Clock.currentTimeMillis;
+    if (getOptions?.summary === true) {
+      const initial = readHostBasicInfo();
+      if (initial.platform === "win32") {
+        if (
+          latestPayload !== null &&
+          lastSampledAtMs !== null &&
+          nowMs - lastSampledAtMs < sampleIntervalMs
+        ) {
+          return { snapshot: latestPayload.snapshot, history: [] };
+        }
+        // Windows CPU counters need two readings. No PowerShell or GPU worker is needed.
+        yield* Effect.sleep("100 millis");
+        const info = readHostBasicInfo();
+        const sampledAt = yield* DateTime.now;
+        const freeBytes = Math.min(info.totalMemBytes, info.freeMemBytes);
+        const usedBytes = info.totalMemBytes - freeBytes;
+        return {
+          snapshot: {
+            sampledAt: DateTime.formatIso(sampledAt),
+            hostname: info.hostname,
+            platform: info.platform,
+            uptimeSec: info.uptimeSec,
+            cpu: {
+              model: info.cpuModel,
+              logicalCores: Math.max(1, info.cpuTimes.length),
+              physicalCores: null,
+              usagePercent: computeCpuUsagePercent(initial.cpuTimes, info.cpuTimes),
+              temperatureC: null,
+              temperatureSource: null,
+            },
+            memory: {
+              totalBytes: info.totalMemBytes,
+              usedBytes,
+              freeBytes,
+              usagePercent: info.totalMemBytes > 0 ? (usedBytes / info.totalMemBytes) * 100 : 0,
+              glimmerBytes: info.selfRssBytes,
+              glimmerProcessCount: 1,
+            },
+            gpu: null,
+            disks: [],
+            network: {
+              rxBytesPerSec: 0,
+              txBytesPerSec: 0,
+              totalRxBytes: 0,
+              totalTxBytes: 0,
+            },
+            topProcesses: [],
+          },
+          history: [],
+        };
+      }
+    }
     pollLeaseExpiresAtMs = Math.max(pollLeaseExpiresAtMs ?? 0, nowMs + pollLeaseMs);
     yield* cancelGpuIdleShutdown;
 

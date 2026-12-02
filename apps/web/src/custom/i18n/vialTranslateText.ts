@@ -140,6 +140,11 @@ const VIAL_TRANSLATE_ZH_CN = {
   "Restored {count} personal configs": "已还原 {count} 项个人配置",
   "Undo restore": "撤销还原",
   "Restore undone": "已撤销上次还原并恢复原配置",
+  "Undo finished. Later edits were kept.": "已撤销还原，保留了之后修改的设置。",
+  "Could not download the backup": "备份下载未能启动，请重试。",
+  "Could not export settings": "读取设置失败，未能导出备份。",
+  "Could not save all settings. Check your storage and retry.":
+    "设置未能全部保存，请检查本机存储后重试。",
   "Invalid backup file": "备份文件校验未通过",
   "Secrets are never imported or exported": "API Key / Token 等敏感凭据不会被导出或导入覆盖。",
   "Config personal preferences": "侧栏与常用提示词偏好",

@@ -143,7 +143,7 @@ describe("DesktopLifecycle", () => {
       return Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register;
+          yield* lifecycle.register();
 
           appListeners.get("before-quit-for-update")?.();
           yield* Effect.yieldNow;
@@ -214,7 +214,7 @@ describe("DesktopLifecycle", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register;
+          yield* lifecycle.register();
 
           const event = { preventDefault: () => undefined } as Electron.Event;
           appListeners.get("before-quit")?.(event);
@@ -276,7 +276,7 @@ describe("DesktopLifecycle", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register;
+          yield* lifecycle.register();
           const event = { preventDefault: () => undefined } as Electron.Event;
           appListeners.get("before-quit")?.(event);
           yield* Deferred.await(prepareStarted);
@@ -360,7 +360,7 @@ describe("DesktopLifecycle", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-          yield* lifecycle.register;
+          yield* lifecycle.register();
 
           let prevented = 0;
           const event = {
@@ -413,7 +413,7 @@ describe("DesktopLifecycle", () => {
         Effect.gen(function* () {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
           const state = yield* DesktopState.DesktopState;
-          yield* lifecycle.register;
+          yield* lifecycle.register();
           yield* Ref.set(state.quitting, true);
 
           appListeners.get("activate")?.();
@@ -470,7 +470,7 @@ describe("DesktopLifecycle", () => {
               Effect.gen(function* () {
                 const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
                 const state = yield* DesktopState.DesktopState;
-                yield* lifecycle.register;
+                yield* lifecycle.register();
                 if (input.quitting) {
                   yield* Ref.set(state.quitting, true);
                 }
@@ -518,16 +518,18 @@ describe("DesktopLifecycle", () => {
       }),
   );
 
-  it.effect(
-    "clears tray quit request when before-quit is cancelled so close-to-tray keeps working",
-    () =>
+  it.effect.each(["draft", "installer"] as const)(
+    "clears the quit request when shutdown is cancelled by the %s",
+    (blockedBy) =>
       Effect.gen(function* () {
         const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
         const layer = DesktopLifecycle.layer.pipe(
           Layer.provideMerge(layerElectronApp(appListeners)),
           Layer.provideMerge(layerElectronTheme),
           Layer.provideMerge(layerElectronWindow()),
-          Layer.provideMerge(layerDesktopWindow({ prepareForShutdown: Effect.succeed(false) })),
+          Layer.provideMerge(
+            layerDesktopWindow({ prepareForShutdown: Effect.succeed(blockedBy !== "draft") }),
+          ),
           Layer.provideMerge(
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               platform: "win32",
@@ -547,7 +549,7 @@ describe("DesktopLifecycle", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-            yield* lifecycle.register;
+            yield* lifecycle.register(Effect.succeed(blockedBy !== "installer"));
 
             const event = { preventDefault: () => undefined } as Electron.Event;
             appListeners.get("before-quit")?.(event);
@@ -559,6 +561,8 @@ describe("DesktopLifecycle", () => {
             );
 
             assert.isFalse(sharedWindowsTrayKeepAlive.isQuitRequested());
+            const desktopState = yield* DesktopState.DesktopState;
+            assert.isFalse(yield* Ref.get(desktopState.quitting));
             assert.isTrue(
               sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
                 platform: "win32",
@@ -614,7 +618,7 @@ describe("DesktopLifecycle", () => {
           Effect.gen(function* () {
             const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
             const state = yield* DesktopState.DesktopState;
-            yield* lifecycle.register;
+            yield* lifecycle.register();
 
             appListeners.get("before-quit-for-update")?.();
             const isQuitting = yield* Ref.get(state.quitting);

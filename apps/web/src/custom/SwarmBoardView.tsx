@@ -26,7 +26,12 @@ import {
   fetchWebCustomApi,
   resolveWebCustomApiTarget,
 } from "./customHttpClient";
-import { overviewText, useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import {
+  getSwarmAuthErrorKey,
+  overviewText,
+  useOverviewText,
+  type OverviewCopyKey,
+} from "./i18n/overviewText";
 import { useSwarmNativeText } from "./i18n/swarmNativeText";
 import { formatCompactRelativeTime } from "./panoramicDashboard.logic";
 
@@ -69,6 +74,7 @@ export interface SwarmBoardMessageData {
 export type SwarmBoardStatus = "active" | "completed";
 
 export interface SwarmBoardSummaryData {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly swarmId: string;
   readonly conversationId: string;
   readonly status?: SwarmBoardStatus | undefined;
@@ -106,7 +112,7 @@ export interface SwarmBoardsPayload {
 
 export type FetchSwarmBoardsResult =
   | { readonly ok: true; readonly data: SwarmBoardsPayload }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly status?: number | undefined };
 
 export interface SubagentStatusEntryData {
   readonly subagentId: string;
@@ -129,7 +135,7 @@ export interface SubagentStatusesPayload {
 
 export type FetchSubagentStatusesResult =
   | { readonly ok: true; readonly data: SubagentStatusesPayload }
-  | { readonly ok: false; readonly error: string };
+  | { readonly ok: false; readonly error: string; readonly status?: number };
 
 const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
 const SWARM_NATIVE_ENDPOINT = "/api/custom/swarm-native";
@@ -206,9 +212,13 @@ export async function fetchSwarmBoards(input?: {
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
+    const target = resolveWebCustomApiTarget(input?.environmentId);
+    if (!target.isPrimaryTarget && !target.httpBaseUrl) {
+      return { ok: false, error: overviewText("Swarm host disconnected") };
+    }
     const response = await fetchWebCustomApi(`${SWARM_BOARDS_ENDPOINT}${query}`, {
       method: "GET",
-      environmentId: input?.environmentId,
+      target,
       headers: { Accept: "application/json" },
       ...(input?.signal !== undefined ? { signal: input.signal } : {}),
     });
@@ -218,7 +228,7 @@ export async function fetchSwarmBoards(input?: {
         raw && typeof raw.error === "string" && raw.error.trim().length > 0
           ? raw.error
           : `HTTP ${response.status}`;
-      return { ok: false, error: message };
+      return { ok: false, error: message, status: response.status };
     }
     return {
       ok: true,
@@ -245,9 +255,13 @@ export async function fetchSubagentStatuses(input?: {
   const query = params.size > 0 ? `?${params.toString()}` : "";
 
   try {
+    const target = resolveWebCustomApiTarget(input?.environmentId);
+    if (!target.isPrimaryTarget && !target.httpBaseUrl) {
+      return { ok: false, error: overviewText("Swarm host disconnected") };
+    }
     const response = await fetchWebCustomApi(`${SUBAGENT_STATUSES_ENDPOINT}${query}`, {
       method: "GET",
-      environmentId: input?.environmentId,
+      target,
       headers: { Accept: "application/json" },
       ...(input?.signal !== undefined ? { signal: input.signal } : {}),
     });
@@ -257,7 +271,7 @@ export async function fetchSubagentStatuses(input?: {
         raw && typeof raw.error === "string" && raw.error.trim().length > 0
           ? raw.error
           : `HTTP ${response.status}`;
-      return { ok: false, error: message };
+      return { ok: false, error: message, status: response.status };
     }
     return {
       ok: true,
@@ -287,6 +301,9 @@ async function openSwarmNativeBoard(input: {
   const signal = input.signal !== undefined ? { signal: input.signal } : {};
   try {
     const target = resolveWebCustomApiTarget(input.environmentId);
+    if (!target.isPrimaryTarget && !target.httpBaseUrl) {
+      return { ok: false, error: overviewText("Swarm host disconnected") };
+    }
     const ticketPath = `${SWARM_NATIVE_ENDPOINT}/ticket`;
     const response = await fetchWebCustomApi(ticketPath, {
       method: "POST",
@@ -297,9 +314,14 @@ async function openSwarmNativeBoard(input: {
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     const ticket = typeof raw?.ticket === "string" ? raw.ticket : null;
     if (!response.ok || !ticket) {
+      const authError = getSwarmAuthErrorKey(response.status);
       return {
         ok: false,
-        error: typeof raw?.error === "string" ? raw.error : `HTTP ${response.status}`,
+        error: authError
+          ? overviewText(authError)
+          : typeof raw?.error === "string"
+            ? raw.error
+            : `HTTP ${response.status}`,
       };
     }
 
@@ -624,12 +646,13 @@ export function SwarmBoardView({
     ? (boards.find((board) => board.swarmId === preferredSwarmId) ?? null)
     : null;
   const activeBoard = explicitBoard ?? preferredBoard ?? activeBoards[0] ?? null;
+  const activeBoardEnvironmentId = activeBoard?.environmentId ?? environmentId;
   const activeBoardStatus = activeBoard ? resolveSwarmBoardStatus(activeBoard, nowMs) : null;
   const nativeRootKey =
     activeBoard?.nativeAvailable === true && activeBoard.rootKey ? activeBoard.rootKey : null;
   const nativeKey =
     activeBoard && nativeRootKey
-      ? `${environmentId ?? "primary"}:${nativeRootKey}:${activeBoard.conversationId}`
+      ? `${activeBoardEnvironmentId ?? "primary"}:${nativeRootKey}:${activeBoard.conversationId}`
       : null;
   const nativeFailed = nativeKey !== null && nativeFailure?.key === nativeKey;
   const showNative = nativeKey !== null && !preferClassic && !nativeFailed;
@@ -766,7 +789,9 @@ export function SwarmBoardView({
         <div className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--glimmer-bad)/35 bg-(--glimmer-del-soft) px-3 py-2 text-xs text-(--glimmer-bad) sm:m-3.5 sm:px-3.5">
           <div className="min-w-0 flex-1">
             <p className="font-medium">{t("Swarm load failed")}</p>
-            <p className="mt-0.5 break-words text-2xs opacity-90">{error}</p>
+            <p className="mt-0.5 text-2xs wrap-break-word whitespace-pre-line opacity-90">
+              {error}
+            </p>
           </div>
           <Button size="xs" variant="outline" onClick={onRefresh}>
             {t("Retry scan")}
@@ -774,7 +799,7 @@ export function SwarmBoardView({
         </div>
       ) : null}
 
-      {boards.length === 0 ? (
+      {boards.length === 0 && error ? null : boards.length === 0 ? (
         <div className="flex flex-1 flex-col pb-safe">
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-5 py-10 text-center">
             <div className="flex size-8 items-center justify-center rounded-lg border border-(--glimmer-line) bg-(--glimmer-raise) text-(--glimmer-t3)">
@@ -1045,7 +1070,7 @@ export function SwarmBoardView({
                   key={`${nativeKey}:${nativeAttempt}`}
                   rootKey={nativeRootKey}
                   conversationId={activeBoard.conversationId}
-                  environmentId={environmentId}
+                  environmentId={activeBoardEnvironmentId}
                   onFailed={handleNativeFailed}
                   onOpenConversation={handleOpenNativeConversation}
                 />

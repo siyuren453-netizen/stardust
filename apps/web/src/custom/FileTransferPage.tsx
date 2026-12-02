@@ -1244,6 +1244,8 @@ function FileTransferHostPage({
   const [hostListLoading, setHostListLoading] = useState(false);
   const [hostListError, setHostListError] = useState<string | null>(null);
   const [hostSort, setHostSort] = useState<HostFsSort>("mtime");
+  const [hostEffectiveSort, setHostEffectiveSort] = useState<HostFsSort>();
+  const [hostNextCursor, setHostNextCursor] = useState<string>();
   const [hostSearchDraft, setHostSearchDraft] = useState("");
   const [hostSearchQuery, setHostSearchQuery] = useState("");
   const [hostRecursiveSearch, setHostRecursiveSearch] = useState(false);
@@ -1424,7 +1426,13 @@ function FileTransferHostPage({
   });
 
   const loadHostDirectory = useStableCallback(
-    async (targetPath: string, query: string, sort: HostFsSort, recursive?: boolean) => {
+    async (
+      targetPath: string,
+      query: string,
+      sort: HostFsSort,
+      recursive?: boolean,
+      cursor?: string,
+    ) => {
       if (!targetPath) return;
       const effectiveRecursive = recursive ?? hostRecursiveSearchRef.current;
       hostListAbortRef.current?.abort();
@@ -1433,6 +1441,11 @@ function FileTransferHostPage({
 
       setHostListLoading(true);
       setHostListError(null);
+
+      if (!cursor) {
+        setHostEffectiveSort(undefined);
+        setHostNextCursor(undefined);
+      }
 
       const trimmedQuery = query.trim();
       if (effectiveRecursive && trimmedQuery.length > 0) {
@@ -1472,6 +1485,7 @@ function FileTransferHostPage({
         path: targetPath,
         q: query,
         sort,
+        cursor,
         ...envOption,
         signal: controller.signal,
       });
@@ -1483,7 +1497,13 @@ function FileTransferHostPage({
         setHostPath(result.data.path);
         setHostParentPath(result.data.parentPath);
         setHostBreadcrumbs(result.data.breadcrumbs);
-        setHostEntries(result.data.entries);
+        setHostEntries((previous) => {
+          if (!cursor) return result.data.entries;
+          const paths = new Set(previous.map((entry) => entry.path));
+          return [...previous, ...result.data.entries.filter((entry) => !paths.has(entry.path))];
+        });
+        setHostEffectiveSort(result.data.effectiveSort);
+        setHostNextCursor(result.data.nextCursor);
         setHostTotalCount(result.data.totalCount);
         setHostSkippedCount(result.data.skippedCount);
         setHostSearchTruncated(false);
@@ -2139,6 +2159,7 @@ function FileTransferHostPage({
       }
     } else {
       notify({ type: "error", title: result.error });
+      void fetchItems("silent");
     }
   };
 
@@ -2675,6 +2696,10 @@ function FileTransferHostPage({
                 </div>
               ) : null}
 
+              {hostSort === "mtime" && hostEffectiveSort === "name" ? (
+                <p className="text-xs text-muted-foreground">{t("Host name sort fallback")}</p>
+              ) : null}
+
               {hostSearchTruncated && hostSearchQuery ? (
                 <p className="text-xs text-muted-foreground">
                   {t("Recursive search truncated", { scanned: hostSearchScannedCount })}
@@ -2722,6 +2747,28 @@ function FileTransferHostPage({
                     onLoadMore={handleLoadMoreHostEntries}
                     onShowAll={handleShowAllHostEntries}
                   />
+                </div>
+              ) : null}
+              {hostNextCursor &&
+              visibleHostEntries.length === hostEntries.length &&
+              !hostListError ? (
+                <div className="flex justify-center py-2">
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={hostListLoading}
+                    onClick={() =>
+                      void loadHostDirectory(
+                        hostPath,
+                        hostSearchQuery,
+                        hostSort,
+                        false,
+                        hostNextCursor,
+                      )
+                    }
+                  >
+                    {t("Host load next page")}
+                  </Button>
                 </div>
               ) : null}
             </div>

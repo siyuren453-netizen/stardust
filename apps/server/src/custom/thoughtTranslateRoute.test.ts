@@ -1362,6 +1362,31 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
       );
       expect(afterTtl.status).toBe(200);
       expect((await afterTtl.json()) as Record<string, unknown>).toMatchObject({ cached: false });
+
+      const translate = async (
+        text: string,
+        options?: { forceRetry?: boolean; isStreaming?: boolean },
+      ) => {
+        const response = await authed.handler(
+          postJson("/api/custom/translate", {
+            mode: "llm",
+            text,
+            baseUrl: "http://127.0.0.1:11434",
+            model: "qwen2.5:7b",
+            ...options,
+          }),
+        );
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      expect(await translate("Thought Fail", { forceRetry: true })).toMatchObject({
+        cached: false,
+      });
+      expect(await translate("Thought Fail")).toMatchObject({ cached: true });
+      expect(
+        await translate("Streaming snapshot", { forceRetry: true, isStreaming: true }),
+      ).toMatchObject({ cached: false });
+      expect(await translate("Streaming snapshot")).toMatchObject({ cached: false });
     } finally {
       await authed.dispose();
       await unauth.dispose();

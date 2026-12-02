@@ -345,14 +345,20 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
                   Stream.concat(Stream.fromQueue(events)),
                 )
               : Stream.never,
-          getThreadRecords: () =>
-            Effect.sync(
-              () =>
-                ({
-                  thread: { id: threadId, projectId, deletedAt: null },
-                  runs,
-                }) as unknown as OrchestrationV2ThreadProjection,
-            ),
+          getThreadRecords: (_threadId, _fields, filter) =>
+            Effect.sync(() => {
+              expect(
+                filter?.runIds !== undefined || filter?.runRestartContinuationOf !== undefined,
+              ).toBe(true);
+              return {
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: runs.filter((run) =>
+                  filter?.runIds !== undefined
+                    ? filter.runIds.includes(run.id)
+                    : run.restartContinuationOfRunId === filter?.runRestartContinuationOf,
+                ),
+              } as unknown as OrchestrationV2ThreadProjection;
+            }),
         }),
       ),
       Layer.provide(ServerSettings.layerTest()),

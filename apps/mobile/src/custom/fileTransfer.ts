@@ -88,6 +88,8 @@ export type MobileHostFsListResult =
       readonly limit?: number | undefined;
       readonly offset?: number | undefined;
       readonly hasMore?: boolean | undefined;
+      readonly nextCursor?: string | undefined;
+      readonly effectiveSort?: HostFsSort | undefined;
     }
   | { readonly ok: false; readonly error: string; readonly statusCode?: number | undefined };
 
@@ -1489,6 +1491,7 @@ export function buildHostFsListPath(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly cursor?: string | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
 }): string {
@@ -1501,6 +1504,7 @@ export function buildHostFsListPath(input: {
   if (input.sort) {
     params.set("sort", input.sort);
   }
+  if (input.cursor) params.set("cursor", input.cursor);
   if (typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0) {
     params.set("limit", String(Math.trunc(input.limit)));
   }
@@ -1544,6 +1548,13 @@ function hashHostFsCacheKey(filePath: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export function startMobileHostFsRead(current: { current: AbortController | null }): AbortSignal {
+  current.current?.abort();
+  const controller = new AbortController();
+  current.current = controller;
+  return controller.signal;
 }
 
 export async function fetchMobileHostFsRoots(input: {
@@ -1596,6 +1607,7 @@ export async function listMobileHostFsDirectory(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly cursor?: string | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -1605,6 +1617,7 @@ export async function listMobileHostFsDirectory(input: {
     path: input.path,
     q: input.q,
     sort: input.sort,
+    cursor: input.cursor,
     limit: input.limit,
     offset: input.offset,
   });
@@ -1671,6 +1684,11 @@ export async function listMobileHostFsDirectory(input: {
       ...(truncated !== undefined ? { truncated } : {}),
       ...(limit !== undefined ? { limit } : {}),
       ...(offset !== undefined ? { offset } : {}),
+      nextCursor: typeof payload.nextCursor === "string" ? payload.nextCursor : undefined,
+      effectiveSort:
+        payload.effectiveSort === "mtime" || payload.effectiveSort === "name"
+          ? payload.effectiveSort
+          : undefined,
       hasMore,
     };
   } catch (error) {

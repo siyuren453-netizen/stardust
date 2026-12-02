@@ -47,6 +47,38 @@ describe("mobile thoughtTranslator persistence & cache behavior", () => {
     __resetThoughtTranslatorStateForTests();
   });
 
+  it("isolates host requests and keeps stream snapshots out of the completed cache", async () => {
+    const otherConnection = { httpBaseUrl: "https://other.example.test" };
+    const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const host = new URL(String(url)).hostname;
+      return makeJsonResponse({
+        ok: true,
+        translatedText: body.isStreaming ? `${host} snapshot` : host,
+      });
+    });
+    const input = { text: "Identical thought across hosts", fetchImpl };
+    const first = { ...input, connection: TEST_CONNECTION };
+    const second = { ...input, connection: otherConnection };
+    const [snapshot, other] = await Promise.all([
+      requestThoughtTranslation({ ...first, forceRetry: true, isStreaming: true }),
+      requestThoughtTranslation(second),
+    ]);
+    expect(snapshot).toMatchObject({ ok: true, translatedText: "glimmer.example.test snapshot" });
+    expect(other).toMatchObject({ ok: true, translatedText: "other.example.test" });
+    expect(await requestThoughtTranslation(first)).toMatchObject({
+      ok: true,
+      translatedText: "glimmer.example.test",
+      fromCache: false,
+    });
+    expect(await requestThoughtTranslation(second)).toMatchObject({
+      ok: true,
+      translatedText: "other.example.test",
+      fromCache: true,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
   it("defaults to machine + immersive mode and parses/normalizes persisted JSON safely", () => {
     expect(THOUGHT_TRANSLATOR_STORAGE_FILE).toBe("mobile-thought-translator.json");
     expect(getThoughtTranslatorConfigSnapshot()).toEqual(DEFAULT_THOUGHT_TRANSLATOR_CONFIG);

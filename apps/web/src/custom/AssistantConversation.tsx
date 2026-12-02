@@ -6,6 +6,7 @@ import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { Link } from "@tanstack/react-router";
+import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import { use, useRef, useState } from "react";
 
-import { ThreadRouteView } from "../components/ThreadRouteView";
+import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
@@ -38,6 +39,8 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const GROK_BOT_STAGE_CLASS =
   "flex min-h-0 min-w-0 flex-1 flex-col bg-background [--chat-content-max-width:44rem]";
+const idleFamilyAtom = Atom.make(AsyncResult.initial<never, never>());
+const HISTORY_PAGE_SIZE = 20;
 
 export function AssistantConversation({
   assistant,
@@ -64,16 +67,26 @@ export function AssistantConversation({
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const family = useAtomValue(threadFamilies.familyAtom(assistant.environmentId, assistant.id));
-  const familyStatus = threadFamilyRead(family);
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
   const [dialog, setDialog] = useState<"materials" | "settings" | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_PAGE_SIZE);
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(false);
   const profile = assistant.assistantProfile;
   const preset = profile?.kind === "butler" ? "butler" : profile?.preset;
-  const requested = history.find((item) => item.id === selectedId);
+  const showMenu = menuOpen && !keepAliveHidden;
+  const loadFamily = showMenu || selectedId !== undefined;
+  useOpenThreadFamily(
+    loadFamily ? scopeThreadRef(assistant.environmentId, assistant.id) : null,
+    true,
+  );
+  const family = useAtomValue(
+    loadFamily ? threadFamilies.familyAtom(assistant.environmentId, assistant.id) : idleFamilyAtom,
+  );
+  const familyStatus = loadFamily ? threadFamilyRead(family) : "settled";
+  const requested =
+    selectedId === undefined ? undefined : history.find((item) => item.id === selectedId);
   const active = requested ?? history[0] ?? assistant;
   const threadRef = scopeThreadRef(active.environmentId, active.id);
   const openNew = async () => {
@@ -90,7 +103,7 @@ export function AssistantConversation({
         assistantConversationOf: assistant.id,
         modelSelection: assistant.modelSelection,
         runtimeMode: assistant.runtimeMode,
-        interactionMode: "default",
+        interactionMode: assistant.interactionMode,
         branch: null,
         worktreePath: null,
       },
@@ -110,11 +123,6 @@ export function AssistantConversation({
   };
 
   if (!profile) return null;
-  const historyItems = history.map((item) => ({
-    id: item.id,
-    title: item.id === assistant.id ? t("First conversation") : item.title,
-    time: formatDateTimeTimestamp(item.createdAt, timestampFormat),
-  }));
   const activeStatus = classifyPanoramicThreadStatus(active);
   const activeMood: AssistantAvatarMood =
     activeStatus?.column === "running"
@@ -161,7 +169,13 @@ export function AssistantConversation({
               pokeable
               hideStatusDot
             />
-            <Popover open={menuOpen && !keepAliveHidden} onOpenChange={setMenuOpen}>
+            <Popover
+              open={showMenu}
+              onOpenChange={(open) => {
+                if (open) setHistoryLimit(HISTORY_PAGE_SIZE);
+                setMenuOpen(open);
+              }}
+            >
               <PopoverTrigger
                 render={
                   <button
@@ -254,65 +268,92 @@ export function AssistantConversation({
                     </Link>
                   </div>
 
-                  {historyItems.length > 1 ? (
+                  {showMenu &&
+                  (history.length > 1 ||
+                    familyStatus === "pending" ||
+                    familyStatus === "failed") ? (
                     <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
                       <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
                         <HistoryIcon className="size-3 shrink-0" aria-hidden />
                         <span>{t("Conversation history")}</span>
                       </div>
-                      <div className="max-h-44 space-y-0.5 overflow-y-auto">
-                        {historyItems.map((item) => {
-                          const isCurrent = item.id === active.id;
-                          const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
-                          return (
-                            <div
-                              key={item.id}
-                              className={cn(
-                                "flex w-full items-center gap-1 rounded-lg transition-colors",
-                                isCurrent
-                                  ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
-                                  : "hover:bg-(--glimmer-hover)",
-                              )}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMenuOpen(false);
-                                  onSelect(item.id);
-                                }}
-                                className={cn(
-                                  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                  isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
-                                )}
-                              >
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-xs font-medium leading-tight">
-                                    {item.title}
-                                  </span>
-                                  <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
-                                    {item.time}
-                                  </span>
-                                </span>
-                                {isCurrent ? (
-                                  <CheckIcon
-                                    className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
-                                    aria-hidden
-                                  />
-                                ) : null}
-                              </button>
-                              <Link
-                                to="/$environmentId/$threadId"
-                                params={buildThreadRouteParams(itemThreadRef)}
-                                onClick={() => setMenuOpen(false)}
-                                title={t("Open full thread view")}
-                                aria-label={`${t("Open full thread view")} · ${item.title}`}
-                                className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                              >
-                                <ExternalLinkIcon className="size-3" aria-hidden />
-                              </Link>
-                            </div>
-                          );
-                        })}
+                      <div
+                        className="max-h-44 space-y-0.5 overflow-y-auto"
+                        onScroll={(event) => {
+                          const list = event.currentTarget;
+                          if (
+                            historyLimit < history.length &&
+                            list.scrollHeight - list.scrollTop - list.clientHeight < 24
+                          ) {
+                            setHistoryLimit(historyLimit + HISTORY_PAGE_SIZE);
+                          }
+                        }}
+                      >
+                        {familyStatus !== "settled" ? (
+                          <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
+                            {t(
+                              familyStatus === "failed"
+                                ? "Could not load conversation history"
+                                : "Loading conversations…",
+                            )}
+                          </p>
+                        ) : null}
+                        {history.length > 1
+                          ? history.slice(0, historyLimit).map((item) => {
+                              const isCurrent = item.id === active.id;
+                              const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
+                              const title =
+                                item.id === assistant.id ? t("First conversation") : item.title;
+                              return (
+                                <div
+                                  key={item.id}
+                                  className={cn(
+                                    "flex w-full items-center gap-1 rounded-lg transition-colors",
+                                    isCurrent
+                                      ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                      : "hover:bg-(--glimmer-hover)",
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMenuOpen(false);
+                                      onSelect(item.id);
+                                    }}
+                                    className={cn(
+                                      "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                      isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
+                                    )}
+                                  >
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate text-xs font-medium leading-tight">
+                                        {title}
+                                      </span>
+                                      <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
+                                        {formatDateTimeTimestamp(item.createdAt, timestampFormat)}
+                                      </span>
+                                    </span>
+                                    {isCurrent ? (
+                                      <CheckIcon
+                                        className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
+                                        aria-hidden
+                                      />
+                                    ) : null}
+                                  </button>
+                                  <Link
+                                    to="/$environmentId/$threadId"
+                                    params={buildThreadRouteParams(itemThreadRef)}
+                                    onClick={() => setMenuOpen(false)}
+                                    title={t("Open full thread view")}
+                                    aria-label={`${t("Open full thread view")} · ${title}`}
+                                    className="me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  >
+                                    <ExternalLinkIcon className="size-3" aria-hidden />
+                                  </Link>
+                                </div>
+                              );
+                            })
+                          : null}
                       </div>
                     </div>
                   ) : null}
@@ -346,7 +387,8 @@ export function AssistantConversation({
         </div>
       </div>
 
-      {(!supported || familyStatus === "failed") && (
+      {(!supported ||
+        (!showMenu && selectedId !== undefined && !requested && familyStatus === "failed")) && (
         <p className="mt-1 pb-1.5 text-center text-xs text-muted-foreground" role="status">
           {t(
             !supported

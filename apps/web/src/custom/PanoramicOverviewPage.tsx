@@ -16,7 +16,7 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import { memo, use, useEffect, useId, useRef, useState } from "react";
+import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
@@ -56,9 +56,15 @@ import {
   type SubagentStatusEntryData,
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
-import { useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import { getSwarmAuthErrorKey, useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
+import {
+  createPanoramicHostRefresh,
+  updatePanoramicHostResults,
+  type PanoramicHostSnapshot,
+  type PanoramicHostError,
+} from "./panoramicHostRefresh";
 import {
   buildAssistantsPanoramicData,
   buildSessionsPanoramicData,
@@ -139,177 +145,6 @@ function resolveThreadProviderInfo(
     displayName: fallbackName,
     modelDisplayName: shortModelName(rawModel),
   };
-}
-
-interface PanoramicHostTarget {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-}
-
-function requestSwarmBoards(input: {
-  readonly hosts: readonly PanoramicHostTarget[];
-  readonly abortRef: { current: AbortController | null };
-  readonly inFlightRef: { current: boolean };
-  readonly lastFetchedAtRef: { current: number | null };
-  readonly showLoading: boolean;
-  readonly onNowMs: (ms: number) => void;
-  readonly onPayload: (payload: SwarmBoardsPayload) => void;
-  readonly onError: (error: string | null) => void;
-  readonly onLoadingChange: (loading: boolean) => void;
-}) {
-  input.abortRef.current?.abort();
-  const controller = new AbortController();
-  input.abortRef.current = controller;
-  input.inFlightRef.current = true;
-  if (input.showLoading) {
-    input.onLoadingChange(true);
-  }
-  const hostTargets = input.hosts;
-  const fetchPromise =
-    hostTargets.length <= 1
-      ? fetchSwarmBoards({
-          environmentId: hostTargets[0]?.environmentId,
-          limit: 20,
-          boardTail: 60,
-          signal: controller.signal,
-        }).then((result) => ({
-          ok: result.ok,
-          data: result.ok ? result.data : null,
-          error: result.ok ? null : result.error,
-        }))
-      : Promise.all(
-          hostTargets.map(async (host) => ({
-            host,
-            result: await fetchSwarmBoards({
-              environmentId: host.environmentId,
-              limit: 20,
-              boardTail: 60,
-              signal: controller.signal,
-            }),
-          })),
-        ).then((entries) => {
-          const boards: SwarmBoardsPayload["boards"][number][] = [];
-          const seenIds = new Set<string>();
-          let latestScannedAt = "";
-          let anyOk = false;
-          let firstError: string | null = null;
-          for (const { host, result } of entries) {
-            if (!result.ok) {
-              if (firstError === null && result.error !== "aborted") {
-                firstError = result.error;
-              }
-              continue;
-            }
-            anyOk = true;
-            if (result.data.scannedAt > latestScannedAt) {
-              latestScannedAt = result.data.scannedAt;
-            }
-            for (const board of result.data.boards) {
-              const uniqueId = seenIds.has(board.swarmId)
-                ? `${host.environmentId}:${board.swarmId}`
-                : board.swarmId;
-              seenIds.add(uniqueId);
-              const taggedTitle =
-                board.title.includes(`[${host.label}]`) || !host.label
-                  ? board.title
-                  : `[${host.label}] ${board.title}`;
-              boards.push({
-                ...board,
-                swarmId: uniqueId,
-                title: taggedTitle,
-              });
-            }
-          }
-          boards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
-          return {
-            ok: anyOk,
-            data: anyOk
-              ? {
-                  scannedAt: latestScannedAt || new Date().toISOString(),
-                  boards,
-                }
-              : null,
-            error: anyOk ? null : (firstError ?? "aborted"),
-          };
-        });
-
-  return fetchPromise
-    .then((outcome) => {
-      if (controller.signal.aborted) return;
-      const completedAt = Date.now();
-      input.lastFetchedAtRef.current = completedAt;
-      input.onNowMs(completedAt);
-      if (outcome.ok && outcome.data) {
-        input.onPayload(outcome.data);
-        input.onError(null);
-      } else if (outcome.error && outcome.error !== "aborted") {
-        input.onError(outcome.error);
-      }
-    })
-    .finally(() => {
-      if (input.abortRef.current === controller) {
-        input.inFlightRef.current = false;
-        if (input.showLoading) {
-          input.onLoadingChange(false);
-        }
-      }
-    });
-}
-
-function requestSubagentStatuses(input: {
-  readonly hosts: readonly PanoramicHostTarget[];
-  readonly abortRef: { current: AbortController | null };
-  readonly inFlightRef: { current: boolean };
-  readonly onSubagents: (subagents: readonly SubagentStatusEntryData[]) => void;
-}) {
-  input.abortRef.current?.abort();
-  const controller = new AbortController();
-  input.abortRef.current = controller;
-  input.inFlightRef.current = true;
-  const hostTargets = input.hosts;
-  const fetchPromise =
-    hostTargets.length <= 1
-      ? fetchSubagentStatuses({
-          environmentId: hostTargets[0]?.environmentId,
-          limit: 200,
-          signal: controller.signal,
-        }).then((result) => (result.ok ? result.data.subagents : null))
-      : Promise.all(
-          hostTargets.map((host) =>
-            fetchSubagentStatuses({
-              environmentId: host.environmentId,
-              limit: 200,
-              signal: controller.signal,
-            }),
-          ),
-        ).then((results) => {
-          const merged: SubagentStatusEntryData[] = [];
-          const seen = new Set<string>();
-          let anyOk = false;
-          for (const result of results) {
-            if (!result.ok) continue;
-            anyOk = true;
-            for (const entry of result.data.subagents) {
-              if (seen.has(entry.childThreadId)) continue;
-              seen.add(entry.childThreadId);
-              merged.push(entry);
-            }
-          }
-          return anyOk ? merged : null;
-        });
-
-  return fetchPromise
-    .then((subagents) => {
-      if (controller.signal.aborted) return;
-      if (subagents !== null) {
-        input.onSubagents(subagents);
-      }
-    })
-    .finally(() => {
-      if (input.abortRef.current === controller) {
-        input.inFlightRef.current = false;
-      }
-    });
 }
 
 function TallyFilterButton({
@@ -470,39 +305,37 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   const [assistantStatusFilter, setAssistantStatusFilter] = useState<PanoramicBucketFilter>("all");
   const [assistantQuery, setAssistantQuery] = useState("");
 
-  const [swarmPayload, setSwarmPayload] = useState<SwarmBoardsPayload | null>(null);
-  const [subagentStatuses, setSubagentStatuses] = useState<readonly SubagentStatusEntryData[]>([]);
-  const [swarmLoading, setSwarmLoading] = useState(false);
-  const [swarmError, setSwarmError] = useState<string | null>(null);
+  const [boardsByHost, setBoardsByHost] = useState<
+    ReadonlyMap<EnvironmentId, PanoramicHostSnapshot<SwarmBoardsPayload>>
+  >(new Map());
+  const [subagentsByHost, setSubagentsByHost] = useState<
+    ReadonlyMap<EnvironmentId, PanoramicHostSnapshot<readonly SubagentStatusEntryData[]>>
+  >(new Map());
+  const [manualRefresh, setManualRefresh] = useState<{
+    scope: string;
+    signal: AbortSignal;
+  } | null>(null);
   const [swarmAutoRefresh, setSwarmAutoRefresh] = useState(true);
-  const swarmAbortRef = useRef<AbortController | null>(null);
-  const swarmInFlightRef = useRef(false);
-  const swarmLastFetchedAtRef = useRef<number | null>(null);
-  const subagentAbortRef = useRef<AbortController | null>(null);
-  const subagentInFlightRef = useRef(false);
+  const refreshHostsRef = useRef<{
+    scope: string;
+    signal: AbortSignal;
+    refresh: (maxAgeMs: number) => Promise<void>;
+  } | null>(null);
 
   const effectiveSelectedHostId =
     selectedHostId !== ALL_HOSTS_VALUE &&
     multiHostTargets.some((target) => target.environmentId === selectedHostId)
       ? selectedHostId
       : ALL_HOSTS_VALUE;
-
-  const activeHostTargets: readonly PanoramicHostTarget[] =
+  const activeHostTargets =
     effectiveSelectedHostId === ALL_HOSTS_VALUE
-      ? multiHostTargets.map((target) => ({
-          environmentId: target.environmentId,
-          label: target.label,
-        }))
-      : multiHostTargets
-          .filter((target) => target.environmentId === effectiveSelectedHostId)
-          .map((target) => ({
-            environmentId: target.environmentId,
-            label: target.label,
-          }));
-  const activeHostTargetsKey = activeHostTargets
-    .map((target) => `${target.environmentId}\t${target.label}`)
-    .join("\n");
-  const lastHostTargetsKeyRef = useRef(activeHostTargetsKey);
+      ? multiHostTargets
+      : multiHostTargets.filter((target) => target.environmentId === effectiveSelectedHostId);
+  const activeHostTargetsKey = JSON.stringify(
+    activeHostTargets.map((target) => target.environmentId),
+  );
+  const swarmLoading =
+    !hidden && manualRefresh?.scope === activeHostTargetsKey && !manualRefresh.signal.aborted;
 
   const shouldLoadArchived =
     !hidden &&
@@ -513,161 +346,153 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   );
 
   const handleManualRefresh = async () => {
+    const hostRefresh = refreshHostsRef.current;
+    if (hostRefresh?.scope !== activeHostTargetsKey) return;
+    const attempt = { scope: activeHostTargetsKey, signal: hostRefresh.signal };
+    setManualRefresh(attempt);
     setNowMs(Date.now());
-    await Promise.all([
-      requestSwarmBoards({
-        hosts: activeHostTargets,
-        abortRef: swarmAbortRef,
-        inFlightRef: swarmInFlightRef,
-        lastFetchedAtRef: swarmLastFetchedAtRef,
-        showLoading: true,
-        onNowMs: setNowMs,
-        onPayload: setSwarmPayload,
-        onError: setSwarmError,
-        onLoadingChange: setSwarmLoading,
-      }),
-      requestSubagentStatuses({
-        hosts: activeHostTargets,
-        abortRef: subagentAbortRef,
-        inFlightRef: subagentInFlightRef,
-        onSubagents: setSubagentStatuses,
-      }),
-    ]);
+    await hostRefresh.refresh(0);
+    setManualRefresh((current) => (current === attempt ? null : current));
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort any in-flight Swarm or subagent status request on unmount.
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancels requests at the commit that changes the visible host scope.
+  useLayoutEffect(() => {
+    if (hidden) return;
+    const controller = new AbortController();
+    const ids = JSON.parse(activeHostTargetsKey) as EnvironmentId[];
+    const loadBoards = createPanoramicHostRefresh(
+      controller.signal,
+      (environmentId, signal) =>
+        fetchSwarmBoards({ environmentId, limit: 20, boardTail: 60, signal }),
+      (id, result, completedAt) => {
+        setBoardsByHost((previous) =>
+          updatePanoramicHostResults(previous, id, result, completedAt),
+        );
+        setNowMs(completedAt);
+      },
+    );
+    const loadSubagents = createPanoramicHostRefresh(
+      controller.signal,
+      async (environmentId, signal) => {
+        const result = await fetchSubagentStatuses({ environmentId, limit: 200, signal });
+        return result.ok ? { ok: true, data: result.data.subagents } : result;
+      },
+      (id, result, completedAt) => {
+        setSubagentsByHost((previous) =>
+          updatePanoramicHostResults(previous, id, result, completedAt),
+        );
+      },
+    );
+    refreshHostsRef.current = {
+      scope: activeHostTargetsKey,
+      signal: controller.signal,
+      refresh: async (maxAgeMs) => {
+        await Promise.all(
+          ids.flatMap((id) => [loadBoards(id, maxAgeMs), loadSubagents(id, maxAgeMs)]),
+        );
+      },
+    };
     return () => {
-      swarmAbortRef.current?.abort();
-      swarmInFlightRef.current = false;
-      subagentAbortRef.current?.abort();
-      subagentInFlightRef.current = false;
+      refreshHostsRef.current = null;
+      controller.abort();
     };
-  }, []);
+  }, [activeHostTargetsKey, hidden]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Defers initial Swarm/subagent enrichment past first paint, polls every 8s only on the Swarm tab while visible, and stops immediately when keep-alive hidden.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Schedules host refreshes only while the page is visible.
   useEffect(() => {
-    if (hidden) {
-      swarmAbortRef.current?.abort();
-      swarmInFlightRef.current = false;
-      subagentAbortRef.current?.abort();
-      subagentInFlightRef.current = false;
-      return;
-    }
+    if (hidden) return;
+    const hostRefresh = refreshHostsRef.current;
+    if (hostRefresh?.scope !== activeHostTargetsKey) return;
+    const { refresh } = hostRefresh;
 
-    const parsedHosts: PanoramicHostTarget[] = activeHostTargetsKey
-      ? activeHostTargetsKey.split("\n").map((line) => {
-          const tabIdx = line.indexOf("\t");
-          const envId = (tabIdx >= 0 ? line.slice(0, tabIdx) : line) as EnvironmentId;
-          const label = tabIdx >= 0 ? line.slice(tabIdx + 1) : envId;
-          return { environmentId: envId, label };
-        })
-      : [];
-
-    if (lastHostTargetsKeyRef.current !== activeHostTargetsKey) {
-      lastHostTargetsKeyRef.current = activeHostTargetsKey;
-      swarmLastFetchedAtRef.current = null;
-    }
-
-    const triggerFetch = () => {
-      if (!swarmInFlightRef.current) {
-        void requestSwarmBoards({
-          hosts: parsedHosts,
-          abortRef: swarmAbortRef,
-          inFlightRef: swarmInFlightRef,
-          lastFetchedAtRef: swarmLastFetchedAtRef,
-          showLoading: false,
-          onNowMs: setNowMs,
-          onPayload: setSwarmPayload,
-          onError: setSwarmError,
-          onLoadingChange: setSwarmLoading,
-        });
-      }
-      if (!subagentInFlightRef.current) {
-        void requestSubagentStatuses({
-          hosts: parsedHosts,
-          abortRef: subagentAbortRef,
-          inFlightRef: subagentInFlightRef,
-          onSubagents: setSubagentStatuses,
-        });
-      }
-    };
-
-    const fetchIfStale = () => {
-      const lastFetchedAt = swarmLastFetchedAtRef.current;
-      if (lastFetchedAt === null || Date.now() - lastFetchedAt >= SWARM_POLL_INTERVAL_MS) {
-        triggerFetch();
-      }
-    };
-
-    if (activeTab !== "swarm") {
-      if (swarmLastFetchedAtRef.current !== null) {
-        return;
-      }
-      let frameId: number | null = null;
-      const scheduleInitialFetch = () => {
-        if (frameId !== null) return;
-        frameId = window.requestAnimationFrame(() => {
-          frameId = null;
-          if (!isDocumentVisible() || swarmLastFetchedAtRef.current !== null) return;
-          triggerFetch();
-        });
-      };
-      if (isDocumentVisible()) {
-        scheduleInitialFetch();
-        return () => {
-          if (frameId !== null) {
-            window.cancelAnimationFrame(frameId);
-          }
-        };
-      }
-      const handleInitialVisibility = () => {
-        if (isDocumentVisible() && swarmLastFetchedAtRef.current === null) {
-          scheduleInitialFetch();
-          document.removeEventListener("visibilitychange", handleInitialVisibility);
-        }
-      };
-      document.addEventListener("visibilitychange", handleInitialVisibility);
-      return () => {
-        if (frameId !== null) {
-          window.cancelAnimationFrame(frameId);
-        }
-        document.removeEventListener("visibilitychange", handleInitialVisibility);
-      };
-    }
-
+    let frameId: number | null = null;
     let timer: number | null = null;
-    const stopTimer = () => {
-      if (timer !== null) {
-        window.clearInterval(timer);
-        timer = null;
-      }
-    };
-    const handleVisibilityChange = () => {
+    const handleVisibility = () => {
       if (!isDocumentVisible()) {
-        stopTimer();
+        if (timer !== null) window.clearInterval(timer);
+        if (frameId !== null) window.cancelAnimationFrame(frameId);
+        timer = null;
+        frameId = null;
         return;
       }
-      fetchIfStale();
-      if (!swarmAutoRefresh) {
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      } else if (timer === null) {
+
+      if (activeTab !== "swarm") {
+        if (frameId === null) {
+          frameId = window.requestAnimationFrame(() => {
+            frameId = null;
+            if (isDocumentVisible()) void refresh(Infinity);
+          });
+        }
+        return;
+      }
+
+      void refresh(SWARM_POLL_INTERVAL_MS);
+      if (swarmAutoRefresh && timer === null) {
         timer = window.setInterval(() => {
-          if (isDocumentVisible()) triggerFetch();
+          if (isDocumentVisible()) void refresh(0);
         }, SWARM_POLL_INTERVAL_MS);
       }
     };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    handleVisibilityChange();
+    document.addEventListener("visibilitychange", handleVisibility);
+    handleVisibility();
     return () => {
-      stopTimer();
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (timer !== null) window.clearInterval(timer);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [activeTab, swarmAutoRefresh, activeHostTargetsKey, hidden]);
 
+  const boards: (SwarmBoardsPayload["boards"][number] & { environmentId: EnvironmentId })[] = [];
+  const swarmErrors: string[] = [];
+  const subagentErrors: string[] = [];
+  let scannedAt: string | null = null;
+  const subagentStatuses = activeHostTargets.flatMap(({ environmentId }) =>
+    (subagentsByHost.get(environmentId)?.data ?? []).map((entry) => ({ ...entry, environmentId })),
+  );
+  for (const { environmentId, label } of activeHostTargets) {
+    const snapshot = boardsByHost.get(environmentId);
+    const subagents = subagentsByHost.get(environmentId);
+    function describeError(error: PanoramicHostError, lastSuccessAt: number | null) {
+      const authKey = getSwarmAuthErrorKey(error.status);
+      const reason = authKey ? t(authKey) : error.error;
+      const message =
+        lastSuccessAt === null
+          ? reason
+          : t("{reason} · Last updated {time}", {
+              reason,
+              time: new Date(lastSuccessAt).toLocaleTimeString(),
+            });
+      return activeHostTargets.length > 1 ? `${label} · ${message}` : message;
+    }
+    if (subagents?.error)
+      subagentErrors.push(describeError(subagents.error, subagents.lastSuccessAt));
+    if (snapshot?.error) {
+      swarmErrors.push(describeError(snapshot.error, snapshot.lastSuccessAt));
+    }
+    if (!snapshot?.data) continue;
+    if (scannedAt === null || snapshot.data.scannedAt > scannedAt) {
+      scannedAt = snapshot.data.scannedAt;
+    }
+    for (const board of snapshot.data.boards) {
+      const prefix = `[${label}] `;
+      boards.push({
+        ...board,
+        environmentId,
+        swarmId: JSON.stringify([environmentId, board.swarmId]),
+        title:
+          activeHostTargets.length > 1 && label && !board.title.startsWith(prefix)
+            ? prefix + board.title
+            : board.title,
+      });
+    }
+  }
+  boards.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const swarmPayload = scannedAt === null ? null : { scannedAt, boards };
+  const swarmError = swarmErrors.length > 0 ? swarmErrors.join("\n") : null;
+
   const swarmMembers: PanoramicSwarmMemberStatus[] = [];
   let activeSwarmCount = 0;
-  for (const board of swarmPayload?.boards ?? []) {
+  for (const board of boards) {
     const isActive = isPanoramicSwarmBoardActive(board, nowMs);
     if (isActive) {
       activeSwarmCount += 1;
@@ -676,6 +501,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
     for (const member of board.members) {
       if (member.role === "coordinator") continue;
       swarmMembers.push({
+        environmentId: board.environmentId,
         swarmId: board.swarmId,
         swarmTitle: board.title,
         boardStatus,
@@ -1034,6 +860,12 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             </Button>
           </div>
         </WorkspacePageHeader>
+
+        {activeTab !== "swarm" && (subagentErrors.length > 0 || swarmErrors.length > 0) ? (
+          <p role="status" className="whitespace-pre-line px-3 py-1 text-xs text-destructive">
+            {[...new Set([...subagentErrors, ...swarmErrors])].join("\n")}
+          </p>
+        ) : null}
 
         {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">

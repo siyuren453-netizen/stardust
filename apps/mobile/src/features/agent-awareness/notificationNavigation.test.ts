@@ -1,11 +1,13 @@
-import type { NotificationResponse } from "expo-notifications";
+import type { Notification, NotificationResponse } from "expo-notifications";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
 import {
   extractAgentNotificationDeepLink,
   routeAgentNotificationResponseOnce,
+  threadDeepLinkOnScreen,
 } from "./notificationPayload";
 
 function responseWithData(data: Record<string, unknown>, identifier = "notification-1") {
@@ -23,6 +25,24 @@ function responseWithData(data: Record<string, unknown>, identifier = "notificat
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+it("suppresses only the conversation currently open in the assistant route", () => {
+  const onScreen = threadDeepLinkOnScreen(
+    "/assistants/chat/env%201/assistant/thread%2f2?name=Assistant&isButler=false",
+  );
+  expect(onScreen).toBe("/threads/env%201/thread%2F2");
+  const behaviorFor = (environmentId: string, threadId: string) =>
+    foregroundNotificationBehavior(
+      responseWithData({ environmentId, threadId }).notification as Notification,
+      onScreen,
+    );
+  expect(behaviorFor("env 1", "thread/2").shouldShowBanner).toBe(false);
+  expect(behaviorFor("env 1", "assistant").shouldShowBanner).toBe(true);
+  expect(behaviorFor("env 2", "thread/2").shouldShowBanner).toBe(true);
+  expect(threadDeepLinkOnScreen("/assistants/chat/env/assistant")).toBeNull();
+  expect(threadDeepLinkOnScreen("/assistants/chat/env/assistant/%ZZ")).toBeNull();
+  expect(threadDeepLinkOnScreen("/threads/env/thread/details")).toBe("/threads/env/thread");
 });
 
 describe("consumeLastAgentNotificationResponse", () => {

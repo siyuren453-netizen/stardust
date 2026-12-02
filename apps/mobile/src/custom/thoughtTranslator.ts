@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile thought translator service intentionally uses concise Chinese status and error copy */
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
@@ -56,7 +57,10 @@ let hydratePromise: Promise<ThoughtTranslatorConfig> | null = null;
 let persistChain: Promise<void> = Promise.resolve();
 
 const translationCache = new Map<string, string>();
-const inFlightTranslations = new Map<string, Promise<ThoughtTranslationResult>>();
+const inFlightTranslations = new Map<
+  string,
+  { readonly promise: Promise<ThoughtTranslationResult>; readonly signal: AbortSignal | undefined }
+>();
 
 function normalizeMode(value: unknown): ThoughtTranslatorMode {
   if (value === "machine" || value === "llm" || value === "off") return value;
@@ -387,11 +391,24 @@ export function buildThoughtTranslationCacheKey(input: {
   readonly text: string;
   readonly kind: ThoughtTranslationKind;
   readonly endpointPath?: string | undefined;
+  readonly connection: CustomServerConnection;
+  readonly environmentId?: EnvironmentId | null | undefined;
 }): string {
-  const providerIdentity =
-    input.config.mode === "llm" ? `${input.config.baseUrl}|${input.config.model}` : "machine";
-  const endpoint = input.endpointPath ?? DEFAULT_THOUGHT_TRANSLATE_ENDPOINT;
-  return `${endpoint}|${input.config.mode}|${input.config.targetLang}|${providerIdentity}|${input.kind}|${hashText(input.text)}`;
+  const { config, text, kind, connection } = input;
+  const provider = config.mode === "llm" ? [config.baseUrl, config.model] : null;
+  const endpoint = buildCustomApiUrl(
+    connection.httpBaseUrl,
+    input.endpointPath ?? DEFAULT_THOUGHT_TRANSLATE_ENDPOINT,
+  );
+  return JSON.stringify([
+    input.environmentId ?? connection.dpop?.environmentId ?? null,
+    endpoint,
+    config.mode,
+    config.targetLang,
+    provider,
+    kind,
+    hashText(text),
+  ]);
 }
 
 export function getCachedThoughtTranslation(cacheKey: string): string | null {
@@ -500,6 +517,7 @@ export async function requestThoughtTranslation(input: {
   readonly config?: ThoughtTranslatorConfig | undefined;
   readonly apiKey?: string | undefined;
   readonly connection: CustomServerConnection | null | undefined;
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly endpointPath?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -545,7 +563,23 @@ export async function requestThoughtTranslation(input: {
   }
 
   const endpointPath = input.endpointPath ?? DEFAULT_THOUGHT_TRANSLATE_ENDPOINT;
-  const cacheKey = buildThoughtTranslationCacheKey({ config, text, kind, endpointPath });
+  const connection = input.connection;
+  if (!connection || !buildCustomApiUrl(connection.httpBaseUrl, endpointPath)) {
+    return {
+      ok: false,
+      fallbackText: text,
+      error: "当前未连接到微光服务端。",
+    };
+  }
+  const translationKey = buildThoughtTranslationCacheKey({
+    config,
+    text,
+    kind,
+    connection,
+    endpointPath,
+    environmentId: input.environmentId,
+  });
+  const cacheKey = input.isStreaming ? `snapshot:${translationKey}` : translationKey;
 
   if (input.forceRetry) {
     if (translationCache.delete(cacheKey)) {
@@ -557,18 +591,9 @@ export async function requestThoughtTranslation(input: {
       return { ok: true, translatedText: cached, fromCache: true };
     }
     const pending = inFlightTranslations.get(cacheKey);
-    if (pending) {
-      return pending;
+    if (pending && !pending.signal?.aborted) {
+      return pending.promise;
     }
-  }
-
-  const connection = input.connection;
-  if (!connection || !buildCustomApiUrl(connection.httpBaseUrl, endpointPath)) {
-    return {
-      ok: false,
-      fallbackText: text,
-      error: "当前未连接到微光服务端。",
-    };
   }
 
   const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
@@ -587,6 +612,8 @@ export async function requestThoughtTranslation(input: {
           text,
           targetLang: config.targetLang,
           kind,
+          ...(input.forceRetry ? { forceRetry: true } : {}),
+          ...(input.isStreaming ? { isStreaming: true } : {}),
           ...(config.mode === "llm"
             ? {
                 baseUrl: config.baseUrl,
@@ -612,19 +639,22 @@ export async function requestThoughtTranslation(input: {
         return { ok: false, fallbackText: text, error: "服务端返回了空译文。" };
       }
 
-      storeCachedThoughtTranslation(cacheKey, translatedText);
       return { ok: true, translatedText, fromCache: false };
     } catch (error) {
       const message = error instanceof Error ? error.message : "网络请求失败。";
       return { ok: false, fallbackText: text, error: message };
-    } finally {
-      inFlightTranslations.delete(cacheKey);
     }
   })();
 
-  if (!input.forceRetry) {
-    inFlightTranslations.set(cacheKey, requestPromise);
-  }
+  const entry = { promise: requestPromise, signal: input.signal };
+  inFlightTranslations.set(cacheKey, entry);
+  void requestPromise.then((result) => {
+    if (inFlightTranslations.get(cacheKey) !== entry) return;
+    inFlightTranslations.delete(cacheKey);
+    if (result.ok && !input.isStreaming && !input.signal?.aborted) {
+      storeCachedThoughtTranslation(cacheKey, result.translatedText);
+    }
+  });
   return requestPromise;
 }
 

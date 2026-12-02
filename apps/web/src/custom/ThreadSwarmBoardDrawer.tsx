@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Sheet, SheetDescription, SheetPopup, SheetTitle } from "../components/ui/sheet";
-import { readUiLocale, type UiLocale } from "../i18n";
 import { cn } from "../lib/utils";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import {
@@ -15,7 +14,7 @@ import {
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
 import { fetchWebCustomApi } from "./customHttpClient";
-import { overviewText, useOverviewText } from "./i18n/overviewText";
+import { getSwarmAuthErrorKey, overviewText, useOverviewText } from "./i18n/overviewText";
 
 const SWARM_BOARDS_ENDPOINT = "/api/custom/swarm-boards";
 const CLOSED_POLL_INTERVAL_MS = 12_000;
@@ -80,23 +79,6 @@ type SwarmBoardFetchResult =
 
 const sharedSwarmBoardStores = new Map<string, SharedSwarmBoardStoreEntry>();
 
-function isAuthFailureStatus(status: number): boolean {
-  return status === 401 || status === 403;
-}
-
-/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- keeps auth-paused Swarm drawer copy self-contained without touching shared i18n catalogs */
-function formatSwarmAuthError(status: number, locale: UiLocale = readUiLocale()): string {
-  if (locale === "zh-CN") {
-    return `远端连接鉴权已失效（HTTP ${status}），已暂停自动刷新，请重新连接后点击刷新重试。`;
-  }
-  return `Authorization expired (HTTP ${status}). Auto-refresh paused; reconnect and click Refresh to retry.`;
-}
-
-function formatSwarmAuthPillLabel(locale: UiLocale): string {
-  return locale === "zh-CN" ? "Swarm 鉴权失效" : "Swarm auth expired";
-}
-/* oxlint-enable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy */
-
 function isDocumentHidden(): boolean {
   if (typeof document === "undefined") return false;
   return document.hidden === true || document.visibilityState === "hidden";
@@ -135,12 +117,13 @@ async function fetchAuthenticatedSwarmBoards(input: {
       signal: input.signal,
     });
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    if (isAuthFailureStatus(response.status)) {
+    const authError = getSwarmAuthErrorKey(response.status);
+    if (authError !== null) {
       return {
         ok: false,
         status: response.status,
         authFailed: true,
-        error: formatSwarmAuthError(response.status),
+        error: `${overviewText(authError)} ${overviewText("Auto-refresh is paused.")}`,
       };
     }
     if (!response.ok || !raw || !Array.isArray(raw.boards)) {
@@ -586,7 +569,7 @@ export function ThreadSwarmBoardDrawer({
   candidateIds,
   watchActive = false,
 }: ThreadSwarmBoardDrawerProps) {
-  const { t, locale } = useOverviewText();
+  const { t } = useOverviewText();
   const [snapshot, setSnapshot] = useState<SharedSwarmBoardSnapshot>(() => ({
     payload: null,
     loading: false,
@@ -700,7 +683,7 @@ export function ThreadSwarmBoardDrawer({
           </span>
           <span className="tabular-nums">
             {authBlocked
-              ? formatSwarmAuthPillLabel(locale)
+              ? t("Swarm access unavailable")
               : runningCount > 0
                 ? t("Swarm drawer pill running {count}", { count: runningCount })
                 : t("Swarm drawer pill")}
@@ -722,7 +705,7 @@ export function ThreadSwarmBoardDrawer({
             aria-hidden
             className="relative inline-flex size-2 shrink-0 rounded-full bg-destructive"
           />
-          <span>{formatSwarmAuthPillLabel(locale)}</span>
+          <span>{t("Swarm access unavailable")}</span>
         </button>
       ) : null}
 

@@ -1230,6 +1230,96 @@ it.effect("recovers a persisted coalescing window after restarting the service",
   );
 });
 
+it.effect("recovers an immediate delivery accepted while its task permit was busy", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const gate = yield* Deferred.make<void>();
+    const workers = new Map<string, Effect.Effect<void>>();
+    const { task, request, accepted } = yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({
+              schedule: { type: "webhook", dedupe: { replayKey: "{{headers.delivery-id}}" } },
+              threadMode: "new_thread",
+            }),
+          );
+          yield* service.triggerWebhook(requestFor(task, { headers: { "delivery-id": "first" } }));
+          yield* recordAcceptedMessage(sql, yield* Queue.take(launches));
+          const request = requestFor(task, {
+            headers: { "delivery-id": "second" },
+            relayDeliveryId: "second",
+          });
+          const accepted = yield* service.triggerWebhook(request);
+          if (accepted._tag !== "accepted") throw new Error("Expected an accepted delivery");
+          assert.equal(accepted.outcome, "accepted");
+          const pending = yield* sql`SELECT 1 FROM scheduled_task_webhook_pending
+            WHERE delivery_id = ${accepted.deliveryId} AND state = 'dispatching'`;
+          assert.lengthOf(pending, 1);
+          return { task, request, accepted };
+        }),
+      { sql, workers, gate },
+    );
+
+    yield* withService(
+      ({ service, launches }) =>
+        Effect.gen(function* () {
+          yield* workers.get("scheduled-tasks")!;
+          assert.deepEqual(yield* service.triggerWebhook(request), {
+            ...accepted,
+            outcome: "duplicate",
+          });
+          yield* drainPendingDispatch(workers);
+          assert.equal(yield* Queue.size(launches), 1);
+          const launch = yield* Queue.take(launches);
+          assert.include(launch.commandId, "delivery:relay:second");
+          assert.equal(
+            launch.initialMessage?.text,
+            (yield* service.getWebhookDelivery({ id: task.id, deliveryId: accepted.deliveryId }))
+              .delivery.renderedPrompt,
+          );
+          yield* workers.get("webhook-coalescing")!;
+          assert.equal(yield* Queue.size(launches), 0);
+        }),
+      { sql, workers },
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("idle scheduler ticks skip recovery until a dispatch can leave an outcome", () => {
+  const idleWorkers = new Map<string, Effect.Effect<void>>();
+  return withService(
+    ({ service, launches }) =>
+      Effect.gen(function* () {
+        const poll = idleWorkers.get("scheduled-tasks")!;
+        let scans = 0;
+        const tracer = Tracer.make({
+          span: (options) => {
+            if (options.name === "ScheduledTaskService.recoverRunOutcomes") scans++;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        yield* Effect.gen(function* () {
+          yield* poll;
+          yield* TestClock.adjust("5 seconds");
+          yield* poll;
+          assert.equal(scans, 1);
+          const { task } = yield* service.upsert(
+            yield* webhookTaskInput({ threadMode: "new_thread" }),
+          );
+          yield* waitForSpan(
+            service.triggerWebhook(requestFor(task)),
+            "ScheduledTaskService.runTask",
+          );
+          assert.equal(yield* Queue.size(launches), 1);
+          yield* poll;
+          assert.equal(scans, 2);
+        }).pipe(Effect.withTracer(tracer));
+      }),
+    { workers: idleWorkers },
+  );
+});
+
 it.effect("a pending dispatch interrupted at its permit does not block later polls", () => {
   const workers = new Map<string, Effect.Effect<void>>();
   // One shared dispatcher lets the test run the retry's forked worker to completion.
@@ -1965,10 +2055,9 @@ it.effect("removes a window with a render defect and dispatches the task's next 
 });
 
 it.effect.each([false, true])(
-  "counts an interrupted immediate run beside an unrelated running window (corrupt task: %s)",
+  "retries an uncommitted immediate run without redispatching an older window (corrupt task: %s)",
   (corrupt) => {
     const workers = new Map<string, Effect.Effect<void>>();
-    const completedLaunches = new Set<string>();
     return Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();
       yield* withService(
@@ -2027,12 +2116,16 @@ it.effect.each([false, true])(
                     run_count: number;
                     last_run_status: string;
                   }>`SELECT run_count, last_run_status FROM scheduled_tasks WHERE task_id = ${task.id}`;
-                  assert.equal(recovered!.run_count, 1);
+                  assert.equal(recovered!.run_count, 0);
                   assert.equal(recovered!.last_run_status, "failed");
                   if (corrupt)
                     yield* sql`UPDATE scheduled_tasks SET model_selection_json = ${before!.model_selection_json} WHERE task_id = ${task.id}`;
                   yield* drainPendingDispatch(restartedWorkers);
-                  assert.equal(yield* Queue.size(recoveredLaunches), 0);
+                  assert.equal(yield* Queue.size(recoveredLaunches), 1);
+                  assert.include(
+                    (yield* Queue.take(recoveredLaunches)).initialMessage?.text ?? "",
+                    ">immediate<",
+                  );
                   assert.equal((yield* restarted.list()).tasks[0]!.runCount, 2);
                   assert.equal(
                     (yield* sql`SELECT 1 FROM scheduled_task_webhook_pending`).length,
@@ -2046,7 +2139,6 @@ it.effect.each([false, true])(
           }),
         {
           workers,
-          completedLaunches,
           gateForTask: (input) =>
             input.initialMessage?.text.includes(">immediate<") ? gate : undefined,
         },

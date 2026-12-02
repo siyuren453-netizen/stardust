@@ -35,7 +35,7 @@ function execFile(file: string, args: ReadonlyArray<string>): Promise<string> {
   });
 }
 
-function spawnDetached(file: string, args: ReadonlyArray<string>): void {
+function spawnDetached(file: string, args: ReadonlyArray<string>): Promise<void> {
   const child = NodeChildProcess.spawn(file, [...args], {
     detached: true,
     stdio: "ignore",
@@ -47,7 +47,13 @@ function spawnDetached(file: string, args: ReadonlyArray<string>): void {
       PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
     },
   });
-  child.unref();
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
 
 function spawnWindowsInstaller(script: string, logPath: string): Promise<void> {

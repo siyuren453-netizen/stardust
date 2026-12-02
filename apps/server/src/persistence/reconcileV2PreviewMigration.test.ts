@@ -101,6 +101,7 @@ describe("V2 preview upgrade", () => {
         [119, "WorkflowRunSubject"],
         [120, "PeerThreadDispatch"],
         [121, "ScheduledTaskRunOutcome"],
+        [122, "TargetedRunReads"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -245,6 +246,7 @@ describe("V2 preview upgrade", () => {
         [119, "WorkflowRunSubject"],
         [120, "PeerThreadDispatch"],
         [121, "ScheduledTaskRunOutcome"],
+        [122, "TargetedRunReads"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

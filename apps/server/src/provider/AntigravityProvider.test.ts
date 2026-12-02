@@ -378,6 +378,19 @@ describe("Antigravity model catalog", () => {
     expect(levelsOf("neon")).toEqual(["low", "medium", "high", "xhigh"]);
     expect(levelsOf("carbon")).toEqual(["low", "medium", "high"]);
     expect(levelsOf("fixed")).toEqual([]);
+
+    const withoutThinking = mergeProviderSnapshot(merged, {
+      ...restarted,
+      models: buildAntigravityModelsFromSession({ configOptions: [models] }),
+    });
+    expect(
+      withoutThinking.models.find((model) => model.slug === "neon")?.capabilities
+        ?.optionDescriptors,
+    ).toEqual([]);
+    expect(
+      withoutThinking.models.find((model) => model.slug === "carbon")?.capabilities
+        ?.optionDescriptors?.[0],
+    ).toMatchObject({ id: "thinking_level" });
   });
 });
 
@@ -699,7 +712,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities?.optionDescriptors).toBeUndefined();
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.

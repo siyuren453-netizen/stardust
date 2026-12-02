@@ -225,6 +225,8 @@ export interface HostFsListPayload {
   readonly entries: readonly HostFsEntry[];
   readonly totalCount: number;
   readonly skippedCount: number;
+  readonly nextCursor?: string | undefined;
+  readonly effectiveSort?: HostFsSort | undefined;
 }
 
 export type HostFsListResult =
@@ -1222,7 +1224,12 @@ export async function clearFileTransferItems(
     return {
       ok: true,
       version: typeof payload.version === "number" ? payload.version : 0,
-      deletedCount: typeof payload.deletedCount === "number" ? payload.deletedCount : 0,
+      deletedCount:
+        typeof payload.removedCount === "number"
+          ? payload.removedCount
+          : typeof payload.deletedCount === "number"
+            ? payload.deletedCount
+            : 0,
       remainingCount: typeof payload.remainingCount === "number" ? payload.remainingCount : 0,
     };
   } catch {
@@ -1797,6 +1804,7 @@ export function buildHostFsListUrl(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly cursor?: string | undefined;
   readonly httpBaseUrl?: string | null | undefined;
   readonly fallbackOrigin?: string | undefined;
 }): string {
@@ -1809,6 +1817,7 @@ export function buildHostFsListUrl(input: {
   if (input.sort) {
     params.set("sort", input.sort);
   }
+  if (input.cursor) params.set("cursor", input.cursor);
   return buildFileTransferUrl(
     `${HOST_FS_API_BASE}/list?${params.toString()}`,
     input.httpBaseUrl,
@@ -1912,6 +1921,7 @@ export async function listHostFsDirectory(input: {
   readonly path: string;
   readonly q?: string | undefined;
   readonly sort?: HostFsSort | undefined;
+  readonly cursor?: string | undefined;
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly signal?: AbortSignal | undefined;
 }): Promise<HostFsListResult> {
@@ -1920,6 +1930,7 @@ export async function listHostFsDirectory(input: {
       path: input.path,
       q: input.q,
       sort: input.sort,
+      cursor: input.cursor,
     });
     const response = await fetchWebCustomApi(pathname, {
       method: "GET",
@@ -1959,6 +1970,11 @@ export async function listHostFsDirectory(input: {
           typeof payload.totalCount === "number" && Number.isFinite(payload.totalCount)
             ? Math.max(0, Math.trunc(payload.totalCount))
             : entries.length,
+        nextCursor: typeof payload.nextCursor === "string" ? payload.nextCursor : undefined,
+        effectiveSort:
+          payload.effectiveSort === "mtime" || payload.effectiveSort === "name"
+            ? payload.effectiveSort
+            : undefined,
         skippedCount:
           typeof payload.skippedCount === "number" && Number.isFinite(payload.skippedCount)
             ? Math.max(0, Math.trunc(payload.skippedCount))

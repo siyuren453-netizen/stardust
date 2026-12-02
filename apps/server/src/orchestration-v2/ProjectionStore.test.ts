@@ -598,6 +598,9 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
           modelSelection,
           providerThreadId: selected,
           userMessageId: MessageId.make(`message:idle-compaction:${ordinal}`),
+          ...(ordinal === 4
+            ? { restartContinuationOfRunId: RunId.make("run:idle-compaction:3") }
+            : {}),
           rootNodeId: nodeId,
           activeAttemptId: null,
           status,
@@ -732,6 +735,62 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       .join("\n");
     assert.notInclude(runPlan, "orchestration_v2_projection_runs_thread_ordinal_idx");
     assert.match(runPlan, /SEARCH orchestration_v2_projection_runs USING INDEX \w*status\w*/);
+    for (const [filter, index] of [
+      [{ runUserMessageId: MessageId.make("message:idle-compaction:4") }, "user_message"],
+      [{ runRestartContinuationOf: RunId.make("run:idle-compaction:3") }, "restart_continuation"],
+    ] as const) {
+      const traced = traceSqlStatements();
+      const result = yield* store
+        .getThreadRecords(threadId, ["runs"], filter)
+        .pipe(Effect.withTracer(traced.tracer));
+      assert.deepEqual(
+        result.runs.map((run) => run.ordinal),
+        [4],
+      );
+      const query = traced.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_runs"),
+      );
+      assert.isDefined(query);
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`);
+      assert.include(
+        plan.map((row) => row.detail).join("\n"),
+        `USING INDEX orchestration_v2_projection_runs_${index}_idx (thread_id=? AND <expr>=?)`,
+      );
+    }
+    const movedMessageId = MessageId.make("message:idle-compaction:4");
+    const destinationRunId = RunId.make("run:idle-compaction:3");
+    yield* store.apply({
+      id: EventId.make("event:idle-compaction:steered-message"),
+      type: "message.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: movedMessageId,
+        threadId,
+        runId: destinationRunId,
+        nodeId,
+        role: "user",
+        text: "Moved from a queued run",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const current = yield* store.getThreadRecords(threadId, ["runs", "messages"], {
+      messageIds: [movedMessageId],
+      runForMessageId: movedMessageId,
+    });
+    assert.deepEqual(
+      current.runs.map((run) => run.id),
+      [destinationRunId],
+    );
+    assert.deepEqual(
+      current.messages.map((message) => message.id),
+      [movedMessageId],
+    );
     // The newest runs by ordinal, whatever their status, or the run that ended last, plus older runs
     // the statuses match.
     for (const [filter, expected] of [

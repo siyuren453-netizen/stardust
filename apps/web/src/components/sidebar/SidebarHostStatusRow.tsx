@@ -83,6 +83,7 @@ export function SidebarHostStatusRow() {
       activeController = controller;
       const result = await fetchSystemMetrics({
         environmentId: targetEnvironmentId,
+        summary: true,
         signal: controller.signal,
       });
       if (activeController === controller) {

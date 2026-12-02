@@ -11530,6 +11530,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return subagent?.task.status === "running" ? settled : null;
         });
 
+        const reconcileWorkflowNotification = Effect.fnUntraced(function* (
+          message: Extract<SDKMessage, { readonly subtype: "task_notification" }>,
+        ): Effect.fn.Return<Extract<SDKMessage, { readonly subtype: "task_notification" }>> {
+          const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
+          const workflow = mergeClaudeWorkflowProgress({
+            previous: registered?.task.workflow,
+            message,
+          });
+          if (workflow === undefined) return message;
+          const failed = workflow.agents.filter((agent) => agent.state === "failed").length;
+          if (failed === 0) return message;
+          const completed = workflow.agents.filter((agent) => agent.state === "completed").length;
+          if (failed + completed !== workflow.agents.length) return message;
+          // Claude reports completion of the coordinator even if all member calls failed.
+          return {
+            ...message,
+            status: completed === 0 ? "failed" : "completed",
+            summary:
+              completed === 0
+                ? `Workflow failed. All ${failed} members failed.`
+                : `Workflow partially succeeded. ${completed} completed, ${failed} failed.`,
+          };
+        });
+
         const handleSdkMessageFrame = Effect.fnUntraced(function* (input: {
           readonly query: ClaudeAgentSdkQuerySession;
           readonly message: SDKMessage;
@@ -11540,7 +11564,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
 
-          const message = input.message;
+          const received = input.message;
+          const message =
+            received.type === "system" &&
+            received.subtype === "task_notification" &&
+            received.status === "completed"
+              ? yield* reconcileWorkflowNotification(received)
+              : received;
           if (message.type === "prompt_suggestion") {
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.

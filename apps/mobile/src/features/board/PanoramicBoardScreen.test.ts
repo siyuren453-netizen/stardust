@@ -764,6 +764,11 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     await vi.advanceTimersByTimeAsync(TASK_REFRESH_TIMEOUT_MS);
     expect(refreshingChanges).toEqual([false, true, false]);
     expect(unsubscribed).toHaveBeenCalledTimes(1);
+
+    controller.start({ environmentIds: [envA], retryEnvironment: async () => undefined });
+    controller.dispose();
+    expect(refreshingChanges.slice(-2)).toEqual([true, false]);
+    expect(unsubscribed).toHaveBeenCalledTimes(2);
   });
 
   it("refreshes fast hosts while a slow host is pending and keeps the last good boards on failure", async () => {
@@ -805,10 +810,36 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     await succeed(9);
     expect(state().failedHosts).toEqual([]);
     expect(state().boards.map((board) => board.swarmId)).toEqual(["mac-5"]);
-    controller.dispose();
+    controller.pause();
   });
 
-  it("prunes removed or replaced hosts and ignores late replies after pause and disposal", async () => {
+  it("reuses recent boards when resuming and immediately honors a manual refresh", async () => {
+    vi.useFakeTimers();
+    const { hostA, calls, controller, succeed, state } = setupSwarmHosts();
+    const targets = [hostA];
+    controller.load({ targets, mode: "initial" });
+    await succeed(0, "cached");
+
+    controller.pause();
+    controller.load({ targets, mode: "resume" });
+    expect(calls).toHaveLength(1);
+    expect(state(targets).boards.map((board) => board.swarmId)).toEqual(["cached"]);
+    controller.load({ targets, mode: "initial" });
+    expect(calls).toHaveLength(1);
+
+    controller.load({ targets, mode: "manual" });
+    expect(calls).toHaveLength(2);
+    expect(state(targets).refreshing).toBe(true);
+    await succeed(1, "manually-refreshed");
+
+    vi.advanceTimersByTime(4_000);
+    controller.load({ targets, mode: "initial" });
+    expect(calls).toHaveLength(3);
+    expect(state(targets).boards.map((board) => board.swarmId)).toEqual(["manually-refreshed"]);
+    controller.pause();
+  });
+
+  it("prunes removed or replaced hosts and ignores late replies after pausing", async () => {
     const { hostA, hostB, calls, controller, onChange, succeed, state } = setupSwarmHosts();
     const targets = [hostA, hostB];
     controller.load({ targets, mode: "initial" });
@@ -851,11 +882,11 @@ describe("PanoramicBoardScreen Scheme A Apple Cobalt B command console", () => {
     expect(calls[7]?.signal.aborted).toBe(true);
     expect(state().refreshing).toBe(false);
     controller.load({ targets: [hostB], mode: "poll" });
-    controller.dispose();
+    controller.pause();
     expect(calls[8]?.signal.aborted).toBe(true);
     onChange.mockClear();
     await succeed(7, "win-after-pause");
-    await succeed(8, "win-after-dispose");
+    await succeed(8, "win-after-hide");
     expect(onChange).not.toHaveBeenCalled();
   });
 });

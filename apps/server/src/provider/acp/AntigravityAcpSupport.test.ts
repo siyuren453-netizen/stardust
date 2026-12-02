@@ -281,6 +281,28 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
+  it.effect("selects Orchestrator Neon only by its advertised model ID", () =>
+    Effect.gen(function* () {
+      const neon = "gemini-pro-orchestrator-neon";
+      const { runtime, selections } = makeModelRuntime([
+        {
+          ...modelConfig,
+          options: [
+            { value: "gemini-pro-orchestrator", name: "Orchestrator" },
+            { value: neon, name: "Orchestrator Neon" },
+          ],
+        },
+      ]);
+      const apply = (model: string) =>
+        applyAntigravityAcpModelSelection({ runtime, model, mapError: (cause) => cause });
+
+      expect(yield* apply(neon)).toBe(neon);
+      const error = yield* apply(`${neon}-xhigh`).pipe(Effect.flip);
+      expect(error).toMatchObject({ errorMessage: expect.stringContaining("is unavailable") });
+      expect(selections).toEqual([neon]);
+    }),
+  );
+
   it.effect("passes a model ID saved on runtime 1.3 to the agent as its 1.4 family", () =>
     Effect.gen(function* () {
       // The cold-resume model has no thinking option, so the level is unknown locally.

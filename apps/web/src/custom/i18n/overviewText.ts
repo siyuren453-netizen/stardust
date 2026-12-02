@@ -16,6 +16,7 @@ const OVERVIEW_ZH_CN = {
   "Swarm overview subtitle": "多智能体实时协作房间与消息板",
   "Close panoramic board": "关闭全景看板",
   "Refresh board": "刷新看板",
+  "{reason} · Last updated {time}": "{reason} · 上次更新于 {time}",
   All: "全部",
   Filters: "筛选",
   "{count} projects": "{count} 项目",
@@ -139,6 +140,13 @@ const OVERVIEW_ZH_CN = {
   "No swarm boards hint":
     "当使用 /swarm 启动多智能体协作后，协作目标、成员状态与实时消息板会自动展示在这里。",
   "Swarm load failed": "读取 Swarm 看板失败",
+  "Your session has expired (HTTP 401). Reconnect to this host and try again.":
+    "登录已过期（HTTP 401）。请重新连接这台主机后再试。",
+  "You do not have permission to read this collaboration board (HTTP 403).":
+    "当前账号没有权限查看这台主机的协作看板（HTTP 403）。",
+  "Auto-refresh is paused.": "自动刷新已暂停。",
+  "Swarm access unavailable": "协作看板暂不可用",
+  "Swarm host disconnected": "主机已断开连接。",
   "Retry scan": "重试",
   "Goal banner": "协作目标",
   "Task groups": "任务分组",
@@ -185,6 +193,7 @@ const OVERVIEW_ZH_CN = {
 export type OverviewCopyKey = keyof typeof OVERVIEW_ZH_CN;
 
 const OVERVIEW_EN_OVERRIDES: Partial<Record<OverviewCopyKey, string>> = {
+  "Swarm host disconnected": "The host is disconnected.",
   "Nav chat": "Chat",
   "Nav board": "Board",
   "Sessions overview": "Sessions",
@@ -298,6 +307,15 @@ export function overviewText(
 ): string {
   const template = locale === "zh-CN" ? OVERVIEW_ZH_CN[key] : (OVERVIEW_EN_OVERRIDES[key] ?? key);
   return interpolate(template, values);
+}
+
+const SWARM_AUTH_ERROR_KEYS: Partial<Record<number, OverviewCopyKey>> = {
+  401: "Your session has expired (HTTP 401). Reconnect to this host and try again.",
+  403: "You do not have permission to read this collaboration board (HTTP 403).",
+};
+
+export function getSwarmAuthErrorKey(status?: number): OverviewCopyKey | null {
+  return status === undefined ? null : (SWARM_AUTH_ERROR_KEYS[status] ?? null);
 }
 
 export function useOverviewText() {

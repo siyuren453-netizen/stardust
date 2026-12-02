@@ -162,6 +162,8 @@ const FILE_TRANSFER_ZH_CN = {
   "Sort name": "按名称",
   "Host roots loading": "正在加载电脑目录...",
   "Host list loading": "正在读取目录内容...",
+  "Host name sort fallback": "目录项目过多，当前按名称排序。",
+  "Host load next page": "加载下一页",
   "Host empty folder": "这个目录是空的",
   "Host empty search": "没有匹配的文件或文件夹",
   "Host summary": "共 {count} 项",
@@ -264,6 +266,9 @@ const FILE_TRANSFER_EN_OVERRIDES: Partial<Record<FileTransferCopyKey, string>> =
   "Sort name": "Name",
   "Host roots loading": "Loading host folders...",
   "Host list loading": "Loading folder...",
+  "Host name sort fallback":
+    "This folder has too many items to sort by date. Items are sorted by name.",
+  "Host load next page": "Load next page",
   "Host empty folder": "This folder is empty",
   "Host empty search": "No matching files or folders",
   "Host summary": "{count} items",

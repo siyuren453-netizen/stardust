@@ -81,10 +81,13 @@ export type BackupImportPreviewResult =
       readonly message: string;
     };
 
-export interface BackupUndoSnapshot {
-  readonly capturedAt: string;
-  readonly previousRawByKey: Readonly<Record<BackupConfigKey, string | null>>;
+interface BackupChange {
+  readonly key: BackupConfigKey;
+  readonly before: string | null;
+  readonly after: string | null;
 }
+
+export type BackupUndoSnapshot = ReadonlyArray<BackupChange>;
 
 export interface BackupApplyResult {
   readonly appliedCount: number;
@@ -203,12 +206,13 @@ export function exportPersonalConfigBackup(
   storage: Storage | null = defaultStorage(),
   now: Date = new Date(),
 ): ExportBackupResult {
+  if (!storage) throw new Error("Settings storage unavailable");
   const entries: Partial<Record<BackupConfigKey, unknown>> = {};
   const exportedKeys: BackupConfigKey[] = [];
   let strippedCount = 0;
 
   for (const key of BACKUP_CONFIG_KEYS) {
-    const parsed = parseJsonValue(readRawKey(storage, key));
+    const parsed = parseJsonValue(storage.getItem(key));
     if (!parsed.present) continue;
     const cleaned = stripSensitiveFields(parsed.value);
     strippedCount += cleaned.strippedCount;
@@ -383,51 +387,65 @@ function notifyLocalStorageSync(key: BackupConfigKey, newValue: string | null): 
   }
 }
 
+function writeRaw(storage: Storage, key: BackupConfigKey, value: string | null): void {
+  if (value === null) storage.removeItem(key);
+  else storage.setItem(key, value);
+}
+
+function writeBackupChanges(storage: Storage, changes: ReadonlyArray<BackupChange>): void {
+  const written: BackupChange[] = [];
+  try {
+    for (const change of changes) {
+      writeRaw(storage, change.key, change.after);
+      written.push(change);
+    }
+  } catch (error) {
+    const failures: unknown[] = [];
+    for (const change of written.reverse()) {
+      try {
+        if (storage.getItem(change.key) === change.after) {
+          writeRaw(storage, change.key, change.before);
+        }
+      } catch (rollbackError) {
+        failures.push(rollbackError);
+      }
+    }
+    if (failures.length)
+      throw new AggregateError(failures, "Settings rollback failed", { cause: error });
+    throw error;
+  }
+  for (const change of changes) notifyLocalStorageSync(change.key, change.after);
+}
+
 export function applyConfigBackupImport(
   preview: BackupImportPreview,
   storage: Storage | null = defaultStorage(),
 ): BackupApplyResult {
-  const previousRawByKey = {} as Record<BackupConfigKey, string | null>;
-  for (const key of BACKUP_CONFIG_KEYS) {
-    previousRawByKey[key] = readRawKey(storage, key);
-  }
-
-  let appliedCount = 0;
+  if (!storage) throw new Error("Settings storage unavailable");
+  const changes: BackupChange[] = [];
   for (const item of preview.items) {
-    const cleaned = stripSensitiveFields(item.incomingValue).sanitized;
-    const serialized = JSON.stringify(cleaned);
-    if (storage) {
-      storage.setItem(item.key, serialized);
-    }
-    notifyLocalStorageSync(item.key, serialized);
-    appliedCount += 1;
+    const before = storage.getItem(item.key);
+    const current = parseJsonValue(before);
+    const incoming = stripSensitiveFields(item.incomingValue).sanitized;
+    if (
+      current.present &&
+      stableSerialize(stripSensitiveFields(current.value).sanitized) === stableSerialize(incoming)
+    )
+      continue;
+    changes.push({ key: item.key, before, after: JSON.stringify(incoming) });
   }
-
-  return {
-    appliedCount,
-    undoSnapshot: {
-      capturedAt: new Date().toISOString(),
-      previousRawByKey,
-    },
-  };
+  writeBackupChanges(storage, changes);
+  return { appliedCount: changes.length, undoSnapshot: changes };
 }
 
 export function undoConfigBackupImport(
   undoSnapshot: BackupUndoSnapshot,
   storage: Storage | null = defaultStorage(),
 ): number {
-  let restoredCount = 0;
-  for (const key of BACKUP_CONFIG_KEYS) {
-    const previousRaw = undoSnapshot.previousRawByKey[key] ?? null;
-    if (storage) {
-      if (previousRaw === null) {
-        storage.removeItem(key);
-      } else {
-        storage.setItem(key, previousRaw);
-      }
-    }
-    notifyLocalStorageSync(key, previousRaw);
-    restoredCount += 1;
-  }
-  return restoredCount;
+  if (!storage) throw new Error("Settings storage unavailable");
+  const changes = undoSnapshot
+    .filter(({ key, after }) => storage.getItem(key) === after)
+    .map(({ key, before, after }) => ({ key, before: after, after: before }));
+  writeBackupChanges(storage, changes);
+  return changes.length;
 }

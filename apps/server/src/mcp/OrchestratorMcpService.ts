@@ -448,6 +448,14 @@ const advertisedModel = (provider: ServerProvider, model: string) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
   );
 
+function advertisedOptionDescriptors(provider: ServerProvider, model: string) {
+  const advertised = advertisedModel(provider, model);
+  return (
+    advertised?.capabilities?.optionDescriptors ??
+    (provider.driver === "antigravity" && advertised !== undefined ? [] : undefined)
+  );
+}
+
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
 function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   if (provider.driver !== "antigravity" || advertisedModel(provider, model)) return;
@@ -533,7 +541,15 @@ function knownOptions(
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
 ): ReadonlyArray<ProviderOptionSelection> | undefined {
   if (options === undefined || descriptors === undefined) return options;
-  return options.filter((option) => descriptors.some((descriptor) => descriptor.id === option.id));
+  return options.filter((option) =>
+    descriptors.some(
+      (descriptor) =>
+        descriptor.id === option.id &&
+        (descriptor.type === "boolean"
+          ? typeof option.value === "boolean"
+          : descriptor.options.some((choice) => choice.id === option.value)),
+    ),
+  );
 }
 
 /** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
@@ -577,7 +593,7 @@ export const validateModelOptions = (
   model: string,
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  const descriptors = advertisedOptionDescriptors(provider, model);
   const normalized = withLegacyUltracodeEffort(descriptors, options);
   if (normalized === undefined) return Effect.undefined;
   const invalid = invalidOptionSelections(normalized, descriptors);
@@ -1862,7 +1878,7 @@ const make = Effect.gen(function* () {
     }
     if (requestedModel !== undefined) yield* requireAdvertisedModel(provider, model);
     const advertised = advertisedModel(provider, model);
-    const descriptors = advertised?.capabilities?.optionDescriptors;
+    const descriptors = advertisedOptionDescriptors(provider, model);
     const requestedOptions = yield* validateModelOptions(provider, model, input.target?.options);
     if (input.skipAgentModeRefusal !== true) {
       yield* refuseAgentModePick({
@@ -2984,7 +3000,9 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         yield* loadCaller(scope, []);
         const fileTransfer = yield* requireFileTransfer;
-        const listed = yield* fileTransfer.listItems;
+        const listed = yield* fileTransfer.listItems.pipe(
+          Effect.mapError((error) => failure("orchestration_error", error.message)),
+        );
         const filtered =
           input.kind === undefined
             ? listed.items
@@ -3039,7 +3057,9 @@ const make = Effect.gen(function* () {
             Math.trunc(input.maxBytes ?? DEFAULT_FILE_TRANSFER_READ_MAX_BYTES),
           ),
         );
-        const listed = yield* fileTransfer.listItems;
+        const listed = yield* fileTransfer.listItems.pipe(
+          Effect.mapError((error) => failure("orchestration_error", error.message)),
+        );
         const item = listed.items.find((candidate) => candidate.id === itemId);
         if (item === undefined) {
           return yield* failure(
@@ -3077,7 +3097,16 @@ const make = Effect.gen(function* () {
 
         const resolved = yield* fileTransfer
           .resolveDownloadFile(itemId)
-          .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                error._tag === "FileTransferStorageError"
+                  ? "orchestration_error"
+                  : "invalid_request",
+                error.message,
+              ),
+            ),
+          );
 
         const baseMetadata = {
           id: resolved.item.id,
@@ -3157,6 +3186,9 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const inherited = parent?.thread.modelSelection;
+      const inheritedProvider = providers.find(
+        (provider) => provider.instanceId === inherited?.instanceId,
+      );
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
         parentThreadId: parent?.thread.id ?? null,
@@ -3165,10 +3197,9 @@ const make = Effect.gen(function* () {
         inheritedOptions:
           knownOptions(
             inherited?.options,
-            providers
-              .find((provider) => provider.instanceId === inherited?.instanceId)
-              ?.models.find((model) => model.slug === inherited?.model)?.capabilities
-              ?.optionDescriptors,
+            inheritedProvider !== undefined && inherited !== undefined
+              ? advertisedOptionDescriptors(inheritedProvider, inherited.model)
+              : undefined,
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,

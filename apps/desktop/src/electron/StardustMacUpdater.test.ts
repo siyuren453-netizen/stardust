@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Builds fake app bundles in a temporary home folder.
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -94,6 +96,7 @@ interface FakeOptions {
   readonly codesignFails?: boolean;
   readonly runningVersion?: string;
   readonly appPath?: (home: string) => string;
+  readonly confirmInstallerLaunch?: () => Promise<void>;
 }
 
 function makeFixture(options: FakeOptions = {}, existingHome?: string) {
@@ -156,6 +159,7 @@ function makeFixture(options: FakeOptions = {}, existingHome?: string) {
     },
     spawnDetached: (file, args) => {
       spawned.push({ file, args, script: NodeFS.readFileSync(args[0]!, "utf8") });
+      return options.confirmInstallerLaunch?.() ?? Promise.resolve();
     },
     quitApp: () => {
       quitCount += 1;
@@ -377,6 +381,37 @@ describe("StardustMacUpdater download", () => {
 });
 
 describe("StardustMacUpdater install", () => {
+  it.effect("keeps the app open until the installer launches and lets a failed launch retry", () =>
+    Effect.gen(function* () {
+      const launchRequested = Deferred.makeUnsafe<void>();
+      const launch = Promise.withResolvers<void>();
+      void launch.promise.catch(() => {});
+      let attempts = 0;
+      const fixture = makeFixture({
+        confirmInstallerLaunch: () => {
+          attempts += 1;
+          Deferred.doneUnsafe(launchRequested, Effect.void);
+          return attempts === 1 ? launch.promise : Promise.resolve();
+        },
+      });
+      yield* fixture.run(fixture.service.checkForUpdates);
+      yield* fixture.run(fixture.service.downloadUpdate);
+
+      const install = fixture.service.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+      const result = yield* fixture.run(install).pipe(Effect.forkChild);
+      yield* Deferred.await(launchRequested);
+      expect(fixture.quitCount()).toBe(0);
+
+      launch.reject(new Error("spawn /bin/zsh ENOENT"));
+      expect(causeOf(yield* Fiber.join(result))?.code).toBe("install-failed");
+      expect(fixture.quitCount()).toBe(0);
+
+      expect(Exit.isSuccess(yield* fixture.run(install))).toBe(true);
+      expect(fixture.quitCount()).toBe(1);
+      expect(fixture.spawned.length).toBe(2);
+    }),
+  );
+
   it.effect("starts the detached installer with relaunch, then quits", () =>
     Effect.gen(function* () {
       const fixture = makeFixture();
@@ -416,24 +451,35 @@ describe("StardustMacUpdater install", () => {
     }),
   );
 
-  it.effect("installs on a normal quit only when auto-install is on, without relaunching", () =>
+  it.effect("checks the installer launch on normal quit when auto-install is on", () =>
     Effect.gen(function* () {
-      const fixture = makeFixture();
+      let failLaunch = true;
+      const fixture = makeFixture({
+        confirmInstallerLaunch: async () => {
+          if (failLaunch) throw new Error("spawn /bin/zsh ENOENT");
+        },
+      });
+      const prepare = fixture.service.prepareInstallOnQuit!;
       yield* fixture.run(fixture.service.checkForUpdates);
       yield* fixture.run(fixture.service.downloadUpdate);
 
-      fixture.willQuit();
+      expect(Exit.isSuccess(yield* fixture.run(prepare))).toBe(true);
       expect(fixture.spawned).toEqual([]);
 
       yield* fixture.service.setAutoInstallOnAppQuit(true);
+      expect(causeOf(yield* fixture.run(prepare))?.code).toBe("install-failed");
+      expect(fixture.quitCount()).toBe(0);
+
+      failLaunch = false;
+      expect(Exit.isSuccess(yield* fixture.run(prepare))).toBe(true);
       fixture.willQuit();
-      expect(fixture.spawned.length).toBe(1);
-      expect(fixture.spawned[0]!.script).toContain("RELAUNCH=0");
+      expect(fixture.spawned.length).toBe(2);
+      expect(fixture.spawned[1]!.script).toContain("RELAUNCH=0");
       expect(fixture.quitCount()).toBe(0);
 
       fixture.dispose();
       fixture.willQuit();
-      expect(fixture.spawned.length).toBe(1);
+      expect(fixture.spawned.length).toBe(2);
     }),
   );
 });

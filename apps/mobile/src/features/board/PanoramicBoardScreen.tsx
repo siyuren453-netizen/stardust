@@ -1330,48 +1330,43 @@ export function PanoramicBoardScreen() {
   );
 
   const taskRefreshControllerRef = useRef<TaskBoardRefreshController | null>(null);
-  const swarmControllerRef = useRef<MultiHostSwarmController | null>(null);
+  const [swarmController] = useState(() =>
+    createMultiHostSwarmController({
+      fetchSnapshot: fetchSwarmBoardsSnapshot,
+      onChange: setSwarmSnapshots,
+    }),
+  );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes active task-refresh subscriptions and in-flight swarm requests on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops requests when Activity hides the tab while preserving its last snapshots
   useEffect(() => {
     return () => {
       taskRefreshControllerRef.current?.dispose();
       taskRefreshControllerRef.current = null;
-      swarmControllerRef.current?.dispose();
-      swarmControllerRef.current = null;
+      swarmController.pause();
     };
-  }, []);
+  }, [swarmController]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles connected hosts and schedules collaboration snapshot requests
   useEffect(() => {
     if (!screenVisible) {
-      swarmControllerRef.current?.load({ targets: onlineSwarmTargets, mode: "paused" });
+      swarmController.load({ targets: onlineSwarmTargets, mode: "paused" });
       return;
     }
 
-    if (swarmControllerRef.current === null && onlineSwarmTargets.length > 0) {
-      swarmControllerRef.current = createMultiHostSwarmController({
-        fetchSnapshot: fetchSwarmBoardsSnapshot,
-        onChange: setSwarmSnapshots,
-      });
-    }
-    const controller = swarmControllerRef.current;
-    if (controller === null) return;
-
-    controller.load({
+    swarmController.load({
       targets: onlineSwarmTargets,
-      mode: segment === "collaboration" ? "poll" : "initial",
+      mode: segment === "collaboration" ? "resume" : "initial",
     });
     if (segment === "collaboration" && onlineSwarmTargets.length > 0) {
       const timer = setInterval(() => {
-        controller.load({
+        swarmController.load({
           targets: onlineSwarmTargets,
           mode: "poll",
         });
       }, SWARM_POLL_INTERVAL_MS);
       return () => clearInterval(timer);
     }
-  }, [onlineSwarmTargets, screenVisible, segment]);
+  }, [onlineSwarmTargets, screenVisible, segment, swarmController]);
 
   const overviewBoard = useMemo(
     () =>
@@ -1623,7 +1618,7 @@ export function PanoramicBoardScreen() {
 
   const handleSwarmRefresh = () => {
     setNowMs(Date.now());
-    swarmControllerRef.current?.load({
+    swarmController.load({
       targets: onlineSwarmTargets,
       mode: "manual",
     });

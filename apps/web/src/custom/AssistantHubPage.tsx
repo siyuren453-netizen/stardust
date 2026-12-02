@@ -781,10 +781,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
       ? undefined
       : (butler ?? groups[0]);
   const selectedAssistant = selected?.assistant;
-  const selectedRef = selectedAssistant
-    ? scopeThreadRef(selectedAssistant.environmentId, selectedAssistant.id)
-    : null;
-  useOpenThreadFamily(selectedRef, true);
   const activeFilter = showDelegated && !query.trim() ? "Delegated tasks" : "All";
   const results = filterAssistantHub({ threads, groups, filter: activeFilter, query });
   const allDelegatedTasks = filterAssistantHub({
@@ -956,7 +952,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
         <aside
           className={cn(
             "flex min-h-0 w-full shrink-0 flex-col bg-transparent lg:flex lg:w-[264px] lg:border-r lg:border-(--glimmer-line)",
-            selectedRef !== null && !showDelegated && "hidden",
+            selectedAssistant !== undefined && !showDelegated && "hidden",
           )}
         >
           <div

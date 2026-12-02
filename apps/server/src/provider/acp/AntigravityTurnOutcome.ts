@@ -28,13 +28,14 @@ const API_ERROR =
 const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): (\P{Cc}+)/u;
 // Newer Antigravity builds attach the HTTP JSON body (pretty-printed or compact) to the error step.
 const ERROR_JSON_START = /\{\s*"error"\s*:/g;
-const decodeVerificationError = Schema.decodeUnknownOption(
+const decodeJsonError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       error: Schema.Struct({
-        code: Schema.Literal(403),
-        status: Schema.Literal("PERMISSION_DENIED"),
-        details: Schema.Array(Schema.Unknown),
+        code: Schema.Number,
+        status: Schema.optionalKey(Schema.String),
+        message: Schema.optionalKey(Schema.String),
+        details: Schema.optionalKey(Schema.Array(Schema.Unknown)),
       }),
     }),
   ),
@@ -49,7 +50,7 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
     ),
   }),
 );
-const QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b/;
+const QUOTA_EXHAUSTED = /\breason:QUOTA_EXHAUSTED\b|"reason"\s*:\s*"QUOTA_EXHAUSTED"/;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -75,7 +76,7 @@ const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
   readonly type: number;
-  readonly payload: Uint8Array | null;
+  readonly payload: Uint8Array | string | null;
   readonly reachedModel: boolean;
 }
 
@@ -129,7 +130,8 @@ const lastStepAfter =
         .get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
       type: row.type,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
+      payload:
+        row.payload instanceof Uint8Array || typeof row.payload === "string" ? row.payload : null,
       reachedModel,
     };
   };
@@ -146,12 +148,6 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
     delayMs += Number(amount) * (GO_DURATION_UNIT_MS[unit!] ?? 0);
   }
   return delayMs > 0 ? DateTime.formatIso(DateTime.add(now, { milliseconds: delayMs })) : undefined;
-}
-
-// Reorders STATUS_ERROR's groups to API_ERROR's: HTTP status, message, status name.
-function statusError(text: string) {
-  const match = STATUS_ERROR.exec(text);
-  return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
 
 function balancedJsonObject(text: string, start: number): string | undefined {
@@ -182,18 +178,23 @@ function balancedJsonObject(text: string, start: number): string | undefined {
   return undefined;
 }
 
-function verificationErrorInfo(text: string) {
+function* jsonErrorsIn(text: string) {
   for (const match of text.matchAll(ERROR_JSON_START)) {
     const json = balancedJsonObject(text, match.index);
     if (json === undefined) continue;
-    const response = Option.getOrUndefined(decodeVerificationError(json));
-    if (response === undefined) continue;
-    for (const detail of response.error.details) {
-      const info = Option.getOrUndefined(decodeVerificationErrorInfo(detail));
-      if (info !== undefined) return info;
-    }
+    const response = Option.getOrUndefined(decodeJsonError(json));
+    if (response !== undefined) yield response.error;
   }
-  return undefined;
+}
+
+function unstructuredErrorMessage(text: string) {
+  const marker = "agent executor error: ";
+  const index = text.indexOf(marker);
+  const firstLine = (index === -1 ? text : text.slice(index + marker.length))
+    .split(/[\p{Cc}\uFFFD]+/u)
+    .map((line) => line.trim())
+    .find((line) => /\p{L}/u.test(line) && /\s/.test(line));
+  return firstLine === "Agent execution terminated due to error." ? undefined : firstLine;
 }
 
 const QUOTA_EXHAUSTED_MESSAGE = "You have reached your Antigravity quota for this period.";
@@ -217,12 +218,20 @@ function turnFailure(
   | undefined {
   const errorText =
     step?.type === ERROR_STEP_TYPE
-      ? new TextDecoder().decode(step.payload ?? new Uint8Array())
+      ? typeof step.payload === "string"
+        ? step.payload
+        : new TextDecoder().decode(step.payload ?? new Uint8Array())
       : undefined;
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
-  const apiError = API_ERROR.exec(text) ?? statusError(text);
+  const apiError = API_ERROR.exec(text);
+  const statusError = STATUS_ERROR.exec(text);
+  const jsonErrors = [...jsonErrorsIn(text)];
+  const jsonError = jsonErrors.find((error) => error.message?.trim());
+  const status = apiError?.[3] ?? statusError?.[1] ?? jsonError?.status;
+  const httpStatus = Number(apiError?.[1] ?? statusError?.[2] ?? jsonError?.code);
+  const message = apiError?.[2] ?? statusError?.[3] ?? jsonError?.message;
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
@@ -230,7 +239,7 @@ function turnFailure(
       makeProviderFailure({
         class: "usage_limit",
         message: QUOTA_EXHAUSTED_MESSAGE,
-        code: apiError?.[3] ?? "QUOTA_EXHAUSTED",
+        code: status ?? "QUOTA_EXHAUSTED",
         retryable: true,
         resetAt: resetAtFrom(text, now) ?? null,
       }),
@@ -248,7 +257,11 @@ function turnFailure(
       threadDisposition: "broken",
     };
   }
-  const verification = verificationErrorInfo(text);
+  const verification = jsonErrors
+    .filter((error) => error.code === 403 && error.status === "PERMISSION_DENIED")
+    .flatMap((error) => error.details ?? [])
+    .map((detail) => Option.getOrUndefined(decodeVerificationErrorInfo(detail)))
+    .find((info) => info !== undefined);
   if (verification !== undefined) {
     return reusable(
       makeProviderFailure({
@@ -260,23 +273,22 @@ function turnFailure(
       }),
     );
   }
-  if (apiError === null) {
-    return reusable(
-      makeProviderFailure({
-        class: "provider_error",
-        message: "Antigravity stopped this turn because of an error.",
-      }),
-    );
-  }
-  const [, httpStatus, message, status] = apiError;
-  const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
+  const rateLimited = httpStatus === 429 || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-  const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const transientNotFound = httpStatus === 404 && step?.reachedModel === true;
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
-    message: message!.trim(),
-    code: status ?? null,
-    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
+    message:
+      message?.trim() ||
+      unstructuredErrorMessage(text) ||
+      "Antigravity stopped this turn because of an error.",
+    code: status ?? (Number.isFinite(httpStatus) ? String(httpStatus) : null),
+    retryable:
+      rateLimited || transientNotFound || httpStatus >= 500
+        ? true
+        : Number.isFinite(httpStatus)
+          ? false
+          : null,
     resetAt: resetAtFrom(text, now) ?? null,
   });
   return transientNotFound

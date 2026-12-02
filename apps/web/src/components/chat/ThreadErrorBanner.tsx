@@ -1,7 +1,7 @@
-import { uiText } from "~/i18n";
 import { conversationLabel } from "~/i18n/conversationLabel";
 import { isChineseLocale } from "~/i18n/customLocale";
 import { translateSessionError } from "~/i18n/sessionErrorTranslation";
+import { useUiText } from "~/i18n/useUiText";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 
 import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts";
@@ -98,6 +98,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const uiText = useUiText();
   if (!error) return null;
   const message = getThreadErrorBannerMessage(error);
   const labelTranslated = conversationLabel(message, uiText);

@@ -806,6 +806,16 @@ describe("readAntigravityUsage", () => {
       assert.strictEqual(records(second).length, count);
       assert.strictEqual(cache.size, count);
       assert.strictEqual(freshlyStored, 0);
+
+      const added = path.join(dir, "session-new.db");
+      yield* fileSystem.copyFile(template, added);
+      yield* fileSystem.writeFileString(path.join(dir, "unrelated.log"), "ignored");
+      yield* fileSystem.remove(template);
+      const incremental = yield* readAntigravityUsage([dir, dir], 0, cache);
+      assert.deepStrictEqual(incremental.errors, []);
+      assert.strictEqual(records(incremental).length, count);
+      assert.strictEqual(cache.size, count);
+      assert.strictEqual(freshlyStored, 1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

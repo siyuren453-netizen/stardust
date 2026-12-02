@@ -22,15 +22,12 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
-  MessageId,
   ThreadId,
   type AssistantPreset,
   type ChatAttachment,
   type ChatFileAttachment,
-  type ModelSelection,
   type OrchestrationV2RunStatus,
   type ProviderApprovalDecision,
-  type RuntimeMode,
   type RuntimeRequestId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -166,6 +163,11 @@ import {
   useComposerCommandMenu,
 } from "../threads/use-composer-command-menu";
 import { prepareAssistantMessage } from "./assistant-message";
+import {
+  resolveAssistantTurnAttempt,
+  sameAssistantDraftContent,
+  type AssistantTurnAttempt,
+} from "./assistant-turn";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -1315,6 +1317,7 @@ export function MobileAssistantConversationView(props: {
   const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const editorRef = useRef<ComposerEditorHandle>(null);
   const sendingRef = useRef(false);
+  const pendingTurnRef = useRef<AssistantTurnAttempt | null>(null);
   const [sending, setSending] = useState(false);
   const [startingConversation, setStartingConversation] = useState(false);
   const [deletingAssistant, setDeletingAssistant] = useState(false);
@@ -1584,9 +1587,8 @@ export function MobileAssistantConversationView(props: {
 
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
     if (sendingRef.current || operateDenied) return;
-    const modelSelection: ModelSelection | undefined = projection?.thread.modelSelection;
-    const runtimeMode: RuntimeMode = projection?.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE;
-    if (!modelSelection) {
+    const threadSettings = projection?.thread;
+    if (!threadSettings) {
       Dialog.alert("无法发送", "会话仍在加载，请稍候再试或点击右上角打开完整会话。");
       return;
     }
@@ -1597,63 +1599,54 @@ export function MobileAssistantConversationView(props: {
     });
     sendingRef.current = true;
     setSending(true);
-    try {
+    const send = async () => {
       await editorRef.current?.flushPendingInput();
       const snapshot = getComposerDraftSnapshot(draftKey);
       if (!snapshot.text.trim() && snapshot.attachments.length === 0) return;
-      const normalizedText = normalizeMobileSlashCommandText(
-        snapshot.text,
-        selectedProviderStatus?.slashCommands.map((cmd) => cmd.name),
-      );
       void Haptics.selectionAsync();
-      const message = await Effect.runPromise(
-        prepareAssistantMessage(
-          normalizedText === snapshot.text ? snapshot : { ...snapshot, text: normalizedText },
-          {
-            environmentId,
-            supportsImageUploads: capabilities !== undefined,
-            uploadAttachment: (attachment) =>
-              uploadComposerAttachmentShared(environmentId, attachment),
-          },
-        ),
-      );
-      if (message === null) return;
-      const result = await startTurn({
-        environmentId,
-        input: {
-          creationSource: "mobile",
-          threadId,
-          message: { messageId: MessageId.make(uuidv4()), role: "user", ...message },
-          modelSelection,
-          runtimeMode,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          ...(dispatchMode ? { dispatchMode } : {}),
-          createdAt: new Date().toISOString(),
+      const attempt = await resolveAssistantTurnAttempt(pendingTurnRef.current, {
+        threadId,
+        draft: snapshot,
+        settings: threadSettings,
+        dispatchMode,
+        prepareMessage: () => {
+          const text = normalizeMobileSlashCommandText(
+            snapshot.text,
+            selectedProviderStatus?.slashCommands.map((cmd) => cmd.name),
+          );
+          return Effect.runPromise(
+            prepareAssistantMessage(text === snapshot.text ? snapshot : { ...snapshot, text }, {
+              environmentId,
+              supportsImageUploads: capabilities !== undefined,
+              uploadAttachment: (attachment) =>
+                uploadComposerAttachmentShared(environmentId, attachment),
+            }),
+          );
         },
       });
+      pendingTurnRef.current = attempt;
+      if (attempt === null) return;
+      const result = await startTurn({ environmentId, input: attempt.input });
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) throw squashAtomCommandFailure(result);
         return;
       }
-      const current = getComposerDraftSnapshot(draftKey);
-      if (
-        current.text === snapshot.text &&
-        current.attachments.length === snapshot.attachments.length &&
-        current.attachments.every(
-          (attachment, index) => attachment.id === snapshot.attachments[index]?.id,
-        )
-      ) {
+      pendingTurnRef.current = null;
+      if (sameAssistantDraftContent(getComposerDraftSnapshot(draftKey), snapshot)) {
         clearComposerDraftContent(draftKey);
       }
       stickToBottomRef.current = true;
       userDraggingRef.current = false;
       scheduleScrollToBottom(true);
-    } catch (error) {
-      Dialog.alert("发送失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
+    };
+    await send()
+      .catch((error: unknown) => {
+        Dialog.alert("发送失败", errorDisplayMessage(error, m) ?? "请稍后重试。");
+      })
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
   };
 
   const handleStop = async () => {
@@ -1849,7 +1842,11 @@ export function MobileAssistantConversationView(props: {
         assistantConversationOf: assistantThreadId,
         modelSelection: targetModelSelection,
         runtimeMode: targetRuntimeMode,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        interactionMode:
+          assistantShell?.interactionMode ??
+          threadShell?.interactionMode ??
+          projection?.thread.interactionMode ??
+          DEFAULT_PROVIDER_INTERACTION_MODE,
         branch: null,
         worktreePath: null,
       },
@@ -3239,7 +3236,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         assistantConversationOf: assistant.id,
         modelSelection: assistant.modelSelection,
         runtimeMode: assistant.runtimeMode,
-        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        interactionMode: assistant.interactionMode,
         branch: null,
         worktreePath: null,
       },

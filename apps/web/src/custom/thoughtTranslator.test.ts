@@ -1,5 +1,8 @@
+import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import * as sessions from "../state/session";
 import {
   DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
   THOUGHT_TRANSLATOR_CONFIG_STORAGE_KEY,
@@ -308,6 +311,49 @@ describe("thoughtTranslator config & secret isolation", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(retried).toEqual({ ok: true, translatedText: "译文第 2 版", fromCache: false });
   });
+
+  it.each(["thought", "title"] as const)(
+    "isolates %s translations and retries by host",
+    async (kind) => {
+      updateThoughtTranslatorConfig({ mode: "machine" });
+      const firstId = EnvironmentId.make("first");
+      const secondId = EnvironmentId.make("second");
+      using _connections = vi
+        .spyOn(sessions, "readPreparedConnection")
+        .mockImplementation((id) => ({
+          environmentId: id,
+          label: id,
+          httpBaseUrl: `https://${id}.example.test`,
+          socketUrl: `wss://${id}.example.test/ws`,
+          httpAuthorization: { _tag: "Bearer", token: "test-token" },
+          target: new BearerConnectionTarget({ environmentId: id, label: id, connectionId: id }),
+        }));
+      const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+        const body = JSON.parse(String(init?.body));
+        const host = new URL(String(url)).hostname;
+        return Response.json({
+          ok: true,
+          translatedText: body.forceRetry ? `${host} refreshed` : host,
+        });
+      });
+      const input = { text: "Identical thought across hosts", kind, fetchImpl };
+      const [first, second] = await Promise.all([
+        requestThoughtTranslation({ ...input, environmentId: firstId }),
+        requestThoughtTranslation({ ...input, environmentId: secondId }),
+      ]);
+      expect(first).toMatchObject({ ok: true, translatedText: "first.example.test" });
+      expect(second).toMatchObject({ ok: true, translatedText: "second.example.test" });
+      expect(
+        await requestThoughtTranslation({ ...input, environmentId: firstId, forceRetry: true }),
+      ).toMatchObject({ ok: true, translatedText: "first.example.test refreshed" });
+      expect(await requestThoughtTranslation({ ...input, environmentId: secondId })).toMatchObject({
+        ok: true,
+        translatedText: "second.example.test",
+        fromCache: true,
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    },
+  );
 
   it("keeps the shared fetch alive when one concurrent caller aborts so remaining callers still resolve", async () => {
     updateThoughtTranslatorConfig({ mode: "machine" });

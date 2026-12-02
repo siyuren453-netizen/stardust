@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot CI check; synchronous Node APIs keep it small.
 // Fails when a committed GT catalog drifts from the source: `gt generate` would write a different
-// en.json, or a locale catalog's keys differ from en.json. Needs no GT credentials or network.
+// en.json, or a locale catalog drifts from the generated or custom sources. Runs offline.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { zhCN } from "../apps/web/src/i18n/catalog.ts";
+import {
+  CUSTOM_MESSAGE_CONTEXT,
+  customMessageSource,
+} from "../apps/web/src/i18n/customMessageSource.ts";
 
 // Desktop only depends on gt-i18n, so the gt CLI hides `generate` there; its script adds it back.
 // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
@@ -24,6 +30,16 @@ const missingFrom = (from: Catalog, catalog: Catalog) =>
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const problems: string[] = [];
+const { hashMessage } = NodeModule.createRequire(
+  import.meta.resolve("../apps/desktop/package.json"),
+)("gt-i18n/internal");
+// useUiText resolves these templates at runtime, outside GT's static extraction.
+const customWebChinese = new Map(
+  Object.entries(zhCN).map(([source, translated]) => [
+    hashMessage(customMessageSource(source), { $context: CUSTOM_MESSAGE_CONTEXT, $format: "ICU" }),
+    { source, translated: customMessageSource(translated), optional: source === translated },
+  ]),
+);
 
 for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
   const appDir = NodePath.join(root, app);
@@ -66,11 +82,26 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 
   for (const locale of config.locales) {
     const catalog: Catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
+    const customChinese = app === "apps/web" && locale === "zh";
     for (const key of missingFrom(source, catalog)) {
       problems.push(`${app}: ${locale}.json is missing ${key} ${JSON.stringify(source[key])}`);
     }
     for (const key of missingFrom(catalog, source)) {
-      problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
+      if (!customChinese || !customWebChinese.has(key)) {
+        problems.push(`${app}: ${locale}.json has ${key}, which en.json lacks`);
+      }
+    }
+    if (customChinese) {
+      for (const [key, entry] of customWebChinese) {
+        if (catalog[key] === undefined && entry.optional) {
+          continue;
+        }
+        if (catalog[key] !== entry.translated) {
+          problems.push(
+            `${app}: zh.json differs from the custom catalog for ${JSON.stringify(entry.source)}`,
+          );
+        }
+      }
     }
   }
 }
@@ -78,7 +109,7 @@ for (const [app, [command, ...args]] of Object.entries(GENERATE)) {
 if (problems.length > 0) {
   console.error(problems.join("\n"));
   console.error(
-    "\nRun `vp run i18n:generate` in the app, then translate any new keys in every locale catalog.",
+    "\nSync the generated entries in every locale catalog and keep the web Chinese entries from src/i18n/catalog.ts.",
   );
   process.exitCode = 1;
 } else {

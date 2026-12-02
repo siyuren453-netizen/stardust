@@ -34,6 +34,7 @@ import {
   isSafeRasterImageFileName,
   isWindowsReservedDeviceName,
   listHostFsDirectory,
+  makeHostFsDirectoryLister,
   makeHostFsRoutes,
   previewHostFsTextFile,
   probeDefaultWindowsDrives,
@@ -962,6 +963,7 @@ describe("fileTransferHostFs HTTP routes", () => {
         );
         expect(cappedMtime.ok).toBe(true);
         if (cappedMtime.ok) {
+          expect(cappedMtime.data.effectiveSort).toBe("name");
           expect(cappedMtime.data.entries).toHaveLength(10);
           expect(cappedMtime.data.totalCount).toBe(505);
           expect(cappedMtime.data.truncated).toBe(true);
@@ -997,6 +999,48 @@ describe("fileTransferHostFs HTTP routes", () => {
         }
         // Name sort stats only the requested 5 entries + 1 parent directory stat.
         expect(statSpy.mock.calls.length).toBeLessThanOrEqual(6);
+      }),
+  );
+
+  it.effect(
+    "reuses the time-sorted directory on cursor and offset pages and refreshes on demand",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.promise(() => makeTempDir());
+        const platform = yield* HostProcess.Platform;
+        const files = ["old.txt", "mid.txt", "latest.txt"];
+        yield* Effect.promise(async () => {
+          for (const [index, name] of files.entries()) {
+            const path = NodePath.join(dir, name);
+            await NodeFSP.writeFile(path, "");
+            await NodeFSP.utimes(path, 100 + index, 100 + index);
+          }
+        });
+        const statImpl = vi.fn((path: string) => NodeFSP.stat(path));
+        const list = makeHostFsDirectoryLister();
+        const input = { rawPath: dir, platform, statImpl, limit: 1 };
+        const first = yield* Effect.promise(() => list(input));
+        if (!first.ok) throw first.error;
+        expect(first.data.entries.map((entry) => entry.name)).toEqual(["latest.txt"]);
+        expect(first.data.effectiveSort).toBe("mtime");
+        expect(statImpl).toHaveBeenCalledTimes(4);
+        statImpl.mockClear();
+        const [second, third] = yield* Effect.promise(() =>
+          Promise.all([
+            list({ ...input, cursor: first.data.nextCursor }),
+            list({ ...input, offset: 2 }),
+          ]),
+        );
+        if (!second.ok) throw second.error;
+        if (!third.ok) throw third.error;
+        expect(second.data.entries.map((entry) => entry.name)).toEqual(["mid.txt"]);
+        expect(third.data.entries.map((entry) => entry.name)).toEqual(["old.txt"]);
+        expect(statImpl.mock.calls).toEqual([[dir], [dir]]);
+
+        yield* Effect.promise(() => NodeFSP.utimes(NodePath.join(dir, "old.txt"), 200, 200));
+        const refreshed = yield* Effect.promise(() => list(input));
+        if (!refreshed.ok) throw refreshed.error;
+        expect(refreshed.data.entries.map((entry) => entry.name)).toEqual(["old.txt"]);
       }),
   );
 

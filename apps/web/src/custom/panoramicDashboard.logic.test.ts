@@ -412,16 +412,24 @@ describe("panoramicDashboard.logic", () => {
       projects: PROJECTS,
       externalSubagentStatuses: [
         {
+          environmentId: "other-host",
+          childThreadId: "thread:subagent:native-fail",
+          status: "running",
+        },
+        {
+          environmentId: parent.environmentId,
           childThreadId: "thread:subagent:swarm-run",
           status: "running",
           title: "@mobile-pages-ui",
         },
         {
+          environmentId: parent.environmentId,
           childThreadId: "thread:subagent:swarm-wait",
           status: "running",
           title: "@mobile-reconnect",
         },
         {
+          environmentId: parent.environmentId,
           childThreadId: "thread:subagent:native-fail",
           status: "failed",
           title: "代码审查子代理",
@@ -429,6 +437,16 @@ describe("panoramicDashboard.logic", () => {
       ],
       swarmMembers: [
         {
+          environmentId: "other-host",
+          swarmId: "swarm-other",
+          name: "mobile-pages-ui",
+          role: "worker",
+          phase: "KILLED",
+          killed: true,
+          updatedAt: "2026-11-28T11:59:00.000Z",
+        },
+        {
+          environmentId: parent.environmentId,
           swarmId: "swarm-1",
           name: "mobile-pages-ui",
           role: "worker",
@@ -438,6 +456,7 @@ describe("panoramicDashboard.logic", () => {
           updatedAt: "2026-11-28T11:55:00.000Z",
         },
         {
+          environmentId: parent.environmentId,
           swarmId: "swarm-1",
           name: "mobile-reconnect",
           role: "worker",
@@ -570,6 +589,7 @@ describe("panoramicDashboard.logic", () => {
       projects: PROJECTS,
       swarmMembers: [
         {
+          environmentId: parent.environmentId,
           swarmId: "swarm-old",
           boardStatus: "completed",
           name: "worker-old",
